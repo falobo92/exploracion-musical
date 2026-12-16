@@ -133,3 +133,29 @@ describe('acceso a la versión web', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('IA de Vercel: motivos de rechazo', () => {
+  it('lee el mensaje de la AI Gateway y lo clasifica', async () => {
+    const { gatewayMessage, refusalError } = await import('../server/ai');
+    const card = gatewayMessage(JSON.stringify({ error: { message: 'AI Gateway requires a valid credit card on file to service requests.', type: 'customer_verification_required' } }));
+    expect(refusalError(403, card).refusal).toBe('billing');
+    expect(refusalError(403, 'Free tier users do not have access to this model.').refusal).toBe('model');
+    expect(refusalError(401, 'invalid token').refusal).toBe('auth');
+  });
+
+  it('si el modelo no está en el plan gratis, prueba los demás', async () => {
+    const { aiPlan } = await import('../server/ai');
+    const models: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      models.push(JSON.parse(String(init.body)).model);
+      return new Response(JSON.stringify({ error: { message: 'Free tier users do not have access to this model.' } }), { status: 403 });
+    }) as typeof fetch;
+    try {
+      await expect(aiPlan({ text: 'rock con zampoñas', popularity: 'any', count: 10 }, undefined, { oidcToken: 'x' })).rejects.toMatchObject({ refusal: 'model' });
+      expect(new Set(models).size).toBe(3);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
