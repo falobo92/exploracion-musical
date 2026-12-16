@@ -9,7 +9,7 @@ import { formatViews } from '@/lib/format';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
-import { countryOfTrack, useLibrary } from '@/stores/library';
+import { artistKey, countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { Cover, Equalizer, IconButton, Menu, type MenuItem } from './ui';
@@ -93,16 +93,20 @@ interface RowProps {
   playing: boolean;
   favorite: boolean;
   country?: string;
+  /** El país está comprobado (no es solo el de la búsqueda). */
+  countrySure?: boolean;
   onPlay: (track: Track) => void;
   menuExtra?: (track: Track, index: number) => MenuItem[];
   meta?: ReactNode;
 }
 
-const TrackRow = memo(function TrackRow({ track, index, active, playing, favorite, country, onPlay, menuExtra, meta }: RowProps) {
+const TrackRow = memo(function TrackRow({ track, index, active, playing, favorite, country, countrySure = true, onPlay, menuExtra, meta }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const resolvable = Boolean(track.videoId) || isDesktop;
-  const place = countryByCode(country)?.name;
+  const placeName = countryByCode(country)?.name;
+  const place = placeName && !countrySure ? `${placeName}?` : placeName;
+  const placeTitle = placeName && !countrySure ? 'País sin verificar: es el de la búsqueda, no se pudo comprobar el del artista' : undefined;
   const why = track.origin === 'ai' && track.note && !track.note.startsWith('Búsqueda') ? track.note : undefined;
 
   return (
@@ -141,11 +145,22 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
         <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2">
           <span className="truncate">{track.artist}</span>
           {track.year && <span className="num shrink-0 text-ink-3">· {track.year}</span>}
-          {place && <span className="shrink-0 text-ink-3 @2xl:hidden">· {place}</span>}
+          {place && (
+            <span className="shrink-0 text-ink-3 @2xl:hidden" title={placeTitle}>
+              · {place}
+            </span>
+          )}
         </div>
-        {meta ?? (why && <div className="mt-0.5 line-clamp-1 font-serif text-[13px] italic text-ink-3">{why}</div>)}
+        {meta ?? (
+          <>
+            {track.about && <div className="mt-0.5 line-clamp-1 text-[12.5px] text-ink-3">{track.about}</div>}
+            {why && <div className="mt-0.5 line-clamp-2 font-serif text-[13px] italic leading-snug text-ink-2">{why}</div>}
+          </>
+        )}
       </div>
-      <div className="hidden truncate text-[13px] text-ink-3 @2xl:block">{place ?? ''}</div>
+      <div className={cx('hidden truncate text-[13px] @2xl:block', countrySure ? 'text-ink-3' : 'text-ink-3/60')} title={placeTitle}>
+        {place ?? ''}
+      </div>
       <div className="num hidden text-right text-[12.5px] text-ink-3 @2xl:block" title={track.views !== undefined ? `${track.views.toLocaleString('es')} reproducciones en YouTube` : undefined}>
         {formatViews(track.views)}
       </div>
@@ -213,6 +228,7 @@ export function TrackList({
           playing={current === track.id && (status === 'playing' || status === 'buffering')}
           favorite={favIds.has(track.id)}
           country={countryOfTrack(track, cache)}
+          countrySure={Boolean(track.countryCode || cache[artistKey(track.artist)])}
           onPlay={onPlay}
           menuExtra={menuExtra}
           meta={meta?.(track, i)}

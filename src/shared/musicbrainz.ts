@@ -1,5 +1,5 @@
 import type { MusicBrainzQuery } from './bridge';
-import type { ArtistLocation, MusicBrainzArtist } from './types';
+import type { ArtistIdentity, ArtistLocation, MusicBrainzArtist } from './types';
 import { normalize, overlap } from './text';
 
 /**
@@ -15,17 +15,76 @@ type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => P
 const BASE = 'https://musicbrainz.org/ws/2';
 const MIN_INTERVAL_MS = 1100;
 
+interface RawArea {
+  id?: string;
+  name?: string;
+  type?: string;
+  'iso-3166-1-codes'?: string[];
+  'iso-3166-2-codes'?: string[];
+}
+
+/** País de un área si lo dice ella misma (país: «CL»; región: «CL-RM» → «CL»). */
+function areaCode(area: RawArea | undefined): string | undefined {
+  const country = area?.['iso-3166-1-codes']?.[0];
+  if (country) return country.toUpperCase();
+  const region = area?.['iso-3166-2-codes']?.[0];
+  return region ? region.slice(0, 2).toUpperCase() : undefined;
+}
+
 interface RawArtist {
   id: string;
   name: string;
   score?: number;
   country?: string;
-  area?: { name?: string; 'iso-3166-1-codes'?: string[] };
-  'begin-area'?: { name?: string };
+  area?: RawArea;
+  'begin-area'?: RawArea;
   'life-span'?: { begin?: string; end?: string | null };
   tags?: Array<{ name: string; count?: number }>;
   disambiguation?: string;
+  type?: string;
+  aliases?: Array<{ name?: string }>;
 }
+
+/**
+ * Nombre de artista comparable: sin acentos ni mayúsculas, sin «- Topic», «VEVO», «Oficial»
+ * ni invitados («feat.», segundo artista tras la coma).
+ */
+export function artistLookupKey(name: string): string {
+  return normalize(artistQueryName(name))
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** El nombre tal como se busca: el artista principal, sin sufijos de canal. */
+export function artistQueryName(name: string): string {
+  const main = name.split(/,|\s(?:feat\.?|ft\.?|featuring)\s/i)[0] ?? name;
+  return main
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/\s*vevo$/i, '')
+    .replace(/\s+(oficial|official|channel|canal)$/i, '')
+    .trim();
+}
+
+function toIdentity(raw: RawArtist): ArtistIdentity {
+  const a = toArtist(raw);
+  // Si el área es una ciudad, MusicBrainz no dice el país: se guarda su id para averiguarlo.
+  const place = raw.area?.id ? raw.area : raw['begin-area'];
+  return {
+    name: a.name,
+    countryCode: a.countryCode,
+    area: a.area,
+    areaId: a.countryCode ? undefined : place?.id,
+    type: raw.type,
+    begin: a.begin,
+    end: a.end,
+    tags: a.tags.slice(0, 5),
+    disambiguation: a.disambiguation,
+    score: a.score,
+  };
+}
+
+/** Cuántos nombres van en cada consulta por lotes. */
+export const IDENTIFY_BATCH = 10;
 
 function escapeLucene(value: string): string {
   return value.replace(/([+\-!(){}[\]^"~*?:\\/]|&&|\|\|)/g, '\\$1');
@@ -49,7 +108,7 @@ function toArtist(raw: RawArtist): MusicBrainzArtist {
   return {
     id: raw.id,
     name: raw.name,
-    countryCode: raw.country ?? raw.area?.['iso-3166-1-codes']?.[0],
+    countryCode: raw.country ?? areaCode(raw.area) ?? areaCode(raw['begin-area']),
     area: raw.area?.name ?? raw['begin-area']?.name,
     begin: raw['life-span']?.begin,
     end: raw['life-span']?.end ?? undefined,
@@ -58,6 +117,7 @@ function toArtist(raw: RawArtist): MusicBrainzArtist {
       .map((t) => t.name)
       .slice(0, 8),
     disambiguation: raw.disambiguation,
+    type: raw.type,
     score: raw.score ?? 0,
   };
 }
@@ -110,6 +170,83 @@ export class MusicBrainzClient {
       offset: String(query.offset ?? 0),
     });
     return (data.artists ?? []).map(toArtist);
+  }
+
+  #identityCache = new Map<string, ArtistIdentity[]>();
+
+  /**
+   * Identifica varios artistas con una sola consulta por lote de nombres. Para cada nombre
+   * devuelve los artistas con ese nombre exacto (o alias), del más probable al menos.
+   */
+  async identify(names: string[]): Promise<Record<string, ArtistIdentity[]>> {
+    const out: Record<string, ArtistIdentity[]> = {};
+    const todo = new Map<string, string>();
+    for (const name of names) {
+      const key = artistLookupKey(name);
+      if (!key) continue;
+      const hit = this.#identityCache.get(key);
+      if (hit) out[key] = hit;
+      else if (!todo.has(key)) todo.set(key, artistQueryName(name));
+    }
+    const entries = [...todo];
+    for (let i = 0; i < entries.length; i += IDENTIFY_BATCH) {
+      const batch = entries.slice(i, i + IDENTIFY_BATCH);
+      const query = batch.map(([, name]) => `artist:"${escapeLucene(name)}"`).join(' OR ');
+      const data = await this.#get<{ artists?: RawArtist[] }>('artist', { query, limit: '100' });
+      const found = (data.artists ?? []).map((raw) => ({ raw, identity: toIdentity(raw) }));
+      for (const [key] of batch) {
+        const matches = found
+          .filter(({ raw }) => artistLookupKey(raw.name) === key || (raw.aliases ?? []).some((alias) => alias.name && artistLookupKey(alias.name) === key))
+          .map(({ identity }) => identity)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 6);
+        this.#identityCache.set(key, matches);
+        out[key] = matches;
+      }
+    }
+    return out;
+  }
+
+  #areaCache = new Map<string, string | null>();
+
+  /**
+   * País de cada ciudad o región (por id de área de MusicBrainz): sube por «parte de» hasta
+   * encontrar una región o un país con código ISO. Como mucho tres saltos por área.
+   */
+  async areaCountries(ids: string[]): Promise<Record<string, string | null>> {
+    const out: Record<string, string | null> = {};
+    for (const id of new Set(ids)) {
+      if (!/^[0-9a-f-]{36}$/i.test(id)) continue;
+      const walked: string[] = [];
+      let current: string | undefined = id;
+      let found: string | null = null;
+      for (let hop = 0; current && hop < 3; hop++) {
+        if (this.#areaCache.has(current)) {
+          found = this.#areaCache.get(current) ?? null;
+          break;
+        }
+        walked.push(current);
+        const data: RawArea & { relations?: Array<{ type?: string; direction?: string; area?: RawArea }> } = await this.#get(
+          `area/${current}`,
+          { inc: 'area-rels' },
+        );
+        const own = areaCode(data);
+        if (own) {
+          found = own;
+          break;
+        }
+        const parents = (data.relations ?? []).filter((r) => r.type === 'part of' && r.direction === 'backward' && r.area);
+        const coded = parents.map((r) => areaCode(r.area)).find(Boolean);
+        if (coded) {
+          found = coded;
+          break;
+        }
+        current = parents[0]?.area?.id;
+      }
+      for (const step of walked) this.#areaCache.set(step, found);
+      out[id] = found;
+    }
+    return out;
   }
 
   /** Busca el país de origen de un artista por nombre (con caché). */

@@ -59,7 +59,8 @@ interface CachedExploration {
 
 const DAY = 24 * 3600_000;
 const CACHE_TTL = 7 * DAY;
-const cacheKeyOf = (c: Criteria) => `explore:${explorationKey(c)}`;
+// v2: con país verificado y artistas descritos (las exploraciones anteriores no sirven).
+const cacheKeyOf = (c: Criteria) => `explore.v2:${explorationKey(c)}`;
 
 let controller: AbortController | null = null;
 /** Exploraciones preparándose en segundo plano, por clave. */

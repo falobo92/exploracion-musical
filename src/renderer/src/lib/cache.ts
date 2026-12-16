@@ -1,4 +1,5 @@
 import type { AtlasBridge } from '@shared/bridge';
+import { PLAN_VERSION } from '@shared/aiPlan';
 
 /**
  * Caché local (IndexedDB + memoria) para que todo lo ya consultado sea instantáneo:
@@ -133,10 +134,13 @@ export function withCache(bridge: AtlasBridge, extraKey: () => string = () => ''
     musicbrainz: {
       artists: (q) => cached(k('mb.artists', q), 14 * DAY, () => musicbrainz.artists(q), notEmpty),
       locate: (name) => cached(k('mb.locate', name.trim().toLowerCase()), 30 * DAY, () => musicbrainz.locate(name)),
+      // La caché de identidades (por artista) vive en lib/identity.ts.
+      identify: (names) => musicbrainz.identify(names),
+      areaCountries: (ids) => musicbrainz.areaCountries(ids),
     },
     ai: {
       ...ai,
-      plan: (request, provider) => cached(k('ai.plan', provider, extraKey(), request), 7 * DAY, () => ai.plan(request, provider)),
+      plan: (request, provider) => cached(k('ai.plan', PLAN_VERSION, provider, extraKey(), request), 7 * DAY, () => ai.plan(request, provider)),
     },
     knowledge: {
       summary: (topic, lang) => cached(k('wiki', topic.trim().toLowerCase(), lang ?? 'es'), 14 * DAY, () => knowledge.summary(topic, lang), (v) => v !== null),

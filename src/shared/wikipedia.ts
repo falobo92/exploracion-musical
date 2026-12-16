@@ -23,14 +23,52 @@ export async function wikipediaSummary(fetchFn: FetchLike, topic: string, lang =
   const found = (await search.json()) as { query?: { search?: Array<{ title: string }> } };
   const title = found.query?.search?.[0]?.title;
   if (!title) return null;
+  const url = `${base}/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+  // La introducción completa (varios párrafos), no solo el resumen de una línea.
+  const intro = await articleText(fetchFn, base, title, headers, true).catch(() => '');
+  const text = intro.length >= 700 ? intro : await articleText(fetchFn, base, title, headers, false).catch(() => intro);
+  if (text) return { title, extract: trimParagraphs(text, 2200), url, lang };
   const res = await fetchFn(`${base}/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`, { headers });
   if (!res.ok) return null;
   const data = (await res.json()) as { title?: string; extract?: string; type?: string; content_urls?: { desktop?: { page?: string } } };
   if (!data.extract || data.type === 'disambiguation') return null;
-  return {
-    title: data.title ?? title,
-    extract: data.extract,
-    url: data.content_urls?.desktop?.page ?? `${base}/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
-    lang,
-  };
+  return { title: data.title ?? title, extract: data.extract, url: data.content_urls?.desktop?.page ?? url, lang };
+}
+
+async function articleText(fetchFn: FetchLike, base: string, title: string, headers: Record<string, string>, introOnly: boolean): Promise<string> {
+  const params = new URLSearchParams({
+    action: 'query',
+    prop: 'extracts',
+    explaintext: '1',
+    exsectionformat: 'plain',
+    redirects: '1',
+    titles: title,
+    format: 'json',
+    formatversion: '2',
+    origin: '*',
+  });
+  if (introOnly) params.set('exintro', '1');
+  const res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+  if (!res.ok) return '';
+  const data = (await res.json()) as { query?: { pages?: Array<{ extract?: string; missing?: boolean }> } };
+  return data.query?.pages?.[0]?.extract?.trim() ?? '';
+}
+
+/**
+ * Párrafos completos hasta ~`max` caracteres: sin títulos de sección, sin listas sueltas
+ * ni líneas cortas (pies de foto, referencias).
+ */
+export function trimParagraphs(text: string, max: number): string {
+  const paragraphs = text
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 80 && !/^=+.*=+$/.test(p));
+  const out: string[] = [];
+  let total = 0;
+  for (const p of paragraphs) {
+    if (total > 0 && total + p.length > max) break;
+    out.push(p);
+    total += p.length;
+  }
+  return out.join('\n\n');
 }

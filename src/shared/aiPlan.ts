@@ -5,6 +5,9 @@ import type { AiPick, AiPlan, AiPlanRequest, Popularity } from './types';
  * Un solo formato para todas: así cambiar de proveedor no cambia nada más en la app.
  */
 
+/** Sube cuando cambian las instrucciones: así no se reutilizan respuestas guardadas con las anteriores. */
+export const PLAN_VERSION = 2;
+
 export const PLAN_SCHEMA = {
   type: 'object',
   additionalProperties: false,
@@ -51,6 +54,7 @@ export interface PlanPromptContext {
 export function buildPlanPrompt(req: AiPlanRequest, ctx: PlanPromptContext = {}): string {
   const count = Math.max(5, Math.min(req.count, 30));
   const request = req.text.trim() || 'Sorpréndeme con algo poco conocido.';
+  const place = req.placeName ?? ctx.countryName;
   const lines = [
     'Eres curador musical y etnomusicólogo. Ayudas a una persona a descubrir música de todo el mundo.',
     '',
@@ -65,14 +69,17 @@ export function buildPlanPrompt(req: AiPlanRequest, ctx: PlanPromptContext = {})
     `Devuelve SOLO un objeto JSON (sin texto antes ni después, sin markdown) con:`,
     '- "title": título corto en español para esta selección (máx. 6 palabras).',
     '- "interpretation": una frase en español con lo que entendiste y cómo lo resolviste.',
-    '- "story": 2 o 3 párrafos breves en español (en total 90–160 palabras), separados por una línea en blanco. Si hay un estilo o país claro, cuenta su historia y qué lo hace particular allí; si es una actividad o una condición («sin guitarras»), explica el criterio con que elegiste. Tono cercano y preciso, sin exagerar ni inventar datos.',
+    '- "story": 3 a 5 párrafos en español (en total 180–320 palabras), separados por una línea en blanco. Si hay un estilo o un país: de dónde viene y cómo evolucionó, en qué ciudades o regiones se desarrolló, cómo suena (instrumentos, ritmos, idioma), sus épocas y figuras clave, y qué lo distingue de lo de los países vecinos. Cierra con un párrafo sobre cómo elegiste estas canciones. Si es una actividad o una condición («sin guitarras»), explica el criterio con ejemplos concretos. Nombres, años y lugares solo si estás seguro; tono cercano y preciso, sin adjetivos vacíos.',
     '- "queries": 3 a 5 búsquedas cortas para YouTube Music que encuentren más música así (en el idioma más útil).',
     '- "tags": 1 a 4 géneros en inglés al estilo de MusicBrainz (p. ej. "andean", "post-punk").',
     '- "countries": códigos ISO-3166 alfa-2 de los países principales (puede ir vacío).',
     '- "avoid": palabras en minúsculas que NO deberían aparecer en los títulos (p. ej. ["guitar","guitarra"] para «sin guitarras»; vacío si no aplica).',
-    `- "picks": exactamente ${count} canciones REALES que existan en YouTube, de artistas distintos, cada una con "artist", "title" (nombres originales), "country" (ISO alfa-2 del artista), "year" (4 dígitos o "") y "why" (por qué encaja, máx. 14 palabras en español).`,
+    `- "picks": exactamente ${count} canciones REALES que existan en YouTube, de artistas distintos, cada una con "artist", "title" (nombres originales, tal como aparecen en YouTube), "country" (ISO alfa-2 del país de origen del artista), "year" (año de la canción, 4 dígitos, o "") y "why": 1 o 2 frases en español (20–35 palabras) que describan la canción: de qué ciudad o región es el artista, el estilo, cómo suena y qué la hace especial o por qué encaja con la petición.`,
     '',
-    'Si no estás seguro de que una canción exista, elige otra de la que sí lo estés. No inventes.',
+    place
+      ? `MUY IMPORTANTE: todos los artistas deben ser de ${place} (nacidos o formados allí), y "country" debe ser ${req.country ?? 'ese país'}. No incluyas artistas extranjeros aunque sean famosos o muy escuchados allí, ni bandas de países vecinos.`
+      : '',
+    'Si no estás seguro de que una canción exista o de dónde es su artista, elige otra de la que sí lo estés. No inventes.',
     req.avoidArtists?.length
       ? `La persona ya conoce a estos artistas: NO los incluyas, busca otros que nunca haya escuchado: ${req.avoidArtists.slice(0, 60).join(', ')}.`
       : '',
@@ -125,7 +132,7 @@ export function parsePlan(raw: string | unknown): AiPlan {
         title: str(o.title, 160),
         countryCode: iso(o.country ?? o.country_code ?? o.countryCode),
         year: str(o.year, 12).match(/\d{4}/)?.[0],
-        why: str(o.why ?? o.note, 200) || undefined,
+        why: str(o.why ?? o.note, 400) || undefined,
       };
     })
     .filter((p) => p.artist && p.title)

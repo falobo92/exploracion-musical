@@ -19,6 +19,8 @@ export interface ExploreNote {
   aiProblem?: string;
   /** Cómo se armó la selección (sin IA, a partir de lo que se hizo). */
   method: string;
+  /** Quiénes suenan: ciudades, estilos y épocas, con datos comprobados. */
+  selection?: string;
   countries: string[];
   /** Si vino de la caché: cuándo se armó. */
   cachedAt?: number;
@@ -41,7 +43,12 @@ const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNote {
   const country = countryByCode(c.countryCode);
-  const title = c.text.trim()
+  // «chile» a secas: «Música de Chile».
+  const named = interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined;
+  const placeOnly = named && normalize(c.text).replace(/^musica (de |del )?/, '') === normalize(named.name);
+  const title = placeOnly
+    ? `Música de ${named.name}`
+    : c.text.trim()
     ? capitalize(c.text.trim())
     : c.scene
       ? c.scene
@@ -55,7 +62,8 @@ export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNot
   if (interp && c.decade && !interp.decade) chips.push(`Años ${c.decade.slice(2)}`);
   return {
     title,
-    interpretation: interp?.summary ?? '',
+    // «Música de Chile» ya lo dice todo: sin «de Chile» debajo.
+    interpretation: placeOnly ? '' : interp?.summary ?? '',
     chips,
     story: '',
     storyStatus: 'loading',
@@ -87,6 +95,8 @@ export function explorationKey(c: Criteria): string {
 export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ tracks: Track[]; note: ExploreNote }> {
   const interp = criteria.text.trim() ? interpret(criteria.text) : null;
   const country = countryByCode(criteria.countryCode);
+  // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
+  const place = country ?? (interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined);
   let note = baseNote(criteria, interp);
   const patch = (p: Partial<ExploreNote>) => {
     note = { ...note, ...p };
@@ -107,8 +117,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   if (ai) {
     const request: AiPlanRequest = {
       text: criteria.text.trim() || (criteria.scene && country ? `${criteria.scene} de ${country.name}` : country ? `música poco conocida de ${country.name}` : ''),
-      country: criteria.countryCode || undefined,
-      placeName: country?.name,
+      country: place?.code,
+      placeName: place?.name,
       scene: criteria.scene || undefined,
       decade: criteria.decade || undefined,
       popularity: criteria.popularity,
@@ -154,6 +164,6 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   });
   // Que la nota (Wikipedia) llegue antes de guardar la exploración.
   await Promise.race([story, new Promise((r) => setTimeout(r, 4000))]);
-  patch({ method: describeMethod(criteria, log) });
+  patch({ method: describeMethod(criteria, log), selection: log.selection || undefined });
   return { tracks, note };
 }

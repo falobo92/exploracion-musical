@@ -1,6 +1,6 @@
 import type { AiPlan, AiPlanRequest } from '../src/shared/types';
 import { DEFAULT_GATEWAY_MODEL, GATEWAY_MODELS } from '../src/shared/types';
-import { PLAN_SCHEMA, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
+import { PLAN_SCHEMA, PLAN_VERSION, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
 import { cached, cacheKey } from './cache';
 
 /**
@@ -129,7 +129,7 @@ export async function aiPlan(request: AiPlanRequest, modelInput: unknown, ctx: A
   if (!token) throw new AiError('La IA de Vercel solo está disponible cuando la app corre en Vercel.', 'UNSUPPORTED');
   const model = pickModel(modelInput);
   const prompt = buildPlanPrompt(request);
-  const key = cacheKey('plan', model, request);
+  const key = cacheKey('plan', PLAN_VERSION, model, request);
   return cached(
     key,
     7 * 24 * 3600,

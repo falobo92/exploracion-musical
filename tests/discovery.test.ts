@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import type { AtlasBridge } from '@shared/bridge';
-import type { AiPlan, Track } from '@shared/types';
-import { EMPTY_CRITERIA, applyPopularity, avoids, describeCriteria, discover, isSingleTrack, mergeResults } from '@/lib/discovery';
+import type { AiPlan, ArtistIdentity, Track } from '@shared/types';
+import { artistLookupKey } from '@shared/musicbrainz';
+import {
+  EMPTY_CRITERIA,
+  applyPopularity,
+  avoids,
+  describeCriteria,
+  describeMethod,
+  discover,
+  isSingleTrack,
+  looksLikeChannel,
+  mergeResults,
+  resolveOnYouTube,
+} from '@/lib/discovery';
+import { chooseIdentity, describeArtist } from '@/lib/identity';
 import { interpret } from '@/lib/interpret';
 
 const t = (id: string, artist: string, title = id, extra: Partial<Track> = {}): Track => ({ id, artist, title, ...extra });
@@ -39,7 +52,11 @@ describe('describeCriteria', () => {
   });
 });
 
-function fakeBridge(overrides: { search?: (q: string) => Track[] } = {}): AtlasBridge & { queries: string[] } {
+const who = (name: string, countryCode?: string, extra: Partial<ArtistIdentity> = {}): ArtistIdentity => ({ name, countryCode, tags: [], score: 100, ...extra });
+
+function fakeBridge(
+  overrides: { search?: (q: string) => Track[]; artists?: Record<string, ArtistIdentity[]>; areas?: Record<string, string | null> } = {},
+): AtlasBridge & { queries: string[] } {
   const queries: string[] = [];
   const reject = async () => {
     throw new Error('no implementado');
@@ -70,7 +87,12 @@ function fakeBridge(overrides: { search?: (q: string) => Track[] } = {}): AtlasB
       rate: reject,
     },
     spotify: { search: reject, myPlaylists: reject, playlistTracks: reject, createPlaylist: reject, open: reject },
-    musicbrainz: { artists: async () => [], locate: async () => null },
+    musicbrainz: {
+      artists: async () => [],
+      locate: async () => null,
+      identify: async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), overrides.artists?.[n] ?? []])),
+      areaCountries: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, overrides.areas?.[id] ?? null])),
+    },
     ai: { status: async () => ({ providers: [] }), login: reject, plan: reject },
     knowledge: { summary: async () => null },
     player: {} as AtlasBridge['player'],
@@ -124,8 +146,13 @@ describe('avoids', () => {
 describe('discover', () => {
   const accounts = { youtube: { connected: false }, spotify: { connected: false } };
 
-  it('explora una escena concreta con su búsqueda y marca el país como pista', async () => {
-    const bridge = fakeBridge();
+  it('explora una escena concreta y verifica el país de cada artista', async () => {
+    const bridge = fakeBridge({
+      artists: {
+        'Los Mirlos': [who('Los Mirlos', 'PE', { area: 'Moyobamba', type: 'Group', begin: '1972', tags: ['cumbia', 'peruvian'] })],
+        'Juaneco y su Combo': [who('Juaneco y su Combo', 'PE')],
+      },
+    });
     const partials: number[] = [];
     const { tracks, log } = await discover(
       { ...EMPTY_CRITERIA, countryCode: 'PE', scene: 'Cumbia amazónica', popularity: 'any', count: 10 },
@@ -134,9 +161,89 @@ describe('discover', () => {
     );
     expect(bridge.queries[0]).toBe('cumbia amazónica psicodélica');
     expect(log.queries).toContain('cumbia amazónica psicodélica');
-    expect(tracks.map((x) => x.videoId).sort()).toEqual(['a', 'b', 'd']);
-    expect(tracks.every((x) => x.countryHint === 'PE' && !x.countryCode)).toBe(true);
+    // Primero las verificadas; la que MusicBrainz no conoce entra al final, sin afirmar el país.
+    expect(tracks.map((x) => x.videoId)).toEqual(['a', 'b', 'd']);
+    expect(tracks[0]).toMatchObject({ countryCode: 'PE', about: 'Banda de cumbia · Moyobamba · desde 1972' });
+    expect(tracks[2]).toMatchObject({ countryHint: 'PE' });
+    expect(tracks[2].countryCode).toBeUndefined();
+    expect(log).toMatchObject({ verified: 2, unverified: 1 });
     expect(partials.length).toBeGreaterThan(0);
+  });
+
+  it('«chile» no trae Chili Peppers ni artistas de otros países', async () => {
+    const bridge = fakeBridge({
+      search: () => [
+        t('yt:1', 'Red Hot Chili Peppers', 'Dani California', { videoId: '1', durationSec: 283, kind: 'song' }),
+        t('yt:2', 'Los Prisioneros', 'Tren al sur', { videoId: '2', durationSec: 321, kind: 'song' }),
+        t('yt:3', 'Iron Maiden', 'Seventh Son of a Seventh Son', { videoId: '3', durationSec: 595, kind: 'song' }),
+        t('yt:4', 'Kudai', 'Escapar', { videoId: '4', durationSec: 285, kind: 'song' }),
+        t('yt:5', 'Héroes del Silencio', 'Entre dos tierras', { videoId: '5', durationSec: 369, kind: 'song' }),
+        t('yt:6', 'Santaferia', 'Que te vaya bien', { videoId: '6', durationSec: 180, kind: 'song' }),
+        // Vídeo subido por alguien, con artista y título al revés; y un canal con nombre de género.
+        t('yt:7', 'Cuéntale', 'Intocables de Chile ft. Talismanes', { videoId: '7', durationSec: 216, kind: 'video' }),
+        t('yt:8', 'Nueva canción chilena', 'Gracias a la vida', { videoId: '8', durationSec: 260, kind: 'song' }),
+      ],
+      areas: { '77ec97c2-5377-4ac7-b156-620470e71940': 'CL' },
+      artists: {
+        // MusicBrainz solo dice «Santiago» (ciudad): el país se averigua subiendo a su región.
+        Santaferia: [who('SantaFeria', undefined, { area: 'Santiago', areaId: '77ec97c2-5377-4ac7-b156-620470e71940', type: 'Group', begin: '2006' })],
+        'Red Hot Chili Peppers': [who('Red Hot Chili Peppers', 'US')],
+        'Los Prisioneros': [who('Los Prisioneros', 'CL', { area: 'Santiago', type: 'Group', begin: '1982', tags: ['rock', 'new wave', 'chilean'] })],
+        'Iron Maiden': [who('Iron Maiden', 'GB')],
+        // Homónimos: hay un Kudai español y uno chileno; vale el de Chile.
+        Kudai: [who('Kudai', 'ES', { type: 'Group' }), who('Kudai', 'CL', { type: 'Group', area: 'Santiago', tags: ['pop rock'] })],
+        'Héroes del Silencio': [who('Héroes del Silencio', 'ES')],
+      },
+    });
+    const criteria = { ...EMPTY_CRITERIA, text: 'chile', popularity: 'any' as const, count: 10 };
+    const { tracks, log } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text) }, () => 0.2);
+    expect(bridge.queries.some((q) => /chile music/i.test(q))).toBe(false);
+    expect(tracks.map((x) => x.artist).sort()).toEqual(['Kudai', 'Los Prisioneros', 'Santaferia']);
+    expect(tracks.find((x) => x.artist === 'Santaferia')).toMatchObject({ countryCode: 'CL', about: 'Banda · Santiago · desde 2006' });
+    expect(log.unverified).toBe(0);
+    expect(tracks.find((x) => x.artist === 'Los Prisioneros')).toMatchObject({ countryCode: 'CL', about: 'Banda de rock y new wave · Santiago · desde 1982' });
+    expect(log.droppedOtherCountry).toBe(3);
+    expect(log.droppedUnsure).toBe(2);
+    expect(log.droppedExamples).toContain('Red Hot Chili Peppers (Estados Unidos)');
+    expect(describeMethod(criteria, log)).toMatch(/Descarté 3 artistas de otros países/);
+  });
+
+  it('una canción de la IA solo vale si coincide el artista, no solo el título', async () => {
+    const bridge = fakeBridge({ search: () => [t('yt:x', 'Luzmila Carpio', 'Inti Watana (en vivo)', { videoId: 'x', durationSec: 300, kind: 'song' })] });
+    expect(await resolveOnYouTube(bridge, 'Wara', 'Inti Watana')).toBeNull();
+    expect(await resolveOnYouTube(bridge, 'Luzmila Carpio', 'Inti Watana')).toMatchObject({ videoId: 'x' });
+  });
+
+  it('entre homónimos de varios países, el más relevante manda', () => {
+    const kudai = [who('Kudai', 'CL', { score: 92 }), who('Kudai', 'ES', { score: 89 })];
+    expect(chooseIdentity(kudai, ['CL'])?.identity.countryCode).toBe('CL');
+    const tryo = [who('Tryo', 'FR', { score: 100 }), who('Tryo', 'CL', { score: 91 })];
+    expect(chooseIdentity(tryo, ['CL'])?.identity.countryCode).toBe('FR');
+    // Sin país pedido no se puede afirmar quién es.
+    expect(chooseIdentity(tryo)?.ambiguous).toBe(true);
+  });
+
+  it('reconoce canales que no son artistas', () => {
+    expect(looksLikeChannel('Nueva canción chilena', ['CL'])).toBe(true);
+    expect(looksLikeChannel('Cumbias Chilenas', ['CL'])).toBe(true);
+    expect(looksLikeChannel('Rock Music Channel')).toBe(true);
+    expect(looksLikeChannel('Post-Punk • Coldwave • Darkwave')).toBe(true);
+    expect(looksLikeChannel('AC/DC')).toBe(false);
+    expect(looksLikeChannel('Los Jaivas', ['CL'])).toBe(false);
+    expect(looksLikeChannel('Mon Laferte', ['CL'])).toBe(false);
+    expect(looksLikeChannel('Perú Negro', ['PE'])).toBe(false);
+    expect(looksLikeChannel('Huaynos Peruanos', ['PE'])).toBe(true);
+  });
+
+  it('describe al artista con datos de MusicBrainz, en español', () => {
+    expect(describeArtist(who('Violeta Parra', 'CL', { type: 'Person', area: 'San Carlos', begin: '1917-10-04', tags: ['folk', 'singer-songwriter', 'chilean'] }))).toBe(
+      'Solista de folk y canción de autor · San Carlos · n. 1917',
+    );
+    expect(describeArtist(who('La Combo Tortuga', 'CL', { type: 'Group', area: 'Valparaíso', tags: ['latín', 'cumbia', 'valparaíso'] }))).toBe(
+      'Banda de cumbia · Valparaíso',
+    );
+    expect(describeArtist(who('Congreso', 'CL', { type: 'Group', tags: ['nueva canción chilena', 'progressive folk'] }))).toBe('Banda de nueva canción chilena y folk progresivo');
+    expect(describeArtist(who('X'))).toBeUndefined();
   });
 
   it('pone primero las canciones de la IA que existen y quita lo que se pidió evitar', async () => {

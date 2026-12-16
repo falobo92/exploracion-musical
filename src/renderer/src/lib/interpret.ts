@@ -37,6 +37,11 @@ export interface Interpretation {
   text: string;
   /** Países ISO alfa-2 detectados, máx. 4, en orden de relevancia. */
   countries: string[];
+  /**
+   * Países nombrados explícitamente («chile», «rock chileno»). Con ellos la búsqueda es estricta:
+   * solo entran artistas de esos países. Los que solo sugiere un estilo («tango») no cuentan.
+   */
+  places: string[];
   /** Etiquetas de género en inglés estilo MusicBrainz. */
   tags: string[];
   /** Etiquetas visibles en español para chips. */
@@ -1080,7 +1085,8 @@ export function interpret(input: string): Interpretation {
   if (queries.length === 0 && (explicitCountries.length > 0 || langWithCountries.length > 0)) {
     for (const code of explicitCountries.slice(0, 2)) add('música', countryName(code), D, M, F);
     if (explicitCountries.length === 0) add('música', L, D, M, F);
-    add(CEn || LEn, MEn || FEn, 'music', DEn);
+    // En inglés solo si el país no tiene escenas propias: «Chile music» trae «Chili Peppers».
+    if (!explicitCountries.some((code) => (SCENES[code] ?? []).length > 0)) add(CEn || LEn, MEn || FEn, 'music', DEn);
     // Escenas del país: si pide rarezas, las del final de la lista (suelen ser las menos obvias).
     for (const code of explicitCountries.slice(0, 2)) {
       const scenes = SCENES[code] ?? [];
@@ -1165,12 +1171,13 @@ export function interpret(input: string): Interpretation {
   const confidence = Math.min(1, Math.round(score * 100) / 100);
 
   if (confidence === 0) {
-    return { text, countries: [], tags: [], chips: [], queries: text ? [text] : [], instruments: [], avoid: [], summary: '', confidence: 0 };
+    return { text, countries: [], places: [], tags: [], chips: [], queries: text ? [text] : [], instruments: [], avoid: [], summary: '', confidence: 0 };
   }
 
   return {
     text,
     countries,
+    places: explicitCountries.slice(0, MAX_COUNTRIES),
     tags,
     chips,
     queries: finalQueries.length > 0 ? finalQueries : [text],

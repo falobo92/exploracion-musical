@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AiPlan, AiPlanRequest } from '../src/shared/types';
-import { PLAN_SCHEMA, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
+import { PLAN_SCHEMA, PLAN_VERSION, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
 import { AiError, SYSTEM } from './ai';
 import { cached, cacheKey } from './cache';
 import { kv } from './store';
@@ -333,7 +333,7 @@ export async function geminiPlan(request: AiPlanRequest, wanted: unknown, fresh 
   if (!chain.length) throw new AiError('Tu clave no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
   const prompt = buildPlanPrompt(request);
   return cached(
-    cacheKey('plan', `gemini:${chain[0]}`, request),
+    cacheKey('plan', PLAN_VERSION, `gemini:${chain[0]}`, request),
     7 * 24 * 3600,
     async () => {
       const deadline = Date.now() + 52_000;

@@ -146,6 +146,8 @@ function registerIpc(win: BrowserWindow): PlayerController {
 
     'musicbrainz.artists': (query: MusicBrainzQuery) => musicbrainz.artists(query),
     'musicbrainz.locate': (name: string) => musicbrainz.locate(name),
+    'musicbrainz.identify': (names: string[]) => musicbrainz.identify(Array.isArray(names) ? names.slice(0, 200).map(String) : []),
+    'musicbrainz.areaCountries': (ids: string[]) => musicbrainz.areaCountries(Array.isArray(ids) ? ids.slice(0, 12).map(String) : []),
 
     'ai.status': () => aiStatus(ollama),
     'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),

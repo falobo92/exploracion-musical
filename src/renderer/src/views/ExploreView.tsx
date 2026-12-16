@@ -163,6 +163,13 @@ function Note({ note }: { note: ExploreNote }) {
         </p>
       )}
 
+      {note.selection && (
+        <div className="mt-5 border-t border-line pt-4">
+          <p className="kicker mb-1.5">En esta selección</p>
+          <p className="text-[13px] leading-relaxed text-ink-2">{note.selection}</p>
+        </div>
+      )}
+
       {note.method && (
         <details className="group mt-6 border-t border-line pt-4">
           <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">

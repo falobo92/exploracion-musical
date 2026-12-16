@@ -38,6 +38,8 @@ export interface Track {
   style?: string;
   /** Por qué aparece (texto corto). */
   note?: string;
+  /** Quién es el artista (tipo, estilo, ciudad, desde cuándo), según MusicBrainz. */
+  about?: string;
   origin?: DiscoveryOrigin;
   /** Reproducciones/visitas que informa YouTube (aprox.), para medir qué tan conocida es. */
   views?: number;
@@ -96,6 +98,25 @@ export interface MusicBrainzArtist {
   name: string;
   countryCode?: string;
   area?: string;
+  begin?: string;
+  end?: string;
+  tags: string[];
+  disambiguation?: string;
+  /** Group, Person, Orchestra… */
+  type?: string;
+  score: number;
+}
+
+/** Un artista tal como lo registra MusicBrainz: sirve para verificar su país y describirlo. */
+export interface ArtistIdentity {
+  name: string;
+  countryCode?: string;
+  /** Ciudad, región o país donde se formó o nació. */
+  area?: string;
+  /** Id de MusicBrainz de esa ciudad o región, cuando no trae país (para averiguarlo). */
+  areaId?: string;
+  /** Group, Person, Orchestra, Choir… */
+  type?: string;
   begin?: string;
   end?: string;
   tags: string[];

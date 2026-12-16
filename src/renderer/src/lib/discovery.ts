@@ -1,9 +1,10 @@
 import type { AtlasBridge } from '@shared/bridge';
-import type { AccountsState, AiPlan, MusicBrainzArtist, Popularity, Track } from '@shared/types';
+import type { AccountsState, AiPlan, ArtistIdentity, MusicBrainzArtist, Popularity, Track } from '@shared/types';
 import { normalize, overlap, shuffle, trackKey } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { SCENES, type Scene } from '@/data/scenes';
 import type { Interpretation } from './interpret';
+import { chooseIdentity, describeArtist, genresOf, identifyArtists, identityKey, resolveAreaCountries } from './identity';
 
 /**
  * Motor de exploración sin claves.
@@ -144,15 +145,22 @@ function annotate(tracks: Track[], extra: Partial<Track>): Track[] {
   return tracks.map((t) => ({ ...t, ...Object.fromEntries(Object.entries(extra).filter(([k, v]) => v !== undefined && !(k === 'countryCode' && t.countryCode))) }));
 }
 
-/** Busca en YouTube Music la mejor coincidencia para artista + título. */
+/**
+ * Busca en YouTube Music la canción exacta (artista + título). El artista tiene que coincidir:
+ * un tema con el mismo nombre de otra persona no sirve.
+ */
 export async function resolveOnYouTube(bridge: AtlasBridge, artist: string, title: string): Promise<Track | null> {
   const results = (await bridge.ytm.search(`${artist} ${title}`, { limit: 8 })).filter(isSingleTrack);
   const scored = results
-    .map((r) => ({ r, score: overlap(title, r.title) * 0.55 + overlap(artist, `${r.artist} ${r.title}`) * 0.35 + (r.kind === 'song' ? 0.1 : 0) }))
+    .map((r) => {
+      const titleScore = overlap(title, r.title);
+      // En vídeos el artista suele ir en el título («Artista - Tema»).
+      const artistScore = Math.max(overlap(artist, r.artist), overlap(artist, r.title));
+      return { r, titleScore, artistScore, score: titleScore * 0.5 + artistScore * 0.4 + (r.kind === 'song' ? 0.1 : 0) };
+    })
+    .filter((x) => x.artistScore >= 0.6 && x.titleScore >= 0.5)
     .sort((a, b) => b.score - a.score);
-  const best = scored[0];
-  if (!best || best.score < 0.45) return null;
-  return best.r;
+  return scored[0]?.r ?? null;
 }
 
 /** Canción representativa de un artista de MusicBrainz en YouTube Music. */
@@ -239,6 +247,24 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
+const CHANNEL_WORDS = /(^|\s)(music|musica|musik|cancion|canciones|records|discos|tv|radio|mix|hits|tributo|tribute|channel|canal|playlist|compilado|karaoke|lyrics|letras|clasicos|exitos|oldies|folclore|folklore|various artists|varios artistas)(\s|$)/;
+
+/** ¿El «artista» parece un canal o una recopilación (nombre de género, de país o genérico)? */
+export function looksLikeChannel(artist: string, countries: string[] = []): boolean {
+  // «Post-Punk • Coldwave • Darkwave», «Cumbia | Éxitos»: listas de géneros, no nombres.
+  if (/\s[•|·]\s|\s\/\s/.test(artist)) return true;
+  const name = normalize(artist);
+  if (CHANNEL_WORDS.test(name)) return true;
+  const words = name.split(/\s+/);
+  return countries.some((code) => {
+    const country = normalize(countryByCode(code)?.name ?? '');
+    if (country.length < 4 || country.includes(' ')) return false;
+    const stem = country.slice(0, Math.max(4, country.length - 1));
+    // Gentilicios: «chilena», «peruanos», «mexicano»… (el nombre del país solo, como «Perú Negro», no cuenta).
+    return words.some((w) => w.startsWith(stem) && w.length > country.length);
+  });
+}
+
 /** Intercala fuentes (variedad), quita duplicados y limita canciones por artista. */
 export function mergeResults(groups: Track[][], count: number, perArtist = 2): Track[] {
   const seenIds = new Set<string>();
@@ -285,6 +311,11 @@ export function planTargets(c: Criteria, interp: Interpretation | null, random: 
   const decade = c.decade ? ` ${c.decade}s` : '';
   const scenes = c.countryCode ? (SCENES[c.countryCode] ?? []) : [];
 
+  // «chile», «música de Chile»: solo un país, sin estilo ni ánimo → sus escenas, como en el mapa.
+  const placeOnly =
+    !country && interp && interp.places.length === 1 && !interp.tags.length && !interp.instruments.length && !interp.activity && !interp.mood && !interp.avoid.length;
+  if (c.text.trim() && interp && placeOnly) return planTargets({ ...c, text: '', countryCode: interp.places[0], decade: c.decade || interp.decade || '' }, null, random);
+
   if (c.text.trim() && interp) {
     const queries = interp.queries.length ? interp.queries : [c.text.trim()];
     const where = country && !interp.countries.includes(country.code) ? ` ${country.name}` : '';
@@ -321,6 +352,19 @@ export interface DiscoveryLog {
   droppedByAvoid: number;
   /** Pistas descartadas por ser de artistas que ya conoces. */
   droppedKnown: number;
+  /** Países pedidos explícitamente (búsqueda estricta). */
+  strict: string[];
+  /** Artistas cuyo país se comprobó en MusicBrainz y coincide. */
+  verified: number;
+  /** Artistas descartados por ser de otro país (con ejemplos «Nombre (País)»). */
+  droppedOtherCountry: number;
+  droppedExamples: string[];
+  /** Canales, recopilaciones y vídeos sin artista comprobable que se dejaron fuera. */
+  droppedUnsure: number;
+  /** Canciones que entraron sin poder verificar su país. */
+  unverified: number;
+  /** Resumen de quiénes suenan (ciudades, estilos, épocas), con datos de MusicBrainz. */
+  selection: string;
 }
 
 export interface DiscoveryContext {
@@ -347,7 +391,29 @@ export async function discover(
   // Escritorio (con tu sesión) y web (vía su servidor) pueden buscar en YouTube Music.
   const desktop = bridge.platform === 'desktop' || bridge.platform === 'web';
   const interp = ctx.interpretation ?? null;
-  const log: DiscoveryLog = { queries: [], playlists: [], atlas: [], aiPicks: 0, aiVerified: 0, droppedByPopularity: 0, droppedByAvoid: 0, fameChecked: 0, droppedKnown: 0 };
+  const log: DiscoveryLog = {
+    queries: [],
+    playlists: [],
+    atlas: [],
+    aiPicks: 0,
+    aiVerified: 0,
+    droppedByPopularity: 0,
+    droppedByAvoid: 0,
+    fameChecked: 0,
+    droppedKnown: 0,
+    strict: [],
+    verified: 0,
+    droppedOtherCountry: 0,
+    droppedExamples: [],
+    droppedUnsure: 0,
+    unverified: 0,
+    selection: '',
+  };
+  // País pedido (en el mapa o con nombre en la frase): solo entran artistas de allí, comprobados.
+  const strict = criteria.countryCode ? [criteria.countryCode] : (interp?.places ?? []);
+  log.strict = strict;
+  /** Lo que MusicBrainz sabe de cada artista (null = no se pudo consultar). */
+  const identities = new Map<string, ArtistIdentity[] | null>();
   let fame: Map<string, number> | undefined;
   let avoid = interp?.avoid ?? [];
 
@@ -358,20 +424,97 @@ export async function discover(
   const progress = (m: string) => ctx.onProgress?.(m);
   const perArtist = count <= 12 ? 1 : 2;
 
-  const finalize = (): Track[] => {
-    const all = mergeResults([...front, ...groups], count * 3, perArtist);
-    const clean = all.filter((t) => !avoids(t, avoid));
-    log.droppedByAvoid = all.length - clean.length;
+  /** skip = no se sabe quién es y no hay cómo comprobarlo (canal, recopilación o vídeo subido por alguien). */
+  type Verdict = 'ok' | 'other' | 'unknown' | 'pending' | 'skip';
+  /** ¿Es del país pedido? Sin país pedido, todo vale. */
+  const verdict = (t: Track): Verdict => {
+    if (!strict.length) return 'ok';
+    if (t.origin === 'musicbrainz') return t.countryCode && strict.includes(t.countryCode) ? 'ok' : 'other';
+    const found = identities.get(identityKey(t.artist));
+    if (found === undefined) return 'pending';
+    const chosen = chooseIdentity(found, strict);
+    if (chosen?.identity.countryCode && strict.includes(chosen.identity.countryCode)) return 'ok';
+    if (found?.some((a) => a.countryCode)) return 'other';
+    // MusicBrainz no lo conoce: si tu IA lo propuso como de ese país, se le cree (la IA sí lo conoce).
+    if (t.origin === 'ai' && t.countryCode && strict.includes(t.countryCode)) return 'ok';
+    // Canales con nombre de género o de país («Nueva canción chilena», «Chile Music»): no son artistas.
+    if (looksLikeChannel(t.artist, strict)) return 'skip';
+    // En los vídeos subidos por cualquiera, el «artista» suele ser el canal o el título al revés.
+    if (t.kind === 'video') return 'skip';
+    return 'unknown';
+  };
+  /** Añade quién es el artista (ciudad, estilo, época) y su país comprobado. */
+  const describe = (t: Track): Track => {
+    const found = identities.get(identityKey(t.artist));
+    const chosen = chooseIdentity(found, strict.length ? strict : t.countryHint ? [t.countryHint] : []);
+    if (!chosen) return t;
+    const about = (chosen.ambiguous ? undefined : describeArtist(chosen.identity)) ?? t.about;
+    const countryCode = chosen.certain ? chosen.identity.countryCode ?? t.countryCode : t.countryCode;
+    return { ...t, about, countryCode };
+  };
+  const allGroups = () => [...front, ...groups];
+
+  /** Candidatas antes de filtrar por popularidad; en búsqueda estricta, las verificadas primero. */
+  const candidates = (final = false): { pool: Track[]; unknown: Set<string> } => {
+    if (!strict.length) return { pool: mergeResults(allGroups(), count * 3, perArtist), unknown: new Set() };
+    const only = (wanted: Verdict[]) => allGroups().map((g) => g.filter((t) => wanted.includes(verdict(t))));
+    const ok = mergeResults(only(['ok']), count * 3, perArtist);
+    const okIds = new Set(ok.map((t) => t.id));
+    // Sin verificar: solo al final, para completar, y como mucho una de cada cuatro.
+    const unknown = mergeResults(only(final ? ['unknown', 'pending'] : ['unknown']), count * 3, perArtist).filter((t) => !okIds.has(t.id));
+    return { pool: [...ok, ...unknown], unknown: new Set(unknown.map((t) => t.id)) };
+  };
+
+  const finalize = (final = false): Track[] => {
+    const { pool, unknown } = candidates(final);
+    const clean = pool.filter((t) => !avoids(t, avoid));
+    log.droppedByAvoid = pool.length - clean.length;
     const { kept, dropped } = applyPopularity(clean, criteria.popularity, count, fame);
     log.droppedByPopularity = dropped;
-    return kept.slice(0, count);
+    let out = kept;
+    if (unknown.size) {
+      const sure = kept.filter((t) => !unknown.has(t.id));
+      const maybe = kept.filter((t) => unknown.has(t.id)).slice(0, Math.max(0, Math.min(Math.floor(count / 4), count - sure.length)));
+      out = [...sure, ...maybe];
+      log.unverified = maybe.length;
+    }
+    return out.slice(0, count).map(describe);
   };
   const emit = () => ctx.onPartial?.(finalize());
+
+  /** En búsqueda estricta, cada artista nuevo se comprueba en MusicBrainz (por lotes). */
+  const queued = new Set<string>();
+  let identifying: Promise<unknown> = Promise.resolve();
+  const MAX_IDENTIFY = 140;
+  const requestIdentity = (tracks: Track[]) => {
+    const names: string[] = [];
+    for (const t of tracks) {
+      if (t.origin === 'musicbrainz' || queued.size >= MAX_IDENTIFY) continue;
+      const key = identityKey(t.artist);
+      if (!key || queued.has(key)) continue;
+      queued.add(key);
+      names.push(t.artist);
+    }
+    if (!names.length) return;
+    identifying = identifying
+      .then(() =>
+        identifyArtists(bridge, names, {
+          signal,
+          onChunk: (found) => {
+            for (const [k, v] of found) identities.set(k, v);
+            emit();
+          },
+        }),
+      )
+      .catch(() => undefined);
+  };
+
   const push = (incoming: Track[], priority = false) => {
     const tracks = ctx.exclude ? incoming.filter((t) => !ctx.exclude!(t)) : incoming;
     log.droppedKnown += incoming.length - tracks.length;
     if (!tracks.length) return;
     (priority ? front : groups).push(tracks);
+    if (strict.length) requestIdentity(tracks);
     emit();
   };
   const safely = async (label: string, job: () => Promise<void>) => {
@@ -425,14 +568,16 @@ export async function discover(
         limit: 60,
       });
       const usable = shuffle(artists.filter((a) => a.name.length < 60), random).slice(0, take);
+      // Ya vienen verificados: quedan como identidad conocida (para describir y resumir).
+      for (const a of usable) if (!identities.get(identityKey(a.name))?.length) identities.set(identityKey(a.name), [a]);
       if (!desktop) {
         push(usable.map((a) => ({
           id: `mb:${a.id}`,
           title: a.tags[0] ? `Escuchar (${a.tags[0]})` : 'Escuchar',
           artist: a.name,
           countryCode: a.countryCode ?? target.countryCode,
-          year: a.begin?.slice(0, 4),
           style: target.label ?? a.tags[0],
+          about: describeArtist({ ...a, countryCode: a.countryCode ?? target.countryCode }),
           note: [a.area, a.begin && `desde ${a.begin.slice(0, 4)}`].filter(Boolean).join(' · '),
           origin: 'musicbrainz' as const,
         })));
@@ -445,6 +590,7 @@ export async function discover(
           ...track,
           countryCode: artist.countryCode ?? target.countryCode,
           style: target.label ?? artist.tags[0],
+          about: describeArtist({ ...artist, countryCode: artist.countryCode ?? target.countryCode }),
           note: [artist.area ?? country?.name, artist.begin && `activo desde ${artist.begin.slice(0, 4)}`, artist.tags.slice(0, 2).join(', ')].filter(Boolean).join(' · '),
           origin: 'musicbrainz' as const,
         } satisfies Track;
@@ -507,10 +653,33 @@ export async function discover(
 
     await Promise.all([...fast, aiJob]);
 
+    // ── 2b) País: termina de comprobar los artistas pendientes ──
+    if (strict.length) {
+      const pending = queued.size - [...queued].filter((k) => identities.has(k)).length;
+      if (pending > 0) progress(`Comprobando el país de ${pending} artistas en MusicBrainz…`);
+      await identifying;
+      check(signal);
+      // Artistas que MusicBrainz ubica en una ciudad sin país («Santiago»): se averigua de qué país es.
+      const cityOnly = new Map<string, ArtistIdentity[]>();
+      for (const t of allGroups().flat()) {
+        const v = verdict(t);
+        if (v === 'ok' || v === 'pending') continue;
+        const key = identityKey(t.artist);
+        const list = identities.get(key);
+        if (list?.some((a) => !a.countryCode && a.areaId)) cityOnly.set(key, list);
+      }
+      if (cityOnly.size) {
+        progress('Ubicando las ciudades de origen…');
+        const fixed = await resolveAreaCountries(bridge, [...cityOnly.values()], { signal, max: 6 });
+        if (fixed) emit();
+        check(signal);
+      }
+    }
+
     // ── 3) Popularidad: comprueba a los artistas de los que no hay reproducciones ──
     // Una subida con pocas vistas no hace desconocido a un artista famoso: se mira su vídeo más visto.
     if (desktop && criteria.popularity !== 'any') {
-      const pool = mergeResults([...front, ...groups], count * 3, perArtist).filter((t) => !avoids(t, avoid));
+      const pool = candidates(true).pool.filter((t) => !avoids(t, avoid));
       const seen = new Map<string, number>();
       for (const t of pool) if (t.views !== undefined) seen.set(artistKeyOf(t.artist), Math.max(seen.get(artistKeyOf(t.artist)) ?? 0, t.views));
       const limit = artistLimit(criteria.popularity);
@@ -533,14 +702,108 @@ export async function discover(
     throw error;
   }
 
-  const tracks = finalize();
+  // ── 4) Quién es cada artista: ciudad, estilo y época (y su país, si no se pidió uno) ──
+  if (!signal?.aborted) {
+    const shown = finalize(true);
+    const missing = shown.filter((t) => t.origin !== 'musicbrainz' && !identities.has(identityKey(t.artist)));
+    if (missing.length) {
+      progress('Buscando quién es cada artista…');
+      await identifyArtists(bridge, missing.map((t) => t.artist), {
+        signal,
+        onChunk: (found) => {
+          for (const [k, v] of found) identities.set(k, v);
+        },
+      }).catch(() => undefined);
+    }
+  }
+
+  const tracks = finalize(true);
+  if (strict.length) {
+    const artists = new Map<string, string>();
+    for (const t of allGroups().flat()) {
+      if (verdict(t) !== 'other') continue;
+      const key = identityKey(t.artist);
+      if (artists.has(key)) continue;
+      const where = chooseIdentity(identities.get(key))?.identity.countryCode;
+      artists.set(key, `${t.artist.split(',')[0].trim()}${where ? ` (${countryByCode(where)?.name ?? where})` : ''}`);
+    }
+    log.droppedOtherCountry = artists.size;
+    log.droppedExamples = [...artists.values()].slice(0, 4);
+    log.droppedUnsure = new Set(allGroups().flat().filter((t) => verdict(t) === 'skip').map((t) => identityKey(t.artist))).size;
+    log.verified = tracks.filter((t) => verdict(t) === 'ok').length;
+  }
+  log.selection = summarizeSelection(
+    tracks.map((t) => chooseIdentity(identities.get(identityKey(t.artist)), strict.length ? strict : t.countryHint ? [t.countryHint] : [])),
+    strict,
+  );
   if (tracks.length === 0 && errors.length) throw errors[0];
   return { tracks, log };
+}
+
+/** «Ciudades: Santiago (6), Concepción (2). Estilos: rock (5)… Bandas formadas entre 1969 y 2015.» */
+export function summarizeSelection(chosen: Array<{ identity: ArtistIdentity; certain: boolean; ambiguous?: boolean } | undefined>, strict: string[] = []): string {
+  const known = chosen.filter((c): c is NonNullable<typeof c> => Boolean(c) && !c!.ambiguous);
+  if (known.length < 3) return '';
+  const top = (counts: Map<string, number>, n: number) =>
+    [...counts]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, n)
+      .map(([name, k]) => (k > 1 ? `${name} (${k})` : name))
+      .join(', ');
+  const countries = new Map<string, number>();
+  const cities = new Map<string, number>();
+  const styles = new Map<string, number>();
+  const years: number[] = [];
+  for (const { identity, certain } of known) {
+    const country = certain ? countryByCode(identity.countryCode)?.name : undefined;
+    if (country) countries.set(country, (countries.get(country) ?? 0) + 1);
+    if (identity.area && identity.area !== country && !countryByCode(identity.countryCode ?? '')?.name.includes(identity.area)) {
+      cities.set(identity.area, (cities.get(identity.area) ?? 0) + 1);
+    }
+    const genre = genresOf(identity)[0];
+    if (genre) styles.set(genre, (styles.get(genre) ?? 0) + 1);
+    const begin = Number(identity.begin?.slice(0, 4));
+    if (begin && (identity.type ?? '').toLowerCase() === 'group') years.push(begin);
+  }
+  const parts: string[] = [];
+  const total = chosen.length;
+  if (strict.length) {
+    const where = strict.map((c) => countryByCode(c)?.name ?? c).join(' y ');
+    const sure = known.filter((c) => c.certain && strict.includes(c.identity.countryCode ?? '')).length;
+    parts.push(`${sure} de ${total} artistas tienen su origen en ${where} comprobado en MusicBrainz.`);
+  } else if (countries.size) {
+    parts.push(`Países: ${top(countries, 5)}.`);
+  }
+  if (cities.size) parts.push(`${cities.size === 1 ? 'Ciudad' : 'Ciudades'}: ${top(cities, 5)}.`);
+  if (styles.size) parts.push(`Estilos: ${top(styles, 4)}.`);
+  if (years.length >= 2) {
+    const min = Math.min(...years);
+    const max = Math.max(...years);
+    parts.push(min === max ? `Bandas formadas en ${min}.` : `Bandas formadas entre ${min} y ${max}.`);
+  }
+  return parts.join(' ');
 }
 
 /** Explica, sin IA, cómo se armó la selección. */
 export function describeMethod(c: Criteria, log: DiscoveryLog): string {
   const parts: string[] = [];
+  if (log.strict.length) {
+    const where = log.strict.map((code) => countryByCode(code)?.name ?? code).join(' y ');
+    parts.push(
+      [
+        `Comprobé en MusicBrainz el país de cada artista: ${log.verified} ${log.verified === 1 ? 'canción es' : 'canciones son'} de artistas de ${where}.`,
+        log.droppedOtherCountry
+          ? `Descarté ${log.droppedOtherCountry} ${log.droppedOtherCountry === 1 ? 'artista' : 'artistas'} de otros países${log.droppedExamples.length ? ` (${log.droppedExamples.join(', ')})` : ''}.`
+          : '',
+        log.droppedUnsure
+          ? `También dejé fuera ${log.droppedUnsure} ${log.droppedUnsure === 1 ? 'canal o vídeo' : 'canales o vídeos'} sin un artista que se pudiera comprobar.`
+          : '',
+        log.unverified ? `${log.unverified} ${log.unverified === 1 ? 'quedó' : 'quedaron'} sin verificar porque MusicBrainz no los conoce: van al final, con el país marcado con «?».` : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
+  }
   if (log.aiVerified) parts.push(`Tu IA propuso ${log.aiPicks} canciones y comprobé que ${log.aiVerified} existen en YouTube Music.`);
   if (log.queries.length) parts.push(`Busqué ${log.queries.slice(0, 3).map((q) => `«${q}»`).join(', ')} en YouTube Music.`);
   if (log.playlists.length) parts.push(`Tomé canciones de ${log.playlists.length === 1 ? 'una lista armada' : 'listas armadas'} por personas (${log.playlists.slice(0, 2).map((p) => `«${p}»`).join(', ')}).`);

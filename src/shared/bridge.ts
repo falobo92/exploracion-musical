@@ -5,6 +5,7 @@ import type {
   AiProviderId,
   AiStatus,
   KnowledgeSummary,
+  ArtistIdentity,
   ArtistLocation,
   CreatedPlaylist,
   MusicBrainzArtist,
@@ -73,6 +74,13 @@ export interface AtlasBridge {
   musicbrainz: {
     artists(query: MusicBrainzQuery): Promise<MusicBrainzArtist[]>;
     locate(artistName: string): Promise<ArtistLocation | null>;
+    /**
+     * Busca varios artistas a la vez (una consulta por lote). Devuelve, por nombre normalizado,
+     * los artistas de MusicBrainz con ese nombre exacto (puede haber homónimos), el más probable primero.
+     */
+    identify(names: string[]): Promise<Record<string, ArtistIdentity[]>>;
+    /** País (código ISO) de ciudades o regiones de MusicBrainz, por id de área. */
+    areaCountries(ids: string[]): Promise<Record<string, string | null>>;
   };
 
   /**
@@ -133,6 +141,8 @@ export type InvokeChannel =
   | 'spotify.open'
   | 'musicbrainz.artists'
   | 'musicbrainz.locate'
+  | 'musicbrainz.identify'
+  | 'musicbrainz.areaCountries'
   | 'ai.status'
   | 'ai.login'
   | 'ai.plan'

@@ -110,6 +110,8 @@ export function createWebBridge(): AtlasBridge {
     musicbrainz: {
       artists: (q) => mb.artists(q),
       locate: (name) => mb.locate(name),
+      identify: (names) => mb.identify(names),
+      areaCountries: (ids) => mb.areaCountries(ids),
     },
     ai: {
       status: async () => {
