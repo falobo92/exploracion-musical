@@ -8,6 +8,7 @@ import world from 'world-atlas/countries-50m.json';
 import { SCENES } from '@/data/scenes';
 import { countryByCode, countryByName, countryByNumeric, type ContinentCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
+import { heatLevel } from '@/lib/listening';
 
 /* Geometría: países del atlas mundial (sin Antártida, que en Mercator lo ocupa todo). */
 type CountryFeature = Feature<Geometry, { name: string; code?: string }>;
@@ -54,6 +55,10 @@ export interface MapMarker {
 interface WorldMapProps {
   markers?: MapMarker[];
   passport?: Map<string, number>;
+  /** Mapa de calor: puntaje por país, pintado en 5 tramos del acento. */
+  heat?: Map<string, number>;
+  /** Texto extra del tooltip (reemplaza el detalle por defecto). */
+  describe?: (code: string) => string;
   selected?: string | null;
   onSelect?: (code: string | null) => void;
   playingCode?: string;
@@ -91,12 +96,21 @@ function usePalette(): Palette {
   return palette;
 }
 
+/** Opacidad del acento por tramo del mapa de calor (0 = sin escuchas). */
+export const HEAT_OPACITY = [0, 0.16, 0.32, 0.5, 0.7, 0.92] as const;
+
 function countryStyle(
   code: string | undefined,
-  opts: { passport?: Map<string, number>; selected?: string | null; continent?: string; max: number; palette: Palette },
+  opts: { passport?: Map<string, number>; heat?: Map<string, number>; selected?: string | null; continent?: string; max: number; palette: Palette },
 ): L.PathOptions {
   const { land, border, accent } = opts.palette;
   const base = { color: border, weight: 0.7, opacity: 1 };
+  if (opts.heat) {
+    const level = heatLevel((code && opts.heat.get(code)) || 0, opts.max);
+    const selected = code && code === opts.selected;
+    if (!level) return { ...base, fillColor: land, fillOpacity: 1, ...(selected ? { color: accent, weight: 2 } : {}) };
+    return { ...base, fillColor: accent, fillOpacity: HEAT_OPACITY[level], ...(selected ? { color: accent, weight: 2 } : {}) };
+  }
   if (code && code === opts.selected) return { ...base, fillColor: accent, fillOpacity: 0.9 };
   const visits = (code && opts.passport?.get(code)) || 0;
   if (visits > 0) {
@@ -150,17 +164,18 @@ function MapEffects({ selected, follow, inset }: { selected?: string | null; fol
   return null;
 }
 
-export function WorldMap({ markers = [], passport, selected = null, onSelect, playingCode, focusCode, highlightContinent = '', follow = false, focusInset, className, compact }: WorldMapProps) {
+export function WorldMap({ markers = [], passport, heat, describe, selected = null, onSelect, playingCode, focusCode, highlightContinent = '', follow = false, focusInset, className, compact }: WorldMapProps) {
   const geoRef = useRef<L.GeoJSON | null>(null);
   const palette = usePalette();
-  const max = useMemo(() => Math.max(0, ...(passport ? [...passport.values()] : [0])), [passport]);
-  const latest = useRef({ passport, selected, highlightContinent, max, onSelect, markers });
-  latest.current = { passport, selected, highlightContinent, max, onSelect, markers };
+  const values = heat ?? passport;
+  const max = useMemo(() => Math.max(0, ...(values ? [...values.values()] : [0])), [values]);
+  const latest = useRef({ passport, selected, highlightContinent, max, onSelect, markers, describe });
+  latest.current = { passport, selected, highlightContinent, max, onSelect, markers, describe };
 
   // Leaflet no re-estiliza GeoJSON con props: lo hacemos a mano.
   useEffect(() => {
-    geoRef.current?.setStyle((f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max, palette }));
-  }, [passport, selected, highlightContinent, max, palette]);
+    geoRef.current?.setStyle((f) => countryStyle((f as CountryFeature).properties.code, { passport, heat, selected, continent: highlightContinent, max, palette }));
+  }, [passport, heat, selected, highlightContinent, max, palette]);
 
   const allMarkers = useMemo(() => {
     const list = [...markers];
@@ -173,7 +188,7 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
       <MapContainer
         center={[18, 10]}
         zoom={compact ? 1.5 : 2}
-        minZoom={1.25}
+        minZoom={compact ? 0.25 : 1.25}
         maxZoom={7}
         zoomSnap={0.25}
         zoomDelta={0.5}
@@ -194,7 +209,7 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
           <GeoJSON
             ref={geoRef}
             data={COUNTRY_SHAPES}
-            style={(f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max, palette })}
+            style={(f) => countryStyle((f as CountryFeature).properties.code, { passport, heat, selected, continent: highlightContinent, max, palette })}
             onEachFeature={(f, layer) => {
               const { code, name } = (f as CountryFeature).properties;
               const country = countryByCode(code);
@@ -202,6 +217,10 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
               layer.bindTooltip(
                 () => {
                   const now = latest.current;
+                  if (now.describe && code) {
+                    const text = now.describe(code);
+                    return `<span>${country?.name ?? name}</span>${text ? `<span style="opacity:.6;font-weight:400"> · ${text}</span>` : ''}`;
+                  }
                   const visits = (code && now.passport?.get(code)) || 0;
                   const results = now.markers.find((m) => m.code === code)?.count ?? 0;
                   const scenes = code ? SCENES[code]?.length ?? 0 : 0;

@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
-import type { AiProviderStatus, ServiceId } from '@shared/types';
+import { GATEWAY_MODELS, type AiProviderStatus, type ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
+import { Button, IconButton, Kbd, Segmented, Spinner, Toggle } from '@/components/ui';
+import { AccessSettings } from '@/components/AccessSettings';
+import { DataSettings } from '@/components/DataSettings';
 
 const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -20,7 +22,7 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
   [<Kbd key="l">L</Kbd>, 'Favorita la que suena'],
   [<Kbd key="q">Q</Kbd>, 'Reproduciendo y cola'],
   [<Kbd key="r">Shift R</Kbd>, 'Radio de la que suena'],
-  [<Kbd key="n">1 – 4</Kbd>, 'Cambiar de sección'],
+  [<Kbd key="n">1 – 5</Kbd>, 'Cambiar de sección'],
 ];
 
 function Section({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
@@ -64,10 +66,28 @@ const AI_NOTES: Record<string, string> = {
   chatgpt: 'Usa Codex con tu cuenta de ChatGPT (Plus, Pro o Team).',
   gemini: 'Usa Gemini CLI con tu cuenta de Google.',
   ollama: 'Un modelo que corre en tu equipo, sin cuenta.',
+  gateway: 'La AI Gateway de tu cuenta de Vercel, sin claves. Vercel incluye crédito gratis cada mes.',
 };
 
+function GatewayModel() {
+  const model = useSettings((s) => s.gatewayModel);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      <Segmented
+        label="Modelo"
+        value={model}
+        options={GATEWAY_MODELS.map((m) => ({ id: m.id as string, label: m.label, hint: m.hint }))}
+        onChange={(v) => useSettings.getState().set({ gatewayModel: v })}
+      />
+    </div>
+  );
+}
+
 function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
-  if (!p.installed) return { text: p.id === 'ollama' ? 'No detectado' : 'No instalado', tone: 'muted' };
+  if (!p.installed) {
+    const text = p.id === 'ollama' ? 'No detectado' : p.id === 'gateway' ? 'Se activa al desplegar en Vercel' : 'No instalado';
+    return { text, tone: 'muted' };
+  }
   if (p.error) return { text: p.error, tone: 'warn' };
   if (p.signedIn === false) return { text: 'Instalado · falta iniciar sesión', tone: 'warn' };
   return { text: ['Conectado', p.account, p.version].filter(Boolean).join(' · '), tone: 'ok' };
@@ -99,6 +119,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
           </span>
         </div>
         <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
+        {provider.id === 'gateway' && usable && <GatewayModel />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
@@ -140,10 +161,17 @@ function AiSection() {
     <Section
       title="Inteligencia artificial"
       description={
-        <>
-          Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. Usa <b className="font-medium text-ink">tu propia cuenta</b>: Atlas Sónico
-          llama a la herramienta oficial de cada servicio instalada en tu equipo; nunca ve tu contraseña ni usa claves de API. Cada búsqueda cuenta para los límites de tu plan.
-        </>
+        isDesktop ? (
+          <>
+            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. Usa <b className="font-medium text-ink">tu propia cuenta</b>: Atlas Sónico
+            llama a la herramienta oficial de cada servicio instalada en tu equipo; nunca ve tu contraseña ni usa claves de API. Cada búsqueda cuenta para los límites de tu plan.
+          </>
+        ) : (
+          <>
+            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web usa la <b className="font-medium text-ink">IA de tu cuenta de Vercel</b>{' '}
+            (sin claves) o un Ollama abierto en tu equipo. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
+          </>
+        )
       }
       aside={
         <IconButton
@@ -184,7 +212,7 @@ function AiSection() {
           </div>
         </div>
       )}
-      {!isDesktop && <p className="mt-2 text-[12.5px] text-ink-3">En el navegador solo está disponible Ollama. Claude, ChatGPT y Gemini funcionan en la app de escritorio.</p>}
+      {!isDesktop && <p className="mt-2 text-[12.5px] text-ink-3">Claude, ChatGPT y Gemini con tu suscripción funcionan en la app de escritorio.</p>}
     </Section>
   );
 }
@@ -240,13 +268,28 @@ export function SettingsView() {
       <div className="mx-auto flex max-w-[760px] flex-col gap-10 px-5 pb-20 pt-8 sm:px-8">
         <h1 className="font-display text-[44px] leading-none text-ink">Ajustes</h1>
 
+        {!isDesktop && (
+          <Section title="Acceso" description="Esta página es privada: pide tu usuario y contraseña en cada dispositivo nuevo.">
+            <AccessSettings />
+          </Section>
+        )}
+
         <AiSection />
 
-        <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. La sesión queda solo en este equipo; desconectar aquí no cierra tu sesión en otros lugares.">
-          {SERVICES.map((s) => (
-            <ServiceRow key={s.id} {...s} />
-          ))}
-        </Section>
+        {isDesktop ? (
+          <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. La sesión queda solo en este equipo; desconectar aquí no cierra tu sesión en otros lugares.">
+            {SERVICES.map((s) => (
+              <ServiceRow key={s.id} {...s} />
+            ))}
+          </Section>
+        ) : (
+          <Section
+            title="Música"
+            description="En la web las búsquedas en YouTube Music son anónimas y la música suena con el reproductor de YouTube. Tus listas y «Me gusta» de YouTube Music y Spotify se conectan en la app de escritorio."
+          >
+            {null}
+          </Section>
+        )}
 
         <Section title="Reproducción">
           <div className="flex items-center justify-between gap-4 py-1">
@@ -256,6 +299,10 @@ export function SettingsView() {
             </div>
             <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
           </div>
+        </Section>
+
+        <Section title="Datos y velocidad" description="Las búsquedas, las notas y las exploraciones se guardan en este dispositivo para que repetirlas sea instantáneo.">
+          <DataSettings />
         </Section>
 
         <Section title="Atajos">
@@ -271,8 +318,11 @@ export function SettingsView() {
 
         <Section title="Acerca de">
           <p className="text-[13px] leading-relaxed text-ink-2">
-            Atlas Sónico {version && `${version} `}· uso personal. Tu historial, favoritas y listas guardadas viven solo en este equipo. El país de cada artista se consulta en MusicBrainz, una
-            base musical abierta.
+            Atlas Sónico {version && `${version} `}· uso personal.{' '}
+            {isDesktop
+              ? 'Tu historial, favoritas y listas guardadas viven solo en este equipo.'
+              : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
+            El país de cada artista se consulta en MusicBrainz, una base musical abierta.
           </p>
           <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
             Volver a explorar

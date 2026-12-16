@@ -117,8 +117,9 @@ export type Popularity = 'hidden' | 'cult' | 'any' | 'known';
  * Asistentes de IA que la app puede usar con TU cuenta, sin claves:
  * se apoya en las herramientas oficiales de línea de comandos que inicias tú
  * (Claude Code, Gemini CLI, Codex CLI con ChatGPT) o en Ollama local.
+ * En la versión web se usa la AI Gateway de tu cuenta de Vercel (`gateway`), también sin claves.
  */
-export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama';
+export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama' | 'gateway';
 
 export interface AiProviderStatus {
   id: AiProviderId;
@@ -139,6 +140,15 @@ export interface AiProviderStatus {
 export interface AiStatus {
   providers: AiProviderStatus[];
 }
+
+/** Modelos que la versión web puede usar a través de la AI Gateway de Vercel. */
+export const GATEWAY_MODELS = [
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', hint: 'La más rápida' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', hint: 'Más cuidadosa, algo más lenta' },
+  { id: 'google/gemini-3-flash', label: 'Gemini 3 Flash', hint: 'Rápida, otra mirada' },
+] as const;
+
+export const DEFAULT_GATEWAY_MODEL = GATEWAY_MODELS[0].id;
 
 /** Una canción concreta propuesta por la IA (se verifica después en YouTube Music). */
 export interface AiPick {
@@ -181,6 +191,10 @@ export interface AiPlanRequest {
   decade?: string;
   popularity: Popularity;
   count: number;
+  /** Para pedir otra selección distinta con la misma petición (1, 2, 3…). */
+  variant?: number;
+  /** Artistas que ya conoces: la IA debe evitarlos (botón «Absolutamente nuevo»). */
+  avoidArtists?: string[];
 }
 
 /** Resumen enciclopédico (Wikipedia) para acompañar una exploración sin IA. */

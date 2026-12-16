@@ -1,4 +1,4 @@
-import { Compass, Earth, Library, Settings2 } from 'lucide-react';
+import { CircleUserRound, Compass, Earth, Library, Settings2 } from 'lucide-react';
 import { cx } from '@/lib/cx';
 import { isDesktop } from '@/platform/bridge';
 import { useActiveAi } from '@/stores/accounts';
@@ -7,8 +7,9 @@ import { useUi, type View } from '@/stores/ui';
 export const NAV: Array<{ id: View; label: string; icon: typeof Compass; key: string }> = [
   { id: 'explore', label: 'Explorar', icon: Compass, key: '1' },
   { id: 'map', label: 'Mapa', icon: Earth, key: '2' },
-  { id: 'library', label: 'Biblioteca', icon: Library, key: '3' },
-  { id: 'settings', label: 'Ajustes', icon: Settings2, key: '4' },
+  { id: 'profile', label: 'Tú', icon: CircleUserRound, key: '3' },
+  { id: 'library', label: 'Biblioteca', icon: Library, key: '4' },
+  { id: 'settings', label: 'Ajustes', icon: Settings2, key: '5' },
 ];
 
 const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
@@ -78,7 +79,7 @@ export function TitleBar() {
       <button
         type="button"
         onClick={() => useUi.getState().setView('settings')}
-        title="Ajustes y cuentas (4)"
+        title="Ajustes y cuentas (5)"
         aria-label="Ajustes y cuentas"
         aria-current={view === 'settings' ? 'page' : undefined}
         className={cx('no-drag grid size-8 place-items-center rounded-full transition-colors', view === 'settings' ? 'bg-sunken text-ink' : 'text-ink-3 hover:bg-sunken hover:text-ink')}
@@ -93,7 +94,7 @@ export function MobileTabs() {
   const view = useUi((s) => s.view);
   return (
     <nav className="relative z-30 grid grid-cols-4 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Secciones">
-      {NAV.map((item) => {
+      {NAV.filter((n) => n.id !== 'settings').map((item) => {
         const Icon = item.icon;
         const active = view === item.id;
         return (

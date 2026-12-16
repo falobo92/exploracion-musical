@@ -1,12 +1,14 @@
 # Atlas Sónico
 
-Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux).
+Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux)
+y como **página web privada** en Vercel, con usuario y contraseña.
 Escribe lo que quieres escuchar con tus palabras («rock con zampoñas», «rock sin guitarras», «música para
 escuchar mientras hago aseo»), explora desde el **mapa** o **al azar**, y elige **qué tan conocida** quieres
 que sea la música. Cada exploración trae una **nota** sobre el estilo y el lugar, escrita por tu IA o, si no
 tienes, sacada de Wikipedia.
 
-**No necesita claves de API ni variables de entorno.** No hay servidor: todo corre en tu equipo y con tus cuentas.
+**No necesita claves de API ni variables de entorno.** En el escritorio no hay servidor: todo corre en tu equipo y
+con tus cuentas. La versión web usa una sola función de Vercel (ver [Versión web privada](#versión-web-privada-vercel)).
 
 ## Cómo funciona sin claves
 
@@ -63,9 +65,17 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
   «País al azar» elige uno por ti. Los países que has escuchado se marcan en azul.
 - **Reproductor** con panel «Reproduciendo» (vídeo y cola, arrastrar para ordenar), radio al terminar,
   teclas multimedia e historial (cuenta a los 30 s).
+- **Tú**: mapa de calor de dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
+  tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países
+  y **próximos destinos**: países que nunca escuchaste, empezando por los continentes que menos recorres.
+- **Absolutamente nuevo**: un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas
+  ni tus listas. La siguiente queda preparada en segundo plano para que el botón responda al instante.
+- **Rápida**: las exploraciones y búsquedas se guardan en caché (una búsqueda repetida sale al instante;
+  «Otra selección» pide canciones distintas). El buscador sugiere tus búsquedas y las de YouTube Music, y
+  prepara en segundo plano lo que dejas marcado o bajo el cursor.
 - **Biblioteca**: favoritas, exploraciones guardadas, historial, tus listas de YouTube Music y Spotify.
 - **Guardar** en la app, como lista privada de YouTube Music o como lista de Spotify. **Exportar** a texto, CSV, JSON o M3U.
-- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `L` favorita, `1–4` secciones (lista completa en Ajustes).
+- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `L` favorita, `1–5` secciones (lista completa en Ajustes).
 - Tema claro y oscuro según el sistema.
 
 ## Uso
@@ -90,9 +100,10 @@ O para uno en concreto: `npm run dist:win`, `npm run dist:mac`, `npm run dist:li
 
 | Script | Qué hace |
 | --- | --- |
-| `npm run typecheck` | Revisa los tipos del proceso principal y de la interfaz |
+| `npm run typecheck` | Revisa los tipos del proceso principal, la interfaz y el servidor web |
 | `npm test` | Pruebas unitarias (Vitest) |
-| `npm run dev:web` | Modo navegador (demo reducida, ver abajo) |
+| `npm run dev:web` | Versión web en tu equipo (interfaz + `/api` en el mismo servidor de Vite) |
+| `npm run build:vercel` | Construye `.vercel/output` (lo que publica Vercel) |
 | `npm run data:countries` | Regenera la tabla de países desde `world-countries` |
 
 ## Diseño
@@ -120,7 +131,10 @@ src/
   shared/      Tipos, contrato del puente (AtlasBridge), plan de IA, Wikipedia y utilidades
   renderer/    Interfaz React 19 + Tailwind 4 + Zustand + Leaflet
     src/lib/       interpret.ts (frases sin IA), discovery.ts (motor de búsqueda y popularidad)
-    src/platform/  bridge.ts (escritorio) y webBridge.ts (navegador)
+    src/platform/  bridge.ts (escritorio o web, con caché delante) y webBridge.ts (web → /api)
+server/        Función de Vercel: acceso (auth.ts), YouTube Music anónimo (youtube.ts), IA de Vercel (ai.ts),
+               caché en dos niveles (cache.ts), Redis opcional (store.ts) y biblioteca sincronizada (state.ts)
+scripts/build-vercel.mjs  Construye la salida para Vercel (Build Output API)
 ```
 
 Toda la interfaz habla con la plataforma a través de **`AtlasBridge`** (`src/shared/bridge.ts`).
@@ -132,10 +146,57 @@ pantallas chicas). Para una app móvil bastaría con implementar `AtlasBridge` e
 la lógica de descubrimiento, los datos y las vistas se reutilizan. En móvil no hay herramientas de línea de
 comandos, así que la IA tendría que ir por otra vía (por ejemplo, la API con su propia cuenta).
 
-### Modo navegador
+## Versión web privada (Vercel)
 
-`npm run dev:web` abre la interfaz en el navegador. Ahí solo funcionan MusicBrainz, Wikipedia, Ollama y el
-reproductor incrustado de YouTube. Sirve para probar la interfaz; para el uso real, la app de escritorio.
+La misma interfaz como página protegida con usuario y contraseña. Corre en una sola función de Vercel
+(`server/`) que busca en YouTube Music, guarda en caché y, si quieres, usa la IA de tu cuenta de Vercel.
+Sin sesión, la página solo muestra la pantalla de acceso y todo `/api/*` responde «no autorizado».
+
+### Publicarla
+
+1. Entra a [vercel.com/new](https://vercel.com/new), importa este repositorio y pulsa **Deploy** sin cambiar
+   nada: `vercel.json` ya dice cómo construirla.
+2. Vercel publica en producción la rama principal (`main`). Cualquier otra rama genera una vista previa con su
+   propio enlace. Para que producción use otra rama: *Settings → Environments → Production → Branch Tracking*.
+3. Abre el enlace y entra con tu usuario y la contraseña inicial.
+
+Recomendado (plan gratis):
+
+- **Redis (Upstash)**: en el proyecto, *Storage → Create Database → Upstash for Redis*, conéctalo y vuelve a
+  desplegar. Con eso puedes **cambiar la contraseña en Ajustes → Acceso**, cerrar la sesión en todos tus
+  dispositivos, sincronizar tu biblioteca entre dispositivos y compartir la caché de búsquedas.
+- **IA**: la función usa la AI Gateway de tu cuenta de Vercel sin claves (con el token OIDC del proyecto).
+  Vercel incluye crédito gratis cada mes; si no hay, la nota sale de Wikipedia. El modelo se elige en Ajustes.
+
+Variables opcionales (no hacen falta): `ATLAS_SECRET` (firma de las sesiones; si falta se genera una y, con
+Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, São Paulo) y
+`AI_GATEWAY_API_KEY` (si prefieres una clave al token OIDC).
+
+### Seguridad
+
+- El código no tiene el usuario ni la contraseña en claro: solo un hash PBKDF2-SHA256 de la combinación
+  inicial. Como el repositorio es público y la contraseña inicial es corta, **cámbiala apenas publiques**
+  (Ajustes → Acceso, con Redis conectado) o deja el repositorio privado.
+- La sesión va en una cookie HttpOnly firmada (HMAC) que dura 30 días. Cambiar la contraseña cierra las demás sesiones.
+- Tras 6 intentos fallidos desde una conexión se bloquea 15 minutos (y tras 40 en total, una hora).
+- Las escrituras exigen una cabecera propia y el mismo origen (protección contra CSRF).
+
+### Qué cambia respecto del escritorio
+
+| | Escritorio | Web |
+| --- | --- | --- |
+| Búsqueda | YouTube Music con tu sesión | YouTube Music anónimo desde el servidor, con caché |
+| IA | Claude, ChatGPT o Gemini con tu cuenta; Ollama | IA de tu cuenta de Vercel; Ollama |
+| Tus «Me gusta», listas, crear listas, Spotify | Sí | No (se leen desde la app de escritorio) |
+| Biblioteca | En el equipo | En el navegador; con Redis, sincronizada entre dispositivos |
+
+### Velocidad
+
+- Caché en tres niveles: el navegador (IndexedDB), la memoria de la función y Redis. Las búsquedas vacías o
+  fallidas no se guardan.
+- Precarga: sugerencias marcadas, ejemplos, búsquedas recientes y próximos destinos se preparan en segundo
+  plano al dejar el cursor encima.
+- El mapa (Leaflet y la geometría mundial) se descarga aparte, cuando el navegador está libre.
 
 ## Limitaciones conocidas
 
@@ -146,3 +207,5 @@ reproductor incrustado de YouTube. Sirve para probar la interfaz; para el uso re
 - La API interna de YouTube Music y el reproductor web de Spotify pueden cambiar sin aviso. Si algo deja de
   funcionar, suele bastar con actualizar `youtubei.js` (`npm update youtubei.js`).
 - MusicBrainz admite una consulta por segundo: la ubicación de artistas en el mapa se completa en segundo plano.
+- En la web, YouTube puede frenar las búsquedas que llegan desde servidores. Si pasa, la app lo dice; lo que ya
+  está en caché sigue funcionando y la app de escritorio no se ve afectada.

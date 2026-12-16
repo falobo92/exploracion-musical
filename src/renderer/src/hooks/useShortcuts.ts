@@ -4,7 +4,7 @@ import { useSettings } from '@/stores/settings';
 import { useLibrary } from '@/stores/library';
 import { useUi, type View } from '@/stores/ui';
 
-const VIEWS: View[] = ['explore', 'map', 'library', 'settings'];
+const VIEWS: View[] = ['explore', 'map', 'profile', 'library', 'settings'];
 
 function typing(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -85,7 +85,7 @@ export function useShortcuts() {
           else if (key === 'r' && e.shiftKey && current) void player.startRadio(current);
           else if (key === 'r') player.cycleRepeat();
           else if (key === 'q' || key === 'v') ui.togglePanel('now');
-          else if (/^[1-4]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
+          else if (/^[1-5]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
         }
       }
     };

@@ -17,12 +17,21 @@ export interface SavedExploration {
   tracks: Track[];
 }
 
-interface LibraryState {
+export interface LibraryData {
   favorites: Track[];
   history: HistoryEntry[];
   saved: SavedExploration[];
   /** Caché de país por artista (normalizado) → ISO2, o '' si no se encontró. */
   artistCountry: Record<string, string>;
+  /** Cuándo se añadió o cambió cada cosa (`fav:<id>`, `saved:<id>`): para sincronizar sin perder nada. */
+  stamps: Record<string, number>;
+  /** Lo que borraste y cuándo (`fav:<id>`, `saved:<id>`), para que no reaparezca al sincronizar. */
+  removed: Record<string, number>;
+  /** Si vaciaste el historial: lo anterior a esto no vuelve. */
+  historyClearedAt: number;
+}
+
+interface LibraryState extends LibraryData {
   toggleFavorite(track: Track): boolean;
   isFavorite(id: string): boolean;
   addHistory(track: Track): void;
@@ -30,6 +39,10 @@ interface LibraryState {
   saveExploration(name: string, criteria: Criteria, tracks: Track[]): SavedExploration;
   renameExploration(id: string, name: string): void;
   removeExploration(id: string): void;
+  /** Deshace el borrado de una lista guardada. */
+  restoreExploration(entry: SavedExploration): void;
+  /** Reemplaza todo (al mezclar con la copia sincronizada de otros dispositivos). */
+  replaceData(data: LibraryData): void;
   setArtistCountry(artist: string, code: string): void;
   /** Actualiza datos de una pista guardada (p. ej. su videoId al resolverla). */
   patchTrack(id: string, patch: Partial<Track>): void;
@@ -38,6 +51,12 @@ interface LibraryState {
 const MAX_HISTORY = 1000;
 
 export const artistKey = (artist: string) => normalize(artist.split(',')[0] ?? artist);
+
+function withoutKey(record: Record<string, number>, key: string): Record<string, number> {
+  if (!(key in record)) return record;
+  const { [key]: _gone, ...rest } = record;
+  return rest;
+}
 
 /** Quita campos pesados o efímeros antes de guardar. */
 function slim(track: Track): Track {
@@ -52,9 +71,18 @@ export const useLibrary = create<LibraryState>()(
       history: [],
       saved: [],
       artistCountry: {},
+      stamps: {},
+      removed: {},
+      historyClearedAt: 0,
       toggleFavorite: (track) => {
         const exists = get().favorites.some((t) => t.id === track.id);
-        set({ favorites: exists ? get().favorites.filter((t) => t.id !== track.id) : [slim(track), ...get().favorites] });
+        const key = `fav:${track.id}`;
+        const now = Date.now();
+        set({
+          favorites: exists ? get().favorites.filter((t) => t.id !== track.id) : [slim(track), ...get().favorites],
+          stamps: exists ? get().stamps : { ...get().stamps, [key]: now },
+          removed: exists ? { ...get().removed, [key]: now } : withoutKey(get().removed, key),
+        });
         return !exists;
       },
       isFavorite: (id) => get().favorites.some((t) => t.id === id),
@@ -63,7 +91,7 @@ export const useLibrary = create<LibraryState>()(
         if (last && last.track.id === track.id && Date.now() - last.playedAt < 10 * 60 * 1000) return;
         set({ history: [{ track: slim(track), playedAt: Date.now() }, ...get().history].slice(0, MAX_HISTORY) });
       },
-      clearHistory: () => set({ history: [] }),
+      clearHistory: () => set({ history: [], historyClearedAt: Date.now() }),
       saveExploration: (name, criteria, tracks) => {
         const entry: SavedExploration = {
           id: `exp-${Date.now().toString(36)}`,
@@ -72,11 +100,19 @@ export const useLibrary = create<LibraryState>()(
           criteria,
           tracks: tracks.map(slim),
         };
-        set({ saved: [entry, ...get().saved] });
+        set({ saved: [entry, ...get().saved], stamps: { ...get().stamps, [`saved:${entry.id}`]: entry.createdAt } });
         return entry;
       },
-      renameExploration: (id, name) => set({ saved: get().saved.map((s) => (s.id === id ? { ...s, name } : s)) }),
-      removeExploration: (id) => set({ saved: get().saved.filter((s) => s.id !== id) }),
+      renameExploration: (id, name) =>
+        set({ saved: get().saved.map((s) => (s.id === id ? { ...s, name } : s)), stamps: { ...get().stamps, [`saved:${id}`]: Date.now() } }),
+      removeExploration: (id) => set({ saved: get().saved.filter((s) => s.id !== id), removed: { ...get().removed, [`saved:${id}`]: Date.now() } }),
+      restoreExploration: (entry) =>
+        set({
+          saved: [entry, ...get().saved.filter((s) => s.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt),
+          removed: withoutKey(get().removed, `saved:${entry.id}`),
+          stamps: { ...get().stamps, [`saved:${entry.id}`]: Date.now() },
+        }),
+      replaceData: (data) => set(data),
       setArtistCountry: (artist, code) => set({ artistCountry: { ...get().artistCountry, [artistKey(artist)]: code } }),
       patchTrack: (id, patch) => {
         const apply = (t: Track) => (t.id === id ? { ...t, ...patch } : t);
@@ -86,7 +122,18 @@ export const useLibrary = create<LibraryState>()(
         });
       },
     }),
-    { name: 'atlas.library.v2' },
+    {
+      name: 'atlas.library.v2',
+      partialize: (s): LibraryData => ({
+        favorites: s.favorites,
+        history: s.history,
+        saved: s.saved,
+        artistCountry: s.artistCountry,
+        stamps: s.stamps,
+        removed: s.removed,
+        historyClearedAt: s.historyClearedAt,
+      }),
+    },
   ),
 );
 

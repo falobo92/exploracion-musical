@@ -21,3 +21,6 @@ npm-debug.log*
 
 # Caché de TypeScript
 *.tsbuildinfo
+
+# Salida de Vercel
+.vercel

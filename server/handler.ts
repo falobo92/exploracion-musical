@@ -1,0 +1,263 @@
+import type { AiPlanRequest, Popularity } from '../src/shared/types';
+import { GATEWAY_MODELS } from '../src/shared/types';
+import {
+  HINT_COOKIE,
+  MIN_PASSWORD,
+  SESSION_COOKIE,
+  bumpGeneration,
+  changePassword,
+  createSessionToken,
+  login,
+  readSession,
+  usingInitialPassword,
+  type Session,
+} from './auth';
+import { AiError, aiAvailable, aiPlan } from './ai';
+import { kv } from './store';
+import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
+import * as yt from './youtube';
+
+/**
+ * Única función de la versión web: `/api/*`. Todo pide sesión salvo entrar.
+ * Las respuestas de búsqueda se pueden guardar en el navegador (privadas, 1 h).
+ */
+
+export interface RequestContext {
+  ip: string;
+  oidcToken?: string;
+}
+
+type ErrorCode = 'NOT_LOGGED_IN' | 'NETWORK' | 'NOT_FOUND' | 'UNSUPPORTED' | 'UPSTREAM' | 'UNKNOWN' | 'AUTH' | 'LOCKED' | 'CONFLICT' | 'BAD_REQUEST';
+
+const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers },
+  });
+
+const fail = (status: number, code: ErrorCode, error: string, extra: Record<string, unknown> = {}) => json({ error, code, ...extra }, status);
+
+function cookies(request: Request): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function isSecure(request: Request): boolean {
+  const url = new URL(request.url);
+  return url.protocol === 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname);
+}
+
+function sessionCookies(request: Request, token: string | null, maxAge: number): string[] {
+  const secure = isSecure(request) ? '; Secure' : '';
+  const age = token ? maxAge : 0;
+  return [
+    `${SESSION_COOKIE}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure}`,
+    `${HINT_COOKIE}=${token ? '1' : ''}; Path=/; SameSite=Lax; Max-Age=${age}${secure}`,
+  ];
+}
+
+function withCookies(response: Response, values: string[]): Response {
+  for (const value of values) response.headers.append('Set-Cookie', value);
+  return response;
+}
+
+/** Defensa contra peticiones de otros sitios: cabecera propia + mismo origen. */
+function sameOrigin(request: Request): boolean {
+  if (request.headers.get('x-atlas') !== '1') return false;
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host;
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+async function body<T>(request: Request, maxBytes = 64 * 1024): Promise<T | null> {
+  const text = await request.text();
+  if (text.length > maxBytes) return null;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}
+
+const num = (value: string | null, fallback: number, max: number) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), max) : fallback;
+};
+
+const POPULARITY = new Set<Popularity>(['hidden', 'cult', 'any', 'known']);
+
+function planRequest(raw: unknown): AiPlanRequest | null {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const s = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+  const popularity = POPULARITY.has(r.popularity as Popularity) ? (r.popularity as Popularity) : 'any';
+  const text = s(r.text, 300) ?? '';
+  return {
+    text,
+    country: s(r.country, 2),
+    placeName: s(r.placeName, 80),
+    scene: s(r.scene, 120),
+    decade: s(r.decade, 4),
+    popularity,
+    count: Math.max(5, Math.min(Number(r.count) || 20, 30)),
+    variant: Number.isInteger(r.variant) ? Math.min(Math.max(Number(r.variant), 0), 50) : undefined,
+    avoidArtists: Array.isArray(r.avoidArtists)
+      ? r.avoidArtists.filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 80)).slice(0, 60)
+      : undefined,
+  };
+}
+
+function upstreamError(error: unknown): Response {
+  if (error instanceof yt.BlockedError) return fail(503, 'UPSTREAM', error.message);
+  if (error instanceof AiError) return fail(error.code === 'UNSUPPORTED' ? 501 : 502, error.code, error.message);
+  const message = error instanceof Error ? error.message : String(error);
+  if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|timeout|aborted/i.test(message)) return fail(502, 'NETWORK', 'Sin conexión con el servicio. Intenta de nuevo.');
+  return fail(502, 'UPSTREAM', message.slice(0, 240));
+}
+
+async function sessionInfo(session: Session, ctx: RequestContext) {
+  return {
+    user: session.user,
+    initialPassword: await usingInitialPassword(),
+    storage: kv().persistent,
+    ai: { available: aiAvailable(ctx), models: GATEWAY_MODELS },
+    minPassword: MIN_PASSWORD,
+  };
+}
+
+export async function handle(request: Request, ctx: RequestContext): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const method = request.method.toUpperCase();
+  const writes = method !== 'GET' && method !== 'HEAD';
+
+  if (writes && !sameOrigin(request)) return fail(403, 'BAD_REQUEST', 'Petición rechazada.');
+
+  try {
+    // ── Entrar / salir ──
+    if (path === '/api/login' && method === 'POST') {
+      const data = await body<{ user?: string; password?: string }>(request, 4096);
+      if (!data?.user || !data.password) return fail(400, 'BAD_REQUEST', 'Escribe tu usuario y tu contraseña.');
+      const result = await login(String(data.user), String(data.password), ctx.ip);
+      if (!result.ok) {
+        if (result.reason === 'locked') {
+          return fail(429, 'LOCKED', 'Demasiados intentos. Espera unos minutos y vuelve a probar.', { retryAfter: result.retryAfterSec });
+        }
+        return fail(401, 'AUTH', 'Usuario o contraseña incorrectos.');
+      }
+      const { token, maxAge } = await createSessionToken(result.user);
+      const session = (await readSession(token))!;
+      return withCookies(json(await sessionInfo(session, ctx)), sessionCookies(request, token, maxAge));
+    }
+    if (path === '/api/logout' && method === 'POST') {
+      return withCookies(json({ ok: true }), sessionCookies(request, null, 0));
+    }
+
+    const session = await readSession(cookies(request)[SESSION_COOKIE]);
+    if (!session) {
+      const response = fail(401, 'NOT_LOGGED_IN', 'Tu sesión terminó. Vuelve a entrar.');
+      return cookies(request)[HINT_COOKIE] ? withCookies(response, sessionCookies(request, null, 0)) : response;
+    }
+
+    if (path === '/api/session' && method === 'GET') return json(await sessionInfo(session, ctx));
+
+    if (path === '/api/password' && method === 'POST') {
+      const data = await body<{ current?: string; next?: string }>(request, 4096);
+      if (!data?.current || !data.next) return fail(400, 'BAD_REQUEST', 'Faltan datos.');
+      const result = await changePassword(session, String(data.current), String(data.next), ctx.ip);
+      if (!result.ok) {
+        const messages = {
+          'no-storage': 'Para cambiar la contraseña conecta una base Redis (Upstash) al proyecto en Vercel → Storage.',
+          invalid: 'La contraseña actual no es correcta.',
+          weak: `La nueva contraseña debe tener al menos ${MIN_PASSWORD} caracteres y ser distinta de la actual.`,
+          locked: 'Demasiados intentos. Espera unos minutos.',
+        } as const;
+        const status = result.reason === 'no-storage' ? 409 : result.reason === 'locked' ? 429 : 400;
+        return fail(status, result.reason === 'no-storage' ? 'UNSUPPORTED' : 'BAD_REQUEST', messages[result.reason]);
+      }
+      // Las demás sesiones quedan cerradas; esta sigue abierta con una cookie nueva.
+      const { token, maxAge } = await createSessionToken(session.user);
+      const fresh = (await readSession(token))!;
+      return withCookies(json(await sessionInfo(fresh, ctx)), sessionCookies(request, token, maxAge));
+    }
+
+    if (path === '/api/logout-all' && method === 'POST') {
+      if (!(await bumpGeneration())) return fail(409, 'UNSUPPORTED', 'Necesita Redis conectado para cerrar las demás sesiones.');
+      return withCookies(json({ ok: true }), sessionCookies(request, null, 0));
+    }
+
+    // ── YouTube Music (anónimo, con caché) ──
+    if (path.startsWith('/api/yt/') && method === 'GET') {
+      const q = url.searchParams;
+      const browserCache = { 'Cache-Control': 'private, max-age=3600' };
+      const fresh = q.get('fresh') === '1';
+      try {
+        switch (path) {
+          case '/api/yt/search': {
+            const query = (q.get('q') ?? '').slice(0, 200);
+            if (!query.trim()) return json([], 200, browserCache);
+            const kinds = (q.get('kinds') ?? 'song,video').split(',').filter((k): k is 'song' | 'video' => k === 'song' || k === 'video');
+            return json(await yt.search(query, { limit: num(q.get('limit'), 20, 50), kinds }, fresh), 200, fresh ? {} : browserCache);
+          }
+          case '/api/yt/playlists':
+            return json(await yt.searchPlaylists((q.get('q') ?? '').slice(0, 200), num(q.get('limit'), 8, 20)), 200, browserCache);
+          case '/api/yt/playlist': {
+            const id = q.get('id') ?? '';
+            if (!/^[\w-]{2,80}$/.test(id)) return fail(400, 'BAD_REQUEST', 'Lista inválida.');
+            return json(await yt.playlistTracks(id, num(q.get('limit'), 100, 200)), 200, browserCache);
+          }
+          case '/api/yt/radio': {
+            const id = q.get('v') ?? '';
+            if (!/^[\w-]{6,20}$/.test(id)) return fail(400, 'BAD_REQUEST', 'Vídeo inválido.');
+            return json(await yt.radio(id, num(q.get('limit'), 25, 50)), 200, browserCache);
+          }
+          case '/api/yt/suggest':
+            return json(await yt.suggestions((q.get('q') ?? '').slice(0, 120)), 200, browserCache);
+        }
+      } catch (error) {
+        return upstreamError(error);
+      }
+    }
+
+    // ── IA (AI Gateway de tu cuenta de Vercel) ──
+    if (path === '/api/ai/status' && method === 'GET') {
+      return json({ available: aiAvailable(ctx), models: GATEWAY_MODELS });
+    }
+    if (path === '/api/ai/plan' && method === 'POST') {
+      const data = await body<{ request?: unknown; model?: string; fresh?: boolean }>(request, 16 * 1024);
+      const req = planRequest(data?.request);
+      if (!req) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+      try {
+        return json(await aiPlan(req, data?.model, ctx, Boolean(data?.fresh)));
+      } catch (error) {
+        return upstreamError(error);
+      }
+    }
+
+    // ── Biblioteca sincronizada ──
+    if (path === '/api/state') {
+      if (!kv().persistent) return fail(501, 'UNSUPPORTED', 'Conecta Redis para sincronizar tu biblioteca entre dispositivos.');
+      if (method === 'GET') return json((await readLibrary()) ?? { rev: 0, updatedAt: 0, data: null });
+      if (method === 'PUT') {
+        const data = await body<{ baseRev?: number; data?: unknown }>(request, MAX_LIBRARY_BYTES);
+        if (!data || typeof data.baseRev !== 'number' || !data.data) return fail(400, 'BAD_REQUEST', 'Biblioteca inválida o demasiado grande.');
+        const result = await writeLibrary(data.baseRev, data.data);
+        if (!result.ok) return json({ code: 'CONFLICT', error: 'La biblioteca cambió en otro dispositivo.', current: result.conflict }, 409);
+        return json({ rev: result.rev });
+      }
+    }
+
+    return fail(404, 'NOT_FOUND', 'No existe.');
+  } catch (error) {
+    console.error('[api]', path, error);
+    return fail(500, 'UNKNOWN', 'Algo falló en el servidor.');
+  }
+}

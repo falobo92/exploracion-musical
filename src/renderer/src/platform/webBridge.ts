@@ -1,24 +1,48 @@
 import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
-import type { AccountsState } from '@shared/types';
+import type { AccountsState, AiPlan, AiProviderStatus, PlaylistSummary, Track } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { ollamaPlan, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary } from '@shared/wikipedia';
+import { call } from './api';
 import { IframePlayer } from './iframePlayer';
 
 /**
- * Puente para el navegador (modo demo, futuro PWA/móvil). Sin tus sesiones no puede buscar en
- * YouTube Music ni en Spotify (el navegador lo impide), pero sí explora MusicBrainz y reproduce
- * con el reproductor embebido de YouTube lo que ya tenga id de vídeo.
+ * Puente de la versión web (Vercel). Las búsquedas en YouTube Music y la IA pasan por la
+ * función del servidor (`/api`), que pide tu sesión; MusicBrainz y Wikipedia se consultan
+ * directo desde el navegador y la música suena con el reproductor embebido de YouTube.
+ * Tus listas y «Me gusta» de YouTube Music / Spotify siguen siendo de la app de escritorio.
  */
 const desktopOnly = (what: string) => () =>
   Promise.reject(new Error(encodeBridgeError('UNSUPPORTED', `${what} está disponible en la app de escritorio.`)));
 
 const DISCONNECTED: AccountsState = { youtube: { connected: false }, spotify: { connected: false } };
 
+/** Modelo elegido para la IA de Vercel (lo fija Ajustes). */
+let gatewayModel: string | undefined;
+export function setGatewayModel(model: string | undefined): void {
+  gatewayModel = model;
+}
+
 export function createWebBridge(): AtlasBridge {
   const mb = new MusicBrainzClient((url, init) => fetch(url, init));
   let player: IframePlayer | null = null;
   const getPlayer = () => (player ??= new IframePlayer());
+
+  const gatewayStatus = async (): Promise<AiProviderStatus> => {
+    try {
+      const status = await call<{ available: boolean }>('ai/status');
+      return {
+        id: 'gateway',
+        label: 'IA de Vercel',
+        installed: status.available,
+        signedIn: status.available,
+        account: gatewayModel,
+        error: status.available ? undefined : 'Disponible cuando la app está desplegada en Vercel.',
+      };
+    } catch {
+      return { id: 'gateway', label: 'IA de Vercel', installed: false, signedIn: false };
+    }
+  };
 
   return {
     platform: 'web',
@@ -29,15 +53,15 @@ export function createWebBridge(): AtlasBridge {
       onChange: () => () => undefined,
     },
     ytm: {
-      search: desktopOnly('Buscar en YouTube Music'),
-      searchPlaylists: desktopOnly('Buscar listas'),
-      playlistTracks: desktopOnly('Abrir listas'),
-      radio: desktopOnly('La radio de YouTube Music'),
-      suggestions: async () => [],
-      myPlaylists: desktopOnly('Tu biblioteca'),
-      likedSongs: desktopOnly('Tus Me gusta'),
-      createPlaylist: desktopOnly('Guardar listas'),
-      rate: desktopOnly('Me gusta'),
+      search: (q, o) => call<Track[]>('yt/search', { query: { q, limit: o?.limit, kinds: o?.kinds?.join(',') } }),
+      searchPlaylists: (q, limit) => call<PlaylistSummary[]>('yt/playlists', { query: { q, limit } }),
+      playlistTracks: (id, limit) => call<Track[]>('yt/playlist', { query: { id, limit } }),
+      radio: (v, limit) => call<Track[]>('yt/radio', { query: { v, limit } }),
+      suggestions: (q) => (q.trim() ? call<string[]>('yt/suggest', { query: { q } }).catch(() => []) : Promise.resolve([])),
+      myPlaylists: desktopOnly('Tus listas de YouTube Music'),
+      likedSongs: desktopOnly('Tus Me gusta de YouTube Music'),
+      createPlaylist: desktopOnly('Guardar en YouTube Music'),
+      rate: desktopOnly('Me gusta en YouTube Music'),
     },
     spotify: {
       search: desktopOnly('Buscar en Spotify'),
@@ -56,12 +80,15 @@ export function createWebBridge(): AtlasBridge {
       locate: (name) => mb.locate(name),
     },
     ai: {
-      // En el navegador solo se puede hablar con Ollama local; las CLIs con tu cuenta viven en la app de escritorio.
-      status: async () => ({ providers: [await ollamaStatus((url, init) => fetch(url, init))] }),
+      status: async () => {
+        const [gateway, ollama] = await Promise.all([gatewayStatus(), ollamaStatus((url, init) => fetch(url, init))]);
+        return { providers: [gateway, ollama] };
+      },
       login: desktopOnly('Conectar tu cuenta de IA'),
       plan: async (request, provider) => {
-        if (provider !== 'ollama') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
-        return ollamaPlan((url, init) => fetch(url, init), request);
+        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: gatewayModel } });
+        if (provider === 'ollama') return ollamaPlan((url, init) => fetch(url, init), request);
+        throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
       },
     },
     knowledge: {

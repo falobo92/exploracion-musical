@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { Track } from '@shared/types';
 
-export type View = 'explore' | 'map' | 'library' | 'settings';
+export type View = 'explore' | 'map' | 'profile' | 'library' | 'settings';
 /** Panel lateral «Reproduciendo» (vídeo + cola). */
 export type SidePanel = 'now' | null;
 

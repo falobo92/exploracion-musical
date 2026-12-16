@@ -1,32 +1,26 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AiPlan, Track } from '@shared/types';
-import { shuffle } from '@shared/text';
-import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
-import { EMPTY_CRITERIA, describeMethod, discover, type Criteria } from '@/lib/discovery';
-import { interpret, type Interpretation } from '@/lib/interpret';
+import type { Track } from '@shared/types';
+import { normalize, shuffle } from '@shared/text';
+import { errorMessage } from '@/platform/bridge';
+import { EMPTY_CRITERIA, type Criteria } from '@/lib/discovery';
+import { explorationKey, runExploration, type ExploreNote } from '@/lib/exploreRun';
+import { cacheGet, cacheSet } from '@/lib/cache';
 import { locateArtists } from '@/lib/enrich';
-import { countryByCode } from '@/data/countries';
+import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
+import { listeningInput } from '@/hooks/useAtlas';
 import { SCENES } from '@/data/scenes';
-import { pickAi, useAccounts } from './accounts';
-import { useSettings } from './settings';
 import { useUi } from './ui';
 
+export type { ExploreNote } from '@/lib/exploreRun';
 export type ExploreStatus = 'idle' | 'running' | 'done' | 'error';
 
-/** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
-export interface ExploreNote {
-  title: string;
-  interpretation: string;
-  chips: string[];
-  story: string;
-  storyStatus: 'loading' | 'done' | 'none';
-  source?: { kind: 'ai' | 'wikipedia'; label: string; url?: string };
-  /** Aviso si la IA falló. */
-  aiProblem?: string;
-  /** Cómo se armó la selección (sin IA, a partir de lo que se hizo). */
-  method: string;
-  countries: string[];
+/** Una búsqueda reciente (para sugerir y predecir). */
+export interface RecentSearch {
+  text: string;
+  criteria: Criteria;
+  at: number;
+  uses: number;
 }
 
 interface ExploreStore {
@@ -36,140 +30,120 @@ interface ExploreStore {
   status: ExploreStatus;
   progress: string;
   error: string | null;
+  recent: RecentSearch[];
+  /** Cuántas veces se pidió «otra selección» para la búsqueda actual. */
+  variant: number;
   setCriteria(patch: Partial<Criteria>): void;
-  run(override?: Partial<Criteria>): Promise<void>;
+  run(override?: Partial<Criteria>, options?: { fresh?: boolean }): Promise<void>;
+  /** Otra selección para la misma búsqueda (salta la caché y pide variedad). */
+  again(): Promise<void>;
   /** Al azar: una escena de un país (el elegido, o cualquiera del mundo). */
   surprise(): Promise<void>;
+  /** Música de un lugar que nunca escuchaste (o del país indicado), sin artistas que ya conoces. */
+  discoverNew(countryCode?: string): Promise<void>;
+  /** Deja lista la próxima «Absolutamente nuevo» (al pasar el cursor por el botón). */
+  prepareNew(): void;
+  /** Prepara una exploración en segundo plano (para que salga al instante). */
+  prefetch(override: Partial<Criteria>): void;
+  forgetRecent(text: string): void;
   cancel(): void;
   clear(): void;
   showTracks(tracks: Track[], title: string, criteria?: Criteria): void;
   patchTrack(id: string, patch: Partial<Track>): void;
 }
 
-let controller: AbortController | null = null;
-
-const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-function baseNote(c: Criteria, interp: Interpretation | null): ExploreNote {
-  const country = countryByCode(c.countryCode);
-  const title = c.text.trim()
-    ? capitalize(c.text.trim())
-    : c.scene
-      ? c.scene
-      : country
-        ? `Música de ${country.name}`
-        : 'Sorpresa del mundo';
-  const chips = interp?.chips.length
-    ? [...interp.chips]
-    : [c.scene && country ? country.name : '', !c.scene && country ? country.name : '', c.decade ? `Años ${c.decade.slice(2)}` : ''].filter(Boolean);
-  if (interp && country && !chips.includes(country.name)) chips.push(country.name);
-  if (interp && c.decade && !interp.decade) chips.push(`Años ${c.decade.slice(2)}`);
-  return {
-    title,
-    interpretation: interp?.summary ?? '',
-    chips,
-    story: '',
-    storyStatus: 'loading',
-    method: '',
-    countries: interp?.countries.length ? interp.countries : c.countryCode ? [c.countryCode] : [],
-  };
+interface CachedExploration {
+  tracks: Track[];
+  note: ExploreNote;
 }
 
-/** Tema que se busca en Wikipedia cuando no hay IA. */
-function wikiTopic(c: Criteria, interp: Interpretation | null): string {
-  const country = countryByCode(c.countryCode ?? interp?.countries[0]);
-  if (c.scene && country) return `${c.scene} ${country.name}`;
-  if (interp?.instruments.length) return interp.instruments[0];
-  if (interp?.tags.length && interp.tags[0] !== 'rock' && interp.tags[0] !== 'pop') return [interp.chips[0], country?.name].filter(Boolean).join(' ');
-  if (country) return `Música de ${country.name}`;
-  if (interp?.chips.length) return interp.chips[0];
-  return c.text.trim();
+const DAY = 24 * 3600_000;
+const CACHE_TTL = 7 * DAY;
+const cacheKeyOf = (c: Criteria) => `explore:${explorationKey(c)}`;
+
+let controller: AbortController | null = null;
+/** Exploraciones preparándose en segundo plano, por clave. */
+const prefetching = new Map<string, Promise<CachedExploration | null>>();
+/** La próxima «Absolutamente nuevo», ya lista. */
+let nextNew: { criteria: Criteria; result: Promise<CachedExploration | null> } | null = null;
+
+const storable = (note: ExploreNote): ExploreNote => ({ ...note, storyStatus: note.storyStatus === 'loading' ? 'none' : note.storyStatus });
+
+function rememberSearch(recent: RecentSearch[], c: Criteria): RecentSearch[] {
+  const text = c.text.trim();
+  if (!text) return recent;
+  const key = normalize(text);
+  const existing = recent.find((r) => normalize(r.text) === key);
+  const entry: RecentSearch = { text, criteria: { ...c }, at: Date.now(), uses: (existing?.uses ?? 0) + 1 };
+  return [entry, ...recent.filter((r) => normalize(r.text) !== key)].slice(0, 40);
+}
+
+/** Corre una exploración sin tocar la interfaz y la guarda en la caché. */
+function background(criteria: Criteria, known?: ReturnType<typeof knownMusic>): Promise<CachedExploration | null> {
+  return runExploration(criteria, { known })
+    .then(async ({ tracks, note }) => {
+      if (!tracks.length) return null;
+      const result = { tracks, note: storable(note) };
+      if (!known) await cacheSet(cacheKeyOf(criteria), result, CACHE_TTL);
+      return result;
+    })
+    .catch(() => null);
+}
+
+/** Elige el próximo destino desconocido: país + escena. */
+function pickNewDestination(base: Criteria, fixed?: string): Criteria {
+  // Evita repetir el país que acaba de sonar (aún puede no figurar en tu historial).
+  const code = fixed ?? nextDestinations(countryListening(listeningInput()), 3).find((c) => c !== base.countryCode) ?? Object.keys(SCENES)[0];
+  const scene = shuffle(SCENES[code] ?? [])[0];
+  return { ...base, text: '', decade: '', countryCode: code, scene: scene?.label ?? '' };
 }
 
 export const useExplore = create<ExploreStore>()(
   persist(
-    (set, get) => ({
-      criteria: EMPTY_CRITERIA,
-      results: [],
-      note: null,
-      status: 'idle',
-      progress: '',
-      error: null,
-      setCriteria: (patch) => set({ criteria: { ...get().criteria, ...patch } }),
-
-      run: async (override) => {
+    (set, get) => {
+      /** Muestra en pantalla una exploración (en vivo, de la caché o preparada). */
+      const execute = async (criteria: Criteria, options: { fresh?: boolean; novelty?: boolean; prepared?: Promise<CachedExploration | null> } = {}) => {
         controller?.abort();
         const local = new AbortController();
         controller = local;
         const live = () => controller === local;
-        const criteria = { ...get().criteria, ...override };
-        const interp = criteria.text.trim() ? interpret(criteria.text) : null;
-        const country = countryByCode(criteria.countryCode);
-        set({ criteria, status: 'running', progress: 'Preparando la exploración…', error: null, results: [], note: baseNote(criteria, interp) });
-        const patchNote = (patch: Partial<ExploreNote>) => {
-          const note = get().note;
-          if (live() && note) set({ note: { ...note, ...patch } });
-        };
+        const key = cacheKeyOf(criteria);
+        set({ criteria, status: 'running', progress: 'Preparando la exploración…', error: null, results: [], note: null, recent: rememberSearch(get().recent, criteria) });
 
-        // ── Texto de acompañamiento: tu IA o, si no hay, Wikipedia ──
-        const fromWikipedia = async (problem?: string) => {
-          const topic = wikiTopic(criteria, interp);
-          const summary = topic ? await bridge.knowledge.summary(topic).catch(() => null) : null;
-          if (summary) {
-            patchNote({ story: summary.extract, storyStatus: 'done', aiProblem: problem, source: { kind: 'wikipedia', label: `Wikipedia · ${summary.title}`, url: summary.url } });
-          } else {
-            patchNote({ storyStatus: 'none', aiProblem: problem });
+        // 1) Lo ya guardado o lo que se estaba preparando: al instante.
+        if (!options.fresh) {
+          const ready =
+            options.prepared ??
+            (options.novelty ? undefined : prefetching.get(key)) ??
+            (options.novelty ? undefined : cacheGet<CachedExploration>(key).then((hit) => (hit ? { ...hit.v, note: { ...hit.v.note, cachedAt: hit.at } } : null)));
+          if (ready) {
+            set({ progress: 'Casi listo…' });
+            const result = await ready;
+            if (!live()) return;
+            if (result?.tracks.length) {
+              set({ results: result.tracks, note: { ...result.note, novelty: options.novelty || result.note.novelty }, status: 'done', progress: '' });
+              locateArtists(result.tracks);
+              controller = null;
+              return;
+            }
           }
-        };
-        const ai = pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider);
-        let plan: Promise<AiPlan | null> | undefined;
-        if (ai) {
-          const request = {
-            text: criteria.text.trim() || (criteria.scene && country ? `${criteria.scene} de ${country.name}` : country ? `música poco conocida de ${country.name}` : ''),
-            country: criteria.countryCode || undefined,
-            placeName: country?.name,
-            scene: criteria.scene || undefined,
-            decade: criteria.decade || undefined,
-            popularity: criteria.popularity,
-            count: criteria.count,
-          };
-          plan = bridge.ai.plan(request, ai.id).then(
-            (p) => {
-              patchNote({
-                title: p.title || get().note?.title,
-                interpretation: p.interpretation || get().note?.interpretation,
-                story: p.story,
-                storyStatus: p.story ? 'done' : 'none',
-                source: { kind: 'ai', label: `Escrito por ${ai.label} con tu cuenta` },
-                countries: p.countries.length ? p.countries : (get().note?.countries ?? []),
-              });
-              return p;
-            },
-            async (error) => {
-              const message = isLoginError(error) ? `${ai.label} no tiene la sesión iniciada.` : errorMessage(error);
-              if (live()) void fromWikipedia(message);
-              if (isLoginError(error)) void useAccounts.getState().refreshAi();
-              return null;
-            },
-          );
-        } else {
-          void fromWikipedia();
         }
 
+        // 2) En vivo.
+        const known = options.novelty ? knownMusic(listeningInput()) : undefined;
         try {
-          const { tracks, log } = await discover(criteria, {
-            bridge,
-            accounts: useAccounts.getState().accounts,
+          const { tracks, note } = await runExploration(criteria, {
             signal: local.signal,
-            interpretation: interp,
-            plan,
+            variant: get().variant,
+            known,
             onProgress: (progress) => live() && set({ progress }),
             onPartial: (partial) => live() && set({ results: partial }),
+            onNote: (n) => live() && set({ note: { ...n, novelty: options.novelty } }),
           });
           if (!live()) return;
-          set({ results: tracks, status: 'done', progress: '' });
-          patchNote({ method: describeMethod(criteria, log) });
+          set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
           if (tracks.length === 0) set({ error: 'No encontré canciones con esa combinación. Prueba con otra popularidad o quita el lugar.' });
+          else if (!options.novelty) void cacheSet(key, { tracks, note: storable(note) }, CACHE_TTL);
           locateArtists(tracks);
         } catch (error) {
           if (!live()) return;
@@ -179,49 +153,101 @@ export const useExplore = create<ExploreStore>()(
         } finally {
           if (live()) controller = null;
         }
-      },
+      };
 
-      surprise: async () => {
-        const c = get().criteria;
-        const codes = Object.keys(SCENES);
-        const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0];
-        const scene = shuffle(SCENES[code] ?? [])[0];
-        await get().run({ text: '', countryCode: code, scene: scene?.label ?? '' });
-      },
+      return {
+        criteria: EMPTY_CRITERIA,
+        results: [],
+        note: null,
+        status: 'idle',
+        progress: '',
+        error: null,
+        recent: [],
+        variant: 0,
+        setCriteria: (patch) => set({ criteria: { ...get().criteria, ...patch } }),
 
-      cancel: () => {
-        controller?.abort();
-        controller = null;
-        set({ status: get().results.length ? 'done' : 'idle', progress: '' });
-      },
+        run: async (override, options) => {
+          const criteria = { ...get().criteria, ...override };
+          if (!options?.fresh) set({ variant: 0 });
+          await execute(criteria, { fresh: options?.fresh });
+        },
 
-      clear: () => {
-        controller?.abort();
-        controller = null;
-        set({ results: [], note: null, status: 'idle', progress: '', error: null, criteria: { ...get().criteria, text: '', scene: '' } });
-      },
+        again: async () => {
+          set({ variant: get().variant + 1 });
+          if (get().note?.novelty) return get().discoverNew();
+          await execute(get().criteria, { fresh: true });
+        },
 
-      showTracks: (tracks, title, criteria) => {
-        controller?.abort();
-        set({
-          results: tracks,
-          status: 'done',
-          error: null,
-          progress: '',
-          note: { title, interpretation: '', chips: [], story: '', storyStatus: 'none', method: '', countries: [] },
-          ...(criteria ? { criteria: { ...EMPTY_CRITERIA, ...criteria } } : {}),
-        });
-        locateArtists(tracks);
-      },
+        surprise: async () => {
+          const c = get().criteria;
+          const codes = Object.keys(SCENES);
+          const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0];
+          const scene = shuffle(SCENES[code] ?? [])[0];
+          await get().run({ text: '', countryCode: code, scene: scene?.label ?? '' });
+        },
 
-      patchTrack: (id, patch) => set({ results: get().results.map((t) => (t.id === id ? { ...t, ...patch } : t)) }),
-    }),
+        discoverNew: async (countryCode) => {
+          const base = get().criteria;
+          const ready = !countryCode && nextNew && nextNew.criteria.popularity === base.popularity ? nextNew : null;
+          if (!countryCode) nextNew = null;
+          const criteria = ready?.criteria ?? pickNewDestination(base, countryCode);
+          set({ variant: 0 });
+          await execute(criteria, { novelty: true, prepared: ready?.result });
+          // Deja preparada la siguiente, para que el botón responda al instante.
+          get().prepareNew();
+        },
+
+        prepareNew: () => {
+          if (nextNew) return;
+          const following = pickNewDestination(get().criteria);
+          nextNew = { criteria: following, result: background(following, knownMusic(listeningInput())) };
+        },
+
+        prefetch: (override) => {
+          const criteria = { ...get().criteria, ...override };
+          const key = cacheKeyOf(criteria);
+          if (prefetching.has(key) || prefetching.size >= 2 || get().status === 'running') return;
+          const job = cacheGet<CachedExploration>(key).then((hit) => (hit ? hit.v : background(criteria)));
+          prefetching.set(key, job);
+          void job.finally(() => setTimeout(() => prefetching.delete(key), 60_000));
+        },
+
+        forgetRecent: (text) => set({ recent: get().recent.filter((r) => normalize(r.text) !== normalize(text)) }),
+
+        cancel: () => {
+          controller?.abort();
+          controller = null;
+          set({ status: get().results.length ? 'done' : 'idle', progress: '' });
+        },
+
+        clear: () => {
+          controller?.abort();
+          controller = null;
+          set({ results: [], note: null, status: 'idle', progress: '', error: null, criteria: { ...get().criteria, text: '', scene: '' } });
+        },
+
+        showTracks: (tracks, title, criteria) => {
+          controller?.abort();
+          set({
+            results: tracks,
+            status: 'done',
+            error: null,
+            progress: '',
+            note: { title, interpretation: '', chips: [], story: '', storyStatus: 'none', method: '', countries: [] },
+            ...(criteria ? { criteria: { ...EMPTY_CRITERIA, ...criteria } } : {}),
+          });
+          locateArtists(tracks);
+        },
+
+        patchTrack: (id, patch) => set({ results: get().results.map((t) => (t.id === id ? { ...t, ...patch } : t)) }),
+      };
+    },
     {
       name: 'atlas.explore.v3',
-      partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 80), note: s.note && { ...s.note, storyStatus: s.note.storyStatus === 'loading' ? 'none' : s.note.storyStatus } }),
+      partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 80), note: s.note && storable(s.note), recent: s.recent }),
       merge: (persisted, current) => {
         const p = persisted as Partial<ExploreStore>;
-        return { ...current, ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria }, status: p.results?.length ? 'done' : 'idle' };
+        return { ...current, ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria }, recent: p.recent ?? [], status: p.results?.length ? 'done' : 'idle' };
       },
     },
   ),

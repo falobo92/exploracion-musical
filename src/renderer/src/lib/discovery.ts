@@ -171,7 +171,28 @@ async function trackForArtist(bridge: AtlasBridge, artist: MusicBrainzArtist): P
  * Qué tan conocido es cada artista: las canciones del catálogo no traen reproducciones,
  * así que se mira su vídeo más visto en YouTube (una búsqueda por artista).
  */
-const fameCache = new Map<string, number>();
+const FAME_KEY = 'atlas.fame.v1';
+const fameCache: Map<string, number> = (() => {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FAME_KEY) : null;
+    return new Map<string, number>(raw ? (JSON.parse(raw) as Array<[string, number]>) : []);
+  } catch {
+    return new Map<string, number>();
+  }
+})();
+let fameSaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** La fama cambia poco: se recuerda entre sesiones (las últimas 3000). */
+function saveFame() {
+  if (typeof localStorage === 'undefined' || fameSaveTimer) return;
+  fameSaveTimer = setTimeout(() => {
+    fameSaveTimer = null;
+    try {
+      localStorage.setItem(FAME_KEY, JSON.stringify([...fameCache].slice(-3000)));
+    } catch {
+      // sin espacio: no pasa nada
+    }
+  }, 1500);
+}
 
 export async function probeArtistFame(bridge: AtlasBridge, artists: string[], signal?: AbortSignal): Promise<Map<string, number>> {
   const fame = new Map<string, number>();
@@ -183,13 +204,14 @@ export async function probeArtistFame(bridge: AtlasBridge, artists: string[], si
   }
   await mapLimit(
     todo,
-    4,
+    6,
     async (name) => {
       const found = await bridge.ytm.search(name, { limit: 8, kinds: ['video'] }).catch(() => [] as Track[]);
       const key = normalize(name);
       const theirs = found.filter((r) => r.views !== undefined && (overlap(name, r.artist) >= 0.67 || normalize(r.title).includes(key)));
       const max = theirs.length ? Math.max(...theirs.map((r) => r.views!)) : -1;
       fameCache.set(artistKeyOf(name), max);
+      saveFame();
       if (max >= 0) fame.set(artistKeyOf(name), max);
     },
     signal,
@@ -297,6 +319,8 @@ export interface DiscoveryLog {
   /** Artistas cuya fama se comprobó aparte. */
   fameChecked: number;
   droppedByAvoid: number;
+  /** Pistas descartadas por ser de artistas que ya conoces. */
+  droppedKnown: number;
 }
 
 export interface DiscoveryContext {
@@ -309,6 +333,8 @@ export interface DiscoveryContext {
   plan?: Promise<AiPlan | null>;
   onProgress?: (message: string) => void;
   onPartial?: (tracks: Track[]) => void;
+  /** Deja fuera pistas (p. ej. artistas que ya escuchaste, para «Absolutamente nuevo»). */
+  exclude?: (track: Track) => boolean;
 }
 
 export async function discover(
@@ -318,9 +344,10 @@ export async function discover(
 ): Promise<{ tracks: Track[]; log: DiscoveryLog }> {
   const { bridge, signal } = ctx;
   const count = Math.max(5, Math.min(criteria.count || 20, 60));
-  const desktop = bridge.platform === 'desktop';
+  // Escritorio (con tu sesión) y web (vía su servidor) pueden buscar en YouTube Music.
+  const desktop = bridge.platform === 'desktop' || bridge.platform === 'web';
   const interp = ctx.interpretation ?? null;
-  const log: DiscoveryLog = { queries: [], playlists: [], atlas: [], aiPicks: 0, aiVerified: 0, droppedByPopularity: 0, droppedByAvoid: 0, fameChecked: 0 };
+  const log: DiscoveryLog = { queries: [], playlists: [], atlas: [], aiPicks: 0, aiVerified: 0, droppedByPopularity: 0, droppedByAvoid: 0, fameChecked: 0, droppedKnown: 0 };
   let fame: Map<string, number> | undefined;
   let avoid = interp?.avoid ?? [];
 
@@ -340,7 +367,9 @@ export async function discover(
     return kept.slice(0, count);
   };
   const emit = () => ctx.onPartial?.(finalize());
-  const push = (tracks: Track[], priority = false) => {
+  const push = (incoming: Track[], priority = false) => {
+    const tracks = ctx.exclude ? incoming.filter((t) => !ctx.exclude!(t)) : incoming;
+    log.droppedKnown += incoming.length - tracks.length;
     if (!tracks.length) return;
     (priority ? front : groups).push(tracks);
     emit();
@@ -520,6 +549,7 @@ export function describeMethod(c: Criteria, log: DiscoveryLog): string {
   if (c.popularity !== 'any') parts.push(`Me quedé con lo que suena a «${pop.label.toLowerCase()}» (${pop.hint.toLowerCase()} en YouTube)${log.droppedByPopularity ? ` y dejé fuera ${log.droppedByPopularity} demasiado ${c.popularity === 'known' ? 'poco conocidas' : 'conocidas'}` : ''}.`);
   if (log.fameChecked) parts.push(`Para ${log.fameChecked} artistas sin datos, miré cuántas reproducciones tiene su vídeo más visto.`);
   if (log.droppedByAvoid) parts.push(`Quité ${log.droppedByAvoid} cuyo título nombraba lo que no querías.`);
+  if (log.droppedKnown) parts.push(`Dejé fuera ${log.droppedKnown} de artistas que ya están en tu historial, favoritas o listas.`);
   parts.push('Descarté mezclas largas, karaokes, tutoriales y música de fondo genérica.');
   return parts.join(' ');
 }

@@ -256,8 +256,9 @@ export function DialogHost() {
 /** Pequeño atajo para el modo navegador: avisa una vez que es una demo reducida. */
 export function useWebNotice() {
   useEffect(() => {
-    if (isDesktop || sessionStorage.getItem('atlas.webNotice')) return;
-    sessionStorage.setItem('atlas.webNotice', '1');
-    useUi.getState().toast('Estás en el navegador: la búsqueda usa fuentes abiertas. Tus cuentas e IA funcionan en la app de escritorio.', 'info', { duration: 9000 });
+    // Una sola vez por dispositivo.
+    if (isDesktop || localStorage.getItem('atlas.webNotice.v2')) return;
+    localStorage.setItem('atlas.webNotice.v2', '1');
+    useUi.getState().toast('Versión web: busca en YouTube Music y recuerda tus búsquedas para responder al instante. Tus «Me gusta» y listas se leen desde la app de escritorio.', 'info', { duration: 9000 });
   }, []);
 }

@@ -133,7 +133,7 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
             const removed = entry;
             useLibrary.getState().removeExploration(entry.id);
             useUi.getState().toast(`«${removed.name}» eliminada`, 'info', {
-              action: { label: 'Deshacer', run: () => useLibrary.setState({ saved: [removed, ...useLibrary.getState().saved] }) },
+              action: { label: 'Deshacer', run: () => useLibrary.getState().restoreExploration(removed) },
             });
           }}
         >

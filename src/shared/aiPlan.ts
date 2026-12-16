@@ -73,6 +73,10 @@ export function buildPlanPrompt(req: AiPlanRequest, ctx: PlanPromptContext = {})
     `- "picks": exactamente ${count} canciones REALES que existan en YouTube, de artistas distintos, cada una con "artist", "title" (nombres originales), "country" (ISO alfa-2 del artista), "year" (4 dígitos o "") y "why" (por qué encaja, máx. 14 palabras en español).`,
     '',
     'Si no estás seguro de que una canción exista, elige otra de la que sí lo estés. No inventes.',
+    req.avoidArtists?.length
+      ? `La persona ya conoce a estos artistas: NO los incluyas, busca otros que nunca haya escuchado: ${req.avoidArtists.slice(0, 60).join(', ')}.`
+      : '',
+    req.variant ? `Esta es la selección alternativa n.º ${req.variant}: propone canciones y artistas distintos de los más obvios para esta petición.` : '',
   ];
   return lines.join('\n').replace(/\n{3,}/g, '\n\n');
 }

@@ -1,8 +1,9 @@
-import { ArrowLeft, ArrowUpRight, Bookmark, Play, Share } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bookmark, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
 import { countryByCode } from '@/data/countries';
-import { popularityInfo } from '@/lib/discovery';
-import { plural } from '@/lib/format';
+import { hasAnyFilter, popularityInfo } from '@/lib/discovery';
+import { formatAgo, plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
+import { hoverIntent } from '@/lib/intent';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { useAccounts, useActiveAi } from '@/stores/accounts';
 import { useExplore, type ExploreNote } from '@/stores/explore';
@@ -29,7 +30,7 @@ function AiLine() {
         <>
           Sin IA conectada, la nota sale de Wikipedia.{' '}
           <button type="button" onClick={() => useUi.getState().setView('settings')} className="text-accent hover:underline">
-            Conectar Claude, ChatGPT o Gemini
+            {isDesktop ? 'Conectar Claude, ChatGPT o Gemini' : 'Activar la IA de tu cuenta de Vercel'}
           </button>
         </>
       )}
@@ -38,6 +39,9 @@ function AiLine() {
 }
 
 function Hero() {
+  const recent = useExplore((s) => s.recent);
+  // Tus búsquedas recientes primero (salen al instante, desde la caché) y luego ejemplos.
+  const chips = [...new Set([...recent.slice(0, 4).map((r) => r.text), ...EXAMPLES])].slice(0, 8);
   return (
     <div className="mx-auto flex min-h-full max-w-[960px] flex-col justify-center px-6 py-12 sm:px-10">
       <div className="stagger flex flex-col">
@@ -45,18 +49,19 @@ function Hero() {
         <h1 className="mt-4 animate-rise font-display text-[52px] leading-[0.95] tracking-[-0.015em] text-ink sm:text-[76px]">
           ¿Qué quieres <span className="italic">descubrir</span>?
         </h1>
-        <div className="mt-10 animate-rise">
+        <div className="relative z-20 mt-10 animate-rise">
           <SearchBox variant="hero" />
         </div>
         <Filters className="mt-4 animate-rise" />
         <div className="mt-10 animate-rise">
-          <p className="kicker mb-3">Prueba con</p>
+          <p className="kicker mb-3">{recent.length ? 'Vuelve a' : 'Prueba con'}</p>
           <div className="flex flex-wrap gap-x-1.5 gap-y-2">
-            {EXAMPLES.slice(0, 7).map((e) => (
+            {chips.map((e) => (
               <button
                 key={e}
                 type="button"
                 onClick={() => submitExplore(e)}
+                {...hoverIntent(() => useExplore.getState().prefetch({ text: e }))}
                 className="rounded-full border border-line px-3 py-1 font-serif text-[15px] italic text-ink-2 transition-colors hover:border-accent hover:text-accent"
               >
                 {e}
@@ -105,7 +110,20 @@ function Note({ note }: { note: ExploreNote }) {
   const countries = note.countries.map((c) => countryByCode(c)).filter((c): c is NonNullable<typeof c> => Boolean(c));
   return (
     <article className="min-w-0">
-      <p className="kicker">Nota</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {note.novelty ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-2.5 py-0.5 text-[12px] font-medium text-accent">
+            <Sparkles size={12} /> Nuevo para ti
+          </span>
+        ) : (
+          <p className="kicker">Nota</p>
+        )}
+        {note.cachedAt && (
+          <span className="text-[12px] text-ink-3" title="Esta exploración se guardó en tu equipo para que salga al instante">
+            Guardada {formatAgo(note.cachedAt)}
+          </span>
+        )}
+      </div>
       <h1 className="mt-2 font-display text-[40px] leading-[1] tracking-[-0.01em] text-ink sm:text-[46px]">{note.title}</h1>
       {note.interpretation && <p className="mt-3 text-[14px] leading-relaxed text-ink-2">{note.interpretation}</p>}
       {note.chips.length > 0 && (
@@ -187,6 +205,8 @@ function Results() {
   const progress = useExplore((s) => s.progress);
   const error = useExplore((s) => s.error);
   const popularity = useExplore((s) => s.criteria.popularity);
+  const canRepeat = useExplore((s) => hasAnyFilter(s.criteria));
+  const novelty = Boolean(note?.novelty);
   const running = status === 'running';
   const title = note?.title ?? 'Exploración';
   const pop = popularityInfo(popularity);
@@ -226,6 +246,18 @@ function Results() {
               {running && (
                 <Button size="sm" variant="ghost" onClick={() => useExplore.getState().cancel()}>
                   Detener
+                </Button>
+              )}
+              {!running && results.length > 0 && (novelty || canRepeat) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={novelty ? <Sparkles size={14} /> : <RefreshCw size={14} />}
+                  title={novelty ? 'Otro país que nunca escuchaste' : 'Otras canciones para la misma búsqueda'}
+                  onClick={() => void (novelty ? useExplore.getState().discoverNew() : useExplore.getState().again())}
+                  {...(novelty ? hoverIntent(() => useExplore.getState().prepareNew(), 200) : {})}
+                >
+                  <span className="max-sm:hidden">{novelty ? 'Otro nuevo' : 'Otra selección'}</span>
                 </Button>
               )}
               <Button

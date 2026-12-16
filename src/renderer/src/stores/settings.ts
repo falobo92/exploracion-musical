@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { AiProviderId } from '@shared/types';
+import { DEFAULT_GATEWAY_MODEL, type AiProviderId } from '@shared/types';
 
 interface SettingsState {
   volume: number;
@@ -9,6 +9,8 @@ interface SettingsState {
   continueWithRadio: boolean;
   /** IA preferida: '' = la primera conectada; 'none' = no usar IA. */
   aiProvider: AiProviderId | '' | 'none';
+  /** Modelo de la IA de Vercel (versión web). */
+  gatewayModel: string;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -19,6 +21,7 @@ export const useSettings = create<SettingsState>()(
       muted: false,
       continueWithRadio: true,
       aiProvider: '',
+      gatewayModel: DEFAULT_GATEWAY_MODEL,
       set: (patch) => set(patch),
     }),
     { name: 'atlas.settings.v3' },
