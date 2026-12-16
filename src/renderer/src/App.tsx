@@ -4,6 +4,7 @@ import { startSync } from '@/lib/syncEngine';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
 import { usePlayer } from '@/stores/player';
+import { useUpdates } from '@/stores/updates';
 import { useUi } from '@/stores/ui';
 import { useIsMobile, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useShortcuts } from '@/hooks/useShortcuts';
@@ -49,7 +50,12 @@ function Shell() {
       void loadMap();
       void loadProfile();
     });
-    return usePlayer.getState().init();
+    const stopUpdates = useUpdates.getState().init();
+    const stopPlayer = usePlayer.getState().init();
+    return () => {
+      stopUpdates();
+      stopPlayer();
+    };
   }, []);
   useEffect(() => {
     if (!isDesktop && storage) startSync();

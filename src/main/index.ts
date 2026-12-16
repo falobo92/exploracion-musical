@@ -12,6 +12,7 @@ import { YouTubeService } from './youtube';
 import { SpotifyService } from './spotify';
 import { AccountsManager } from './accounts';
 import { PlayerController } from './player';
+import { Updater } from './updater';
 
 app.setName('Atlas Sónico');
 // El reproductor debe poder sonar sin clic previo dentro de su vista.
@@ -102,7 +103,7 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-function registerIpc(win: BrowserWindow): PlayerController {
+function registerIpc(win: BrowserWindow): { player: PlayerController; updater: Updater } {
   const ses = getServicesSession();
   const youtube = new YouTubeService(ses);
   const spotify = new SpotifyService(ses);
@@ -116,6 +117,7 @@ function registerIpc(win: BrowserWindow): PlayerController {
     (state: PlayerState) => send(IPC.playerState, state),
     (command: PlayerCommand) => send(IPC.playerCommand, command),
   );
+  const updater = new Updater((state) => send(IPC.updateChanged, state));
   const userAgent = `AtlasSonico/${app.getVersion()} (aplicación personal de escritorio)`;
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
@@ -172,6 +174,9 @@ function registerIpc(win: BrowserWindow): PlayerController {
       return undefined;
     },
     'system.version': () => app.getVersion(),
+    'system.updateState': () => updater.state(),
+    'system.updateCheck': () => updater.check(),
+    'system.updateInstall': () => updater.install(),
   };
 
   ipcMain.handle(IPC.invoke, async (event, channel: InvokeChannel, ...args: unknown[]) => {
@@ -182,14 +187,16 @@ function registerIpc(win: BrowserWindow): PlayerController {
   });
 
   ipcMain.on(IPC.playerViewEvent, (_event, payload: { type: string }) => player.handleViewEvent(payload));
-  return player;
+  return { player, updater };
 }
 
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   mainWindow = createWindow();
-  const player = registerIpc(mainWindow);
+  const { player, updater } = registerIpc(mainWindow);
+  updater.start();
   mainWindow.on('close', () => {
+    updater.stop();
     player.destroy();
     stopAi();
   });

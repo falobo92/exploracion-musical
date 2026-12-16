@@ -71,6 +71,12 @@ const bridge: AtlasBridge = {
   system: {
     openExternal: (url) => invoke('system.openExternal', url),
     version: () => invoke('system.version'),
+    updates: {
+      state: () => invoke('system.updateState'),
+      check: () => invoke('system.updateCheck'),
+      install: () => invoke('system.updateInstall'),
+      onChange: (listener) => subscribe(IPC.updateChanged, listener),
+    },
   },
 };
 

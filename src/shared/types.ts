@@ -248,3 +248,22 @@ export interface Rect {
   width: number;
   height: number;
 }
+
+/** Estado de las actualizaciones automáticas de la app de escritorio. */
+export interface UpdateState {
+  /**
+   * - unsupported: la web, el modo de desarrollo o Linux fuera de un AppImage.
+   * - idle: aún no se ha buscado. current: no hay nada nuevo.
+   * - checking / downloading: en curso. ready: descargada, se instala al reiniciar.
+   */
+  status: 'unsupported' | 'idle' | 'checking' | 'current' | 'downloading' | 'ready' | 'error';
+  /** Versión instalada. */
+  version: string;
+  /** Versión nueva encontrada (al descargar o lista para instalar). */
+  available?: string;
+  /** Avance de la descarga, de 0 a 100. */
+  progress?: number;
+  /** Última búsqueda, en milisegundos. */
+  checkedAt?: number;
+  error?: string;
+}

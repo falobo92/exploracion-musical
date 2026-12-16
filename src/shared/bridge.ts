@@ -15,6 +15,7 @@ import type {
   Rect,
   ServiceId,
   Track,
+  UpdateState,
 } from './types';
 
 export interface MusicBrainzQuery {
@@ -123,6 +124,15 @@ export interface AtlasBridge {
   system: {
     openExternal(url: string): Promise<void>;
     version(): Promise<string>;
+    /** Actualizaciones automáticas (solo la app de escritorio instalada). */
+    updates: {
+      state(): Promise<UpdateState>;
+      /** Busca ahora; si hay una versión nueva, la descarga en segundo plano. */
+      check(): Promise<UpdateState>;
+      /** Reinicia la app con la versión descargada. */
+      install(): Promise<void>;
+      onChange(listener: (state: UpdateState) => void): () => void;
+    };
   };
 }
 
@@ -163,13 +173,17 @@ export type InvokeChannel =
   | 'player.setVideoRect'
   | 'player.stop'
   | 'system.openExternal'
-  | 'system.version';
+  | 'system.version'
+  | 'system.updateState'
+  | 'system.updateCheck'
+  | 'system.updateInstall';
 
 export const IPC = {
   invoke: 'atlas:invoke',
   accountsChanged: 'atlas:accounts-changed',
   playerState: 'atlas:player-state',
   playerCommand: 'atlas:player-command',
+  updateChanged: 'atlas:update-changed',
   /** Eventos que envía el preload de la vista del reproductor. */
   playerViewEvent: 'atlas:player-view-event',
 } as const;

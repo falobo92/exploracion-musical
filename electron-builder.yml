@@ -25,4 +25,10 @@ linux:
   target: [AppImage]
   artifactName: AtlasSonico-${version}-linux-${arch}.${ext}
   category: AudioVideo
-publish: null
+# Las actualizaciones automáticas leen las «Releases» públicas de este repositorio.
+# El instalador se sube desde GitHub Actions (ver .github/workflows/desktop.yml), no desde aquí.
+publish:
+  provider: github
+  owner: falobo92
+  repo: exploracion-musical
+  releaseType: release

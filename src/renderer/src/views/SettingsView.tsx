@@ -7,6 +7,7 @@ import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
+import { useUpdates } from '@/stores/updates';
 import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
@@ -364,6 +365,41 @@ function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: str
   );
 }
 
+function UpdatesRow() {
+  const state = useUpdates((s) => s.state);
+  if (!state) return null;
+  if (state.status === 'unsupported') {
+    return <p className="mt-2 text-[12.5px] text-ink-3">Las actualizaciones automáticas funcionan en la app instalada (Windows o el AppImage de Linux).</p>;
+  }
+  const busy = state.status === 'checking' || state.status === 'downloading';
+  const text = {
+    idle: 'Busca versiones nuevas sola al abrir y cada 4 horas.',
+    checking: 'Buscando versiones nuevas…',
+    current: 'Tienes la última versión.',
+    downloading: `Descargando la versión ${state.available ?? 'nueva'}${state.progress ? ` · ${state.progress} %` : '…'}`,
+    ready: `La versión ${state.available} está lista. Se instala sola al cerrar la app.`,
+    error: state.error ?? 'No pude buscar actualizaciones.',
+  }[state.status];
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line px-3.5 py-2.5">
+      <p className={cx('flex min-w-0 flex-1 basis-60 items-center gap-2 text-[13px]', state.status === 'error' ? 'text-[#a8710f]' : 'text-ink-2')}>
+        {busy && <Spinner size={13} />}
+        {state.status === 'ready' && <span className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        {text}
+      </p>
+      {state.status === 'ready' ? (
+        <Button size="sm" variant="primary" onClick={() => useUpdates.getState().install()}>
+          Reiniciar y actualizar
+        </Button>
+      ) : (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void useUpdates.getState().check()}>
+          {state.status === 'error' ? 'Reintentar' : 'Buscar ahora'}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function SettingsView() {
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
   const [version, setVersion] = useState('');
@@ -432,6 +468,7 @@ export function SettingsView() {
               : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
             El país de cada artista se consulta en MusicBrainz, una base musical abierta.
           </p>
+          {isDesktop && <UpdatesRow />}
           <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
             Volver a explorar
           </button>

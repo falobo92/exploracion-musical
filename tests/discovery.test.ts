@@ -96,7 +96,11 @@ function fakeBridge(
     ai: { status: async () => ({ providers: [] }), login: reject, plan: reject },
     knowledge: { summary: async () => null },
     player: {} as AtlasBridge['player'],
-    system: { openExternal: async () => undefined, version: async () => 'test' },
+    system: {
+      openExternal: async () => undefined,
+      version: async () => 'test',
+      updates: { state: reject, check: reject, install: reject, onChange: () => () => undefined },
+    },
   } satisfies AtlasBridge & { queries: string[] };
   return bridge;
 }

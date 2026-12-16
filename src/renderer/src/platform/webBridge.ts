@@ -147,6 +147,13 @@ export function createWebBridge(): AtlasBridge {
         window.open(url, '_blank', 'noopener');
       },
       version: async () => 'web',
+      updates: {
+        // La web se actualiza sola con cada despliegue: no hay nada que instalar.
+        state: async () => ({ status: 'unsupported', version: 'web' }),
+        check: async () => ({ status: 'unsupported', version: 'web' }),
+        install: async () => undefined,
+        onChange: () => () => undefined,
+      },
     },
   };
 }

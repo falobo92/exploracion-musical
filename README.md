@@ -82,19 +82,26 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
 
 La forma fácil, sin instalar nada para compilar:
 
-1. En GitHub, abre la pestaña **Actions** del repositorio y entra en **Instaladores de escritorio**.
-2. Abre la ejecución más reciente con el tilde verde y baja hasta **Artifacts**.
-3. Descarga el de tu sistema (hace falta haber iniciado sesión en GitHub):
-   - **AtlasSonico-Windows**: dentro viene `AtlasSonico-<versión>-setup.exe`.
-   - **AtlasSonico-Linux**: `…-linux-x64.AppImage` (dale permiso de ejecución y ábrelo).
-4. Descomprime el .zip y abre el instalador.
+1. Abre [la última versión](https://github.com/falobo92/exploracion-musical/releases/latest) en **Releases**
+   (no hace falta cuenta de GitHub).
+2. Descarga el de tu sistema:
+   - **Windows**: `AtlasSonico-<versión>-setup.exe`.
+   - **Linux**: `AtlasSonico-<versión>-linux-x86_64.AppImage` (dale permiso de ejecución y ábrelo).
+3. Abre el instalador.
 
 Los instaladores no llevan firma de pago, así que el sistema avisa la primera vez:
 
 - **Windows** («Windows protegió su PC»): «Más información» → «Ejecutar de todas formas».
 
-Se generan solos cada vez que se suben cambios a `main`. Con una etiqueta `v*` (por ejemplo `v2.0.1`) además
-se publica una versión en **Releases** con los instaladores, que no caduca (los de Actions duran 30 días).
+### Actualizaciones automáticas
+
+Cada cambio que se sube a `main` se publica solo como una versión nueva (2.0.N) en **Releases**. La app
+instalada la busca al abrirse y cada 4 horas, la descarga en segundo plano y avisa cuando está lista:
+pulsa «Reiniciar ahora» o simplemente ciérrala, y la próxima vez abre actualizada. Tus ajustes, sesiones,
+historial y listas se conservan. El estado se ve en Ajustes → Acerca de, con el botón «Buscar ahora».
+
+En Linux se actualiza sola el AppImage. Se guardan las 5 versiones más recientes; las ramas de trabajo
+solo generan instaladores de prueba en **Actions → Instaladores de escritorio → Artifacts** (duran 30 días).
 
 Una vez instalada: Ajustes → Cuentas para tu YouTube Music, y Ajustes → Inteligencia artificial para tu
 Claude, ChatGPT o Gemini (instala antes su herramienta, ver la tabla de arriba).
