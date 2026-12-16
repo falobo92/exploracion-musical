@@ -116,7 +116,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       variant: hooks.variant || undefined,
       avoidArtists: hooks.known?.names.length ? hooks.known.names.slice(0, 60) : undefined,
     };
-    const by = ai.id === 'gateway' ? 'Escrito por la IA de tu cuenta de Vercel' : `Escrito por ${ai.label} con tu cuenta`;
+    const by =
+      ai.id === 'gateway' ? 'Escrito por la IA de tu cuenta de Vercel' : ai.id === 'geminiKey' ? 'Escrito por Gemini con tu clave de Google' : `Escrito por ${ai.label} con tu cuenta`;
     plan = bridge.ai.plan(request, ai.id).then(
       (p) => {
         patch({
@@ -132,7 +133,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       async (error) => {
         const message = isLoginError(error) ? `${ai.label} no tiene la sesión iniciada.` : errorMessage(error);
         story = fromWikipedia(message);
-        if (isLoginError(error) && ai.id !== 'gateway') void useAccounts.getState().refreshAi();
+        if (isLoginError(error) && ai.id !== 'gateway' && ai.id !== 'geminiKey') void useAccounts.getState().refreshAi();
         return null;
       },
     );

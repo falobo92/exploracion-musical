@@ -17,10 +17,28 @@ const desktopOnly = (what: string) => () =>
 
 const DISCONNECTED: AccountsState = { youtube: { connected: false }, spotify: { connected: false } };
 
-/** Modelo elegido para la IA de Vercel (lo fija Ajustes). */
-let gatewayModel: string | undefined;
-export function setGatewayModel(model: string | undefined): void {
-  gatewayModel = model;
+/** Modelos elegidos en Ajustes para cada IA de la versión web. */
+const models = { gateway: undefined as string | undefined, gemini: '' };
+export function setAiModels(next: { gateway?: string; gemini?: string }): void {
+  models.gateway = next.gateway;
+  models.gemini = next.gemini ?? '';
+}
+
+/** Lo que el servidor cuenta de Gemini con tu clave (sin la clave). */
+export interface GeminiKeyStatus {
+  configured: boolean;
+  source: 'settings' | 'env' | null;
+  hint?: string;
+  savedAt?: number;
+  models: Array<{ id: string; label: string; hint?: string }>;
+  canSave: boolean;
+  error?: string;
+}
+
+interface WebAiStatus {
+  available: boolean;
+  gatewayBlocked?: string;
+  gemini?: GeminiKeyStatus;
 }
 
 export function createWebBridge(): AtlasBridge {
@@ -28,20 +46,34 @@ export function createWebBridge(): AtlasBridge {
   let player: IframePlayer | null = null;
   const getPlayer = () => (player ??= new IframePlayer());
 
-  const gatewayStatus = async (): Promise<AiProviderStatus> => {
+  const serverAi = async (): Promise<AiProviderStatus[]> => {
+    let status: WebAiStatus | null = null;
     try {
-      const status = await call<{ available: boolean }>('ai/status');
-      return {
+      status = await call<WebAiStatus>('ai/status');
+    } catch {
+      status = null;
+    }
+    const gemini = status?.gemini;
+    const geminiModel = gemini?.models.find((m) => m.id === models.gemini) ?? gemini?.models[0];
+    return [
+      {
+        id: 'geminiKey',
+        label: 'Gemini',
+        installed: true,
+        signedIn: Boolean(gemini?.configured),
+        account: gemini?.configured ? [geminiModel?.label, gemini.hint && `clave …${gemini.hint}`].filter(Boolean).join(' · ') : undefined,
+        error: gemini?.error,
+      },
+      {
         id: 'gateway',
         label: 'IA de Vercel',
-        installed: status.available,
-        signedIn: status.available,
-        account: gatewayModel,
-        error: status.available ? undefined : 'Disponible cuando la app está desplegada en Vercel.',
-      };
-    } catch {
-      return { id: 'gateway', label: 'IA de Vercel', installed: false, signedIn: false };
-    }
+        installed: Boolean(status?.available),
+        // Si Vercel acaba de pedir tarjeta, no se elige sola (se vuelve a probar en 1 h).
+        signedIn: Boolean(status?.available) && !status?.gatewayBlocked,
+        account: models.gateway,
+        error: status?.available ? status.gatewayBlocked : undefined,
+      },
+    ];
   };
 
   return {
@@ -81,12 +113,13 @@ export function createWebBridge(): AtlasBridge {
     },
     ai: {
       status: async () => {
-        const [gateway, ollama] = await Promise.all([gatewayStatus(), ollamaStatus((url, init) => fetch(url, init))]);
-        return { providers: [gateway, ollama] };
+        const [server, ollama] = await Promise.all([serverAi(), ollamaStatus((url, init) => fetch(url, init))]);
+        return { providers: [...server, ollama] };
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
       plan: async (request, provider) => {
-        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: gatewayModel } });
+        if (provider === 'geminiKey') return call<AiPlan>('ai/plan', { body: { request, provider: 'gemini', model: models.gemini || undefined } });
+        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: models.gateway } });
         if (provider === 'ollama') return ollamaPlan((url, init) => fetch(url, init), request);
         throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
       },

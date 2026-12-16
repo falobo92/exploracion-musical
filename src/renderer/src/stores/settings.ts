@@ -11,6 +11,8 @@ interface SettingsState {
   aiProvider: AiProviderId | '' | 'none';
   /** Modelo de la IA de Vercel (versión web). */
   gatewayModel: string;
+  /** Modelo de Gemini con tu clave (versión web); '' = el recomendado. */
+  geminiModel: string;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -22,6 +24,7 @@ export const useSettings = create<SettingsState>()(
       continueWithRadio: true,
       aiProvider: '',
       gatewayModel: DEFAULT_GATEWAY_MODEL,
+      geminiModel: '',
       set: (patch) => set(patch),
     }),
     { name: 'atlas.settings.v3' },

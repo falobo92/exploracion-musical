@@ -159,3 +159,137 @@ describe('IA de Vercel: motivos de rechazo', () => {
     }
   });
 });
+
+describe('Gemini con tu clave', () => {
+  const MODELS = {
+    models: [
+      { name: 'models/gemini-9.5-pro', displayName: 'Gemini 9.5 Pro', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-9.5-flash', displayName: 'Gemini 9.5 Flash', supportedGenerationMethods: ['generateContent', 'countTokens'] },
+      { name: 'models/gemini-9.5-flash-001', displayName: 'Gemini 9.5 Flash 001', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-9.5-flash-lite', displayName: 'Gemini 9.5 Flash-Lite', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-9.0-flash', displayName: 'Gemini 9.0 Flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-9.6-flash-preview-11-2026', displayName: 'Gemini 9.6 Flash Preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-9.5-flash-image', displayName: 'Imagen', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-9', displayName: 'Embedding', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-flash-latest', displayName: 'Alias', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemma-9', displayName: 'Gemma', supportedGenerationMethods: ['generateContent'] },
+    ],
+  };
+  const PLAN = {
+    title: 'Rock andino',
+    interpretation: 'Rock con zampoñas',
+    story: 'Una nota.',
+    queries: ['rock andino zampoña'],
+    tags: ['andean rock'],
+    countries: ['BO'],
+    avoid: [],
+    picks: [{ artist: 'Banda', title: 'Tema', country: 'BO', year: '1985', why: 'Zampoñas.' }],
+  };
+  const answer = (plan: unknown) => ({ candidates: [{ content: { parts: [{ text: 'pensando…', thought: true }, { text: JSON.stringify(plan) }] }, finishReason: 'STOP' }] });
+  const googleError = (status: number, message: string, reason?: string) =>
+    new Response(JSON.stringify({ error: { code: status, message, status: 'X', details: reason ? [{ reason }] : [] } }), { status });
+
+  let original: typeof fetch;
+  let calls: Array<{ url: string; body?: Record<string, unknown>; key: string | null }>;
+  let respond: (url: string, body?: Record<string, unknown>) => Response;
+
+  beforeEach(async () => {
+    const { resetGeminiForTests } = await import('../server/gemini');
+    resetGeminiForTests();
+    original = globalThis.fetch;
+    calls = [];
+    globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+      const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      calls.push({ url: String(input), body, key: new Headers(init.headers).get('x-goog-api-key') });
+      return respond(String(input), body);
+    }) as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = original;
+  });
+
+  async function signedIn(): Promise<string> {
+    return sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+  }
+
+  it('ordena los modelos: estable antes que vista previa, Flash, Flash-Lite y luego Pro', async () => {
+    const { rankModels, modelChain } = await import('../server/gemini');
+    const ranked = rankModels(MODELS.models);
+    expect(ranked.map((m) => m.id)).toEqual(['gemini-9.5-flash', 'gemini-9.0-flash', 'gemini-9.5-flash-lite', 'gemini-9.5-pro', 'gemini-9.6-flash-preview-11-2026']);
+    expect(modelChain(ranked, 'gemini-9.5-pro')).toEqual(['gemini-9.5-pro', 'gemini-9.5-flash', 'gemini-9.0-flash']);
+    expect(modelChain(ranked, 'no-existe')[0]).toBe('gemini-9.5-flash');
+  });
+
+  it('clasifica los errores de Google', async () => {
+    const { classifyGemini } = await import('../server/gemini');
+    expect(classifyGemini({ status: 400, message: 'API key not valid. Please pass a valid API key.', reason: 'API_KEY_INVALID' }).kind).toBe('badkey');
+    expect(classifyGemini({ status: 429, message: 'Quota exceeded', state: 'RESOURCE_EXHAUSTED' }).kind).toBe('quota');
+    expect(classifyGemini({ status: 404, message: 'models/x is not found' }).kind).toBe('gone');
+    expect(classifyGemini({ status: 400, message: 'Unknown name "thinkingLevel"' }).kind).toBe('invalid');
+    expect(classifyGemini({ status: 503, message: 'The model is overloaded.' }).kind).toBe('busy');
+  });
+
+  it('rechaza una clave que Google no acepta y no la guarda', async () => {
+    respond = () => googleError(400, 'API key not valid. Please pass a valid API key.', 'API_KEY_INVALID');
+    const cookie = await signedIn();
+    const res = await request('ai/gemini', { cookie, body: { action: 'save', key: 'AIzaClaveFalsaDePrueba0000000000000000' } });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/no aceptó esa clave/);
+    expect((await (await request('ai/gemini', { cookie })).json()).configured).toBe(false);
+  });
+
+  it('guarda la clave, nunca la devuelve y explora con respaldo de modelos', async () => {
+    const key = 'AIzaClaveBuenaDePrueba1111111111111111';
+    let generate = 0;
+    respond = (url, body) => {
+      if (url.includes('/models?')) return new Response(JSON.stringify(MODELS));
+      generate++;
+      const config = body?.generationConfig as Record<string, unknown>;
+      // El primer modelo no acepta «thinkingConfig» y después se queda sin cuota: pasa al siguiente.
+      if (url.includes('gemini-9.5-flash:')) return config.thinkingConfig ? googleError(400, 'Unknown name "thinkingConfig"') : googleError(429, 'Quota exceeded');
+      return new Response(JSON.stringify(answer(PLAN)));
+    };
+    const cookie = await signedIn();
+
+    const saved = await request('ai/gemini', { cookie, body: { action: 'save', key } });
+    const savedText = await saved.text();
+    expect(saved.status).toBe(200);
+    expect(savedText).not.toContain(key);
+    expect(JSON.parse(savedText)).toMatchObject({ configured: true, source: 'settings', hint: key.slice(-4) });
+
+    const status = await (await request('ai/status', { cookie })).json();
+    expect(status.gemini.configured).toBe(true);
+    expect(status.gemini.models[0].id).toBe('gemini-9.5-flash');
+
+    const res = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'rock con zampoñas', popularity: 'any', count: 10 } } });
+    expect(res.status).toBe(200);
+    const plan = await res.json();
+    expect(plan.title).toBe('Rock andino');
+    expect(plan.picks[0]).toMatchObject({ artist: 'Banda', countryCode: 'BO' });
+    expect(generate).toBe(3);
+    expect(calls.filter((c) => c.url.includes(':generateContent')).map((c) => c.url.split('/models/')[1].split(':')[0])).toEqual([
+      'gemini-9.5-flash',
+      'gemini-9.5-flash',
+      'gemini-9.0-flash',
+    ]);
+    expect(calls.every((c) => c.key === key && !c.url.includes(key))).toBe(true);
+    const first = calls.find((c) => c.url.includes(':generateContent'))!.body!;
+    expect(first.systemInstruction).toBeTruthy();
+    expect((first.generationConfig as Record<string, unknown>).responseJsonSchema).toBeTruthy();
+
+    const removed = await (await request('ai/gemini', { cookie, body: { action: 'remove' } })).json();
+    expect(removed.configured).toBe(false);
+    const after = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'otra cosa', popularity: 'any', count: 10 } } });
+    expect(after.status).toBe(501);
+  });
+
+  it('si se acaba la cuota en todos los modelos lo dice claro', async () => {
+    respond = (url) => (url.includes('/models?') ? new Response(JSON.stringify(MODELS)) : googleError(429, 'Quota exceeded'));
+    const cookie = await signedIn();
+    await request('ai/gemini', { cookie, body: { action: 'save', key: 'AIzaClaveSinCuota22222222222222222222' } });
+    const res = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'cumbia sin cuota', popularity: 'any', count: 10 } } });
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toMatch(/cuota gratis/);
+  });
+});

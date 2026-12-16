@@ -10,7 +10,7 @@ import { cached, cacheKey } from './cache';
  */
 
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions';
-const SYSTEM =
+export const SYSTEM =
   'Eres el curador musical de una app personal de descubrimiento de música del mundo. Respondes solo con el objeto JSON pedido, en español, sin markdown ni texto adicional.';
 
 export interface AiContext {
@@ -30,8 +30,8 @@ export function pickModel(model: unknown): string {
   return GATEWAY_MODELS.some((m) => m.id === model) ? (model as string) : DEFAULT_GATEWAY_MODEL;
 }
 
-/** Por qué la AI Gateway rechazó: falta tarjeta, el modelo no está en el plan gratis, token o reglas. */
-export type GatewayRefusal = 'billing' | 'model' | 'auth' | 'other';
+/** Por qué la IA rechazó: falta tarjeta, el modelo no está en el plan gratis, token, cuota o reglas. */
+export type GatewayRefusal = 'billing' | 'model' | 'auth' | 'quota' | 'other';
 
 export class AiError extends Error {
   constructor(
@@ -97,7 +97,7 @@ export function refusalError(status: number, detail: string): AiError {
   const d = detail.toLowerCase();
   if (/credit card|payment method|customer_verification|billing|tarjeta/.test(d)) {
     return new AiError(
-      'Para usar el crédito gratis de la IA, Vercel pide una tarjeta registrada en tu equipo (Settings → Billing). No cobra mientras no compres créditos.',
+      'La IA de Vercel pide una tarjeta registrada en tu equipo (Settings → Billing). Sin tarjeta: pega una clave gratis de Gemini en Ajustes → Inteligencia artificial.',
       'UNSUPPORTED',
       'billing',
     );

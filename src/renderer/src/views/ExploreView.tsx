@@ -24,13 +24,14 @@ function AiLine() {
       {ai ? (
         <>
           <span className="mr-1.5 inline-block size-1.5 translate-y-[-1px] rounded-full bg-accent" />
-          {ai.label} con tu cuenta escribirá una nota sobre el estilo y elegirá canciones concretas.
+          {ai.id === 'geminiKey' ? 'Gemini con tu clave' : ai.id === 'gateway' ? 'La IA de Vercel' : `${ai.label} con tu cuenta`} escribirá una nota sobre el estilo y elegirá canciones
+          concretas.
         </>
       ) : (
         <>
           Sin IA conectada, la nota sale de Wikipedia.{' '}
           <button type="button" onClick={() => useUi.getState().setView('settings')} className="text-accent hover:underline">
-            {isDesktop ? 'Conectar Claude, ChatGPT o Gemini' : 'Activar la IA de tu cuenta de Vercel'}
+            {isDesktop ? 'Conectar Claude, ChatGPT o Gemini' : 'Activar Gemini gratis'}
           </button>
         </>
       )}

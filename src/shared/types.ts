@@ -117,9 +117,10 @@ export type Popularity = 'hidden' | 'cult' | 'any' | 'known';
  * Asistentes de IA que la app puede usar con TU cuenta, sin claves:
  * se apoya en las herramientas oficiales de línea de comandos que inicias tú
  * (Claude Code, Gemini CLI, Codex CLI con ChatGPT) o en Ollama local.
- * En la versión web se usa la AI Gateway de tu cuenta de Vercel (`gateway`), también sin claves.
+ * En la versión web: Gemini con tu clave gratis de Google AI Studio (`geminiKey`) o la AI Gateway
+ * de tu cuenta de Vercel (`gateway`).
  */
-export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama' | 'gateway';
+export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama' | 'gateway' | 'geminiKey';
 
 export interface AiProviderStatus {
   id: AiProviderId;

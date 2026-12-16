@@ -9,6 +9,7 @@ import { useUi } from '@/stores/ui';
 import { Button, IconButton, Kbd, Segmented, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
+import { GeminiKeySettings } from '@/components/GeminiKeySettings';
 
 const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -66,8 +67,12 @@ const AI_NOTES: Record<string, string> = {
   chatgpt: 'Usa Codex con tu cuenta de ChatGPT (Plus, Pro o Team).',
   gemini: 'Usa Gemini CLI con tu cuenta de Google.',
   ollama: 'Un modelo que corre en tu equipo, sin cuenta.',
-  gateway: 'La AI Gateway de tu cuenta de Vercel, sin claves. Vercel incluye crédito gratis cada mes.',
+  gateway: 'La AI Gateway de tu cuenta de Vercel. Su crédito gratis pide una tarjeta registrada en Vercel.',
+  geminiKey: 'Gemini de Google con tu clave gratis de AI Studio. Sin tarjeta; funciona también en el celular.',
 };
+
+/** Solo las herramientas del escritorio se conectan con «Iniciar sesión». */
+const CLI_LOGIN = new Set(['claude', 'chatgpt', 'gemini']);
 
 function GatewayModel() {
   const model = useSettings((s) => s.gatewayModel);
@@ -84,6 +89,7 @@ function GatewayModel() {
 }
 
 function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
+  if (p.id === 'geminiKey' && !p.signedIn) return { text: 'Falta pegar tu clave', tone: 'muted' };
   if (!p.installed) {
     const text = p.id === 'ollama' ? 'No detectado' : p.id === 'gateway' ? 'Se activa al desplegar en Vercel' : 'No instalado';
     return { text, tone: 'muted' };
@@ -120,6 +126,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         </div>
         <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
         {provider.id === 'gateway' && usable && <GatewayModel />}
+        {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
@@ -135,7 +142,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         )}
       </div>
       <div className="shrink-0">
-        {provider.installed && provider.signedIn === false && provider.id !== 'ollama' ? (
+        {provider.installed && provider.signedIn === false && CLI_LOGIN.has(provider.id) ? (
           <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
             {busy ? 'Esperando…' : 'Iniciar sesión'}
           </Button>
@@ -168,8 +175,8 @@ function AiSection() {
           </>
         ) : (
           <>
-            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web usa la <b className="font-medium text-ink">IA de tu cuenta de Vercel</b>{' '}
-            (sin claves) o un Ollama abierto en tu equipo. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
+            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web lo más simple es{' '}
+            <b className="font-medium text-ink">Gemini con tu clave gratis</b> de Google. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
           </>
         )
       }
@@ -187,7 +194,7 @@ function AiSection() {
     >
       {!checked ? (
         <div className="flex items-center gap-2 py-4 text-[13px] text-ink-3">
-          <Spinner /> Buscando Claude, ChatGPT, Gemini y Ollama en este equipo…
+          <Spinner /> {isDesktop ? 'Buscando Claude, ChatGPT, Gemini y Ollama en este equipo…' : 'Revisando la IA disponible…'}
         </div>
       ) : (
         <div role="radiogroup" aria-label="IA para explorar">
@@ -212,7 +219,9 @@ function AiSection() {
           </div>
         </div>
       )}
-      {!isDesktop && <p className="mt-2 text-[12.5px] text-ink-3">Claude, ChatGPT y Gemini con tu suscripción funcionan en la app de escritorio.</p>}
+      {!isDesktop && (
+        <p className="mt-2 text-[12.5px] text-ink-3">Para usar tus suscripciones de Claude, ChatGPT o Gemini, abre la app de escritorio: allí inician sesión con tu cuenta.</p>
+      )}
     </Section>
   );
 }

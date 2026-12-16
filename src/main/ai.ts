@@ -20,7 +20,7 @@ import type { AiPlan, AiPlanRequest, AiProviderId, AiProviderStatus, AiStatus } 
  * Solo se les pide texto: sin herramientas, sin permisos de edición, en una carpeta temporal vacía.
  */
 
-type CliId = Exclude<AiProviderId, 'ollama' | 'gateway'>;
+type CliId = Exclude<AiProviderId, 'ollama' | 'gateway' | 'geminiKey'>;
 
 interface CliSpec {
   bin: string;
@@ -289,7 +289,7 @@ export async function aiLogin(provider: AiProviderId, ollama: () => Promise<AiPr
     await shell.openExternal('https://ollama.com/download');
     return aiStatus(ollama, true);
   }
-  if (provider === 'gateway') throw new Error(encodeBridgeError('UNSUPPORTED', 'La IA de Vercel se usa en la versión web.'));
+  if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `Primero instala ${spec.label}: ${spec.install}`));
@@ -419,7 +419,7 @@ async function planWithGemini(bin: string, prompt: string, cwd: string): Promise
 
 export async function aiPlan(provider: AiProviderId, request: AiPlanRequest, ctx: PlanPromptContext, ollamaPlan: () => Promise<AiPlan>): Promise<AiPlan> {
   if (provider === 'ollama') return ollamaPlan();
-  if (provider === 'gateway') throw new Error(encodeBridgeError('UNSUPPORTED', 'La IA de Vercel se usa en la versión web.'));
+  if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));

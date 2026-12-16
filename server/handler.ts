@@ -13,6 +13,7 @@ import {
   type Session,
 } from './auth';
 import { AiError, aiAvailable, aiPlan } from './ai';
+import { geminiPlan, geminiStatus, removeGeminiKey, saveGeminiKey } from './gemini';
 import { kv } from './store';
 import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
@@ -92,6 +93,8 @@ const num = (value: string | null, fallback: number, max: number) => {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), max) : fallback;
 };
+
+const GATEWAY_BLOCKED = 'atlas:ai:gateway:blocked';
 
 const POPULARITY = new Set<Popularity>(['hidden', 'cult', 'any', 'known']);
 
@@ -227,17 +230,35 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       }
     }
 
-    // ── IA (AI Gateway de tu cuenta de Vercel) ──
+    // ── IA: Gemini con tu clave gratis, o la AI Gateway de tu cuenta de Vercel ──
     if (path === '/api/ai/status' && method === 'GET') {
-      return json({ available: aiAvailable(ctx), models: GATEWAY_MODELS });
+      const [gemini, gatewayBlocked] = await Promise.all([geminiStatus(), kv().get<string>(GATEWAY_BLOCKED).catch(() => null)]);
+      return json({ available: aiAvailable(ctx), models: GATEWAY_MODELS, gatewayBlocked: gatewayBlocked ?? undefined, gemini });
+    }
+    if (path === '/api/ai/gemini') {
+      if (method === 'GET') return json(await geminiStatus());
+      if (method === 'POST') {
+        const data = await body<{ action?: string; key?: string }>(request, 4096);
+        try {
+          if (data?.action === 'remove') return json(await removeGeminiKey());
+          if (data?.action === 'save' && typeof data.key === 'string') return json(await saveGeminiKey(data.key));
+          return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+        } catch (error) {
+          if (error instanceof AiError) return fail(400, 'BAD_REQUEST', error.message);
+          return upstreamError(error);
+        }
+      }
     }
     if (path === '/api/ai/plan' && method === 'POST') {
-      const data = await body<{ request?: unknown; model?: string; fresh?: boolean }>(request, 16 * 1024);
+      const data = await body<{ request?: unknown; provider?: string; model?: string; fresh?: boolean }>(request, 16 * 1024);
       const req = planRequest(data?.request);
       if (!req) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
       try {
+        if (data?.provider === 'gemini') return json(await geminiPlan(req, data.model, Boolean(data.fresh)));
         return json(await aiPlan(req, data?.model, ctx, Boolean(data?.fresh)));
       } catch (error) {
+        // Recordar (1 h) que Vercel pide tarjeta, para avisarlo en Ajustes sin gastar otra petición.
+        if (error instanceof AiError && error.refusal === 'billing') await kv().set(GATEWAY_BLOCKED, error.message, { ttlSec: 3600 }).catch(() => undefined);
         return upstreamError(error);
       }
     }

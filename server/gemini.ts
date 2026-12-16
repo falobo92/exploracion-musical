@@ -1,0 +1,364 @@
+import { createHash } from 'node:crypto';
+import type { AiPlan, AiPlanRequest } from '../src/shared/types';
+import { PLAN_SCHEMA, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
+import { AiError, SYSTEM } from './ai';
+import { cached, cacheKey } from './cache';
+import { kv } from './store';
+
+/**
+ * Gemini con TU clave gratis de Google AI Studio (versión web).
+ *
+ * La clave la pegas en Ajustes y se guarda en tu Redis privado (nunca en el repositorio ni en el
+ * navegador; la interfaz solo ve sus últimos 4 caracteres). También sirve la variable
+ * `GEMINI_API_KEY` del proyecto en Vercel. Los modelos se descubren con tu propia clave, así
+ * que cuando Google publica o retira uno no hay que tocar el código.
+ */
+
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+const STORE_KEY = 'atlas:ai:gemini';
+export const GEMINI_KEY_PAGE = 'https://aistudio.google.com/apikey';
+
+interface StoredKey {
+  key: string;
+  savedAt: number;
+}
+
+export interface GeminiModel {
+  id: string;
+  label: string;
+  hint?: string;
+}
+
+export interface GeminiStatus {
+  configured: boolean;
+  /** De dónde sale la clave: guardada en Ajustes o variable de entorno. */
+  source: 'settings' | 'env' | null;
+  /** Últimos 4 caracteres, para reconocerla. */
+  hint?: string;
+  savedAt?: number;
+  /** Modelos que tu clave puede usar, el recomendado primero. */
+  models: GeminiModel[];
+  /** Se puede guardar desde Ajustes (hay Redis). */
+  canSave: boolean;
+  error?: string;
+}
+
+/* ───────────── La clave ───────────── */
+
+let keyCache: { at: number; value: StoredKey | null } | null = null;
+const KEY_CACHE_MS = 30_000;
+
+async function storedKey(): Promise<StoredKey | null> {
+  if (keyCache && Date.now() - keyCache.at < KEY_CACHE_MS) return keyCache.value;
+  const store = kv();
+  const value = store.persistent ? await store.get<StoredKey>(STORE_KEY).catch(() => null) : null;
+  keyCache = { at: Date.now(), value: value?.key ? value : null };
+  return keyCache.value;
+}
+
+async function activeKey(): Promise<{ key: string; source: 'settings' | 'env'; savedAt?: number } | null> {
+  const saved = await storedKey();
+  if (saved) return { key: saved.key, source: 'settings', savedAt: saved.savedAt };
+  const env = process.env.GEMINI_API_KEY?.trim();
+  return env ? { key: env, source: 'env' } : null;
+}
+
+const fingerprint = (key: string) => createHash('sha256').update(key).digest('base64url').slice(0, 12);
+
+/** Formato plausible de clave (las de AI Studio empiezan por «AIza», pero no se exige). */
+export function looksLikeKey(key: string): boolean {
+  return /^[\w.-]{20,200}$/.test(key);
+}
+
+/* ───────────── Errores de Google ───────────── */
+
+interface GoogleError {
+  status: number;
+  message: string;
+  reason?: string;
+  state?: string;
+}
+
+function readError(status: number, text: string): GoogleError {
+  try {
+    const data = JSON.parse(text) as { error?: { message?: string; status?: string; details?: Array<{ reason?: string }> } };
+    const err = data.error ?? {};
+    return {
+      status,
+      message: (err.message ?? text).replace(/\s+/g, ' ').trim().slice(0, 240),
+      reason: err.details?.find((d) => d.reason)?.reason,
+      state: err.status,
+    };
+  } catch {
+    return { status, message: text.replace(/\s+/g, ' ').trim().slice(0, 240) };
+  }
+}
+
+/** Qué hacer con cada respuesta de error de Google. */
+export function classifyGemini(error: GoogleError): { kind: 'badkey' | 'denied' | 'quota' | 'gone' | 'busy' | 'invalid' | 'other'; message: string } {
+  const m = error.message.toLowerCase();
+  if (error.reason === 'API_KEY_INVALID' || /api key (not valid|expired|invalid)/.test(m)) {
+    return { kind: 'badkey', message: 'Google no acepta la clave de Gemini guardada. Crea una nueva en AI Studio y pégala en Ajustes.' };
+  }
+  if (error.status === 429 || error.state === 'RESOURCE_EXHAUSTED') {
+    return { kind: 'quota', message: 'Se acabó la cuota gratis de Gemini por ahora. Vuelve a intentar en un rato (el límite diario se renueva cada día).' };
+  }
+  if (error.status === 404) return { kind: 'gone', message: `Ese modelo de Gemini ya no está disponible (${error.message}).` };
+  if (error.status === 403) {
+    if (/location|region|country/.test(m)) return { kind: 'other', message: `Gemini no está disponible desde la región del servidor (${error.message}).` };
+    return { kind: 'denied', message: `Tu clave no tiene acceso a este modelo de Gemini (${error.message}).` };
+  }
+  if (error.status === 400 && /location|region|country/.test(m)) {
+    return { kind: 'other', message: `Gemini no está disponible desde la región del servidor (${error.message}).` };
+  }
+  if (error.status === 400) return { kind: 'invalid', message: `Gemini rechazó la petición (${error.message}).` };
+  if (error.status >= 500) return { kind: 'busy', message: 'Gemini está saturado en este momento. Intenta de nuevo en unos segundos.' };
+  return { kind: 'other', message: `Gemini respondió ${error.status}: ${error.message}` };
+}
+
+class GeminiCallError extends Error {
+  constructor(
+    readonly kind: ReturnType<typeof classifyGemini>['kind'],
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function google(key: string, path: string, init: { body?: unknown; timeoutMs?: number } = {}): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, {
+      method: init.body === undefined ? 'GET' : 'POST',
+      headers: { 'x-goog-api-key': key, ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+    });
+  } catch (error) {
+    throw new AiError(`No se pudo hablar con Gemini (${error instanceof Error ? error.message : String(error)}).`, 'NETWORK');
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    const { kind, message } = classifyGemini(readError(res.status, text));
+    throw new GeminiCallError(kind, message);
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new GeminiCallError('other', 'Gemini devolvió una respuesta ilegible.');
+  }
+}
+
+/* ───────────── Modelos ───────────── */
+
+interface RawModel {
+  name?: string;
+  displayName?: string;
+  supportedGenerationMethods?: string[];
+}
+
+/** Modelos de texto útiles, sin variantes de imagen, voz, embeddings ni alias duplicados. */
+const NOT_TEXT = /embed|image|imagen|veo|tts|audio|speech|native|live|robotics|computer|aqa|learnlm|gemma|banana|research|-latest$|exp-\d|thinking-exp/i;
+
+const version = (id: string) => Number(id.match(/^gemini-(\d+(?:\.\d+)?)/)?.[1] ?? 0);
+const tier = (id: string) => (/flash-lite|flash-8b/.test(id) ? 1 : /flash/.test(id) ? 0 : /pro/.test(id) ? 2 : 3);
+const preview = (id: string) => /preview|exp/.test(id);
+
+function hintFor(id: string): string {
+  const parts = [tier(id) === 0 ? 'Rápido y bueno' : tier(id) === 1 ? 'Más ligero, más cuota gratis' : tier(id) === 2 ? 'Más cuidadoso; puede no tener cuota gratis' : 'Otro modelo'];
+  if (preview(id)) parts.push('vista previa');
+  return parts.join(' · ');
+}
+
+export function rankModels(raw: RawModel[]): GeminiModel[] {
+  const ids = new Set<string>();
+  const models: GeminiModel[] = [];
+  for (const m of raw) {
+    const id = (m.name ?? '').replace(/^models\//, '');
+    if (!id.startsWith('gemini-') || NOT_TEXT.test(id) || ids.has(id)) continue;
+    if (!(m.supportedGenerationMethods ?? []).includes('generateContent')) continue;
+    ids.add(id);
+    models.push({ id, label: (m.displayName || id).replace(/\s*\(.*\)$/, ''), hint: hintFor(id) });
+  }
+  // Las versiones fijadas («-001») sobran si está el modelo base.
+  const visible = models.filter((m) => !(/-\d{3}$/.test(m.id) && ids.has(m.id.replace(/-\d{3}$/, ''))));
+  return visible
+    .sort(
+      (a, b) =>
+        Number(preview(a.id)) - Number(preview(b.id)) ||
+        tier(a.id) - tier(b.id) ||
+        version(b.id) - version(a.id) ||
+        a.id.length - b.id.length ||
+        a.id.localeCompare(b.id),
+    )
+    .slice(0, 8);
+}
+
+async function listModels(key: string, fresh = false): Promise<GeminiModel[]> {
+  return cached(
+    cacheKey('gemini-models', fingerprint(key)),
+    6 * 3600,
+    async () => {
+      const raw: RawModel[] = [];
+      let token = '';
+      for (let page = 0; page < 4; page++) {
+        const data = (await google(key, `/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`)) as { models?: RawModel[]; nextPageToken?: string };
+        raw.push(...(data.models ?? []));
+        if (!data.nextPageToken) break;
+        token = data.nextPageToken;
+      }
+      return rankModels(raw);
+    },
+    { fresh, keep: (models) => models.length > 0 },
+  );
+}
+
+/** El modelo pedido (si tu clave lo tiene) y, detrás, los de respaldo por si se acaba la cuota. */
+export function modelChain(models: GeminiModel[], wanted: unknown): string[] {
+  const ids = models.map((m) => m.id);
+  const first = typeof wanted === 'string' && ids.includes(wanted) ? wanted : ids[0];
+  if (!first) return [];
+  const backups = ids.filter((id) => id !== first && tier(id) <= 1).slice(0, 2);
+  return [first, ...backups];
+}
+
+/* ───────────── Estado, guardar y quitar ───────────── */
+
+export async function geminiStatus(): Promise<GeminiStatus> {
+  const canSave = kv().persistent;
+  const active = await activeKey().catch(() => null);
+  if (!active) return { configured: false, source: null, models: [], canSave };
+  const base: GeminiStatus = { configured: true, source: active.source, hint: active.key.slice(-4), savedAt: active.savedAt, models: [], canSave };
+  try {
+    return { ...base, models: await listModels(active.key) };
+  } catch (error) {
+    return { ...base, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function saveGeminiKey(input: string): Promise<GeminiStatus> {
+  const key = input.trim();
+  if (!looksLikeKey(key)) throw new AiError('Eso no parece una clave de Gemini. Cópiala completa desde AI Studio.', 'UNSUPPORTED');
+  const store = kv();
+  if (!store.persistent) throw new AiError('Para guardar la clave conecta Redis (Upstash) al proyecto en Vercel → Storage.', 'UNSUPPORTED');
+  let models: GeminiModel[];
+  try {
+    models = await listModels(key, true);
+  } catch (error) {
+    if (error instanceof GeminiCallError) {
+      throw new AiError(error.kind === 'badkey' ? 'Google no aceptó esa clave. Revisa que esté completa.' : error.message, 'UNSUPPORTED');
+    }
+    throw error;
+  }
+  if (!models.length) throw new AiError('La clave funciona, pero no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
+  const value: StoredKey = { key, savedAt: Date.now() };
+  await store.set(STORE_KEY, value);
+  keyCache = { at: Date.now(), value };
+  return geminiStatus();
+}
+
+export async function removeGeminiKey(): Promise<GeminiStatus> {
+  const store = kv();
+  if (store.persistent) await store.del(STORE_KEY);
+  keyCache = { at: Date.now(), value: null };
+  return geminiStatus();
+}
+
+/* ───────────── Pedir el plan ───────────── */
+
+interface GenerateResponse {
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
+  promptFeedback?: { blockReason?: string };
+}
+
+/** Extrae el texto de la respuesta (sin las partes de razonamiento). */
+export function responseText(data: GenerateResponse): string {
+  const candidate = data.candidates?.[0];
+  const text = (candidate?.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text ?? '')
+    .join('');
+  if (!text) {
+    const why = data.promptFeedback?.blockReason ?? candidate?.finishReason ?? 'sin texto';
+    throw new GeminiCallError('other', `Gemini no devolvió una respuesta (${why}).`);
+  }
+  return text;
+}
+
+/**
+ * Tres formas de pedir lo mismo, de la más precisa a la más compatible: si un modelo no acepta
+ * el esquema JSON o el nivel de razonamiento, se prueba la siguiente.
+ */
+function generationConfig(level: number): Record<string, unknown> {
+  const config: Record<string, unknown> = { maxOutputTokens: 8192, responseMimeType: 'application/json' };
+  if (level <= 1) config.responseJsonSchema = PLAN_SCHEMA;
+  if (level === 0) config.thinkingConfig = { thinkingLevel: 'low' };
+  return config;
+}
+
+async function planWith(key: string, model: string, prompt: string, deadline: number): Promise<AiPlan> {
+  let lastError: unknown;
+  for (let level = 0; level < 3; level++) {
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs < 3000) break;
+    try {
+      const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, {
+        timeoutMs,
+        body: {
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: generationConfig(level),
+        },
+      })) as GenerateResponse;
+      return parsePlan(responseText(data));
+    } catch (error) {
+      lastError = error;
+      if (!(error instanceof GeminiCallError && error.kind === 'invalid')) throw error;
+    }
+  }
+  throw lastError ?? new AiError('Gemini tardó demasiado en responder.', 'UPSTREAM');
+}
+
+export async function geminiPlan(request: AiPlanRequest, wanted: unknown, fresh = false): Promise<AiPlan> {
+  const active = await activeKey();
+  if (!active) throw new AiError('Pega tu clave gratis de Gemini en Ajustes → Inteligencia artificial.', 'UNSUPPORTED');
+  let models: GeminiModel[];
+  try {
+    models = await listModels(active.key);
+  } catch (error) {
+    if (error instanceof GeminiCallError) throw new AiError(error.message, 'UNSUPPORTED');
+    throw error;
+  }
+  const chain = modelChain(models, wanted);
+  if (!chain.length) throw new AiError('Tu clave no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
+  const prompt = buildPlanPrompt(request);
+  return cached(
+    cacheKey('plan', `gemini:${chain[0]}`, request),
+    7 * 24 * 3600,
+    async () => {
+      const deadline = Date.now() + 52_000;
+      let lastError: unknown;
+      for (const model of chain) {
+        try {
+          return await planWith(active.key, model, prompt, deadline);
+        } catch (error) {
+          lastError = error;
+          // Sin cuota, saturado o retirado: se prueba el siguiente modelo de respaldo.
+          if (!(error instanceof GeminiCallError && ['quota', 'busy', 'gone', 'denied'].includes(error.kind))) break;
+          if (error.kind === 'gone') void listModels(active.key, true).catch(() => undefined);
+          if (deadline - Date.now() < 8000) break;
+        }
+      }
+      if (lastError instanceof GeminiCallError) {
+        throw new AiError(lastError.message, lastError.kind === 'badkey' ? 'UNSUPPORTED' : 'UPSTREAM', lastError.kind === 'quota' ? 'quota' : undefined);
+      }
+      throw lastError;
+    },
+    { fresh },
+  );
+}
+
+/** Solo para pruebas: olvida la clave leída hace poco. */
+export function resetGeminiForTests(): void {
+  keyCache = null;
+}

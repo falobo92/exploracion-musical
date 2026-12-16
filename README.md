@@ -132,7 +132,7 @@ src/
   renderer/    Interfaz React 19 + Tailwind 4 + Zustand + Leaflet
     src/lib/       interpret.ts (frases sin IA), discovery.ts (motor de búsqueda y popularidad)
     src/platform/  bridge.ts (escritorio o web, con caché delante) y webBridge.ts (web → /api)
-server/        Función de Vercel: acceso (auth.ts), YouTube Music anónimo (youtube.ts), IA de Vercel (ai.ts),
+server/        Función de Vercel: acceso (auth.ts), YouTube Music anónimo (youtube.ts), Gemini con tu clave (gemini.ts), IA de Vercel (ai.ts),
                caché en dos niveles (cache.ts), Redis opcional (store.ts) y biblioteca sincronizada (state.ts)
 scripts/build-vercel.mjs  Construye la salida para Vercel (Build Output API)
 ```
@@ -149,7 +149,7 @@ comandos, así que la IA tendría que ir por otra vía (por ejemplo, la API con 
 ## Versión web privada (Vercel)
 
 La misma interfaz como página protegida con usuario y contraseña. Corre en una sola función de Vercel
-(`server/`) que busca en YouTube Music, guarda en caché y, si quieres, usa la IA de tu cuenta de Vercel.
+(`server/`) que busca en YouTube Music, guarda en caché y usa Gemini con tu clave gratis (o la IA de tu cuenta de Vercel).
 Sin sesión, la página solo muestra la pantalla de acceso y todo `/api/*` responde «no autorizado».
 
 ### Publicarla
@@ -165,12 +165,18 @@ Recomendado (plan gratis):
 - **Redis (Upstash)**: en el proyecto, *Storage → Create Database → Upstash for Redis*, conéctalo y vuelve a
   desplegar. Con eso puedes **cambiar la contraseña en Ajustes → Acceso**, cerrar la sesión en todos tus
   dispositivos, sincronizar tu biblioteca entre dispositivos y compartir la caché de búsquedas.
-- **IA**: la función usa la AI Gateway de tu cuenta de Vercel sin claves (con el token OIDC del proyecto).
-  Vercel incluye crédito gratis cada mes; si no hay, la nota sale de Wikipedia. El modelo se elige en Ajustes.
+- **IA con Gemini gratis** (lo más simple): crea una clave en [Google AI Studio](https://aistudio.google.com/apikey)
+  con tu cuenta de Google (no pide tarjeta) y pégala en *Ajustes → Inteligencia artificial*. Se guarda en tu
+  Redis, nunca vuelve al navegador y se prueba antes de guardarla. La app descubre qué modelos de Gemini tiene
+  tu clave, usa el mejor Flash y, si se acaba la cuota gratis de uno, prueba otro. El nivel gratis tiene un
+  límite diario y Google puede usar lo que envías (aquí, tus búsquedas de música) para mejorar sus productos.
+  También sirve la variable `GEMINI_API_KEY` del proyecto en Vercel.
+- **IA de Vercel** (alternativa): la AI Gateway de tu cuenta de Vercel, sin claves (token OIDC del proyecto).
+  Su crédito gratis exige una tarjeta registrada en el equipo de Vercel. Sin IA, la nota sale de Wikipedia.
 
 Variables opcionales (no hacen falta): `ATLAS_SECRET` (firma de las sesiones; si falta se genera una y, con
 Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, São Paulo) y
-`AI_GATEWAY_API_KEY` (si prefieres una clave al token OIDC).
+`AI_GATEWAY_API_KEY` (si prefieres una clave al token OIDC) y `GEMINI_API_KEY` (si prefieres no pegarla en Ajustes).
 
 ### Seguridad
 
@@ -186,7 +192,7 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 | | Escritorio | Web |
 | --- | --- | --- |
 | Búsqueda | YouTube Music con tu sesión | YouTube Music anónimo desde el servidor, con caché |
-| IA | Claude, ChatGPT o Gemini con tu cuenta; Ollama | IA de tu cuenta de Vercel; Ollama |
+| IA | Claude, ChatGPT o Gemini con tu suscripción; Ollama | Gemini con tu clave gratis; IA de Vercel; Ollama |
 | Tus «Me gusta», listas, crear listas, Spotify | Sí | No (se leen desde la app de escritorio) |
 | Biblioteca | En el equipo | En el navegador; con Redis, sincronizada entre dispositivos |
 
