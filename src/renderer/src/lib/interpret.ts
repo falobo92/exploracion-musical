@@ -31,6 +31,7 @@ import { COUNTRIES } from '@/data/countries';
 import { DECADES, MOODS, styleByLabel } from '@/data/styles';
 import { SCENES } from '@/data/scenes';
 import { normalize } from '@shared/text';
+import { searchIntent, yearLabel } from '@shared/searchIntent';
 
 export interface Interpretation {
   /** Texto original recortado. */
@@ -50,6 +51,9 @@ export interface Interpretation {
   queries: string[];
   /** Década ('1970'…) si se menciona. */
   decade?: string;
+  intent?: ReturnType<typeof searchIntent>;
+  /** Solo géneros explícitos, sin las sugerencias por ánimo o actividad. */
+  genres?: string[];
   /** id de MOODS si aplica. */
   mood?: string;
   /** Actividad detectada ("aseo", "estudiar", "dormir", "correr", …). */
@@ -977,7 +981,10 @@ export function interpret(input: string): Interpretation {
   const explicitCountries = uniq(countryHits.flatMap((h) => h.codes));
 
   // 6) Década.
-  const decade = detectDecade(norm, used);
+  const intent = searchIntent(text);
+  const period = intent.released ?? intent.formed;
+  const decade = period && period.from !== period.to ? undefined : detectDecade(norm, used);
+  const periodLabel = period ? yearLabel(period) : '';
 
   // 7) Ánimo y sensación.
   const moodHits: Array<{ pos: number; rule: MoodRule }> = [];
@@ -1031,8 +1038,8 @@ export function interpret(input: string): Interpretation {
   const LEn = langWithCountries[0]?.en ?? '';
   const C = mainCountry ? countryName(mainCountry) : '';
   const CEn = mainCountry ? countryNameEn(mainCountry) : '';
-  const D = decade ? decadeEs(decade) : '';
-  const DEn = decade ? decadeEn(decade) : '';
+  const D = periodLabel || (decade ? decadeEs(decade) : '');
+  const DEn = periodLabel || (decade ? decadeEn(decade) : '');
   const F = feel ? FEEL.qEs : '';
   const FEn = feel ? FEEL.qEn : '';
   const M = explicitMood ? explicitMood.qEs : '';
@@ -1110,6 +1117,11 @@ export function interpret(input: string): Interpretation {
     const first = finalQueries.filter((q) => /guitar/.test(q));
     finalQueries = uniq([...first, ...finalQueries.filter((q) => !/guitar/.test(q))]);
   }
+  if (period || intent.emerging) {
+    // Las alternativas generales perdían el intervalo, el país y la condición de emergente.
+    const terms = join(intent.bands && 'bandas', S || genericStyles[0]?.q, mainInst?.name, L, C, intent.emerging && 'emergente', D);
+    finalQueries = uniq([text, terms].filter(Boolean));
+  }
   finalQueries = finalQueries.slice(0, MAX_QUERIES);
 
   // ── Etiquetas (MusicBrainz) y chips. ──
@@ -1130,7 +1142,8 @@ export function interpret(input: string): Interpretation {
       ...uniq(foundInstruments.map((i) => i.region ?? '')).filter((r) => r && (foundInstruments[0]?.countries.length ?? 0) > 0 && r.length <= 12),
       ...countries.slice(0, explicitCountries.length > 0 ? MAX_COUNTRIES : 0).map(countryName),
       ...langWithCountries.map((l) => cap(l.name)),
-      ...(decade ? [cap(decadeEs(decade))] : []),
+      ...(intent.emerging ? ['Emergente'] : []),
+      ...(D ? [cap(D)] : []),
       ...(moodId && moodRule ? [moodLabel(moodId, moodRule.label)] : []),
       ...(feel ? [FEEL.label] : []),
       ...(activity ? [activity.label] : []),
@@ -1148,7 +1161,8 @@ export function interpret(input: string): Interpretation {
   }
   if (explicitCountries.length > 0) parts.push(`de ${explicitCountries.slice(0, MAX_COUNTRIES).map(countryName).join(', ')}`);
   for (const l of langWithCountries) parts.push(`en ${l.name} (${l.countries.slice(0, 4).map(countryName).join(', ')})`);
-  if (decade) parts.push(decadeEs(decade));
+  if (intent.emerging) parts.push(intent.bands ? 'bandas emergentes' : 'artistas emergentes');
+  if (D) parts.push(intent.formed ? 'formación ' + D : D);
   if (activity) parts.push(activity.phrase);
   if (explicitMood) parts.push(explicitMood.id === 'raro' ? 'rarezas' : `ánimo ${moodLabel(explicitMood.id, explicitMood.label).toLowerCase()}`);
   if (feel) parts.push('melancólico');
@@ -1162,7 +1176,8 @@ export function interpret(input: string): Interpretation {
   if (foundInstruments.length > 0) score += 0.3;
   if (explicitCountries.length > 0) score += 0.35;
   else if (langWithCountries.length > 0) score += 0.3;
-  if (decade) score += 0.15;
+  if (D) score += 0.15;
+  if (intent.emerging) score += 0.2;
   if (explicitMood) score += 0.15;
   if (activity) score += 0.3;
   if (feel) score += 0.1;
@@ -1178,6 +1193,8 @@ export function interpret(input: string): Interpretation {
     text,
     countries,
     places: explicitCountries.slice(0, MAX_COUNTRIES),
+    intent,
+    genres: uniq(styleGenres.flatMap((g) => g.tags)),
     tags,
     chips,
     queries: finalQueries.length > 0 ? finalQueries : [text],

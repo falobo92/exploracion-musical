@@ -174,7 +174,7 @@ function Note({ note }: { note: ExploreNote }) {
       )}
       {note.aiProblem && (
         <p className="mt-3 rounded-lg bg-sunken px-3 py-2 text-[12.5px] leading-snug text-ink-2">
-          La IA no respondió: {note.aiProblem}{' '}
+          {note.aiProblem}{' '}
           <button type="button" className="text-accent hover:underline" onClick={() => useUi.getState().setView('settings')}>
             Revisar
           </button>

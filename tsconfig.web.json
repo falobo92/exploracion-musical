@@ -20,5 +20,5 @@
     }
   },
   "include": ["src/renderer/src/**/*", "src/shared/**/*", "src/preload/*.d.ts", "tests/**/*", "vitest.config.ts"],
-  "exclude": ["tests/server.test.ts"]
+  "exclude": ["tests/server.test.ts", "tests/desktop/**/*"]
 }

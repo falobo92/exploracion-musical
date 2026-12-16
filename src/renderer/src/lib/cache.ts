@@ -133,6 +133,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
     },
     musicbrainz: {
       artists: (q) => cached(k('mb.artists', q), 14 * DAY, () => musicbrainz.artists(q), notEmpty),
+      recordings: (ids, years) => cached(k('mb.recordings', ids, years), 3 * DAY, () => musicbrainz.recordings(ids, years), notEmpty),
       locate: (name) => cached(k('mb.locate', name.trim().toLowerCase()), 30 * DAY, () => musicbrainz.locate(name)),
       // La caché de identidades (por artista) vive en lib/identity.ts.
       identify: (names) => musicbrainz.identify(names),

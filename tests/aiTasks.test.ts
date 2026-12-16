@@ -173,3 +173,18 @@ describe('Spotify: cookie sp_dc pegada en cualquier formato', () => {
     expect(extractSpDc('hola qué tal')).toBeNull();
   });
 });
+
+it('pide los dos intervalos correctos y admite una nota y menos canciones que el objetivo', () => {
+  const prompt = buildPicksPrompt({ text: 'bandas chilenas de rock emergente entre 2024 y 2026', country: 'CL', placeName: 'Chile', popularity: 'any', count: 20 });
+  expect(prompt).toContain('2024–2026');
+  expect(prompt).toContain('2019–2026');
+  expect(prompt).toContain('Solo bandas');
+  expect(prompt).not.toContain('exactamente 24');
+  const result = parsePicks([
+    '{"t":"meta","title":"Una nueva escena"}',
+    '{"t":"pick","artist":"Candelabro","title":"Angel","country":"CL","year":2025,"debut":2021}',
+    '{"t":"note","story":"**Santiago** en 2025."}',
+  ].join('\n'));
+  expect(result.story).toBe('Santiago en 2025.');
+  expect(result.picks).toMatchObject([{ artist: 'Candelabro', year: '2025', debut: '2021' }]);
+});

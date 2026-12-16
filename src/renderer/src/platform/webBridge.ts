@@ -40,7 +40,7 @@ export function createWebBridge(): AtlasBridge {
   let player: IframePlayer | null = null;
   const getPlayer = () => (player ??= new IframePlayer());
 
-  /** Respuestas de Ollama en curso (se escriben en este navegador). */
+  /** Peticiones en curso del servidor o del modelo local. */
   const running = new Map<string, AbortController>();
   const deltaListeners = new Set<(event: { id: string; text: string }) => void>();
 
@@ -107,6 +107,7 @@ export function createWebBridge(): AtlasBridge {
     },
     musicbrainz: {
       artists: (q) => mb.artists(q),
+      recordings: (ids, years) => mb.recordings(ids, years),
       locate: (name) => mb.locate(name),
       identify: (names) => mb.identify(names),
       areaCountries: (ids) => mb.areaCountries(ids),
@@ -118,13 +119,16 @@ export function createWebBridge(): AtlasBridge {
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
       run: async (job, provider, choice, streamId) => {
-        if (provider === 'geminiKey' || provider === 'gateway') {
-          return call<AiRunResult>('ai/run', { body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice } });
-        }
-        if (provider === 'ollama') {
+        if (provider === 'geminiKey' || provider === 'gateway' || provider === 'ollama') {
           const controller = new AbortController();
           if (streamId) running.set(streamId, controller);
           try {
+            if (provider !== 'ollama') {
+              return await call<AiRunResult>('ai/run', {
+                body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice },
+                signal: controller.signal,
+              });
+            }
             return await ollamaRun(
               (url, init) => fetch(url, init),
               { system: SYSTEM_PROMPT, prompt: buildPrompt(job), choice, signal: controller.signal },

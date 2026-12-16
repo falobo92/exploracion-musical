@@ -1,7 +1,7 @@
 import { BrowserWindow, shell, type Session } from 'electron';
-import { encodeBridgeError } from '@shared/bridge';
+import { decodeBridgeError, encodeBridgeError } from '@shared/bridge';
 import type { AccountStatus, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
-import { overlap } from '@shared/text';
+import { bestRecording, spotifyTrackQuery } from '@shared/trackMatch';
 import { hasCookie } from './session';
 import { extractSpDc } from '@shared/spotifyCookie';
 
@@ -14,13 +14,23 @@ import { extractSpDc } from '@shared/spotifyCookie';
 const SPOTIFY_URL = 'https://open.spotify.com';
 const API = 'https://api.spotify.com/v1';
 const TOKEN_TTL_MS = 45 * 60 * 1000;
-const TOKEN_WAIT_MS = 30_000;
+const TOKEN_WAIT_MS = 12_000;
 
 /** Spotify respondió que la sesión es anónima: la cookie no vale o caducó. */
 class AnonymousSession extends Error {
   constructor() {
     super(encodeBridgeError('NOT_LOGGED_IN', 'Tu sesión de Spotify se cerró o caducó. Vuelve a conectarla en Ajustes.'));
   }
+}
+
+class SpotifyApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(encodeBridgeError('UPSTREAM', message));
+  }
+}
+
+function legacyEndpoint(error: unknown) {
+  return error instanceof SpotifyApiError && [404, 405].includes(error.status);
 }
 
 interface SpotifyImage {
@@ -62,6 +72,8 @@ export class SpotifyService {
   #pendingToken: Promise<string> | null = null;
   #tokenWaiters: Array<(token: string) => void> = [];
   #meId: string | null = null;
+  #retryAt = 0;
+  #session = new AbortController();
 
   constructor(private readonly ses: Session) {}
 
@@ -114,10 +126,8 @@ export class SpotifyService {
       const me = await this.#api<{ id: string }>('/me');
       this.#meId = me.id;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       // Solo se borra si Spotify dijo que esa sesión no vale; si fue la red o una demora, se puede reintentar.
-      const rejected = error instanceof AnonymousSession || /\b(401|403)\b|NOT_LOGGED_IN/.test(message);
-      if (rejected) {
+      if (error instanceof AnonymousSession) {
         await this.ses.cookies.remove(SPOTIFY_URL, 'sp_dc').catch(() => undefined);
         this.forgetToken();
         throw new Error(
@@ -136,15 +146,19 @@ export class SpotifyService {
   }
 
   forgetToken(): void {
+    this.#session.abort();
+    this.#session = new AbortController();
     this.#token = null;
     this.#meId = null;
   }
 
-  async #getToken(force = false): Promise<string> {
-    if (!force && this.#token && this.#token.expires > Date.now()) return this.#token.value;
+  async #getToken(): Promise<string> {
+    const session = this.#session.signal;
+    if (this.#token && this.#token.expires > Date.now()) return this.#token.value;
     if (!(await this.isLoggedIn())) {
       throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'Conecta tu cuenta de Spotify para usar esta función.'));
     }
+    session.throwIfAborted();
     if (this.#pendingToken) return this.#pendingToken;
 
     this.#pendingToken = new Promise<string>((resolve, reject) => {
@@ -161,6 +175,8 @@ export class SpotifyService {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        session.removeEventListener('abort', cancel);
+        this.#tokenWaiters.length = 0;
         this.#sniff(null);
         try {
           if (!win.isDestroyed() && win.webContents.debugger.isAttached()) win.webContents.debugger.detach();
@@ -177,13 +193,16 @@ export class SpotifyService {
         const where = /accounts\.spotify|login/.test(url) ? ' (Spotify mandó a iniciar sesión: la cookie no sirve o caducó)' : '';
         finish(new Error(encodeBridgeError('UPSTREAM', `El reproductor web de Spotify no entregó acceso a tiempo${where}. Intenta de nuevo.`)));
       }, TOKEN_WAIT_MS);
-      this.#token = force ? null : this.#token;
+      const cancel = () => finish(new AnonymousSession());
+      session.addEventListener('abort', cancel, { once: true });
+      this.#token = null;
       this.#tokenWaiters.push((token) => finish(null, token));
       this.#watchTokenResponse(win, (token, expires) => {
+        if (done) return;
         this.#token = { value: token, expires: Math.min(expires - 60_000, Date.now() + TOKEN_TTL_MS) };
         finish(null, token);
       }, () => finish(new AnonymousSession()));
-      win.loadURL(`${SPOTIFY_URL}/`).catch(() => undefined);
+      win.loadURL(`${SPOTIFY_URL}/`).catch(() => finish(new Error(encodeBridgeError('NETWORK', 'No se pudo abrir el reproductor web de Spotify.'))));
     });
     return this.#pendingToken;
   }
@@ -222,24 +241,33 @@ export class SpotifyService {
   }
 
   async #api<T>(path: string, init: { method?: string; body?: unknown } = {}, retried = false): Promise<T> {
-    const token = await this.#getToken(retried);
-    const res = await this.ses.fetch(path.startsWith('http') ? path : `${API}${path}`, {
+    if (Date.now() < this.#retryAt) throw new SpotifyApiError(429, 'Spotify pide esperar antes de volver a consultar.');
+    const session = this.#session.signal;
+    const token = await this.#getToken();
+    session.throwIfAborted();
+    const res = await this.ses.fetch(`${API}${path}`, {
       method: init.method ?? 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      signal: AbortSignal.any([session, AbortSignal.timeout(path.startsWith('/search?') ? 4500 : 10_000)]),
+    }).catch(() => {
+      throw new Error(encodeBridgeError('NETWORK', 'No se pudo completar la solicitud a Spotify. Verifica tu conexión.'));
     });
-    if (res.status === 401 && !retried) return this.#api<T>(path, init, true);
+    session.throwIfAborted();
+    if (res.status === 401) {
+      // Si otra petición ya renovó el acceso, no volver a invalidarlo.
+      if (this.#token?.value === token) this.#token = null;
+      if (!retried) return this.#api<T>(path, init, true);
+      this.#meId = null;
+      throw new AnonymousSession();
+    }
     if (res.status === 429) {
-      throw new Error(encodeBridgeError('UPSTREAM', 'Spotify pide esperar un momento (demasiadas peticiones).'));
+      const seconds = Math.max(1, Number(res.headers.get('Retry-After')) || 30);
+      this.#retryAt = Math.max(this.#retryAt, Date.now() + seconds * 1000);
+      throw new SpotifyApiError(429, `Spotify pide esperar ${seconds} segundos antes de volver a consultar.`);
     }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(encodeBridgeError('UPSTREAM', `Spotify respondió ${res.status}: ${text.slice(0, 160)}`));
-    }
+    if (res.status === 403) throw new SpotifyApiError(403, 'Spotify no autorizó esta operación con tu cuenta.');
+    if (!res.ok) throw new SpotifyApiError(res.status, `Spotify respondió con un error (${res.status}).`);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -256,15 +284,17 @@ export class SpotifyService {
         plan: me.product === 'premium' ? 'Premium' : me.product ? 'Free' : undefined,
       };
     } catch (error) {
-      return { connected: true, name: 'Spotify', error: error instanceof Error ? error.message : String(error) };
+      this.#meId = null;
+      return { connected: false, error: decodeBridgeError(error).message };
     }
   }
 
   async search(query: string, limit = 20): Promise<Track[]> {
+    if (!query.trim()) return [];
     const data = await this.#api<{ tracks?: { items: SpotifyTrack[] } }>(
-      `/search?${new URLSearchParams({ q: query, type: 'track', limit: String(Math.min(limit, 50)) })}`,
+      `/search?${new URLSearchParams({ q: query.trim(), type: 'track', limit: String(Math.max(1, Math.min(limit, 10))) })}`,
     );
-    return (data.tracks?.items ?? []).filter(Boolean).map(toTrack);
+    return (data.tracks?.items ?? []).filter((t) => t?.id && t.name && t.artists?.length && t.uri?.startsWith('spotify:track:')).map(toTrack);
   }
 
   async myPlaylists(): Promise<PlaylistSummary[]> {
@@ -287,7 +317,8 @@ export class SpotifyService {
     let data: Page;
     try {
       data = await this.#api<Page>(`/playlists/${playlistId}/items?limit=${Math.min(limit, 100)}`);
-    } catch {
+    } catch (error) {
+      if (!legacyEndpoint(error)) throw error;
       data = await this.#api<Page>(`/playlists/${playlistId}/tracks?limit=${Math.min(limit, 100)}`);
     }
     return (data.items ?? [])
@@ -298,39 +329,43 @@ export class SpotifyService {
 
   /** Encuentra la versión de Spotify de una pista (por artista y título). */
   async match(track: Track): Promise<string | null> {
-    if (track.spotifyUri) return track.spotifyUri;
-    const strict = `track:"${track.title.replace(/"/g, '')}" artist:"${track.artist.split(',')[0].replace(/"/g, '')}"`;
-    let results = await this.search(strict, 5).catch(() => []);
-    if (results.length === 0) results = await this.search(`${track.artist} ${track.title}`, 5).catch(() => []);
-    const best = results
-      .map((r) => ({ r, score: overlap(track.title, r.title) * 0.6 + overlap(track.artist, r.artist) * 0.4 }))
-      .sort((a, b) => b.score - a.score)[0];
-    if (!best || best.score < 0.55) return null;
-    return best.r.spotifyUri ?? null;
+    if (track.spotifyUri?.startsWith('spotify:track:')) return track.spotifyUri;
+    const queries = [spotifyTrackQuery(track.artist, track.title), `${track.artist} ${track.title}`];
+    for (const query of queries) {
+      const results = await this.search(query, 5);
+      const hit = bestRecording(results, track.artist, track.title);
+      if (hit?.spotifyUri) return hit.spotifyUri;
+    }
+    return null;
   }
 
   async createPlaylist(name: string, description: string, tracks: Track[]): Promise<CreatedPlaylist> {
-    if (!this.#meId) await this.account();
-    if (!this.#meId) throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'No se pudo leer tu perfil de Spotify.'));
+    if (!this.#meId) {
+      const status = await this.account();
+      if (!status.connected) throw new Error(status.error ?? encodeBridgeError('NOT_LOGGED_IN', 'Conecta tu cuenta de Spotify.'));
+    }
 
+    // Tres coincidencias en paralelo, manteniendo el orden y sin ocultar errores de sesión o cuota.
     const uris: string[] = [];
-    for (const track of tracks) {
-      const uri = await this.match(track).catch(() => null);
-      if (uri && !uris.includes(uri)) uris.push(uri);
+    for (let i = 0; i < tracks.length; i += 3) {
+      const matches = await Promise.all(tracks.slice(i, i + 3).map((track) => this.match(track)));
+      for (const uri of matches) if (uri && !uris.includes(uri)) uris.push(uri);
     }
     if (uris.length === 0) throw new Error(encodeBridgeError('NOT_FOUND', 'Ninguna canción se encontró en Spotify.'));
 
     // Spotify cambió la ruta en 2026 (/me/playlists); la antigua queda de respaldo.
     type Created = { id: string; external_urls?: { spotify?: string } };
     const body = { name, description, public: false };
-    const playlist = await this.#api<Created>('/me/playlists', { method: 'POST', body }).catch(() =>
-      this.#api<Created>(`/users/${encodeURIComponent(this.#meId!)}/playlists`, { method: 'POST', body }),
-    );
+    const playlist = await this.#api<Created>('/me/playlists', { method: 'POST', body }).catch((error) => {
+      if (!legacyEndpoint(error)) throw error;
+      return this.#api<Created>(`/users/${encodeURIComponent(this.#meId!)}/playlists`, { method: 'POST', body });
+    });
     for (let i = 0; i < uris.length; i += 100) {
       const chunk = uris.slice(i, i + 100);
       try {
         await this.#api(`/playlists/${playlist.id}/items`, { method: 'POST', body: { uris: chunk } });
-      } catch {
+      } catch (error) {
+        if (!legacyEndpoint(error)) throw error;
         await this.#api(`/playlists/${playlist.id}/tracks`, { method: 'POST', body: { uris: chunk } });
       }
     }

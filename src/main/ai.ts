@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { CodexOutput } from './codexOutput';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, promises as fs, readdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
@@ -141,6 +143,7 @@ const quoteWin = (arg: string) => (/^[\w\-.:\\/=]+$/.test(arg) ? arg : `"${arg.r
 
 interface RunResult {
   code: number | null;
+  timedOut: boolean;
   stdout: string;
   stderr: string;
 }
@@ -169,7 +172,11 @@ function run(
     }
     let stdout = '';
     let stderr = '';
-    const timer = setTimeout(() => child.kill(), options.timeoutMs ?? 15_000);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, options.timeoutMs ?? 15_000);
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (d: string) => {
       stdout += d;
@@ -188,7 +195,7 @@ function run(
         reject(new Error(encodeBridgeError('UNKNOWN', 'cancelado')));
         return;
       }
-      resolve({ code, stdout, stderr });
+      resolve({ code, timedOut, stdout, stderr });
     });
     child.stdin?.on('error', () => undefined);
     child.stdin?.end(options.input ?? '');
@@ -651,29 +658,21 @@ let codexWorking: string | undefined;
 
 async function runCodex(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
   const started = Date.now();
-  const args = ['exec', ...cliArgs('chatgpt', choice), '--json', '--skip-git-repo-check', '-s', 'read-only', '-C', ctx.cwd, '-'];
-  let text = '';
+  const file = path.join(ctx.cwd, `answer-${randomUUID()}.txt`);
+  const args = ['exec', ...cliArgs('chatgpt', choice), '--json', '--output-last-message', file, '--skip-git-repo-check', '-s', 'read-only', '-C', ctx.cwd, '-'];
+  const output = new CodexOutput(ctx.onDelta);
   let error = '';
   let used: string | undefined;
   let threadId: string | undefined;
   let usage: AiUsage | undefined;
   let limits: AiLimits | null = null;
-  const emit = (full: string) => {
-    if (full.startsWith(text)) {
-      const piece = full.slice(text.length);
-      if (piece) ctx.onDelta(piece);
-    } else ctx.onDelta(full);
-    text = full;
-  };
   const reader = lineReader((line) => {
     const event = tryJson(line);
     if (!event) return;
     const type = typeof event.type === 'string' ? event.type : '';
     if (typeof event.model === 'string') used = event.model;
     if (type === 'thread.started' && typeof event.thread_id === 'string') threadId = event.thread_id;
-    const item = event.item as Record<string, unknown> | undefined;
-    if ((type === 'item.completed' || type === 'item.updated') && item?.type === 'agent_message' && typeof item.text === 'string') emit(item.text);
-    else if (/delta/.test(type) && typeof event.delta === 'string') emit(text + event.delta);
+    output.accept(event);
     if (type === 'turn.completed') usage = codexUsage(event.usage) ?? usage;
     if (event.rate_limits) limits = codexLimits(event.rate_limits) ?? limits;
     if (type === 'turn.failed' || type === 'error') {
@@ -681,17 +680,32 @@ async function runCodex(bin: string, prompt: string, choice: AiChoice | undefine
       if (typeof e === 'string') error = e;
     }
   });
-  const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key, onStdout: (c) => reader.push(c) });
-  reader.end();
-  const planLimits = limits ?? (await codexLimitsFor(threadId));
+  let out: RunResult;
+  let text: string;
+  try {
+    out = await run(bin, args, {
+      input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key, onStdout: (c) => reader.push(c),
+    });
+    reader.end();
+    // También funciona con versiones que no emiten el mensaje final como item.completed.
+    const last = await fs.readFile(file, 'utf8').catch(() => '');
+    text = last.trim() || output.text.trim();
+  } finally {
+    await fs.unlink(file).catch(() => undefined);
+  }
+  const planLimits = limits ?? (threadId ? await codexLimitsFor(threadId) : null);
   if (limits) lastLimits.set('chatgpt', limits);
-  if (text) return { text, model: used ?? choice?.model ?? codexModel(), usage, limits: planLimits ?? undefined, ms: Date.now() - started };
-  const detail = error || out.stderr || out.stdout;
+  if (text) return { text, model: used || choice?.model || codexModel(), usage, limits: planLimits ?? undefined, ms: Date.now() - started };
+  if (out.timedOut) throw upstream('ChatGPT', 'Se agotó el tiempo de espera. Prueba un nivel de razonamiento más bajo.');
+  const detail = error || readableDetail(out.stderr) || readableDetail(out.stdout);
   const rejected = rejectedModel(detail);
   if (rejected !== null) throw new ModelRejected(rejected || choice?.model || codexModel() || '');
   if (/not logged in|codex login|unauthorized|\b401\b/i.test(detail)) throw notLoggedIn('ChatGPT', detail);
   if (LIMIT_RE.test(detail)) throw limitReached('ChatGPT', planLimits);
-  throw upstream('ChatGPT', detail);
+  if (choice?.effort && /(?:reasoning[_ ]effort|effort).*(?:not supported|unsupported|invalid)|(?:unsupported|invalid).*effort/i.test(detail)) {
+    return runCodex(bin, prompt, { ...choice, effort: undefined }, ctx);
+  }
+  throw upstream('ChatGPT', detail || 'Codex terminó sin entregar una respuesta. Revisa el modelo y la conexión en Ajustes.');
 }
 
 /** Si tu plan no incluye el modelo pedido (o el de Codex por defecto), prueba con los de tu catálogo. */

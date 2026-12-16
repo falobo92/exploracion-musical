@@ -149,7 +149,11 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
         <div className={cx('truncate text-[14px] font-medium', active ? 'text-accent' : 'text-ink')}>{track.title}</div>
         <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2">
           <span className="truncate">{track.artist}</span>
-          {track.year && <span className="num shrink-0 text-ink-3">· {track.year}</span>}
+          {track.year && (
+            <span className="num shrink-0 text-ink-3" title={track.estimatedYear ? 'Año sugerido por la IA, sin confirmar en el catálogo' : undefined}>
+              · {track.year}{track.estimatedYear ? '?' : ''}
+            </span>
+          )}
           {place && (
             <span className="shrink-0 text-ink-3 @2xl:hidden" title={placeTitle}>
               · {place}

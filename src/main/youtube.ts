@@ -54,7 +54,10 @@ export class YouTubeService {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const headers = new Headers(init?.headers ?? request?.headers);
     headers.delete('cookie');
+    const timeout = AbortSignal.timeout(10_000);
+    const signal = init?.signal ?? request?.signal;
     return this.ses.fetch(url, {
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       method: init?.method ?? request?.method ?? 'GET',
       headers,
       body: init?.body ?? undefined,

@@ -231,6 +231,9 @@ export function readableDetail(detail: string): string {
     }
   });
   const best = messages.filter((m) => !/^\s*[{[]/.test(m)).pop();
+  // Una traza JSONL de la herramienta puede contener identificadores y razonamiento.
+  // Sin un error explícito nunca se muestra esa salida como mensaje al usuario.
+  if (!best && /"(?:type|thread_id|item|reasoning)"\s*:/.test(text)) return '';
   return (best ?? text).replace(/\s+/g, ' ').trim();
 }
 

@@ -23,6 +23,8 @@ export interface Track {
   artistId?: string;
   album?: string;
   year?: string;
+  /** El año procede de la sugerencia del modelo y falta confirmarlo en un catálogo. */
+  estimatedYear?: boolean;
   durationSec?: number;
   thumbnail?: string;
   /** Id de vídeo de YouTube: lo que se reproduce. */
@@ -94,6 +96,12 @@ export interface PlayerState {
 
 /** Comandos que llegan "desde fuera" (teclas multimedia, fin de pista, bandeja). */
 export type PlayerCommand = 'next' | 'previous' | 'toggle' | 'ended';
+
+export interface MusicBrainzRecording {
+  artistId: string;
+  title: string;
+  year: string;
+}
 
 export interface MusicBrainzArtist {
   id: string;
@@ -182,6 +190,8 @@ export interface AiPick {
   title: string;
   countryCode?: string;
   year?: string;
+  /** Inicio del proyecto, solo cuando se pide un artista emergente. */
+  debut?: string;
   /** Por qué encaja, en una frase. */
   why?: string;
 }

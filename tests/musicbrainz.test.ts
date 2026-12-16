@@ -48,3 +48,24 @@ describe('MusicBrainz: artistas que solo traen ciudad', () => {
     expect(asked).toHaveLength(2);
   }, 10000);
 });
+
+it('pide fechas originales y descarta reediciones y créditos secundarios', async () => {
+  const artist = '77de5f19-c7fe-4f43-b0c3-170ea9cf1685';
+  const recording = (title: string, id: string, date?: string) => ({
+    title, 'first-release-date': date, 'artist-credit': [{ artist: { id } }, { artist: { id: artist } }],
+    releases: [{ date: '2025' }],
+  });
+  const client = new MusicBrainzClient(async (url) => {
+    const query = new URL(url).searchParams.get('query')!;
+    expect(query).toContain('arid:' + artist);
+    expect(query).toContain('firstreleasedate:[2024-01-01 TO 2026-12-31]');
+    expect(query).not.toContain('invalid');
+    return json({ recordings: [
+      recording('A pedazos', artist, '2026-09-24'),
+      recording('Old', artist, '1990'),
+      recording('Guest', 'other', '2025'),
+      recording('Unknown', artist),
+    ] });
+  });
+  expect(await client.recordings([artist, 'invalid'], { from: 2024, to: 2026 })).toEqual([{ artistId: artist, title: 'A pedazos', year: '2026' }]);
+});

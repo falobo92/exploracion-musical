@@ -47,6 +47,7 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
   busy: null,
   init: async () => {
     bridge.accounts.onChange((accounts) => set({ accounts }));
+    void get().refreshAi();
     try {
       set({ accounts: await bridge.accounts.get() });
     } catch (error) {
@@ -54,7 +55,6 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     } finally {
       set({ loading: false });
     }
-    void get().refreshAi();
   },
   refreshAi: async () => {
     const ai = await bridge.ai.status().catch(() => ({ providers: [] }) as AiStatus);
@@ -68,17 +68,8 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
       const status = accounts[service];
       if (status.connected) useUi.getState().toast(`${NAMES[service]} conectado${status.name ? ` como ${status.name}` : ''}`, 'success');
       else if (service === 'spotify') {
-        // Spotify suele rechazar el inicio de sesión dentro de apps: se abre la otra forma, que siempre funciona.
-        set({ spotifyHelp: true });
-        useUi
-          .getState()
-          .toast(
-            status.error
-              ? 'Spotify no deja iniciar sesión dentro de la app. Conéctalo desde tu navegador: abajo tienes los pasos.'
-              : 'No se completó el inicio de sesión en Spotify. Si su página da error, conéctalo desde tu navegador: abajo tienes los pasos.',
-            'info',
-            { duration: 9000 },
-          );
+        if (!status.error || status.error.includes('no dejó iniciar sesión')) set({ spotifyHelp: true });
+        useUi.getState().toast(status.error || 'No se completó el inicio de sesión en Spotify.', 'info', { duration: 9000 });
       } else useUi.getState().toast(`No se completó el inicio de sesión en ${NAMES[service]}.`, 'info');
     } catch (error) {
       useUi.getState().toast(errorMessage(error), 'error');
@@ -91,6 +82,7 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     try {
       const accounts = await bridge.accounts.spotifyCookie(value);
       set({ accounts });
+      if (!accounts.spotify.connected) return accounts.spotify.error || 'No pude confirmar la sesión de Spotify.';
       useUi.getState().toast(`Spotify conectado${accounts.spotify.name ? ` como ${accounts.spotify.name}` : ''}`, 'success');
       return null;
     } catch (error) {

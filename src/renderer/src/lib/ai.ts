@@ -1,10 +1,10 @@
 import { AI_PROMPT_VERSION, jobKey, type AiJob } from '@shared/aiTasks';
-import { modelLabel } from '@shared/aiModels';
+import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { reportsLimits } from '@shared/aiUsage';
 import type { AiProviderStatus, AiRunResult } from '@shared/types';
 import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
-import { aiChoiceFor, useSettings } from '@/stores/settings';
+import { useSettings } from '@/stores/settings';
 import { useAiUsage } from '@/stores/aiUsage';
 import { cacheDelete, cacheGet, cacheSet } from './cache';
 
@@ -67,7 +67,7 @@ let counter = 0;
 const newStreamId = () => `s${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 function cacheKeyFor(job: AiJob, provider: AiProviderStatus): string {
-  const choice = aiChoiceFor(provider.id);
+  const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
   return JSON.stringify(['ai.run', AI_PROMPT_VERSION, provider.id, choice.model, choice.effort, jobKey(job)]);
 }
 
@@ -85,6 +85,7 @@ export async function forgetAi(job: AiJob): Promise<void> {
 }
 
 export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun> {
+  options.signal?.throwIfAborted();
   const provider = activeAi();
   if (!provider) throw new NoAiError();
   const key = options.cacheMs ? cacheKeyFor(job, provider) : '';
@@ -96,18 +97,30 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
     }
   }
 
-  const choice = aiChoiceFor(provider.id);
+  const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
+  options.signal?.throwIfAborted();
   const id = newStreamId();
   let text = '';
   const stop = listen(id, (chunk) => {
     text += chunk;
     if (!options.signal?.aborted) options.onText?.(text);
   });
-  const onAbort = () => void bridge.ai.cancel(id).catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let interrupt: (error: Error) => void;
+  const interrupted = new Promise<never>((_, reject) => { interrupt = reject; });
+  const cancel = (reason: Error) => {
+    interrupt(reason);
+    void bridge.ai.cancel(id).catch(() => undefined);
+  };
+  const onAbort = () => cancel(new DOMException('cancelado', 'AbortError'));
+  if (job.task === 'picks') {
+    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), 35_000);
+  }
   options.signal?.addEventListener('abort', onAbort, { once: true });
   const started = Date.now();
   try {
-    const result = await bridge.ai.run(job, provider.id, choice, id);
+    const result = await Promise.race([bridge.ai.run(job, provider.id, choice, id), interrupted]);
+    if (!result.text.trim()) throw new Error(`${provider.label} terminó sin devolver texto.`);
     if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
     record(provider, job, result, true);
     if (key && result.text.trim()) void cacheSet(key, { ...result, limits: undefined }, options.cacheMs!);
@@ -120,6 +133,7 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
     }
     throw error;
   } finally {
+    clearTimeout(timer);
     stop();
     options.signal?.removeEventListener('abort', onAbort);
   }

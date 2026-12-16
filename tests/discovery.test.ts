@@ -90,6 +90,7 @@ function fakeBridge(
     spotify: { search: reject, myPlaylists: reject, playlistTracks: reject, createPlaylist: reject, open: reject },
     musicbrainz: {
       artists: async () => [],
+      recordings: async () => [],
       locate: async () => null,
       identify: async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), overrides.artists?.[n] ?? []])),
       areaCountries: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, overrides.areas?.[id] ?? null])),
@@ -296,5 +297,95 @@ describe('discover', () => {
       },
     });
     await expect(discover({ ...EMPTY_CRITERIA, text: 'algo' }, { bridge, accounts, interpretation: interpret('algo') }, () => 0.5)).rejects.toThrow('Sin conexión');
+  });
+});
+
+describe('rock emergente entre 2024 y 2026', () => {
+  const criteria = { ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', countryCode: 'CL', popularity: 'any' as const };
+  const accounts = { youtube: { connected: false }, spotify: { connected: false } };
+  const band = (name: string, begin: string, country = 'CL', tags = ['indie rock']) => who(name, country, { type: 'Group', begin, tags });
+  const track = (artist: string, title: string, year?: string) => t('yt:' + title, artist, title, { videoId: title, year, kind: 'song' });
+
+  it('si el modelo falla, ni la lista ni los avances se rellenan con clásicos, solistas, otros géneros o años', async () => {
+    const candidates = [
+      track('Los Tres', 'El Aval', '1991'), track('Lucybell', 'Reedición', '2025'),
+      track('Los Jaivas', 'Reciente', '2024'), track('Década Cero', 'Sin fecha'),
+      track('Desierto Gris', 'Antigua', '2023'), track('Rama Extranjera', 'Frontera', '2024'),
+      track('Folk Local', 'Otra escena', '2024'), track('Solista Local', 'Sola', '2026'),
+      track('Candelabro', 'Angel', '2025'), track('Candelabro', 'Angel (Remastered)', '2026'),
+    ];
+    const bridge = fakeBridge({
+      search: () => candidates,
+      artists: {
+        'Los Tres': [band('Los Tres', '1989')], Lucybell: [band('Lucybell', '1991')],
+        'Los Jaivas': [band('Los Jaivas', '1963')], 'Década Cero': [band('Década Cero', '2024')],
+        'Desierto Gris': [band('Desierto Gris', '2022')], 'Rama Extranjera': [band('Rama Extranjera', '2023', 'AR')],
+        'Folk Local': [band('Folk Local', '2023', 'CL', ['folk'])],
+        'Solista Local': [who('Solista Local', 'CL', { type: 'Person', begin: '2000', tags: ['rock'] })],
+        Candelabro: [band('Candelabro', '2021', 'CL', ['progressive rock'])],
+      },
+    });
+    bridge.ytm.searchPlaylists = async () => [{ id: 'mix', title: 'Selección', service: 'youtube' }];
+    bridge.ytm.playlistTracks = async () => candidates;
+    const partials: Track[][] = [];
+    const { tracks, log } = await discover(criteria, {
+      bridge, accounts, ai: { async run() { throw new Error('IA no disponible'); } },
+      onPartial: (p) => partials.push(p),
+    });
+    expect(tracks.map((t) => t.title)).toEqual(['Angel']);
+    expect(partials.flat().every((t) => t.title === 'Angel')).toBe(true);
+    expect(log).toMatchObject({ verified: 1, period: '2024–2026', emergingFrom: 2019, atlas: ['Rock · Chile'] });
+  });
+
+  it('busca las grabaciones de las bandas verificadas, no su canción más popular', async () => {
+    const bridge = fakeBridge({ search: (q) => q === 'Estoy Bien A pedazos' ? [track('Estoy Bien', 'A pedazos')] : [] });
+    const asked: unknown[] = [];
+    bridge.musicbrainz.artists = async (q) => {
+      asked.push(q);
+      return [{ id: 'mb1', ...band('Estoy Bien', '2019') }, { id: 'old', ...band('Congreso', '1969') }];
+    };
+    bridge.musicbrainz.recordings = async (ids, years) => {
+      asked.push(ids, years);
+      return [{ artistId: 'mb1', year: '2026', title: 'A pedazos' }];
+    };
+    const { tracks } = await discover(criteria, { bridge, accounts });
+    expect(asked).toEqual([
+      expect.objectContaining({ groupsOnly: true, countryCode: 'CL', tags: ['rock'], beginFrom: 2019, beginTo: 2026 }),
+      ['mb1'], { from: 2024, to: 2026 },
+    ]);
+    expect(tracks).toMatchObject([{ artist: 'Estoy Bien', title: 'A pedazos', year: '2026', countryCode: 'CL' }]);
+    expect(bridge.queries).not.toContain('Estoy Bien');
+  });
+
+  it('no permite que la IA cambie el año del catálogo o atribuya un estreno a una banda veterana', async () => {
+    const bridge = fakeBridge({
+      search: (q) => q.startsWith('Propuesta') ? [track('Propuesta', 'Canción', '2015')] :
+        q.startsWith('Veteranos') ? [track('Veteranos', 'Hoy', '2025')] : [],
+      artists: { Veteranos: [band('Veteranos', '1980')] },
+    });
+    const { tracks } = await discover(criteria, { bridge, accounts, ai: { async run({ onPick }) {
+      onPick({ artist: 'Propuesta', title: 'Canción', countryCode: 'CL', year: '2025', debut: '2022' });
+      onPick({ artist: 'Veteranos', title: 'Hoy', countryCode: 'CL', year: '2025', debut: '2022' });
+      onPick({ artist: 'Otro año', title: 'Nunca', countryCode: 'CL', year: '2022' });
+    } } });
+    expect(bridge.queries).not.toContain('Otro año Nunca');
+    expect(tracks).toEqual([]);
+  });
+
+  it('recupera la fecha y el enlace de Spotify de la canción correcta, sin perder el vídeo', async () => {
+    const bridge = fakeBridge({
+      search: (q) => q === 'Señal Austral Bruma' ? [track('Señal Austral', 'Bruma')] : [],
+      artists: { 'Señal Austral': [band('Señal Austral', '2021')] },
+    });
+    bridge.spotify.search = async (q) => q.startsWith('track:') ? [
+      t('sp:otra', 'Otra Banda', 'Bruma', { year: '2026', spotifyUri: 'spotify:track:otra' }),
+      t('sp:si', 'Señal Austral', 'Bruma', { year: '2024', spotifyUri: 'spotify:track:si' }),
+    ] : [];
+    const result = await discover(criteria, {
+      bridge, accounts: { ...accounts, spotify: { connected: true } },
+      ai: { async run({ onPick }) { onPick({ artist: 'Señal Austral', title: 'Bruma', countryCode: 'CL', year: '2025' }); } },
+    });
+    expect(result.tracks).toMatchObject([{ year: '2024', videoId: 'Bruma', spotifyUri: 'spotify:track:si', estimatedYear: false }]);
+    expect(result.log.spotify).toBe(1);
   });
 });

@@ -5,7 +5,7 @@ y como **página web privada** en Vercel, con usuario y contraseña.
 Escribe lo que quieres escuchar con tus palabras («punk escocés», «rap japonés», «canciones que conoces sin
 saberlo», «música de comerciales de los 90», «rock sin guitarras»), explora desde el **mapa** o **al azar**, y elige
 **qué tan conocida** quieres que sea la música. Cada exploración trae una **nota** sobre el estilo y el lugar,
-escrita por tu IA o, si no tienes, sacada de Wikipedia. De cualquier canción puedes pedir una **ficha con
+escrita por tu IA o basada en las canciones encontradas y, cuando corresponde, en Wikipedia. De cualquier canción puedes pedir una **ficha con
 curiosidades** (la canción, el álbum, el artista y qué escuchar después) y hacerle preguntas a la IA.
 
 **No necesita claves de API ni variables de entorno.** En el escritorio no hay servidor: todo corre en tu equipo y
@@ -20,7 +20,7 @@ con tus cuentas. La versión web usa una sola función de Vercel (ver [Versión 
 | Buscar en Spotify, tus listas, crear listas, abrir en la app | **Spotify** con tu sesión (el token del reproductor web oficial) |
 | Artistas reales por país, género y época; de dónde es cada artista | **MusicBrainz**, base de datos musical abierta y gratuita |
 | Entender frases, elegir canciones y escribir la nota | **Tu IA con tu cuenta**: Claude, ChatGPT o Gemini (ver abajo), u Ollama en tu equipo |
-| Nota cuando no hay IA | **Wikipedia** en español |
+| Contexto cuando no hay IA | Datos de las canciones y **Wikipedia** en español para temas generales |
 
 Para iniciar sesión en YouTube Music y Spotify, la app abre las **páginas oficiales**. Las cookies quedan
 guardadas solo en este equipo, en un espacio aparte (`persist:atlas-services`). «Desconectar» las borra.
@@ -30,9 +30,9 @@ Sin iniciar sesión también funciona: YouTube Music se usa de forma anónima.
 
 Atlas Sónico no pide claves: usa la **herramienta oficial de línea de comandos** de cada servicio, instalada
 en tu equipo y con tu sesión. La app la ejecuta en segundo plano, en una carpeta temporal vacía y sin permiso
-para modificar nada. Las respuestas llegan **en vivo**: cada canción que propone la IA se busca en YouTube Music
-en cuanto la escribe, así que las primeras suenan a los pocos segundos. La nota se pide aparte y se guarda por
-tema, de modo que cambiar «qué tan conocida» o pedir «Otra selección» no la vuelve a escribir.
+para modificar el proyecto. En una misma solicitud, la IA propone canciones y escribe el contexto de la
+escena. Atlas busca las canciones a medida que el proveedor las entrega y añade a la nota ejemplos de la
+selección final. Si la IA falla o se agota el tiempo de espera, los catálogos siguen aplicando los filtros.
 La app nunca ve tu contraseña ni tus tokens.
 
 | Servicio | Herramienta | Instalar | Iniciar sesión |
@@ -52,6 +52,18 @@ La app nunca ve tu contraseña ni tus tokens.
   inicio de sesión de Claude.ai a otras personas. Si algún día distribuyes la app, desactiva esta opción o
   cámbiala por la API con su propia cuenta de consola.
 - En Ajustes puedes elegir cuál usar o «Sin IA».
+
+## Búsqueda por período y escena
+
+«Bandas chilenas de rock emergente entre 2024 y 2026» pide grabaciones publicadas de 2024 a 2026, ambos
+incluidos. Para «emergente», Atlas admite proyectos iniciados en ese período o hasta cinco años antes.
+«Bandas formadas entre 2024 y 2026» aplica el intervalo a la formación del grupo.
+
+Atlas contrasta el país, los estilos y las fechas con MusicBrainz. Para búsquedas por país y período
+solo admite artistas con origen comprobado. También consulta las fechas de primera publicación de las
+grabaciones. Si una canción propuesta por la IA coincide en artista y título pero solo el modelo aporta
+el año, se muestra con «?» y se priorizan las fechas de catálogo. Una selección puede tener menos
+canciones que las solicitadas.
 
 ## Qué tan conocida
 
@@ -247,10 +259,10 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - Precarga: sugerencias marcadas, ejemplos, búsquedas recientes y próximos destinos se preparan en segundo
   plano al dejar el cursor encima.
 - El mapa (Leaflet y la geometría mundial) se descarga aparte, cuando el navegador está libre.
-- La IA responde en streaming (una canción por línea) y cada canción se busca mientras llegan las demás.
-  Las búsquedas de YouTube Music piden canciones y vídeos a la vez; si el filtro de canciones no responde (pasa
-  desde algunas redes), la app usa la búsqueda general y su resultado destacado, que es la versión oficial.
-- MusicBrainz y la medición de popularidad tienen tiempos máximos: si tardan, los resultados se muestran igual.
+- Para buscar una canción concreta, Atlas prueba primero las canciones del catálogo de YouTube Music.
+  Si falta una coincidencia de artista y título, amplía la búsqueda a vídeos y, si está conectado, a Spotify.
+- MusicBrainz comprueba hasta diez artistas por consulta. Los límites de espera permiten mostrar
+  resultados parciales sin esperar indefinidamente a las fuentes externas.
 
 ## Limitaciones conocidas
 
@@ -258,8 +270,9 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - «Sin guitarras» y similares los resuelve sobre todo la IA; sin IA solo se filtran títulos que nombran lo que no quieres.
 - Spotify no permite reproducir fuera de su app sin una clave de desarrollador: todo suena por YouTube Music.
 - Sin YouTube Premium, YouTube Music muestra anuncios; la app lo indica en el reproductor.
-- Spotify: si «Conectar» no funciona, usa el plan B de Ajustes y pega la cookie «sp_dc» de tu navegador (vale el
-  valor solo, la fila entera o la cabecera Cookie). Si Spotify la considera caducada, la app lo dice y la borra.
+- Spotify en el escritorio reutiliza la sesión del reproductor web. La app comprueba el perfil antes
+  de indicar que hay conexión. Un error de permisos o una pausa por exceso de peticiones conserva la sesión.
+  Cada canción que se exporta debe coincidir en artista y título, salvo que ya tenga su enlace de Spotify.
 - La API interna de YouTube Music y el reproductor web de Spotify pueden cambiar sin aviso. Si algo deja de
   funcionar, suele bastar con actualizar `youtubei.js` (`npm update youtubei.js`).
 - MusicBrainz admite una consulta por segundo: la ubicación de artistas en el mapa se completa en segundo plano.

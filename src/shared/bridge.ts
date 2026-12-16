@@ -1,3 +1,4 @@
+import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
 import type {
   AccountsState,
@@ -10,6 +11,7 @@ import type {
   ArtistLocation,
   CreatedPlaylist,
   MusicBrainzArtist,
+  MusicBrainzRecording,
   PlayerCommand,
   PlayerState,
   PlaylistSummary,
@@ -20,6 +22,7 @@ import type {
 } from './types';
 
 export interface MusicBrainzQuery {
+  groupsOnly?: boolean;
   countryCode?: string;
   tags?: string[];
   /** Año de inicio del artista (formación o nacimiento), rango inclusivo. */
@@ -77,6 +80,7 @@ export interface AtlasBridge {
 
   musicbrainz: {
     artists(query: MusicBrainzQuery): Promise<MusicBrainzArtist[]>;
+    recordings(artistIds: string[], years: Years): Promise<MusicBrainzRecording[]>;
     locate(artistName: string): Promise<ArtistLocation | null>;
     /**
      * Busca varios artistas a la vez (una consulta por lote). Devuelve, por nombre normalizado,
@@ -169,6 +173,7 @@ export type InvokeChannel =
   | 'spotify.createPlaylist'
   | 'spotify.open'
   | 'musicbrainz.artists'
+  | 'musicbrainz.recordings'
   | 'musicbrainz.locate'
   | 'musicbrainz.identify'
   | 'musicbrainz.areaCountries'

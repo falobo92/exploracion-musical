@@ -1,3 +1,4 @@
+import { emergingYears, searchIntent, yearLabel } from './searchIntent';
 import type { AiPick, AiPlan, Popularity } from './types';
 
 /**
@@ -15,7 +16,7 @@ import type { AiPick, AiPlan, Popularity } from './types';
  */
 
 /** Sube cuando cambian las instrucciones: así no se reutilizan respuestas guardadas con las anteriores. */
-export const AI_PROMPT_VERSION = 4;
+export const AI_PROMPT_VERSION = 5;
 
 export const SYSTEM_PROMPT =
   'Eres el curador musical de Atlas Sónico, una app personal para descubrir música de todo el mundo. Sabes de escenas, épocas, sellos, caras B, música de series, cine, comerciales y videojuegos. Respondes en español, exactamente en el formato pedido, sin texto adicional. No uses herramientas.';
@@ -97,7 +98,7 @@ const POPULARITY_HINT: Record<Popularity, string> = {
   hidden:
     'MUY POCO CONOCIDA: artistas de nicho, regionales, olvidados o recién empezando (idealmente menos de 50 mil reproducciones en YouTube). Nada de éxitos ni nombres famosos.',
   cult: 'DE CULTO: artistas respetados en su nicho pero fuera del radar masivo (entre 50 mil y 1 millón de reproducciones aprox.). Evita los grandes éxitos.',
-  any: 'Cualquier nivel: mezcla referentes con descubrimientos.',
+  any: 'Sin filtro de popularidad. Respeta la petición aunque todos sean poco conocidos.',
   known: 'CONOCIDA: clásicos y referentes, canciones fáciles de reconocer.',
 };
 
@@ -118,43 +119,30 @@ export function picksToAsk(count: number): number {
 }
 
 export function buildPicksPrompt(input: PicksInput): string {
-  const n = picksToAsk(input.count);
   const request = input.surprise || !input.text.trim() ? SURPRISE_TEXT : input.text.trim();
-  const lines = [
+  const intent = searchIntent(input.text);
+  const period = intent.released ?? (input.decade && !intent.formed ? { from: +input.decade, to: +input.decade + 9 } : undefined);
+  const debut = intent.formed ?? (intent.emerging ? emergingYears(period) : undefined);
+  return [
     `Petición: «${request}»`,
-    ...placeLines(input),
-    `Popularidad: ${POPULARITY_HINT[input.popularity]}`,
-    input.angle ? `Enfoque para esta selección: ${input.angle}.` : '',
-    input.variant ? `Es la selección alternativa n.º ${input.variant}: propone canciones y artistas distintos de los más obvios.` : '',
-    input.avoidArtists?.length ? `NO incluyas a estos artistas (ya los conoce o ya salieron): ${input.avoidArtists.slice(0, 80).join(', ')}.` : '',
-    '',
-    'Cómo leer la petición (puede combinar varias cosas):',
-    '- Estilo + lugar o idioma («punk escocés», «rap japonés», «cumbia en finlandés»): artistas de ese lugar o que cantan en ese idioma, del estilo pedido.',
-    '- Novedades o lanzamientos recientes: canciones de los años más recientes que conozcas bien (pon el año).',
-    '- Descubrimientos, joyas, rarezas: artistas fuera del radar, caras B, sellos pequeños.',
-    '- «Conocidas sin saberlo»: melodías que casi todos han oído (series, dibujos animados, comerciales, cortinas de radio o TV, deportes, videojuegos, memes, música de librería, samples famosos) pero cuyo nombre o autor casi nadie sabe. Da la grabación original y en "why" di dónde se escuchó. Ejemplo: «The Elephant Never Forgets» de Jean-Jacques Perrey, la música de El Chavo del 8.',
-    '- Una serie, película, juego, comercial o programa concreto: las canciones que sonaron ahí.',
-    '- «Parecido a X»: otros artistas con ese sonido (no el mismo artista).',
-    '- Instrumento, ausencia («rock sin guitarras»: que de verdad no tenga guitarras), ánimo, actividad o momento del día: elige por cómo suena.',
-    '',
-    'Reglas:',
-    '- Canciones REALES, en su grabación original (sin covers, karaokes, en vivo ni remixes salvo que se pidan), con artista y título tal como aparecen en YouTube.',
-    '- NUNCA repitas un artista (salvo que la petición sea sobre un artista concreto). Varía épocas, ciudades y subestilos.',
-    '- Si la petición nombra un lugar (país, región, ciudad) o un idioma, TODOS los artistas deben ser de ese lugar o cantar en ese idioma: nada de vecinos ni de artistas que solo se parecen.',
-    input.placeName
-      ? `- Todos los artistas deben ser de ${input.placeName} (nacidos o formados allí), con "country": "${input.country ?? ''}". Nada de artistas extranjeros aunque sean famosos allí.`
-      : '',
-    '- Si dudas de que una canción exista o de quién es, elige otra de la que estés seguro. No inventes.',
-    '',
-    'Formato: responde SOLO con líneas JSON (una por línea), sin markdown ni texto antes o después.',
-    'Primera línea:',
-    '{"t":"meta","title":"…","interpretation":"…","queries":["…"],"tags":["…"],"countries":["XX"],"avoid":[]}',
-    '  title: título corto en español (máx. 6 palabras). interpretation: una frase con lo que entendiste. queries: 3 búsquedas cortas para YouTube Music que encuentren más música así. tags: 1–3 géneros en inglés al estilo de MusicBrainz ("post-punk", "andean"). countries: códigos ISO alfa-2 de los países principales (o vacío). avoid: palabras en minúsculas que no deben aparecer en los títulos (p. ej. ["guitar","guitarra"] para «sin guitarras»; si no aplica, vacío).',
-    `Después, exactamente ${n} líneas, una por canción, de la más representativa a la más sorprendente:`,
-    '{"t":"pick","artist":"…","title":"…","country":"XX","year":"1979","why":"…"}',
-    '  country: ISO alfa-2 del país de origen del artista. year: 4 dígitos o "". why: en español, máx. 20 palabras: de dónde es, cómo suena, por qué encaja o dónde se escuchó.',
-  ];
-  return lines.filter((l, i, all) => l !== '' || all[i - 1] !== '').join('\n');
+    ...placeLines({ ...input, decade: undefined }),
+    input.country ? `Todos los artistas nacieron o se formaron en ${input.placeName ?? input.country} (${input.country}).` : '',
+    period ? `Primera publicación de cada canción en ${yearLabel(period)} inclusive. Excluye reediciones, remasterizaciones y años dudosos.` : '',
+    intent.bands ? 'Solo bandas, sin solistas.' : '',
+    debut ? `Solo proyectos iniciados en ${yearLabel(debut)}. Indica en "debut" el año de formación o inicio musical. Excluye veteranos aunque tengan discos nuevos.` : '',
+    `Dentro de esos límites, popularidad: ${POPULARITY_HINT[input.popularity]}`,
+    input.angle ? `Enfoque si es compatible con la petición: ${input.angle}.` : '',
+    input.variant ? `Selección alternativa ${input.variant}. Varía los artistas.` : '',
+    input.avoidArtists?.length ? `Excluye: ${input.avoidArtists.slice(0, 80).join(', ')}.` : '',
+    'Prioriza precisión. Respeta género, país de origen, idioma, instrumentos y exclusiones. Para «parecido a» elige otros artistas. Para temas de medios, indica dónde sonaron.',
+    'Solo canciones reales y títulos de catálogo originales. Una por artista salvo que pidan un artista concreto. Si dudas, omítela. No rellenes la lista.',
+    'Devuelve solo objetos JSON, uno por línea, sin markdown. Empieza con:',
+    '{"t":"meta","title":"…","interpretation":"…","queries":[],"countries":["XX"],"avoid":[]}',
+    'Título corto e interpretación en español. Países ISO, términos excluidos en avoid.' + (period || debut ? '' : ' Incluye en queries dos búsquedas específicas para YouTube Music.'),
+    `Después hasta ${picksToAsk(input.count)} canciones ordenadas por relevancia. Usa el país de origen ISO, el año original y una razón específica de hasta 12 palabras.`,
+    `{"t":"pick","artist":"…","title":"…","country":"XX","year":"AAAA",${debut ? '"debut":"AAAA",' : ''}"why":"…"}`,
+    'Cierra con {"t":"note","story":"…"} con dos párrafos breves en español sobre el sonido, la época y la escena solicitada. Sin enumerar artistas ni canciones, los ejemplos se añaden al verificar la lista.',
+  ].filter(Boolean).join('\n');
 }
 
 export function buildNotePrompt(input: NoteInput): string {
@@ -371,6 +359,7 @@ function toPick(o: Record<string, unknown>): AiPick | null {
     title,
     countryCode: iso(o.country ?? o.country_code ?? o.countryCode),
     year: str(String(o.year ?? ''), 12).match(/\d{4}/)?.[0],
+    debut: str(String(o.debut ?? ''), 4).match(/^(?:19|20)\d\d$/)?.[0],
     why: str(o.why ?? o.note, 400) || undefined,
   };
 }
@@ -394,6 +383,7 @@ export class PicksReader {
   readonly #stream = new JsonObjectStream();
   readonly #seen = new Set<string>();
   meta: PicksMeta | null = null;
+  story = '';
   readonly picks: AiPick[] = [];
 
   constructor(
@@ -408,6 +398,9 @@ export class PicksReader {
   #take(value: unknown): void {
     if (!value || typeof value !== 'object') return;
     const o = value as Record<string, unknown>;
+    if (o.t === 'note' || o.t === 'meta' || Array.isArray(o.picks)) {
+      this.story = cleanNote(str(o.story, 2400)) || this.story;
+    }
     if (Array.isArray(o.picks)) {
       // Un único objeto con todo: datos + lista.
       this.#setMeta(o);
@@ -437,10 +430,10 @@ export class PicksReader {
     this.onPick?.(pick, this.picks.length - 1);
   }
 
-  /** Todo lo leído, como plan (la nota va aparte). */
+  /** Todo lo leído, incluida la nota de contexto si la hay. */
   plan(model?: string): AiPlan {
     const meta = this.meta ?? { title: '', interpretation: '', queries: [], tags: [], countries: [], avoid: [] };
-    return { ...meta, title: meta.title || 'Selección', story: '', picks: [...this.picks], model };
+    return { ...meta, title: meta.title || 'Selección', story: this.story, picks: [...this.picks], model };
   }
 }
 

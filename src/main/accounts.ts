@@ -39,7 +39,7 @@ export class AccountsManager {
   ) {}
 
   async get(refresh = false): Promise<AccountsState> {
-    if (this.#cache && !refresh) return this.#cache;
+    if (this.#cache && !refresh && !this.#cache.spotify.error) return this.#cache;
     const [youtube, spotify] = await Promise.all([this.youtube.account(), this.spotify.account()]);
     this.#cache = { youtube, spotify };
     return this.#cache;

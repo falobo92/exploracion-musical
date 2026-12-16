@@ -224,3 +224,30 @@ describe('interpret (intérprete heurístico sin IA)', () => {
     expect(r.queries.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('períodos y bandas emergentes', () => {
+  it('mantiene país, género, período e intención en cada consulta', () => {
+    const i = interpret('bandas chilenas de rock emergente entre 2024 y 2026');
+    expect(i.intent).toMatchObject({ bands: true, emerging: true, released: { from: 2024, to: 2026 } });
+    expect(i.decade).toBeUndefined();
+    expect(i.places).toEqual(['CL']);
+    expect(i.genres).toEqual(['rock']);
+    expect(i.chips).toEqual(['Rock', 'Chile', 'Emergente', '2024–2026']);
+    for (const q of i.queries) {
+      expect(q).toMatch(/2024.*2026/);
+      expect(q).toMatch(/Chile/i);
+      expect(q).toMatch(/rock/i);
+      expect(q).toMatch(/emergente/);
+    }
+  });
+
+  it('separa publicación, década y formación', () => {
+    expect(interpret('pop 2025').intent?.released).toEqual({ from: 2025, to: 2025 });
+    expect(interpret('rock de los años 2000').intent?.released).toBeUndefined();
+    for (const text of ['rock 1998-2004', 'pop de 1998 a 2004', 'jazz 1998–2004']) {
+      expect(interpret(text).intent?.released).toEqual({ from: 1998, to: 2004 });
+    }
+    expect(interpret('grupos mexicanos formados entre 1998 y 2004').intent?.formed).toEqual({ from: 1998, to: 2004 });
+    expect(interpret('bandas sonoras de 2025').intent?.bands).toBe(false);
+  });
+});

@@ -11,7 +11,8 @@ import { countryListening, knownMusic, nextDestinations } from '@/lib/listening'
 import { listeningInput } from '@/hooks/useAtlas';
 import { SCENES } from '@/data/scenes';
 import { pickAi, useAccounts } from './accounts';
-import { aiChoiceFor, useSettings } from './settings';
+import { resolveChoice } from '@shared/aiModels';
+import { useSettings } from './settings';
 import { useUi } from './ui';
 
 export type { ExploreNote } from '@/lib/exploreRun';
@@ -65,11 +66,11 @@ const CACHE_TTL = 7 * DAY;
 function aiSignature(): string {
   const ai = pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider);
   if (!ai) return 'none';
-  const choice = aiChoiceFor(ai.id);
+  const choice = resolveChoice(ai, useSettings.getState().aiChoices[ai.id]);
   return `${ai.id}:${choice.model}:${choice.effort}`;
 }
-// v3: canciones de la IA primero (las exploraciones anteriores no sirven).
-const cacheKeyOf = (c: Criteria) => `explore.v3:${aiSignature()}:${explorationKey(c)}`;
+// Los resultados antiguos podían omitir el período. Cambiar de fuentes también invalida la selección.
+const cacheKeyOf = (c: Criteria) => `explore.v4:${aiSignature()}:${useAccounts.getState().accounts.spotify.connected}:${explorationKey(c)}`;
 
 let controller: AbortController | null = null;
 /** Exploraciones preparándose en segundo plano, por clave. */
@@ -90,11 +91,12 @@ function rememberSearch(recent: RecentSearch[], c: Criteria): RecentSearch[] {
 
 /** Corre una exploración sin tocar la interfaz y la guarda en la caché. */
 function background(criteria: Criteria, known?: ReturnType<typeof knownMusic>): Promise<CachedExploration | null> {
+  const key = cacheKeyOf(criteria);
   return runExploration(criteria, { known })
     .then(async ({ tracks, note }) => {
       if (!tracks.length) return null;
       const result = { tracks, note: storable(note) };
-      if (!known) await cacheSet(cacheKeyOf(criteria), result, CACHE_TTL);
+      if (!known && !note.aiProblem) await cacheSet(key, result, CACHE_TTL);
       return result;
     })
     .catch(() => null);
@@ -157,8 +159,8 @@ export const useExplore = create<ExploreStore>()(
           });
           if (!live()) return;
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
-          if (tracks.length === 0) set({ error: 'No encontré canciones con esa combinación. Prueba con otra popularidad o quita el lugar.' });
-          else if (!options.novelty && !options.surprise) void cacheSet(key, { tracks, note: storable(note) }, CACHE_TTL);
+          if (tracks.length === 0) set({ error: 'No encontré canciones que cumplan todos los criterios. Prueba con un período más amplio o cambia los filtros.' });
+          else if (!options.novelty && !options.surprise && !note.aiProblem) void cacheSet(key, { tracks, note: storable(note) }, CACHE_TTL);
           locateArtists(tracks);
         } catch (error) {
           if (!live()) return;
@@ -267,6 +269,9 @@ export const useExplore = create<ExploreStore>()(
     },
     {
       name: 'atlas.explore.v3',
+      version: 1,
+      // Conservar filtros e historial, sin restaurar una lista o un error de la versión anterior.
+      migrate: (persisted) => ({ ...(persisted as ExploreStore), results: [], note: null }),
       partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 80), note: s.note && storable(s.note), recent: s.recent }),
       merge: (persisted, current) => {
         const p = persisted as Partial<ExploreStore>;

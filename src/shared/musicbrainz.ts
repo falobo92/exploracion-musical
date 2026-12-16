@@ -1,12 +1,13 @@
 import type { MusicBrainzQuery } from './bridge';
-import type { ArtistIdentity, ArtistLocation, MusicBrainzArtist } from './types';
+import type { ArtistIdentity, ArtistLocation, MusicBrainzArtist, MusicBrainzRecording } from './types';
+import { inYears, type Years } from './searchIntent';
 import { normalize, overlap } from './text';
 
 /**
  * Cliente mínimo de MusicBrainz (base de datos musical abierta, sin claves).
  * Respeta su límite de 1 petición por segundo con una cola interna.
  */
-type FetchLike = (url: string, init?: { headers?: Record<string, string> }) => Promise<{
+type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
@@ -100,7 +101,7 @@ export function buildArtistQuery(query: MusicBrainzQuery): string {
     parts.push(`begin:[${query.beginFrom ?? '*'} TO ${query.beginTo ?? '*'}]`);
   }
   // Solo personas y grupos con al menos una etiqueta: evita orquestas genéricas y entradas vacías.
-  parts.push('(type:group OR type:person)');
+  parts.push(query.groupsOnly ? 'type:group' : '(type:group OR type:person)');
   return parts.join(' AND ');
 }
 
@@ -150,7 +151,8 @@ export class MusicBrainzClient {
       if (this.userAgent) headers['User-Agent'] = this.userAgent;
       // MusicBrainz responde 503 si se supera su límite: esperamos y reintentamos dos veces.
       for (let attempt = 0; ; attempt++) {
-        const res = await this.fetchFn(url, { headers });
+        // Un servidor que no responde tampoco debe congelar las siguientes exploraciones.
+        const res = await this.fetchFn(url, { headers, signal: AbortSignal.timeout(5500) });
         if (res.status === 503 && attempt < 2) {
           await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
           this.#last = Date.now();
@@ -170,6 +172,27 @@ export class MusicBrainzClient {
       offset: String(query.offset ?? 0),
     });
     return (data.artists ?? []).map(toArtist);
+  }
+
+  /** Una consulta por selección. Se exige el primer crédito y la fecha original, no la de una reedición. */
+  async recordings(artistIds: string[], years: Years): Promise<MusicBrainzRecording[]> {
+    if (!Array.isArray(artistIds) || !Number.isInteger(years?.from) || !Number.isInteger(years?.to)) return [];
+    const ids = new Set(artistIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 16));
+    if (!ids.size) return [];
+    const credits = [...ids].map((id) => `arid:${id}`).join(' OR ');
+    const query = `(${credits}) AND firstreleasedate:[${years.from}-01-01 TO ${years.to}-12-31] AND status:official`;
+    type Recording = {
+      title?: string;
+      'first-release-date'?: string;
+      'artist-credit'?: Array<{ artist?: { id?: string } }>;
+    };
+    const data = await this.#get<{ recordings?: Recording[] }>('recording', { query, limit: '100' });
+    return (data.recordings ?? []).flatMap((r) => {
+      const artistId = r['artist-credit']?.[0]?.artist?.id;
+      const year = r['first-release-date']?.slice(0, 4);
+      if (!artistId || !ids.has(artistId) || !year || !inYears(year, years) || !r.title) return [];
+      return [{ artistId, title: r.title, year }];
+    });
   }
 
   #identityCache = new Map<string, ArtistIdentity[]>();
