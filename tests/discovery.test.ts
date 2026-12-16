@@ -64,7 +64,7 @@ function fakeBridge(
   const bridge = {
     platform: 'desktop',
     queries,
-    accounts: { get: reject, login: reject, logout: reject, onChange: () => () => undefined },
+    accounts: { get: reject, login: reject, logout: reject, spotifyCookie: reject, onChange: () => () => undefined },
     ytm: {
       search: async (q: string) => {
         queries.push(q);

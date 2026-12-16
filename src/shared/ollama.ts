@@ -34,14 +34,15 @@ export async function ollamaStatus(fetchFn: FetchLike): Promise<AiProviderStatus
     installed: models !== null,
     signedIn: models === null ? false : models.length > 0,
     account: models?.[0],
+    models: models ?? undefined,
     install: 'https://ollama.com/download',
     error: models && models.length === 0 ? 'Ollama no tiene modelos descargados (prueba: ollama pull llama3.2).' : undefined,
   };
 }
 
-export async function ollamaPlan(fetchFn: FetchLike, req: AiPlanRequest, ctx: PlanPromptContext = {}): Promise<AiPlan> {
+export async function ollamaPlan(fetchFn: FetchLike, req: AiPlanRequest, ctx: PlanPromptContext = {}, wanted?: string): Promise<AiPlan> {
   const models = await ollamaModels(fetchFn);
-  const model = models?.[0];
+  const model = wanted && models?.includes(wanted) ? wanted : models?.[0];
   if (!model) throw new Error('Ollama no está abierto o no tiene modelos.');
   const res = await fetchFn(`${BASE}/api/chat`, {
     method: 'POST',
@@ -56,5 +57,5 @@ export async function ollamaPlan(fetchFn: FetchLike, req: AiPlanRequest, ctx: Pl
   });
   if (!res.ok) throw new Error(`Ollama respondió ${res.status}`);
   const data = (await res.json()) as { message?: { content?: string } };
-  return parsePlan(data.message?.content ?? '');
+  return { ...parsePlan(data.message?.content ?? ''), model };
 }

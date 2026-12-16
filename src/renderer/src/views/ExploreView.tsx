@@ -1,3 +1,5 @@
+import { GATEWAY_MODELS } from '@shared/types';
+import { TIER_CHOICES, isTiered, modelLabel, type TieredProvider } from '@shared/aiModels';
 import { ArrowLeft, ArrowUpRight, Bookmark, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
 import { countryByCode } from '@/data/countries';
 import { hasAnyFilter, popularityInfo } from '@/lib/discovery';
@@ -8,6 +10,7 @@ import { bridge, isDesktop } from '@/platform/bridge';
 import { useAccounts, useActiveAi } from '@/stores/accounts';
 import { useExplore, type ExploreNote } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
+import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { EXAMPLES, Filters, SearchBox, submitExplore } from '@/components/Search';
 import { TrackList } from '@/components/tracks';
@@ -15,8 +18,24 @@ import { Button, Chip, EmptyState, Spinner } from '@/components/ui';
 
 /* ─────────────── Portada ─────────────── */
 
+/** «Claude Opus con tu cuenta», «Gemini 3 Flash con tu clave»… */
+function useAiName(ai: ReturnType<typeof useActiveAi>): string {
+  const tiers = useSettings((s) => s.aiTiers);
+  const geminiModel = useSettings((s) => s.geminiModel);
+  const gatewayModel = useSettings((s) => s.gatewayModel);
+  const ollamaModel = useSettings((s) => s.ollamaModel);
+  if (!ai) return '';
+  if (ai.id === 'geminiKey') return `${modelLabel(geminiModel) ?? 'Gemini'} con tu clave`;
+  if (ai.id === 'gateway') return `${GATEWAY_MODELS.find((m) => m.id === gatewayModel)?.label ?? 'La IA'} de Vercel`;
+  if (ai.id === 'ollama') return `${ollamaModel || ai.account || 'Ollama'} en tu equipo`;
+  const tier = isTiered(ai.id) ? TIER_CHOICES[ai.id].find((c) => c.id && c.id === tiers[ai.id as TieredProvider]) : undefined;
+  if (!tier) return `${ai.label} con tu cuenta`;
+  return ai.id === 'chatgpt' ? `ChatGPT (${tier.label.toLowerCase()}) con tu cuenta` : `${ai.label} ${tier.label} con tu cuenta`;
+}
+
 function AiLine() {
   const ai = useActiveAi();
+  const name = useAiName(ai);
   const checked = useAccounts((s) => s.aiChecked);
   if (!checked && isDesktop) return <span />;
   return (
@@ -24,8 +43,10 @@ function AiLine() {
       {ai ? (
         <>
           <span className="mr-1.5 inline-block size-1.5 translate-y-[-1px] rounded-full bg-accent" />
-          {ai.id === 'geminiKey' ? 'Gemini con tu clave' : ai.id === 'gateway' ? 'La IA de Vercel' : `${ai.label} con tu cuenta`} escribirá una nota sobre el estilo y elegirá canciones
-          concretas.
+          {name} escribirá una nota sobre el estilo y elegirá canciones concretas.{' '}
+          <button type="button" onClick={() => useUi.getState().setView('settings')} className="text-ink-3 underline decoration-line-2 underline-offset-2 hover:text-ink">
+            Cambiar modelo
+          </button>
         </>
       ) : (
         <>

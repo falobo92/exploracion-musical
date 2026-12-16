@@ -1,9 +1,10 @@
+import { modelLabel } from '@shared/aiModels';
 import type { AiPlan, AiPlanRequest, Track } from '@shared/types';
 import { normalize } from '@shared/text';
 import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
 import { countryByCode } from '@/data/countries';
 import { pickAi, useAccounts } from '@/stores/accounts';
-import { useSettings } from '@/stores/settings';
+import { aiModelFor, useSettings } from '@/stores/settings';
 import { describeMethod, discover, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 
@@ -126,10 +127,16 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       variant: hooks.variant || undefined,
       avoidArtists: hooks.known?.names.length ? hooks.known.names.slice(0, 60) : undefined,
     };
-    const by =
-      ai.id === 'gateway' ? 'Escrito por la IA de tu cuenta de Vercel' : ai.id === 'geminiKey' ? 'Escrito por Gemini con tu clave de Google' : `Escrito por ${ai.label} con tu cuenta`;
-    plan = bridge.ai.plan(request, ai.id).then(
+    const byModel = (model?: string) => {
+      const name = modelLabel(model);
+      if (ai.id === 'gateway') return `Escrito por ${name ?? 'la IA'} de tu cuenta de Vercel`;
+      if (ai.id === 'geminiKey') return `Escrito por ${name ?? 'Gemini'} con tu clave de Google`;
+      if (ai.id === 'ollama') return `Escrito por ${name ?? 'Ollama'} en tu equipo`;
+      return `Escrito por ${name ?? ai.label} con tu cuenta`;
+    };
+    plan = bridge.ai.plan(request, ai.id, aiModelFor(ai.id)).then(
       (p) => {
+        const by = byModel(p.model);
         patch({
           title: p.title || note.title,
           interpretation: p.interpretation || note.interpretation,

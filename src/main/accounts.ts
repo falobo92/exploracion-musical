@@ -73,6 +73,20 @@ export class AccountsManager {
       this.#loginWindow = win;
       win.webContents.setAudioMuted(true);
       win.webContents.setWindowOpenHandler(({ url }) => {
+        // «Continuar con Google / Apple / Facebook» en Spotify abre una ventana aparte que debe
+        // seguir conectada a la del inicio de sesión.
+        if (service === 'spotify' && /^https:\/\//.test(url)) {
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: {
+              parent: win,
+              width: 500,
+              height: 700,
+              autoHideMenuBar: true,
+              webPreferences: { session: this.ses, sandbox: true, contextIsolation: true },
+            },
+          };
+        }
         void win.loadURL(url);
         return { action: 'deny' };
       });
@@ -103,6 +117,12 @@ export class AccountsManager {
       });
       void win.loadURL(LOGIN_URLS[service]);
     });
+  }
+
+  /** Conectar Spotify pegando la cookie de tu navegador (si la ventana de inicio de sesión falla). */
+  async spotifyCookie(value: string): Promise<AccountsState> {
+    await this.spotify.connectWithCookie(value);
+    return this.#refreshAndNotify();
   }
 
   async logout(service: ServiceId): Promise<AccountsState> {

@@ -1,15 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { GATEWAY_MODELS, type AiProviderStatus, type ServiceId } from '@shared/types';
+import { TIER_CHOICES, isTiered, type TieredProvider } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { Button, IconButton, Kbd, Segmented, Spinner, Toggle } from '@/components/ui';
+import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
 import { GeminiKeySettings } from '@/components/GeminiKeySettings';
+import { ModelPicker } from '@/components/ModelPicker';
 
 const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -77,14 +79,40 @@ const CLI_LOGIN = new Set(['claude', 'chatgpt', 'gemini']);
 function GatewayModel() {
   const model = useSettings((s) => s.gatewayModel);
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Segmented
-        label="Modelo"
-        value={model}
-        options={GATEWAY_MODELS.map((m) => ({ id: m.id as string, label: m.label, hint: m.hint }))}
-        onChange={(v) => useSettings.getState().set({ gatewayModel: v })}
-      />
-    </div>
+    <ModelPicker
+      label="Modelo de la IA de Vercel"
+      value={model}
+      options={GATEWAY_MODELS.map((m) => ({ id: m.id as string, label: m.label, hint: m.hint }))}
+      onChange={(v) => useSettings.getState().set({ gatewayModel: v })}
+      note="Se paga por uso con el crédito de tu cuenta de Vercel."
+    />
+  );
+}
+
+function TierModel({ provider }: { provider: TieredProvider }) {
+  const tier = useSettings((s) => s.aiTiers[provider] ?? '');
+  return (
+    <ModelPicker
+      label={`Modelo de ${provider === 'chatgpt' ? 'ChatGPT' : provider === 'claude' ? 'Claude' : 'Gemini'}`}
+      value={tier}
+      options={TIER_CHOICES[provider]}
+      onChange={(v) => useSettings.getState().set({ aiTiers: { ...useSettings.getState().aiTiers, [provider]: v } })}
+      note="Con tu suscripción no pagas por consulta: cada exploración cuenta para tu límite de uso."
+    />
+  );
+}
+
+function OllamaModel({ models }: { models: string[] }) {
+  const model = useSettings((s) => s.ollamaModel);
+  if (models.length < 2) return null;
+  return (
+    <ModelPicker
+      label="Modelo de Ollama"
+      value={models.includes(model) ? model : models[0]}
+      options={models.slice(0, 5).map((m) => ({ id: m, label: m.replace(/:latest$/, ''), hint: `Usa «${m}», descargado en tu equipo.` }))}
+      onChange={(v) => useSettings.getState().set({ ollamaModel: v })}
+      note="Corre en tu computador: gratis y sin límite, pero más lento que los de suscripción."
+    />
   );
 }
 
@@ -104,7 +132,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
   const state = aiState(provider);
   const usable = provider.installed && provider.signedIn !== false;
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3.5">
+    <div className="flex items-start gap-4 border-b border-line py-3.5">
       <button
         type="button"
         role="radio"
@@ -112,7 +140,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         aria-label={`Usar ${provider.label}`}
         disabled={!usable}
         onClick={() => useSettings.getState().set({ aiProvider: provider.id })}
-        className={cx('grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-30', active ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
+        className={cx('mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-30', active ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
       >
         {active && <span className="size-2.5 rounded-full bg-accent" />}
       </button>
@@ -126,6 +154,8 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         </div>
         <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
         {provider.id === 'gateway' && usable && <GatewayModel />}
+        {active && usable && isTiered(provider.id) && <TierModel provider={provider.id} />}
+        {active && usable && provider.id === 'ollama' && <OllamaModel models={provider.models ?? []} />}
         {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
@@ -231,36 +261,105 @@ const SERVICES: Array<{ id: ServiceId; name: string; text: string }> = [
   { id: 'spotify', name: 'Spotify', text: 'Busca en su catálogo, abre tus listas y guarda exploraciones como listas de Spotify. El audio suena vía YouTube Music.' },
 ];
 
+/** Plan B de Spotify: copiar la cookie «sp_dc» de tu navegador, donde ya iniciaste sesión. */
+function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const busy = useAccounts((s) => s.busy === 'spotify');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    const problem = await useAccounts.getState().spotifyCookie(value);
+    if (problem) setError(problem);
+    else onDone();
+  };
+  return (
+    <form onSubmit={(e) => void submit(e)} className="mt-2.5 rounded-lg border border-line bg-sunken/50 p-3.5">
+      <ol className="list-decimal space-y-1 pl-4 text-[12.5px] leading-relaxed text-ink-2">
+        <li>
+          En Chrome o Edge abre{' '}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => void bridge.system.openExternal('https://open.spotify.com')}>
+            open.spotify.com
+          </button>{' '}
+          e inicia sesión como siempre.
+        </li>
+        <li>
+          Pulsa <Kbd>F12</Kbd> → pestaña «Aplicación» (Application) → «Cookies» → https://open.spotify.com.
+        </li>
+        <li>Busca la fila «sp_dc», copia su valor (una línea larga) y pégalo aquí.</li>
+      </ol>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 basis-56">
+          <span className="sr-only">Valor de sp_dc</span>
+          <input
+            type="password"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="Pega el valor de sp_dc"
+            autoComplete="off"
+            spellCheck={false}
+            className="block h-9 w-full border-b border-line-2 bg-transparent font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-accent"
+          />
+        </label>
+        <Button type="submit" size="sm" variant="primary" disabled={busy || !value.trim()} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
+          {busy ? 'Probando…' : 'Conectar'}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Cancelar
+        </Button>
+      </div>
+      <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
+        Es tu sesión de Spotify: queda guardada solo en este computador, como en un navegador, y no se envía a ningún otro lugar. No la compartas con nadie. Para quitarla, pulsa
+        «Desconectar».
+      </p>
+      {error && (
+        <p role="alert" className="mt-2 text-[12.5px] text-[#a8710f]">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
 function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: string }) {
   const account = useAccounts((s) => s.accounts[id]);
   const loading = useAccounts((s) => s.loading);
   const busy = useAccounts((s) => s.busy === id);
+  const [cookie, setCookie] = useState(false);
   return (
-    <div className="flex items-center gap-4 border-b border-line py-3.5 last:border-0">
-      <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2">
-        {account.avatar ? <img src={account.avatar} alt="" className="size-full object-cover" /> : name[0]}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <span className="text-[14px] font-medium text-ink">{name}</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
-            <span className={cx('size-1.5 shrink-0 rounded-full', account.connected ? 'bg-ok' : 'bg-line-2')} />
-            <span className="truncate">{loading ? 'Comprobando…' : account.connected ? ['Conectado', account.name, account.plan].filter(Boolean).join(' · ') : 'Sin conectar'}</span>
-          </span>
+    <div className="border-b border-line py-3.5 last:border-0">
+      <div className="flex items-center gap-4">
+        <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2">
+          {account.avatar ? <img src={account.avatar} alt="" className="size-full object-cover" /> : name[0]}
         </div>
-        <p className="text-[12.5px] text-ink-3">{account.error ?? text}</p>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[14px] font-medium text-ink">{name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
+              <span className={cx('size-1.5 shrink-0 rounded-full', account.connected ? 'bg-ok' : 'bg-line-2')} />
+              <span className="truncate">{loading ? 'Comprobando…' : account.connected ? ['Conectado', account.name, account.plan].filter(Boolean).join(' · ') : 'Sin conectar'}</span>
+            </span>
+          </div>
+          <p className="text-[12.5px] text-ink-3">{account.error ?? text}</p>
+          {id === 'spotify' && isDesktop && !account.connected && !cookie && (
+            <button type="button" className="mt-1 text-[12.5px] text-accent hover:underline" onClick={() => setCookie(true)}>
+              ¿No te deja entrar? Conéctalo desde tu navegador
+            </button>
+          )}
+        </div>
+        <div className="shrink-0">
+          {account.connected ? (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void useAccounts.getState().logout(id)}>
+              Desconectar
+            </Button>
+          ) : (
+            <Button size="sm" variant="primary" disabled={!isDesktop || busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().login(id)}>
+              {busy ? 'Esperando…' : 'Conectar'}
+            </Button>
+          )}
+        </div>
       </div>
-      <div className="shrink-0">
-        {account.connected ? (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void useAccounts.getState().logout(id)}>
-            Desconectar
-          </Button>
-        ) : (
-          <Button size="sm" variant="primary" disabled={!isDesktop || busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().login(id)}>
-            {busy ? 'Esperando…' : 'Conectar'}
-          </Button>
-        )}
-      </div>
+      {cookie && !account.connected && <SpotifyCookieForm onDone={() => setCookie(false)} />}
     </div>
   );
 }

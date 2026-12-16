@@ -46,6 +46,8 @@ export interface AtlasBridge {
     /** Abre la ventana de inicio de sesión oficial del servicio. Resuelve al cerrarla. */
     login(service: ServiceId): Promise<AccountsState>;
     logout(service: ServiceId): Promise<AccountsState>;
+    /** Plan B para Spotify: el valor de la cookie «sp_dc» copiado de tu navegador (solo escritorio). */
+    spotifyCookie(value: string): Promise<AccountsState>;
     onChange(listener: (state: AccountsState) => void): () => void;
   };
 
@@ -92,7 +94,11 @@ export interface AtlasBridge {
     /** Abre el inicio de sesión oficial de la herramienta. Resuelve con el estado nuevo. */
     login(provider: AiProviderId): Promise<AiStatus>;
     /** Interpreta una petición y propone canciones + un texto sobre el estilo. */
-    plan(request: AiPlanRequest, provider: AiProviderId): Promise<AiPlan>;
+    /**
+     * Pide el plan a la IA elegida. `model`: nivel («best», «balanced», «fast») en las herramientas
+     * del escritorio, nombre del modelo en Ollama, Gemini con clave y la IA de Vercel; '' = automático.
+     */
+    plan(request: AiPlanRequest, provider: AiProviderId, model?: string): Promise<AiPlan>;
   };
 
   /** Conocimiento abierto (Wikipedia) para acompañar una exploración cuando no hay IA. */
@@ -125,6 +131,7 @@ export type InvokeChannel =
   | 'accounts.get'
   | 'accounts.login'
   | 'accounts.logout'
+  | 'accounts.spotifyCookie'
   | 'ytm.search'
   | 'ytm.searchPlaylists'
   | 'ytm.playlistTracks'

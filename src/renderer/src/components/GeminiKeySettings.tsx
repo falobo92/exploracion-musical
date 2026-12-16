@@ -6,7 +6,9 @@ import type { GeminiKeyStatus } from '@/platform/webBridge';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { Button, Segmented, Spinner } from './ui';
+import { geminiFamily, type ModelTier } from '@shared/aiModels';
+import { ModelPicker } from './ModelPicker';
+import { Button, Spinner } from './ui';
 
 const KEY_PAGE = 'https://aistudio.google.com/apikey';
 
@@ -71,14 +73,31 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
   const openKeyPage = () => void bridge.system.openExternal(KEY_PAGE);
   const showForm = !configured || editing;
   const models = status?.models ?? [];
-  const options = [{ id: '', label: 'Automático', hint: models[0] ? `Ahora: ${models[0].label}` : 'El mejor disponible' }, ...models.slice(0, 3).map((m) => ({ id: m.id, label: m.label, hint: m.hint }))];
+  const FAMILY: Record<ModelTier, { label: string; hint: string }> = {
+    best: { label: 'Pro', hint: 'el más avanzado. Escribe mejor, pero tarda más y la cuota gratis alcanza para pocas exploraciones al día.' },
+    balanced: { label: 'Flash', hint: 'equilibrado y rápido; el recomendado.' },
+    fast: { label: 'Flash-Lite', hint: 'el más rápido, con la cuota gratis más amplia.' },
+  };
+  const options = [
+    { id: '', label: 'Automático', hint: models[0] ? `Usa ${models[0].label}, rápido y con buena cuota gratis.` : 'El mejor disponible para tu clave.' },
+    ...(['best', 'balanced', 'fast'] as const).flatMap((family) => {
+      const m = models.find((x) => geminiFamily(x.id) === family);
+      return m ? [{ id: m.id, label: FAMILY[family].label, hint: `${m.label}: ${FAMILY[family].hint}` }] : [];
+    }),
+  ];
 
   return (
     <div className="mt-2 space-y-2.5">
       {configured && !editing && (
         <>
           {models.length > 1 && (
-            <Segmented label="Modelo de Gemini" value={models.some((m) => m.id === model) ? model : ''} options={options} onChange={(v) => useSettings.getState().set({ geminiModel: v })} />
+            <ModelPicker
+              label="Modelo de Gemini"
+              value={options.some((o) => o.id === model) ? model : ''}
+              options={options}
+              onChange={(v) => useSettings.getState().set({ geminiModel: v })}
+              note="Gratis con tu clave; si se acaba la cuota del día, la app prueba sola con otro modelo."
+            />
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
             {status?.source === 'env' ? (

@@ -140,7 +140,8 @@ export function withCache(bridge: AtlasBridge, extraKey: () => string = () => ''
     },
     ai: {
       ...ai,
-      plan: (request, provider) => cached(k('ai.plan', PLAN_VERSION, provider, extraKey(), request), 7 * DAY, () => ai.plan(request, provider)),
+      plan: (request, provider, model) =>
+        cached(k('ai.plan', PLAN_VERSION, provider, model ?? '', extraKey(), request), 7 * DAY, () => ai.plan(request, provider, model)),
     },
     knowledge: {
       summary: (topic, lang) => cached(k('wiki', topic.trim().toLowerCase(), lang ?? 'es'), 14 * DAY, () => knowledge.summary(topic, lang), (v) => v !== null),

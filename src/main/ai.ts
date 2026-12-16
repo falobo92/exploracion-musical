@@ -6,6 +6,7 @@ import { shell } from 'electron';
 import { encodeBridgeError } from '@shared/bridge';
 import { PLAN_SCHEMA, buildPlanPrompt, parsePlan, type PlanPromptContext } from '@shared/aiPlan';
 import type { AiPlan, AiPlanRequest, AiProviderId, AiProviderStatus, AiStatus } from '@shared/types';
+import { tierArgs } from '@shared/aiModels';
 
 /**
  * Tu IA con TU cuenta, sin claves ni variables de entorno.
@@ -354,8 +355,21 @@ function upstream(label: string, detail: string): Error {
   return new Error(encodeBridgeError('UPSTREAM', `${label} no pudo responder${clean ? `: ${clean}` : '.'}`));
 }
 
-async function planWithClaude(bin: string, prompt: string, cwd: string, withSchema = true): Promise<AiPlan> {
+/** El modelo que más respondió, según las cuentas de uso que devuelve la herramienta. */
+function mainModel(usage: unknown): string | undefined {
+  if (!usage || typeof usage !== 'object') return undefined;
+  const weight = (v: unknown): number => {
+    if (!v || typeof v !== 'object') return 0;
+    const o = v as Record<string, unknown>;
+    const tokens = (o.tokens ?? o) as Record<string, unknown>;
+    return ['outputTokens', 'output', 'candidates', 'total', 'totalTokens'].reduce((sum, k) => sum + (typeof tokens[k] === 'number' ? (tokens[k] as number) : 0), 0);
+  };
+  return Object.entries(usage as Record<string, unknown>).sort((a, b) => weight(b[1]) - weight(a[1]))[0]?.[0];
+}
+
+async function planWithClaude(bin: string, prompt: string, cwd: string, tier?: string, withSchema = true): Promise<AiPlan> {
   const args = [
+    ...tierArgs('claude', tier),
     '-p',
     '--output-format', 'json',
     '--tools', '',
@@ -370,7 +384,7 @@ async function planWithClaude(bin: string, prompt: string, cwd: string, withSche
   const out = await run(bin, args, { input: prompt, timeoutMs: PLAN_TIMEOUT, cwd, key: 'claude' });
   const data = tryJson(out.stdout);
   if (!data) {
-    if (withSchema && out.code !== 0) return planWithClaude(bin, prompt, cwd, false);
+    if (withSchema && out.code !== 0) return planWithClaude(bin, prompt, cwd, tier, false);
     throw upstream('Claude', out.stderr || out.stdout);
   }
   if (data.is_error === true) {
@@ -378,20 +392,36 @@ async function planWithClaude(bin: string, prompt: string, cwd: string, withSche
     if (/log ?in|credential|auth/i.test(message) || data.api_error === 'no_credential') throw notLoggedIn('Claude');
     throw upstream('Claude', message);
   }
-  if (data.structured_output && typeof data.structured_output === 'object') return parsePlan(data.structured_output);
-  return parsePlan(String(data.result ?? ''));
+  const model = mainModel(data.modelUsage);
+  if (data.structured_output && typeof data.structured_output === 'object') return { ...parsePlan(data.structured_output), model };
+  return { ...parsePlan(String(data.result ?? '')), model };
 }
 
-async function planWithCodex(bin: string, prompt: string, cwd: string): Promise<AiPlan> {
+/** El modelo que tienes configurado en Codex (~/.codex/config.toml), si lo fijaste. */
+function codexModel(): string | undefined {
+  try {
+    const home = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
+    const text = readFileSync(path.join(home, 'config.toml'), 'utf8');
+    // Solo la clave de primer nivel (antes de cualquier [sección]).
+    const top = text.split(/^\s*\[/m)[0];
+    return top.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
+async function planWithCodex(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
   const schemaPath = path.join(cwd, 'plan.schema.json');
   await fs.writeFile(schemaPath, JSON.stringify(PLAN_SCHEMA), 'utf8');
-  const args = ['exec', '--json', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--output-schema', schemaPath, '-C', cwd, '-'];
+  const args = ['exec', ...tierArgs('chatgpt', tier), '--json', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--output-schema', schemaPath, '-C', cwd, '-'];
   const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: PLAN_TIMEOUT, cwd, key: 'chatgpt' });
   let text = '';
   let error = '';
+  let model: string | undefined;
   for (const line of out.stdout.split(/\r?\n/)) {
     const event = tryJson(line);
     if (!event) continue;
+    if (typeof event.model === 'string') model = event.model;
     const item = event.item as Record<string, unknown> | undefined;
     if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.text === 'string') text = item.text;
     if (event.type === 'turn.failed' || event.type === 'error') {
@@ -399,25 +429,34 @@ async function planWithCodex(bin: string, prompt: string, cwd: string): Promise<
       if (typeof e === 'string') error = e;
     }
   }
-  if (text) return parsePlan(text);
+  if (text) return { ...parsePlan(text), model: model ?? codexModel() };
   const detail = error || out.stderr || out.stdout;
   if (/not logged in|codex login|unauthorized|401/i.test(detail)) throw notLoggedIn('ChatGPT');
   throw upstream('ChatGPT', detail);
 }
 
-async function planWithGemini(bin: string, prompt: string, cwd: string): Promise<AiPlan> {
-  const args = ['-o', 'json', '--approval-mode', 'plan', '--skip-trust', '-p', ''];
+async function planWithGemini(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
+  const args = [...tierArgs('gemini', tier), '-o', 'json', '--approval-mode', 'plan', '--skip-trust', '-p', ''];
   // GOOGLE_GENAI_USE_GCA: usa la sesión de Google ya guardada (la del inicio de sesión en la terminal).
   const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: PLAN_TIMEOUT, cwd, key: 'gemini', env: { GOOGLE_GENAI_USE_GCA: 'true' } });
   const data = tryJson(out.stdout);
-  if (data && typeof data.response === 'string' && data.response.trim()) return parsePlan(data.response);
+  if (data && typeof data.response === 'string' && data.response.trim()) {
+    const stats = data.stats as Record<string, unknown> | undefined;
+    return { ...parsePlan(data.response), model: mainModel(stats?.models) };
+  }
   const err = tryJson(out.stderr) ?? data;
   const message = String((err?.error as Record<string, unknown> | undefined)?.message ?? out.stderr ?? '');
   if (out.code === 41 || /auth|log ?in|authorization/i.test(message)) throw notLoggedIn('Gemini');
   throw upstream('Gemini', message);
 }
 
-export async function aiPlan(provider: AiProviderId, request: AiPlanRequest, ctx: PlanPromptContext, ollamaPlan: () => Promise<AiPlan>): Promise<AiPlan> {
+export async function aiPlan(
+  provider: AiProviderId,
+  request: AiPlanRequest,
+  ctx: PlanPromptContext,
+  ollamaPlan: () => Promise<AiPlan>,
+  tier?: string,
+): Promise<AiPlan> {
   if (provider === 'ollama') return ollamaPlan();
   if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
@@ -425,9 +464,16 @@ export async function aiPlan(provider: AiProviderId, request: AiPlanRequest, ctx
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));
   const prompt = buildPlanPrompt(request, ctx);
   const cwd = await emptyDir();
-  if (provider === 'claude') return planWithClaude(bin, prompt, cwd);
-  if (provider === 'chatgpt') return planWithCodex(bin, prompt, cwd);
-  return planWithGemini(bin, prompt, cwd);
+  const ask = (level?: string) =>
+    provider === 'claude' ? planWithClaude(bin, prompt, cwd, level) : provider === 'chatgpt' ? planWithCodex(bin, prompt, cwd, level) : planWithGemini(bin, prompt, cwd, level);
+  if (!tier) return ask();
+  try {
+    return await ask(tier);
+  } catch (error) {
+    // Una versión antigua de la herramienta puede no conocer el modelo pedido: se reintenta con el suyo.
+    if (/NOT_LOGGED_IN/.test(String(error instanceof Error ? error.message : error))) throw error;
+    return ask();
+  }
 }
 
 export function stopAi(): void {

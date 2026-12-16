@@ -136,11 +136,11 @@ export async function aiPlan(request: AiPlanRequest, modelInput: unknown, ctx: A
     () =>
       withModelFallback(model, async (current) => {
         try {
-          return parsePlan(await callGateway(token, current, prompt, true));
+          return { ...parsePlan(await callGateway(token, current, prompt, true)), model: current };
         } catch (error) {
           // Algunos modelos no aceptan el esquema estricto: se reintenta pidiendo el JSON solo con el texto.
           if (error instanceof AiError && error.code !== 'UPSTREAM') throw error;
-          return parsePlan(await callGateway(token, current, prompt, false));
+          return { ...parsePlan(await callGateway(token, current, prompt, false)), model: current };
         }
       }),
     { fresh },

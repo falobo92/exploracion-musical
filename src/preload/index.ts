@@ -21,6 +21,7 @@ const bridge: AtlasBridge = {
     get: () => invoke('accounts.get'),
     login: (service) => invoke('accounts.login', service),
     logout: (service) => invoke('accounts.logout', service),
+    spotifyCookie: (value) => invoke('accounts.spotifyCookie', value),
     onChange: (listener) => subscribe(IPC.accountsChanged, listener),
   },
   ytm: {
@@ -50,7 +51,7 @@ const bridge: AtlasBridge = {
   ai: {
     status: () => invoke('ai.status'),
     login: (provider) => invoke('ai.login', provider),
-    plan: (request, provider) => invoke('ai.plan', request, provider),
+    plan: (request, provider, model) => invoke('ai.plan', request, provider, model),
   },
   knowledge: {
     summary: (topic, lang) => invoke('knowledge.summary', topic, lang),

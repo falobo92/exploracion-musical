@@ -55,19 +55,64 @@ export class SpotifyService {
   #tokenWaiters: Array<(token: string) => void> = [];
   #meId: string | null = null;
 
-  constructor(private readonly ses: Session) {
-    // El reproductor web manda su token en cada petición a la API: lo leemos de ahí.
-    ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.spotify.com/*'] }, (details, callback) => {
-      const auth = Object.entries(details.requestHeaders).find(([k]) => k.toLowerCase() === 'authorization')?.[1];
-      if (auth && /^Bearer\s+\S{40,}/.test(auth) && !details.url.startsWith(API)) {
-        const value = auth.replace(/^Bearer\s+/, '');
-        if (!this.#token || this.#token.value !== value) {
-          this.#token = { value, expires: Date.now() + TOKEN_TTL_MS };
-          this.#tokenWaiters.splice(0).forEach((resolve) => resolve(value));
+  constructor(private readonly ses: Session) {}
+
+  /**
+   * El reproductor web manda su token en cada petición a la API: se lee de ahí, pero solo
+   * mientras está abierta la ventana oculta del reproductor. Escuchar todo spotify.com también
+   * interceptaba la página de inicio de sesión, y Spotify (con su captcha) la rechazaba.
+   */
+  #sniff(webContentsId: number | null): void {
+    if (webContentsId === null) {
+      this.ses.webRequest.onBeforeSendHeaders(null);
+      return;
+    }
+    this.ses.webRequest.onBeforeSendHeaders({ urls: ['https://*.spotify.com/*'] }, (details, callback) => {
+      if (details.webContentsId === webContentsId) {
+        const auth = Object.entries(details.requestHeaders).find(([k]) => k.toLowerCase() === 'authorization')?.[1];
+        if (auth && /^Bearer\s+\S{40,}/.test(auth) && !details.url.startsWith(API)) {
+          const value = auth.replace(/^Bearer\s+/, '');
+          if (!this.#token || this.#token.value !== value) {
+            this.#token = { value, expires: Date.now() + TOKEN_TTL_MS };
+            this.#tokenWaiters.splice(0).forEach((resolve) => resolve(value));
+          }
         }
       }
       callback({ requestHeaders: details.requestHeaders });
     });
+  }
+
+  /**
+   * Plan B si la ventana de inicio de sesión no funciona: la cookie «sp_dc» de tu navegador,
+   * donde ya iniciaste sesión. Se guarda solo en la sesión de esta app, como haría un navegador.
+   */
+  async connectWithCookie(raw: string): Promise<void> {
+    const value = String(raw ?? '')
+      .trim()
+      .replace(/^sp_dc\s*[=:]\s*/i, '')
+      .replace(/^["']|["';]$/g, '');
+    if (!/^[A-Za-z0-9_-]{60,1000}$/.test(value)) {
+      throw new Error(encodeBridgeError('UNSUPPORTED', 'Eso no parece el valor de «sp_dc». Copia solo el valor (una línea larga de letras y números).'));
+    }
+    await this.ses.cookies.set({
+      url: SPOTIFY_URL,
+      domain: '.spotify.com',
+      path: '/',
+      name: 'sp_dc',
+      value,
+      secure: true,
+      httpOnly: true,
+      expirationDate: Math.floor(Date.now() / 1000) + 365 * 24 * 3600,
+    });
+    this.forgetToken();
+    try {
+      const me = await this.#api<{ id: string }>('/me');
+      this.#meId = me.id;
+    } catch {
+      await this.ses.cookies.remove(SPOTIFY_URL, 'sp_dc').catch(() => undefined);
+      this.forgetToken();
+      throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'Spotify no aceptó esa cookie. Vuelve a copiarla con la sesión iniciada en open.spotify.com.'));
+    }
   }
 
   isLoggedIn(): Promise<boolean> {
@@ -94,8 +139,10 @@ export class SpotifyService {
         webPreferences: { session: this.ses, sandbox: true, contextIsolation: true, backgroundThrottling: false },
       });
       win.webContents.setAudioMuted(true);
+      this.#sniff(win.webContents.id);
       const finish = (error: Error | null, token?: string) => {
         clearTimeout(timer);
+        this.#sniff(null);
         if (!win.isDestroyed()) win.destroy();
         this.#pendingToken = null;
         if (error) reject(error);
@@ -211,9 +258,11 @@ export class SpotifyService {
     }
     if (uris.length === 0) throw new Error(encodeBridgeError('NOT_FOUND', 'Ninguna canción se encontró en Spotify.'));
 
-    const playlist = await this.#api<{ id: string; external_urls?: { spotify?: string } }>(
-      `/users/${encodeURIComponent(this.#meId)}/playlists`,
-      { method: 'POST', body: { name, description, public: false } },
+    // Spotify cambió la ruta en 2026 (/me/playlists); la antigua queda de respaldo.
+    type Created = { id: string; external_urls?: { spotify?: string } };
+    const body = { name, description, public: false };
+    const playlist = await this.#api<Created>('/me/playlists', { method: 'POST', body }).catch(() =>
+      this.#api<Created>(`/users/${encodeURIComponent(this.#meId!)}/playlists`, { method: 'POST', body }),
     );
     for (let i = 0; i < uris.length; i += 100) {
       const chunk = uris.slice(i, i + 100);

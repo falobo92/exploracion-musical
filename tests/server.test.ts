@@ -293,3 +293,22 @@ describe('Gemini con tu clave', () => {
     expect((await res.json()).error).toMatch(/cuota gratis/);
   });
 });
+
+describe('Gemini con clave: modelos para elegir', () => {
+  it('Gemini con clave: siempre queda el mejor de cada familia para elegir', async () => {
+    const { rankModels } = await import('../server/gemini');
+    const { geminiFamily } = await import('../src/shared/aiModels');
+    const raw = [
+      ...['3.8', '3.5', '3.0', '2.5', '2.0'].flatMap((v) => [`gemini-${v}-flash`, `gemini-${v}-flash-001`]),
+      'gemini-3.8-flash-lite',
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-pro',
+      'gemini-4.0-pro-preview',
+    ].map((id) => ({ name: `models/${id}`, supportedGenerationMethods: ['generateContent'] }));
+    const ids = rankModels(raw).map((m) => m.id);
+    expect(ids[0]).toBe('gemini-3.8-flash');
+    expect(ids.find((id) => geminiFamily(id) === 'fast')).toBe('gemini-3.8-flash-lite');
+    expect(ids.find((id) => geminiFamily(id) === 'best')).toBe('gemini-3.8-pro');
+    expect(ids.length).toBeLessThanOrEqual(8);
+  });
+});

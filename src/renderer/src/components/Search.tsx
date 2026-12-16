@@ -7,6 +7,7 @@ import { DECADES } from '@/data/styles';
 import { POPULARITY, hasAnyFilter } from '@/lib/discovery';
 import { cx } from '@/lib/cx';
 import { hoverIntent } from '@/lib/intent';
+import { interpret } from '@/lib/interpret';
 import { bridge } from '@/platform/bridge';
 import { useExplore, type RecentSearch } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
@@ -54,9 +55,13 @@ function useRotatingExample(active: boolean) {
 /** Lanza la exploración con lo que haya; sin nada escrito ni lugar, sorprende. */
 export function submitExplore(text?: string) {
   const store = useExplore.getState();
-  const criteria = { ...store.criteria, ...(text !== undefined ? { text } : {}) };
+  const patch: Partial<typeof store.criteria> = text !== undefined ? { text } : {};
+  // Si la frase nombra otro país («rock chileno»), manda la frase: fuera el lugar y la escena de antes.
+  const places = text ? interpret(text).places : [];
+  if (places.length && store.criteria.countryCode && !places.includes(store.criteria.countryCode)) Object.assign(patch, { countryCode: '', scene: '' });
+  const criteria = { ...store.criteria, ...patch };
   if (!hasAnyFilter(criteria)) return void store.surprise();
-  void store.run(text !== undefined ? { text } : undefined);
+  void store.run(Object.keys(patch).length ? patch : undefined);
 }
 
 type Suggestion = { text: string; kind: 'recent' | 'suggest' | 'example' };

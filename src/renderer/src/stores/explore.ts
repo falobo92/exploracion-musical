@@ -10,6 +10,8 @@ import { locateArtists } from '@/lib/enrich';
 import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
 import { listeningInput } from '@/hooks/useAtlas';
 import { SCENES } from '@/data/scenes';
+import { pickAi, useAccounts } from './accounts';
+import { aiModelFor, useSettings } from './settings';
 import { useUi } from './ui';
 
 export type { ExploreNote } from '@/lib/exploreRun';
@@ -59,8 +61,13 @@ interface CachedExploration {
 
 const DAY = 24 * 3600_000;
 const CACHE_TTL = 7 * DAY;
+/** Qué IA y qué modelo escriben: cambiarlos da una exploración nueva, no la guardada. */
+function aiSignature(): string {
+  const ai = pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider);
+  return ai ? `${ai.id}:${aiModelFor(ai.id)}` : 'none';
+}
 // v2: con país verificado y artistas descritos (las exploraciones anteriores no sirven).
-const cacheKeyOf = (c: Criteria) => `explore.v2:${explorationKey(c)}`;
+const cacheKeyOf = (c: Criteria) => `explore.v2:${aiSignature()}:${explorationKey(c)}`;
 
 let controller: AbortController | null = null;
 /** Exploraciones preparándose en segundo plano, por clave. */

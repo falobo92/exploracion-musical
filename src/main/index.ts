@@ -125,6 +125,7 @@ function registerIpc(win: BrowserWindow): PlayerController {
     'accounts.get': () => accounts.get(),
     'accounts.login': (service: ServiceId) => accounts.login(service),
     'accounts.logout': (service: ServiceId) => accounts.logout(service),
+    'accounts.spotifyCookie': (value: string) => accounts.spotifyCookie(typeof value === 'string' ? value.slice(0, 2000) : ''),
 
     'ytm.search': (query: string, options?: YtmSearchOptions) => youtube.search(query, options),
     'ytm.searchPlaylists': (query: string, limit?: number) => youtube.searchPlaylists(query, limit),
@@ -151,8 +152,8 @@ function registerIpc(win: BrowserWindow): PlayerController {
 
     'ai.status': () => aiStatus(ollama),
     'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
-    'ai.plan': (request: AiPlanRequest, provider: AiProviderId) =>
-      aiPlan(provider, request, {}, () => ollamaPlan(nodeFetch, request)),
+    'ai.plan': (request: AiPlanRequest, provider: AiProviderId, model?: string) =>
+      aiPlan(provider, request, {}, () => ollamaPlan(nodeFetch, request, {}, typeof model === 'string' ? model : undefined), typeof model === 'string' ? model : undefined),
 
     'knowledge.summary': (topic: string, lang?: string) =>
       wikipediaSummary((url, init) => net.fetch(url, init), topic, lang, userAgent).catch(() => null),

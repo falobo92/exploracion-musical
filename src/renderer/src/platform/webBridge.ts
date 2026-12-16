@@ -82,6 +82,7 @@ export function createWebBridge(): AtlasBridge {
       get: async () => DISCONNECTED,
       login: desktopOnly('Conectar cuentas'),
       logout: async () => DISCONNECTED,
+      spotifyCookie: desktopOnly('Conectar Spotify'),
       onChange: () => () => undefined,
     },
     ytm: {
@@ -119,10 +120,10 @@ export function createWebBridge(): AtlasBridge {
         return { providers: [...server, ollama] };
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
-      plan: async (request, provider) => {
-        if (provider === 'geminiKey') return call<AiPlan>('ai/plan', { body: { request, provider: 'gemini', model: models.gemini || undefined } });
-        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: models.gateway } });
-        if (provider === 'ollama') return ollamaPlan((url, init) => fetch(url, init), request);
+      plan: async (request, provider, model) => {
+        if (provider === 'geminiKey') return call<AiPlan>('ai/plan', { body: { request, provider: 'gemini', model: (model ?? models.gemini) || undefined } });
+        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: model || models.gateway } });
+        if (provider === 'ollama') return ollamaPlan((url, init) => fetch(url, init), request, {}, model || undefined);
         throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
       },
     },

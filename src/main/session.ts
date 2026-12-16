@@ -15,6 +15,8 @@ export function cleanUserAgent(userAgent: string): string {
     .replace(appToken, '')
     .replace(/\s?Electron\/\S+/i, '')
     .replace(/\s?atlas-sonico\/\S+/i, '')
+    // Como Chrome de verdad: versión reducida («Chrome/140.0.0.0»), no la exacta de Electron.
+    .replace(/Chrome\/(\d+)\.[\d.]+/, 'Chrome/$1.0.0.0')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

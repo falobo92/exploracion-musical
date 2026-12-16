@@ -14,6 +14,8 @@ interface AccountsStore {
   refreshAi(): Promise<void>;
   login(service: ServiceId): Promise<void>;
   logout(service: ServiceId): Promise<void>;
+  /** Conecta Spotify con la cookie de tu navegador. Devuelve el error, si lo hay. */
+  spotifyCookie(value: string): Promise<string | null>;
   loginAi(provider: AiProviderId): Promise<void>;
 }
 
@@ -60,9 +62,30 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
       set({ accounts });
       const status = accounts[service];
       if (status.connected) useUi.getState().toast(`${NAMES[service]} conectado${status.name ? ` como ${status.name}` : ''}`, 'success');
-      else useUi.getState().toast(`No se completó el inicio de sesión en ${NAMES[service]}.`, 'info');
+      else
+        useUi
+          .getState()
+          .toast(
+            service === 'spotify'
+              ? 'No se completó el inicio de sesión en Spotify. Si su página da error, usa «Conéctalo desde tu navegador», bajo el botón.'
+              : `No se completó el inicio de sesión en ${NAMES[service]}.`,
+            'info',
+          );
     } catch (error) {
       useUi.getState().toast(errorMessage(error), 'error');
+    } finally {
+      set({ busy: null });
+    }
+  },
+  spotifyCookie: async (value) => {
+    set({ busy: 'spotify' });
+    try {
+      const accounts = await bridge.accounts.spotifyCookie(value);
+      set({ accounts });
+      useUi.getState().toast(`Spotify conectado${accounts.spotify.name ? ` como ${accounts.spotify.name}` : ''}`, 'success');
+      return null;
+    } catch (error) {
+      return errorMessage(error);
     } finally {
       set({ busy: null });
     }

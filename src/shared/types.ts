@@ -156,6 +156,8 @@ export interface AiProviderStatus {
   account?: string;
   /** Comando para instalarla, para mostrarlo si falta. */
   install?: string;
+  /** Modelos disponibles para elegir (Ollama: los descargados en tu equipo). */
+  models?: string[];
   error?: string;
 }
 
@@ -165,9 +167,9 @@ export interface AiStatus {
 
 /** Modelos que la versión web puede usar a través de la AI Gateway de Vercel. */
 export const GATEWAY_MODELS = [
-  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', hint: 'La más rápida' },
-  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', hint: 'Más cuidadosa, algo más lenta' },
-  { id: 'google/gemini-3-flash', label: 'Gemini 3 Flash', hint: 'Rápida, otra mirada' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', hint: 'La más rápida y la más barata.' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', hint: 'La más avanzada de estas: escribe mejor, pero tarda más y cuesta unas 20 veces más por consulta.' },
+  { id: 'google/gemini-3-flash', label: 'Gemini 3 Flash', hint: 'Rápida y barata, con otra mirada.' },
 ] as const;
 
 export const DEFAULT_GATEWAY_MODEL = GATEWAY_MODELS[0].id;
@@ -199,6 +201,8 @@ export interface AiPlan {
   /** Palabras que los títulos NO deberían tener (p. ej. "guitar" en "rock sin guitarras"). */
   avoid: string[];
   picks: AiPick[];
+  /** Modelo que la escribió, si la herramienta lo dice («claude-opus-5-5», «gemini-3-flash»…). */
+  model?: string;
 }
 
 export interface AiPlanRequest {

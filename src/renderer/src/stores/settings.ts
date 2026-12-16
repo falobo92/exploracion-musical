@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_GATEWAY_MODEL, type AiProviderId } from '@shared/types';
+import type { ModelTier, TieredProvider } from '@shared/aiModels';
 
 interface SettingsState {
   volume: number;
@@ -13,6 +14,10 @@ interface SettingsState {
   gatewayModel: string;
   /** Modelo de Gemini con tu clave (versión web); '' = el recomendado. */
   geminiModel: string;
+  /** Nivel de modelo de Claude, ChatGPT y Gemini en el escritorio; sin valor = automático. */
+  aiTiers: Partial<Record<TieredProvider, ModelTier | ''>>;
+  /** Modelo de Ollama; '' = el primero descargado. */
+  ollamaModel: string;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -25,8 +30,19 @@ export const useSettings = create<SettingsState>()(
       aiProvider: '',
       gatewayModel: DEFAULT_GATEWAY_MODEL,
       geminiModel: '',
+      aiTiers: {},
+      ollamaModel: '',
       set: (patch) => set(patch),
     }),
     { name: 'atlas.settings.v3' },
   ),
 );
+
+/** El modelo (o nivel) elegido para esa IA; '' = automático. */
+export function aiModelFor(provider: AiProviderId): string {
+  const s = useSettings.getState();
+  if (provider === 'claude' || provider === 'chatgpt' || provider === 'gemini') return s.aiTiers[provider] ?? '';
+  if (provider === 'ollama') return s.ollamaModel;
+  if (provider === 'geminiKey') return s.geminiModel;
+  return s.gatewayModel;
+}

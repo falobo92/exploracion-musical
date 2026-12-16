@@ -182,16 +182,19 @@ export function rankModels(raw: RawModel[]): GeminiModel[] {
   }
   // Las versiones fijadas («-001») sobran si está el modelo base.
   const visible = models.filter((m) => !(/-\d{3}$/.test(m.id) && ids.has(m.id.replace(/-\d{3}$/, ''))));
-  return visible
-    .sort(
-      (a, b) =>
-        Number(preview(a.id)) - Number(preview(b.id)) ||
-        tier(a.id) - tier(b.id) ||
-        version(b.id) - version(a.id) ||
-        a.id.length - b.id.length ||
-        a.id.localeCompare(b.id),
-    )
-    .slice(0, 8);
+  const sorted = visible.sort(
+    (a, b) =>
+      Number(preview(a.id)) - Number(preview(b.id)) ||
+      tier(a.id) - tier(b.id) ||
+      version(b.id) - version(a.id) ||
+      a.id.length - b.id.length ||
+      a.id.localeCompare(b.id),
+  );
+  // Que siempre quede el mejor de cada familia (Flash, Flash-Lite, Pro) para poder elegirlo.
+  const firsts = [0, 1, 2].map((t) => sorted.find((m) => tier(m.id) === t)).filter((m): m is GeminiModel => Boolean(m));
+  const rest = sorted.filter((m) => !firsts.includes(m));
+  const keep = new Set([...firsts, ...rest].slice(0, 8));
+  return sorted.filter((m) => keep.has(m));
 }
 
 async function listModels(key: string, fresh = false): Promise<GeminiModel[]> {
@@ -310,7 +313,7 @@ async function planWith(key: string, model: string, prompt: string, deadline: nu
           generationConfig: generationConfig(level),
         },
       })) as GenerateResponse;
-      return parsePlan(responseText(data));
+      return { ...parsePlan(responseText(data)), model };
     } catch (error) {
       lastError = error;
       if (!(error instanceof GeminiCallError && error.kind === 'invalid')) throw error;
