@@ -16,9 +16,13 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 mac:
-  target: [dmg]
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  artifactName: AtlasSonico-${version}-mac-${arch}.${ext}
   category: public.app-category.music
 linux:
   target: [AppImage]
+  artifactName: AtlasSonico-${version}-linux-${arch}.${ext}
   category: AudioVideo
 publish: null

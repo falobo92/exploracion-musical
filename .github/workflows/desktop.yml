@@ -1,0 +1,68 @@
+# Instaladores de la app de escritorio (Windows, Mac y Linux).
+# Se arman solos al subir cambios a main (o a mano desde la pestaña Actions) y quedan
+# como archivos descargables en cada ejecución. Con una etiqueta v* (p. ej. v2.0.1) además
+# se publica una «Release» con los tres instaladores.
+name: Instaladores de escritorio
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    tags: ['v*']
+    paths-ignore: ['**.md', 'server/**', 'scripts/build-vercel.mjs', 'vercel.json']
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, script: dist:win, files: 'release/*.exe' }
+          - { name: Mac, os: macos-latest, script: dist:mac, files: 'release/*.dmg' }
+          - { name: Linux, os: ubuntu-latest, script: dist:linux, files: 'release/*.AppImage' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: npm run typecheck && npm test
+      - name: Armar el instalador
+        run: npm run ${{ matrix.script }}
+        env:
+          # Sin certificado de firma: el instalador funciona, pero el sistema avisa la primera vez.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AtlasSonico-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publicar la versión
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Atlas Sónico $GITHUB_REF_NAME" --notes "Instaladores de Atlas Sónico para Windows, Mac y Linux."
+        env:
+          GH_TOKEN: ${{ github.token }}
