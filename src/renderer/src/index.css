@@ -1,0 +1,397 @@
+@import 'tailwindcss';
+
+/*
+ * Atlas Sónico — "observatorio de sonar cartográfico".
+ * Fondo de carta náutica casi negro, retícula fina, acento cian de sonar y un ámbar escaso.
+ */
+
+@theme {
+  --color-abyss: #050b0c;
+  --color-deep: #081315;
+  --color-hull: #0b1a1c;
+  --color-reef: #102427;
+  --color-shoal: #163235;
+  --color-kelp: #1d3c40;
+  --color-foam: #e3f3f1;
+  --color-mist: #93b7b4;
+  --color-fog: #5f807e;
+  --color-sonar: #0ddff2;
+  --color-sonar-deep: #079aa8;
+  --color-ember: #ffb547;
+  --color-coral: #ff6f6f;
+  --color-moss: #3cf0a6;
+
+  --font-display: 'Unbounded Variable', 'Unbounded', ui-sans-serif, sans-serif;
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+  --shadow-glow: 0 0 0 1px rgb(13 223 242 / 0.35), 0 0 24px -4px rgb(13 223 242 / 0.45);
+  --shadow-panel: 0 24px 60px -24px rgb(0 0 0 / 0.8), 0 0 0 1px rgb(147 183 180 / 0.08);
+
+  --animate-ping-slow: sonar-ping 2.6s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  --animate-sweep: sonar-sweep 4s linear infinite;
+  --animate-rise: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes sonar-ping {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  80%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+@keyframes sonar-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-abyss);
+    color: var(--color-foam);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Atmósfera: halo de sonar + retícula de carta náutica + grano. */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(1200px 700px at 78% -10%, rgb(13 223 242 / 0.07), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgb(255 181 71 / 0.045), transparent 60%),
+      linear-gradient(rgb(147 183 180 / 0.035) 1px, transparent 1px) 0 0 / 56px 56px,
+      linear-gradient(90deg, rgb(147 183 180 / 0.035) 1px, transparent 1px) 0 0 / 56px 56px;
+    z-index: 0;
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.06;
+    mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    z-index: 100;
+  }
+
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
+  input,
+  textarea,
+  [contenteditable] {
+    user-select: text;
+  }
+
+  ::selection {
+    background: rgb(13 223 242 / 0.3);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-sonar);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-kelp) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-kelp);
+    border: 3px solid transparent;
+    background-clip: padding-box;
+    border-radius: 99px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Zonas arrastrables de la barra de título (Electron). */
+  .drag {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .label-mono {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-fog);
+  }
+
+  .panel {
+    background: linear-gradient(180deg, rgb(16 36 39 / 0.72), rgb(8 19 21 / 0.82));
+    border: 1px solid rgb(147 183 180 / 0.09);
+    box-shadow: var(--shadow-panel);
+    backdrop-filter: blur(14px);
+  }
+
+  .hairline {
+    border-color: rgb(147 183 180 / 0.1);
+  }
+
+  /* Marcas de esquina de instrumento. */
+  .ticks {
+    position: relative;
+  }
+
+  .ticks::before,
+  .ticks::after {
+    content: '';
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border-color: rgb(13 223 242 / 0.5);
+    pointer-events: none;
+  }
+
+  .ticks::before {
+    top: -1px;
+    left: -1px;
+    border-top: 1px solid;
+    border-left: 1px solid;
+  }
+
+  .ticks::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom: 1px solid;
+    border-right: 1px solid;
+  }
+
+  .row-visibility {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 60px;
+  }
+
+  .eq-bar {
+    transform-origin: bottom;
+    animation: eq 0.9s ease-in-out infinite;
+  }
+
+  .range {
+    appearance: none;
+    background: transparent;
+    height: 18px;
+    cursor: pointer;
+  }
+
+  .range::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 99px;
+    background: linear-gradient(90deg, var(--color-sonar) var(--fill, 0%), rgb(147 183 180 / 0.18) var(--fill, 0%));
+  }
+
+  .range::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4.5px;
+    border-radius: 99px;
+    background: var(--color-foam);
+    box-shadow: 0 0 0 3px rgb(13 223 242 / 0.25);
+    transition: transform 0.15s;
+  }
+
+  .range:hover::-webkit-slider-thumb {
+    transform: scale(1.2);
+  }
+}
+
+/* ── Mapa (Leaflet sin teselas: todo vectorial) ── */
+.leaflet-container {
+  background: transparent !important;
+  font-family: var(--font-sans);
+  outline: none;
+}
+
+.leaflet-container .leaflet-control-attribution {
+  display: none;
+}
+
+.leaflet-control-zoom {
+  border: 1px solid rgb(147 183 180 / 0.14) !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+  box-shadow: none !important;
+}
+
+.leaflet-control-zoom a {
+  background: rgb(8 19 21 / 0.85) !important;
+  color: var(--color-mist) !important;
+  border-bottom-color: rgb(147 183 180 / 0.12) !important;
+  width: 30px !important;
+  height: 30px !important;
+  line-height: 30px !important;
+}
+
+.leaflet-control-zoom a:hover {
+  color: var(--color-sonar) !important;
+}
+
+.atlas-country {
+  transition:
+    fill-opacity 0.25s,
+    stroke-opacity 0.25s,
+    stroke-width 0.25s;
+  cursor: pointer;
+}
+
+.atlas-country:hover {
+  stroke: var(--color-sonar);
+  stroke-opacity: 0.9;
+  fill-opacity: 0.32;
+}
+
+.atlas-countries-pane {
+  filter: drop-shadow(0 0 6px rgb(13 223 242 / 0.18));
+}
+
+.leaflet-tooltip.atlas-tip {
+  background: rgb(5 11 12 / 0.92);
+  border: 1px solid rgb(13 223 242 / 0.35);
+  color: var(--color-foam);
+  border-radius: 8px;
+  padding: 6px 9px;
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.8);
+  font-family: var(--font-sans);
+}
+
+.leaflet-tooltip.atlas-tip::before {
+  display: none;
+}
+
+.atlas-marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.atlas-marker .core {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: rgb(5 11 12 / 0.9);
+  border: 1.5px solid var(--color-sonar);
+  color: var(--color-sonar);
+  font: 600 10.5px/1 var(--font-mono);
+  box-shadow: 0 0 14px rgb(13 223 242 / 0.55);
+  transition: transform 0.2s;
+}
+
+.atlas-marker:hover .core,
+.atlas-marker.is-active .core {
+  transform: scale(1.18);
+  background: var(--color-sonar);
+  color: var(--color-abyss);
+}
+
+.atlas-marker .ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 99px;
+  border: 1px solid var(--color-sonar);
+  animation: sonar-ping 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+
+.atlas-marker.is-playing .core {
+  border-color: var(--color-ember);
+  color: var(--color-abyss);
+  background: var(--color-ember);
+  box-shadow: 0 0 18px rgb(255 181 71 / 0.75);
+}
+
+.atlas-marker.is-playing .ring {
+  border-color: var(--color-ember);
+  animation-duration: 1.6s;
+}

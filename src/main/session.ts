@@ -1,0 +1,64 @@
+import { app, session, type Session } from 'electron';
+
+/**
+ * Una única sesión persistente para los servicios (YouTube/Google y Spotify).
+ * Ahí viven las cookies de tus inicios de sesión: nunca se guardan contraseñas ni claves en la app.
+ */
+export const SERVICES_PARTITION = 'persist:atlas-services';
+
+let servicesSession: Session | null = null;
+
+/** Quita "Electron/x" y el nombre de la app del User-Agent para que Google acepte el inicio de sesión. */
+export function cleanUserAgent(userAgent: string): string {
+  const appToken = `${app.getName()}/${app.getVersion()}`;
+  return userAgent
+    .replace(appToken, '')
+    .replace(/\s?Electron\/\S+/i, '')
+    .replace(/\s?atlas-sonico\/\S+/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function getServicesSession(): Session {
+  if (servicesSession) return servicesSession;
+
+  const ses = session.fromPartition(SERVICES_PARTITION);
+  ses.setUserAgent(cleanUserAgent(ses.getUserAgent()), 'es-CL,es;q=0.9,en;q=0.7');
+  ses.setPermissionRequestHandler((_contents, permission, callback) => {
+    callback(['media', 'fullscreen', 'clipboard-sanitized-write', 'notifications'].includes(permission));
+  });
+  servicesSession = ses;
+  return ses;
+}
+
+/** Arma el header Cookie para un dominio a partir del almacén de la sesión. */
+export async function cookieHeader(ses: Session, url: string): Promise<string> {
+  const cookies = await ses.cookies.get({ url });
+  return cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+}
+
+export async function hasCookie(ses: Session, url: string, names: string[]): Promise<boolean> {
+  const cookies = await ses.cookies.get({ url });
+  return cookies.some((c) => names.includes(c.name) && c.value);
+}
+
+/** Borra las cookies y datos de los dominios indicados (cerrar sesión). */
+export async function clearDomains(ses: Session, domains: string[]): Promise<void> {
+  const all = await ses.cookies.get({});
+  await Promise.all(
+    all
+      .filter((c) => c.domain && domains.some((d) => c.domain!.replace(/^\./, '').endsWith(d)))
+      .map((c) => {
+        const host = c.domain!.replace(/^\./, '');
+        const url = `${c.secure ? 'https' : 'http'}://${host}${c.path ?? '/'}`;
+        return ses.cookies.remove(url, c.name).catch(() => undefined);
+      }),
+  );
+  await Promise.all(
+    domains.map((d) =>
+      ses
+        .clearStorageData({ origin: `https://${d}`, storages: ['localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] })
+        .catch(() => undefined),
+    ),
+  );
+}

@@ -1,0 +1,156 @@
+import type {
+  AccountsState,
+  AiStatus,
+  AiSuggestion,
+  ArtistLocation,
+  CreatedPlaylist,
+  MusicBrainzArtist,
+  PlayerCommand,
+  PlayerState,
+  PlaylistSummary,
+  Rect,
+  ServiceId,
+  Track,
+} from './types';
+
+export interface MusicBrainzQuery {
+  countryCode?: string;
+  tags?: string[];
+  /** Año de inicio del artista (formación o nacimiento), rango inclusivo. */
+  beginFrom?: number;
+  beginTo?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export interface YtmSearchOptions {
+  limit?: number;
+  /** `song` usa el catálogo de YouTube Music; `video` busca vídeos. Por defecto ambos. */
+  kinds?: Array<'song' | 'video'>;
+}
+
+/**
+ * Contrato único de la plataforma. La app de escritorio lo implementa en el proceso
+ * principal (con tus sesiones); el modo navegador tiene una versión reducida.
+ * Una futura app móvil solo tendría que implementar esta interfaz.
+ */
+export interface AtlasBridge {
+  platform: 'desktop' | 'web';
+
+  accounts: {
+    get(): Promise<AccountsState>;
+    /** Abre la ventana de inicio de sesión oficial del servicio. Resuelve al cerrarla. */
+    login(service: ServiceId): Promise<AccountsState>;
+    logout(service: ServiceId): Promise<AccountsState>;
+    onChange(listener: (state: AccountsState) => void): () => void;
+  };
+
+  ytm: {
+    search(query: string, options?: YtmSearchOptions): Promise<Track[]>;
+    searchPlaylists(query: string, limit?: number): Promise<PlaylistSummary[]>;
+    playlistTracks(playlistId: string, limit?: number): Promise<Track[]>;
+    /** Radio de YouTube Music a partir de una canción (personalizada si hay sesión). */
+    radio(videoId: string, limit?: number): Promise<Track[]>;
+    suggestions(input: string): Promise<string[]>;
+    myPlaylists(): Promise<PlaylistSummary[]>;
+    likedSongs(limit?: number): Promise<Track[]>;
+    createPlaylist(title: string, description: string, videoIds: string[]): Promise<CreatedPlaylist>;
+    rate(videoId: string, rating: 'like' | 'dislike' | 'none'): Promise<void>;
+  };
+
+  spotify: {
+    search(query: string, limit?: number): Promise<Track[]>;
+    myPlaylists(): Promise<PlaylistSummary[]>;
+    playlistTracks(playlistId: string, limit?: number): Promise<Track[]>;
+    createPlaylist(name: string, description: string, tracks: Track[]): Promise<CreatedPlaylist>;
+    /** Abre una pista en la app de Spotify (o en la web si no está instalada). */
+    open(target: { uri?: string; query?: string }): Promise<void>;
+  };
+
+  musicbrainz: {
+    artists(query: MusicBrainzQuery): Promise<MusicBrainzArtist[]>;
+    locate(artistName: string): Promise<ArtistLocation | null>;
+  };
+
+  ai: {
+    status(): Promise<AiStatus>;
+    suggest(prompt: string, count: number, model?: string): Promise<AiSuggestion[]>;
+  };
+
+  player: {
+    load(videoId: string, options?: { kind?: 'song' | 'video'; autoplay?: boolean; start?: number }): Promise<void>;
+    play(): Promise<void>;
+    pause(): Promise<void>;
+    seek(seconds: number): Promise<void>;
+    setVolume(volume: number): Promise<void>;
+    setMuted(muted: boolean): Promise<void>;
+    /** Muestra el vídeo en ese rectángulo (coordenadas de la ventana) u ocúltalo con `null`. */
+    setVideoRect(rect: Rect | null): Promise<void>;
+    stop(): Promise<void>;
+    onState(listener: (state: PlayerState) => void): () => void;
+    onCommand(listener: (command: PlayerCommand) => void): () => void;
+  };
+
+  system: {
+    openExternal(url: string): Promise<void>;
+    version(): Promise<string>;
+  };
+}
+
+/** Lista de métodos invocables por IPC (`servicio.método`). */
+export type InvokeChannel =
+  | 'accounts.get'
+  | 'accounts.login'
+  | 'accounts.logout'
+  | 'ytm.search'
+  | 'ytm.searchPlaylists'
+  | 'ytm.playlistTracks'
+  | 'ytm.radio'
+  | 'ytm.suggestions'
+  | 'ytm.myPlaylists'
+  | 'ytm.likedSongs'
+  | 'ytm.createPlaylist'
+  | 'ytm.rate'
+  | 'spotify.search'
+  | 'spotify.myPlaylists'
+  | 'spotify.playlistTracks'
+  | 'spotify.createPlaylist'
+  | 'spotify.open'
+  | 'musicbrainz.artists'
+  | 'musicbrainz.locate'
+  | 'ai.status'
+  | 'ai.suggest'
+  | 'player.load'
+  | 'player.play'
+  | 'player.pause'
+  | 'player.seek'
+  | 'player.setVolume'
+  | 'player.setMuted'
+  | 'player.setVideoRect'
+  | 'player.stop'
+  | 'system.openExternal'
+  | 'system.version';
+
+export const IPC = {
+  invoke: 'atlas:invoke',
+  accountsChanged: 'atlas:accounts-changed',
+  playerState: 'atlas:player-state',
+  playerCommand: 'atlas:player-command',
+  /** Eventos que envía el preload de la vista del reproductor. */
+  playerViewEvent: 'atlas:player-view-event',
+} as const;
+
+/** Error serializable que cruza el IPC con un código entendible por la interfaz. */
+export type BridgeErrorCode = 'NOT_LOGGED_IN' | 'NETWORK' | 'NOT_FOUND' | 'UNSUPPORTED' | 'UPSTREAM' | 'UNKNOWN';
+
+export function encodeBridgeError(code: BridgeErrorCode, message: string): string {
+  return `[${code}] ${message}`;
+}
+
+export function decodeBridgeError(error: unknown): { code: BridgeErrorCode; message: string } {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  // Electron antepone "Error invoking remote method 'x': Error: "
+  const match = raw.match(/\[(NOT_LOGGED_IN|NETWORK|NOT_FOUND|UNSUPPORTED|UPSTREAM|UNKNOWN)\]\s*(.*)$/s);
+  if (match) return { code: match[1] as BridgeErrorCode, message: match[2] };
+  return { code: 'UNKNOWN', message: raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '') };
+}

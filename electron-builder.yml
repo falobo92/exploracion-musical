@@ -1,0 +1,24 @@
+appId: app.atlassonico.desktop
+productName: Atlas Sónico
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - package.json
+asarUnpack: []
+win:
+  target: [nsis]
+  artifactName: AtlasSonico-${version}-setup.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  target: [dmg]
+  category: public.app-category.music
+linux:
+  target: [AppImage]
+  category: AudioVideo
+publish: null

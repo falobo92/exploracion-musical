@@ -1,0 +1,189 @@
+import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { app, BrowserWindow, ipcMain, Menu, net, shell, type Rectangle } from 'electron';
+import { IPC, encodeBridgeError, type InvokeChannel, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
+import type { PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import { MusicBrainzClient } from '@shared/musicbrainz';
+import { ollamaStatus, ollamaSuggest } from '@shared/ollama';
+import { getServicesSession } from './session';
+import { YouTubeService } from './youtube';
+import { SpotifyService } from './spotify';
+import { AccountsManager } from './accounts';
+import { PlayerController } from './player';
+
+app.setName('Atlas Sónico');
+// El reproductor debe poder sonar sin clic previo dentro de su vista.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+const STATE_FILE = () => join(app.getPath('userData'), 'window-state.json');
+
+function loadWindowState(): Partial<Rectangle> & { maximized?: boolean } {
+  try {
+    return JSON.parse(readFileSync(STATE_FILE(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function saveWindowState(win: BrowserWindow): void {
+  try {
+    writeFileSync(STATE_FILE(), JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() }));
+  } catch {
+    // sin estado guardado, no pasa nada
+  }
+}
+
+let mainWindow: BrowserWindow | null = null;
+
+function createWindow(): BrowserWindow {
+  const saved = loadWindowState();
+  const isMac = process.platform === 'darwin';
+  const win = new BrowserWindow({
+    width: saved.width ?? 1440,
+    height: saved.height ?? 900,
+    x: saved.x,
+    y: saved.y,
+    minWidth: 380,
+    minHeight: 560,
+    show: false,
+    title: 'Atlas Sónico',
+    backgroundColor: '#050b0c',
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    titleBarOverlay: isMac ? undefined : { color: '#050b0c', symbolColor: '#8fb3b1', height: 40 },
+    trafficLightPosition: isMac ? { x: 14, y: 12 } : undefined,
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  if (saved.maximized) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  win.on('close', () => saveWindowState(win));
+
+  // Enlaces externos: al navegador del sistema.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:|^spotify:/.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('http://localhost') && !url.startsWith('file://')) {
+      event.preventDefault();
+      void shell.openExternal(url);
+    }
+  });
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+  }
+  return win;
+}
+
+function registerIpc(win: BrowserWindow): PlayerController {
+  const ses = getServicesSession();
+  const youtube = new YouTubeService(ses);
+  const spotify = new SpotifyService(ses);
+  const send = (channel: string, payload: unknown) => {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload);
+  };
+  const accounts = new AccountsManager(win, ses, youtube, spotify, (state) => send(IPC.accountsChanged, state));
+  const player = new PlayerController(
+    win,
+    ses,
+    (state: PlayerState) => send(IPC.playerState, state),
+    (command: PlayerCommand) => send(IPC.playerCommand, command),
+  );
+  const userAgent = `AtlasSonico/${app.getVersion()} (aplicación personal de escritorio)`;
+  const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
+  const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
+
+  const handlers: Record<InvokeChannel, (...args: never[]) => unknown> = {
+    'accounts.get': () => accounts.get(),
+    'accounts.login': (service: ServiceId) => accounts.login(service),
+    'accounts.logout': (service: ServiceId) => accounts.logout(service),
+
+    'ytm.search': (query: string, options?: YtmSearchOptions) => youtube.search(query, options),
+    'ytm.searchPlaylists': (query: string, limit?: number) => youtube.searchPlaylists(query, limit),
+    'ytm.playlistTracks': (id: string, limit?: number) => youtube.playlistTracks(id, limit),
+    'ytm.radio': (videoId: string, limit?: number) => youtube.radio(videoId, limit),
+    'ytm.suggestions': (input: string) => youtube.suggestions(input),
+    'ytm.myPlaylists': () => youtube.myPlaylists(),
+    'ytm.likedSongs': (limit?: number) => youtube.likedSongs(limit),
+    'ytm.createPlaylist': (title: string, description: string, ids: string[]) =>
+      youtube.createPlaylist(title, description, ids),
+    'ytm.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => youtube.rate(videoId, rating),
+
+    'spotify.search': (query: string, limit?: number) => spotify.search(query, limit),
+    'spotify.myPlaylists': () => spotify.myPlaylists(),
+    'spotify.playlistTracks': (id: string, limit?: number) => spotify.playlistTracks(id, limit),
+    'spotify.createPlaylist': (name: string, description: string, tracks: Track[]) =>
+      spotify.createPlaylist(name, description, tracks),
+    'spotify.open': (target: { uri?: string; query?: string }) => spotify.open(target),
+
+    'musicbrainz.artists': (query: MusicBrainzQuery) => musicbrainz.artists(query),
+    'musicbrainz.locate': (name: string) => musicbrainz.locate(name),
+
+    'ai.status': () => ollamaStatus(nodeFetch),
+    'ai.suggest': async (prompt: string, count: number, model?: string) => {
+      const status = await ollamaStatus(nodeFetch);
+      const chosen = model && status.models.includes(model) ? model : status.models[0];
+      if (!chosen) throw new Error(encodeBridgeError('UNSUPPORTED', 'No hay IA local (Ollama) disponible.'));
+      return ollamaSuggest(nodeFetch, prompt, count, chosen);
+    },
+
+    'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
+    'player.play': () => player.play(),
+    'player.pause': () => player.pause(),
+    'player.seek': (seconds: number) => player.seek(seconds),
+    'player.setVolume': (volume: number) => player.setVolume(volume),
+    'player.setMuted': (muted: boolean) => player.setMuted(muted),
+    'player.setVideoRect': (rect: Rect | null) => player.setVideoRect(rect),
+    'player.stop': () => player.stop(),
+
+    'system.openExternal': (url: string) => {
+      if (/^(https?|spotify):/.test(url)) return shell.openExternal(url);
+      return undefined;
+    },
+    'system.version': () => app.getVersion(),
+  };
+
+  ipcMain.handle(IPC.invoke, async (event, channel: InvokeChannel, ...args: unknown[]) => {
+    if (event.sender !== win.webContents) throw new Error(encodeBridgeError('UNSUPPORTED', 'Origen no permitido.'));
+    const handler = handlers[channel] as ((...a: unknown[]) => unknown) | undefined;
+    if (!handler) throw new Error(encodeBridgeError('UNSUPPORTED', `Canal desconocido: ${channel}`));
+    return handler(...args);
+  });
+
+  ipcMain.on(IPC.playerViewEvent, (_event, payload: { type: string }) => player.handleViewEvent(payload));
+  return player;
+}
+
+app.whenReady().then(() => {
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  mainWindow = createWindow();
+  const player = registerIpc(mainWindow);
+  mainWindow.on('close', () => player.destroy());
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    // Las ventanas auxiliares (inicio de sesión, token de Spotify) no deben mantener viva la app.
+    app.quit();
+  });
+});
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+app.on('window-all-closed', () => {
+  app.quit();
+});
