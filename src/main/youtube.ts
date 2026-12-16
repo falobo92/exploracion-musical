@@ -18,6 +18,10 @@ function wrapError(error: unknown, context: string): never {
   if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|net::/i.test(message)) {
     throw new Error(encodeBridgeError('NETWORK', `Sin conexión con YouTube (${context}).`));
   }
+  const status = /failed with status code (\d{3})/.exec(message)?.[1];
+  if (status === '400') {
+    throw new Error(encodeBridgeError('UPSTREAM', `YouTube rechazó la petición (${context}). Prueba de nuevo en unos segundos.`));
+  }
   if (/401|403|login|sign in/i.test(message)) {
     throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'Tu sesión de YouTube expiró. Vuelve a conectar la cuenta.'));
   }

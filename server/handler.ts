@@ -1,5 +1,5 @@
-import type { AiPlanRequest, Popularity } from '../src/shared/types';
 import { GATEWAY_MODELS } from '../src/shared/types';
+import { sanitizeJob } from '../src/shared/aiTasks';
 import {
   HINT_COOKIE,
   MIN_PASSWORD,
@@ -12,8 +12,8 @@ import {
   usingInitialPassword,
   type Session,
 } from './auth';
-import { AiError, aiAvailable, aiPlan } from './ai';
-import { geminiPlan, geminiStatus, removeGeminiKey, saveGeminiKey } from './gemini';
+import { AiError, aiAvailable, aiRun } from './ai';
+import { geminiRun, geminiStatus, removeGeminiKey, saveGeminiKey } from './gemini';
 import { kv } from './store';
 import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
@@ -95,28 +95,6 @@ const num = (value: string | null, fallback: number, max: number) => {
 };
 
 const GATEWAY_BLOCKED = 'atlas:ai:gateway:blocked';
-
-const POPULARITY = new Set<Popularity>(['hidden', 'cult', 'any', 'known']);
-
-function planRequest(raw: unknown): AiPlanRequest | null {
-  const r = (raw ?? {}) as Record<string, unknown>;
-  const s = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
-  const popularity = POPULARITY.has(r.popularity as Popularity) ? (r.popularity as Popularity) : 'any';
-  const text = s(r.text, 300) ?? '';
-  return {
-    text,
-    country: s(r.country, 2),
-    placeName: s(r.placeName, 80),
-    scene: s(r.scene, 120),
-    decade: s(r.decade, 4),
-    popularity,
-    count: Math.max(5, Math.min(Number(r.count) || 20, 30)),
-    variant: Number.isInteger(r.variant) ? Math.min(Math.max(Number(r.variant), 0), 50) : undefined,
-    avoidArtists: Array.isArray(r.avoidArtists)
-      ? r.avoidArtists.filter((a): a is string => typeof a === 'string').map((a) => a.slice(0, 80)).slice(0, 60)
-      : undefined,
-  };
-}
 
 function upstreamError(error: unknown): Response {
   if (error instanceof yt.BlockedError) return fail(503, 'UPSTREAM', error.message);
@@ -249,13 +227,18 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         }
       }
     }
-    if (path === '/api/ai/plan' && method === 'POST') {
-      const data = await body<{ request?: unknown; provider?: string; model?: string; fresh?: boolean }>(request, 16 * 1024);
-      const req = planRequest(data?.request);
-      if (!req) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+    if (path === '/api/ai/run' && method === 'POST') {
+      const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean }>(request, 16 * 1024);
+      const job = sanitizeJob(data?.job);
+      if (!job) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+      const raw = (data?.choice ?? {}) as Record<string, unknown>;
+      const choice = {
+        model: typeof raw.model === 'string' ? raw.model.slice(0, 80) : undefined,
+        effort: typeof raw.effort === 'string' && /^[a-z]{0,10}$/.test(raw.effort) ? raw.effort : undefined,
+      };
       try {
-        if (data?.provider === 'gemini') return json(await geminiPlan(req, data.model, Boolean(data.fresh)));
-        return json(await aiPlan(req, data?.model, ctx, Boolean(data?.fresh)));
+        if (data?.provider === 'gemini') return json(await geminiRun(job, choice, Boolean(data.fresh)));
+        return json(await aiRun(job, choice, ctx, Boolean(data?.fresh)));
       } catch (error) {
         // Recordar (1 h) que Vercel pide tarjeta, para avisarlo en Ajustes sin gastar otra petición.
         if (error instanceof AiError && error.refusal === 'billing') await kv().set(GATEWAY_BLOCKED, error.message, { ttlSec: 3600 }).catch(() => undefined);

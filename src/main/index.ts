@@ -1,12 +1,13 @@
 import { join } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, shell, type Rectangle } from 'electron';
 import { IPC, encodeBridgeError, type InvokeChannel, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
-import type { AiPlanRequest, AiProviderId, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import type { AiProviderId, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
 import { MusicBrainzClient } from '@shared/musicbrainz';
-import { ollamaPlan, ollamaStatus } from '@shared/ollama';
+import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary } from '@shared/wikipedia';
-import { aiLogin, aiPlan, aiStatus, stopAi } from './ai';
+import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { getServicesSession } from './session';
 import { YouTubeService } from './youtube';
 import { SpotifyService } from './spotify';
@@ -117,11 +118,33 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     (state: PlayerState) => send(IPC.playerState, state),
     (command: PlayerCommand) => send(IPC.playerCommand, command),
   );
+  // YouTube Music se abre en segundo plano poco después de arrancar: la primera canción sale al instante.
+  win.webContents.once('did-finish-load', () => setTimeout(() => !win.isDestroyed() && player.warmUp(), 1500));
   const updater = new Updater((state) => send(IPC.updateChanged, state));
   const userAgent = `AtlasSonico/${app.getVersion()} (aplicación personal de escritorio)`;
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
   const ollama = () => ollamaStatus(nodeFetch);
+  const ollamaRunner: OllamaRunner = (system, prompt, choice, signal, onDelta) => ollamaRun(nodeFetch, { system, prompt, choice, signal }, onDelta);
+
+  /** El texto de la IA se manda a la interfaz agrupado (cada 40 ms), no token a token. */
+  const pendingDeltas = new Map<string, string>();
+  let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+  const flushDeltas = () => {
+    deltaTimer = null;
+    for (const [id, text] of pendingDeltas) send(IPC.aiDelta, { id, text });
+    pendingDeltas.clear();
+  };
+  const queueDelta = (id: string, text: string) => {
+    pendingDeltas.set(id, (pendingDeltas.get(id) ?? '') + text);
+    deltaTimer ??= setTimeout(flushDeltas, 40);
+  };
+  const choiceOf = (raw: unknown): AiChoice | undefined => {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const o = raw as Record<string, unknown>;
+    const pick = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+    return { model: pick(o.model, 80), effort: pick(o.effort, 12) };
+  };
 
   const handlers: Record<InvokeChannel, (...args: never[]) => unknown> = {
     'accounts.get': () => accounts.get(),
@@ -138,7 +161,9 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'ytm.likedSongs': (limit?: number) => youtube.likedSongs(limit),
     'ytm.createPlaylist': (title: string, description: string, ids: string[]) =>
       youtube.createPlaylist(title, description, ids),
-    'ytm.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => youtube.rate(videoId, rating),
+    // «Me gusta» desde la página de YouTube Music (con tu sesión); si no está lista, por la API interna.
+    'ytm.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') =>
+      player.rate(videoId, rating).catch((error: unknown) => youtube.rate(videoId, rating).catch(() => Promise.reject(error))),
 
     'spotify.search': (query: string, limit?: number) => spotify.search(query, limit),
     'spotify.myPlaylists': () => spotify.myPlaylists(),
@@ -154,8 +179,18 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
 
     'ai.status': () => aiStatus(ollama),
     'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
-    'ai.plan': (request: AiPlanRequest, provider: AiProviderId, model?: string) =>
-      aiPlan(provider, request, {}, () => ollamaPlan(nodeFetch, request, {}, typeof model === 'string' ? model : undefined), typeof model === 'string' ? model : undefined),
+    'ai.run': async (job: unknown, provider: AiProviderId, choice?: unknown, streamId?: string) => {
+      const clean = sanitizeJob(job);
+      if (!clean) throw new Error(encodeBridgeError('UNSUPPORTED', 'Tarea de IA inválida.'));
+      const id = typeof streamId === 'string' ? streamId.slice(0, 64) : undefined;
+      try {
+        return await aiRun(provider, clean, choiceOf(choice), id, (text) => id && queueDelta(id, text), ollamaRunner);
+      } finally {
+        if (id && pendingDeltas.has(id)) flushDeltas();
+      }
+    },
+    'ai.cancel': (streamId: string) => aiCancel(String(streamId)),
+    'ai.limits': (provider: AiProviderId) => aiLimits(provider),
 
     'knowledge.summary': (topic: string, lang?: string) =>
       wikipediaSummary((url, init) => net.fetch(url, init), topic, lang, userAgent).catch(() => null),
@@ -168,12 +203,27 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'player.setMuted': (muted: boolean) => player.setMuted(muted),
     'player.setVideoRect': (rect: Rect | null) => player.setVideoRect(rect),
     'player.stop': () => player.stop(),
+    'player.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => player.rate(videoId, rating),
 
     'system.openExternal': (url: string) => {
       if (/^(https?|spotify):/.test(url)) return shell.openExternal(url);
       return undefined;
     },
     'system.version': () => app.getVersion(),
+    'system.reset': async (options?: { sessions?: boolean }) => {
+      stopAi();
+      await player.stop().catch(() => undefined);
+      if (options?.sessions) {
+        await accounts.logout('youtube').catch(() => undefined);
+        await accounts.logout('spotify').catch(() => undefined);
+        player.reloadPage();
+      }
+      try {
+        rmSync(STATE_FILE(), { force: true });
+      } catch {
+        // sin estado guardado
+      }
+    },
     'system.updateState': () => updater.state(),
     'system.updateCheck': () => updater.check(),
     'system.updateInstall': () => updater.install(),

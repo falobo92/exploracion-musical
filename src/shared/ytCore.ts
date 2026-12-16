@@ -138,26 +138,119 @@ const listItems = (result: { contents?: unknown } | null | undefined): ListItem[
     })
     .filter((n): n is ListItem => (n as ListItem)?.is?.(YTNodes.MusicResponsiveListItem) ?? false);
 
+/** Tarjeta destacada de la búsqueda general («Mejor resultado»): suele ser la versión oficial. */
+function fromCardShelf(card: YTNodes.MusicCardShelf): Track | null {
+  const payload = (card.on_tap as { payload?: { videoId?: string; watchEndpointMusicSupportedConfigs?: unknown } } | undefined)
+    ?.payload;
+  const videoId = payload?.videoId;
+  const title = card.title?.toString?.() ?? '';
+  if (!videoId || !title) return null;
+  // «Canción • Artista • Álbum • 3:12» o «Vídeo • Artista • 1,2 M visualizaciones • 10:24».
+  const parts = (card.subtitle?.toString?.() ?? '').split(' • ').map((x) => x.trim());
+  const kindWord = parts[0] ?? '';
+  if (!/canci|song|v[ií]deo|video/i.test(kindWord)) return null;
+  let artist = (parts[1] || '').replace(/\s*(?:-\s*topic|vevo|official|oficial)$/i, '').trim() || 'Desconocido';
+  let name = title;
+  if (!/canci|song/i.test(kindWord)) {
+    // «Los Prisioneros - El baile de los que sobran» subido por «EmiMusicChile».
+    const split = splitArtistTitle(title);
+    if (split.artist) {
+      artist = split.artist;
+      name = split.title;
+    }
+  }
+  const duration = parts.find((x) => /^\d{1,2}(:\d{2}){1,2}$/.test(x));
+  const durationSec = duration
+    ? duration.split(':').reduce((acc, n) => acc * 60 + Number(n), 0)
+    : undefined;
+  const views = parts.find((x) => VIEWS_HINT.test(x));
+  const config = JSON.stringify(payload?.watchEndpointMusicSupportedConfigs ?? '');
+  const song = /canci|song/i.test(kindWord) || config.includes('ATV') || config.includes('OFFICIAL_SOURCE_MUSIC');
+  const thumbs = (card.thumbnail as { contents?: Array<{ url: string; width?: number }> } | undefined)?.contents;
+  const album = /canci|song/i.test(kindWord) && parts[2] && parts[2] !== duration ? parts[2] : undefined;
+  return {
+    id: `yt:${videoId}`,
+    videoId,
+    title: cleanTitle(name) || name,
+    artist,
+    album,
+    durationSec,
+    thumbnail: bestThumbnail(thumbs),
+    kind: song ? 'song' : 'video',
+    views: views ? parseViewCount(views) : undefined,
+  };
+}
+
+/**
+ * Desde algunas redes YouTube Music responde «No hay resultados» a TODO lo filtrado como
+ * canción (el catálogo está, pero el filtro no). Si se detecta, se pasa a la búsqueda general
+ * (tarjeta destacada + resultados) en vez de gastar una petición inútil en cada búsqueda.
+ */
+let songFilterMisses = 0;
+const SONG_FILTER_BROKEN = 2;
+
+function collect(result: { contents?: unknown } | null): Track[] {
+  return listItems(result)
+    .map(fromListItem)
+    .filter((t): t is Track => t !== null);
+}
+
+function collectGeneral(result: YTMusic.Search | null): Track[] {
+  if (!result) return [];
+  const tracks: Track[] = [];
+  for (const section of result.contents ?? []) {
+    if (section.is(YTNodes.MusicCardShelf)) {
+      const top = fromCardShelf(section);
+      if (top) tracks.push(top);
+      for (const node of (section.contents ?? []) as unknown[]) {
+        const item = node as ListItem;
+        if (item?.is?.(YTNodes.MusicResponsiveListItem)) {
+          const track = fromListItem(item);
+          if (track) tracks.push(track);
+        }
+      }
+    }
+  }
+  return [...tracks, ...collect(result)];
+}
+
 export async function ytSearch(yt: Innertube, query: string, options: SearchOptions = {}): Promise<Track[]> {
   const limit = options.limit ?? 20;
   const kinds = options.kinds ?? ['song', 'video'];
+  const wantSongs = kinds.includes('song');
   const errors: unknown[] = [];
-  const attempt = (type: 'song' | 'video') =>
-    kinds.includes(type)
-      ? yt.music.search(query, { type }).catch((error: unknown) => {
-          errors.push(error);
-          return null;
-        })
-      : null;
-  const [songs, videos] = await Promise.all([attempt('song'), attempt('video')]);
-  // Si fallaron todas las búsquedas pedidas, es un error (no «sin resultados»).
-  if (errors.length && errors.length === kinds.length) throw errors[0];
-  const collect = (result: YTMusic.Search | null) =>
-    listItems(result)
-      .map(fromListItem)
-      .filter((t): t is Track => t !== null);
-  // Canciones del catálogo primero; los vídeos completan (o sustituyen si la región no tiene catálogo).
-  return dedupe([...collect(songs), ...collect(videos)]).slice(0, limit);
+  const guard = <T>(promise: Promise<T>) =>
+    promise.catch((error: unknown) => {
+      errors.push(error);
+      return null;
+    });
+  const general = () => guard(yt.music.search(query));
+  const filterBroken = songFilterMisses >= SONG_FILTER_BROKEN;
+
+  const [songs, videos, all] = await Promise.all([
+    wantSongs && !filterBroken ? guard(yt.music.search(query, { type: 'song' })) : null,
+    kinds.includes('video') ? guard(yt.music.search(query, { type: 'video' })) : null,
+    wantSongs && filterBroken ? general() : null,
+  ]);
+  const requested = (wantSongs ? 1 : 0) + (kinds.includes('video') ? 1 : 0);
+  if (errors.length && errors.length >= requested) throw errors[0];
+
+  let songTracks = collect(songs);
+  let generalTracks = collectGeneral(all);
+  if (wantSongs && !filterBroken && songs && songTracks.length === 0) {
+    // ¿Sin canciones o filtro roto? La búsqueda general lo aclara (y rescata la versión oficial).
+    generalTracks = collectGeneral(await general());
+    if (generalTracks.some((t) => t.kind === 'song')) songFilterMisses++;
+  } else if (songTracks.length) {
+    songFilterMisses = 0;
+  }
+  if (!wantSongs) generalTracks = [];
+  if (!kinds.includes('video')) {
+    songTracks = songTracks.filter((t) => t.kind === 'song');
+    generalTracks = generalTracks.filter((t) => t.kind === 'song');
+  }
+  // Canciones del catálogo primero; la tarjeta destacada después; los vídeos completan.
+  return dedupe([...songTracks, ...generalTracks.slice(0, 1), ...collect(videos), ...generalTracks.slice(1)]).slice(0, limit);
 }
 
 export async function ytSearchPlaylists(yt: Innertube, query: string, limit = 8): Promise<PlaylistSummary[]> {

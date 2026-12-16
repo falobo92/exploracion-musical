@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resetAuthCache } from '../server/auth';
 import { handle } from '../server/handler';
 import { memoryKv, setKvForTests, type Kv } from '../server/store';
+import { parsePicks } from '../src/shared/aiTasks';
 
 /** Redis de mentira (en memoria) que se declara persistente. */
 function persistentKv(): Kv {
@@ -144,7 +145,7 @@ describe('IA de Vercel: motivos de rechazo', () => {
   });
 
   it('si el modelo no está en el plan gratis, prueba los demás', async () => {
-    const { aiPlan } = await import('../server/ai');
+    const { aiRun } = await import('../server/ai');
     const models: string[] = [];
     const original = globalThis.fetch;
     globalThis.fetch = (async (_url: string, init: RequestInit) => {
@@ -152,7 +153,8 @@ describe('IA de Vercel: motivos de rechazo', () => {
       return new Response(JSON.stringify({ error: { message: 'Free tier users do not have access to this model.' } }), { status: 403 });
     }) as typeof fetch;
     try {
-      await expect(aiPlan({ text: 'rock con zampoñas', popularity: 'any', count: 10 }, undefined, { oidcToken: 'x' })).rejects.toMatchObject({ refusal: 'model' });
+      const job = { task: 'picks' as const, input: { text: 'rock con zampoñas', popularity: 'any' as const, count: 10 } };
+      await expect(aiRun(job, undefined, { oidcToken: 'x' })).rejects.toMatchObject({ refusal: 'model' });
       expect(new Set(models).size).toBe(3);
     } finally {
       globalThis.fetch = original;
@@ -175,17 +177,18 @@ describe('Gemini con tu clave', () => {
       { name: 'models/gemma-9', displayName: 'Gemma', supportedGenerationMethods: ['generateContent'] },
     ],
   };
-  const PLAN = {
-    title: 'Rock andino',
-    interpretation: 'Rock con zampoñas',
-    story: 'Una nota.',
-    queries: ['rock andino zampoña'],
-    tags: ['andean rock'],
-    countries: ['BO'],
-    avoid: [],
-    picks: [{ artist: 'Banda', title: 'Tema', country: 'BO', year: '1985', why: 'Zampoñas.' }],
-  };
-  const answer = (plan: unknown) => ({ candidates: [{ content: { parts: [{ text: 'pensando…', thought: true }, { text: JSON.stringify(plan) }] }, finishReason: 'STOP' }] });
+  // Respuesta de la tarea «picks»: líneas JSON (datos y luego cada canción).
+  const PICKS = [
+    { t: 'meta', title: 'Rock andino', interpretation: 'Rock con zampoñas', queries: ['rock andino zampoña'], tags: ['andean rock'], countries: ['BO'], avoid: [] },
+    { t: 'pick', artist: 'Banda', title: 'Tema', country: 'BO', year: '1985', why: 'Zampoñas.' },
+  ]
+    .map((line) => JSON.stringify(line))
+    .join('\n');
+  const answer = (text: string) => ({
+    candidates: [{ content: { parts: [{ text: 'pensando…', thought: true }, { text }] }, finishReason: 'STOP' }],
+    usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 120, thoughtsTokenCount: 30 },
+  });
+  const picksJob = (text: string) => ({ task: 'picks', input: { text, popularity: 'any', count: 10 } });
   const googleError = (status: number, message: string, reason?: string) =>
     new Response(JSON.stringify({ error: { code: status, message, status: 'X', details: reason ? [{ reason }] : [] } }), { status });
 
@@ -248,7 +251,7 @@ describe('Gemini con tu clave', () => {
       const config = body?.generationConfig as Record<string, unknown>;
       // El primer modelo no acepta «thinkingConfig» y después se queda sin cuota: pasa al siguiente.
       if (url.includes('gemini-9.5-flash:')) return config.thinkingConfig ? googleError(400, 'Unknown name "thinkingConfig"') : googleError(429, 'Quota exceeded');
-      return new Response(JSON.stringify(answer(PLAN)));
+      return new Response(JSON.stringify(answer(PICKS)));
     };
     const cookie = await signedIn();
 
@@ -262,9 +265,12 @@ describe('Gemini con tu clave', () => {
     expect(status.gemini.configured).toBe(true);
     expect(status.gemini.models[0].id).toBe('gemini-9.5-flash');
 
-    const res = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'rock con zampoñas', popularity: 'any', count: 10 } } });
+    const res = await request('ai/run', { cookie, body: { provider: 'gemini', job: picksJob('rock con zampoñas'), choice: { effort: 'low' } } });
     expect(res.status).toBe(200);
-    const plan = await res.json();
+    const result = await res.json();
+    expect(result.model).toBe('gemini-9.0-flash');
+    expect(result.usage).toEqual({ input: 900, output: 150 });
+    const plan = parsePicks(result.text);
     expect(plan.title).toBe('Rock andino');
     expect(plan.picks[0]).toMatchObject({ artist: 'Banda', countryCode: 'BO' });
     expect(generate).toBe(3);
@@ -276,11 +282,11 @@ describe('Gemini con tu clave', () => {
     expect(calls.every((c) => c.key === key && !c.url.includes(key))).toBe(true);
     const first = calls.find((c) => c.url.includes(':generateContent'))!.body!;
     expect(first.systemInstruction).toBeTruthy();
-    expect((first.generationConfig as Record<string, unknown>).responseJsonSchema).toBeTruthy();
+    expect((first.generationConfig as Record<string, unknown>).thinkingConfig).toEqual({ thinkingLevel: 'low' });
 
     const removed = await (await request('ai/gemini', { cookie, body: { action: 'remove' } })).json();
     expect(removed.configured).toBe(false);
-    const after = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'otra cosa', popularity: 'any', count: 10 } } });
+    const after = await request('ai/run', { cookie, body: { provider: 'gemini', job: picksJob('otra cosa') } });
     expect(after.status).toBe(501);
   });
 
@@ -288,7 +294,7 @@ describe('Gemini con tu clave', () => {
     respond = (url) => (url.includes('/models?') ? new Response(JSON.stringify(MODELS)) : googleError(429, 'Quota exceeded'));
     const cookie = await signedIn();
     await request('ai/gemini', { cookie, body: { action: 'save', key: 'AIzaClaveSinCuota22222222222222222222' } });
-    const res = await request('ai/plan', { cookie, body: { provider: 'gemini', request: { text: 'cumbia sin cuota', popularity: 'any', count: 10 } } });
+    const res = await request('ai/run', { cookie, body: { provider: 'gemini', job: picksJob('cumbia sin cuota') } });
     expect(res.status).toBe(502);
     expect((await res.json()).error).toMatch(/cuota gratis/);
   });

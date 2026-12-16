@@ -1,8 +1,9 @@
+import type { AiChoice, AiJob } from './aiTasks';
 import type {
   AccountsState,
-  AiPlan,
-  AiPlanRequest,
+  AiLimits,
   AiProviderId,
+  AiRunResult,
   AiStatus,
   KnowledgeSummary,
   ArtistIdentity,
@@ -94,12 +95,16 @@ export interface AtlasBridge {
     status(): Promise<AiStatus>;
     /** Abre el inicio de sesión oficial de la herramienta. Resuelve con el estado nuevo. */
     login(provider: AiProviderId): Promise<AiStatus>;
-    /** Interpreta una petición y propone canciones + un texto sobre el estilo. */
     /**
-     * Pide el plan a la IA elegida. `model`: nivel («best», «balanced», «fast») en las herramientas
-     * del escritorio, nombre del modelo en Ollama, Gemini con clave y la IA de Vercel; '' = automático.
+     * Ejecuta una tarea (canciones, nota, ficha o pregunta) con la IA y el modelo elegidos.
+     * Si se da `streamId`, el texto llega por partes en `onDelta` mientras se escribe.
      */
-    plan(request: AiPlanRequest, provider: AiProviderId, model?: string): Promise<AiPlan>;
+    run(job: AiJob, provider: AiProviderId, choice?: AiChoice, streamId?: string): Promise<AiRunResult>;
+    /** Detiene una tarea en curso. */
+    cancel(streamId: string): Promise<void>;
+    onDelta(listener: (event: { id: string; text: string }) => void): () => void;
+    /** Los límites de uso de tu plan que informa la herramienta (null si no los da). */
+    limits(provider: AiProviderId): Promise<AiLimits | null>;
   };
 
   /** Conocimiento abierto (Wikipedia) para acompañar una exploración cuando no hay IA. */
@@ -117,6 +122,8 @@ export interface AtlasBridge {
     /** Muestra el vídeo en ese rectángulo (coordenadas de la ventana) u ocúltalo con `null`. */
     setVideoRect(rect: Rect | null): Promise<void>;
     stop(): Promise<void>;
+    /** «Me gusta» desde la página de YouTube Music con tu sesión (solo escritorio). */
+    rate(videoId: string, rating: 'like' | 'dislike' | 'none'): Promise<void>;
     onState(listener: (state: PlayerState) => void): () => void;
     onCommand(listener: (command: PlayerCommand) => void): () => void;
   };
@@ -124,6 +131,11 @@ export interface AtlasBridge {
   system: {
     openExternal(url: string): Promise<void>;
     version(): Promise<string>;
+    /**
+     * Restablece lo que vive fuera de la interfaz (escritorio): con `sessions`, cierra YouTube Music
+     * y Spotify en la app; siempre olvida el tamaño de la ventana. La interfaz borra lo suyo y se recarga.
+     */
+    reset(options: { sessions: boolean }): Promise<void>;
     /** Actualizaciones automáticas (solo la app de escritorio instalada). */
     updates: {
       state(): Promise<UpdateState>;
@@ -162,7 +174,9 @@ export type InvokeChannel =
   | 'musicbrainz.areaCountries'
   | 'ai.status'
   | 'ai.login'
-  | 'ai.plan'
+  | 'ai.run'
+  | 'ai.cancel'
+  | 'ai.limits'
   | 'knowledge.summary'
   | 'player.load'
   | 'player.play'
@@ -172,8 +186,10 @@ export type InvokeChannel =
   | 'player.setMuted'
   | 'player.setVideoRect'
   | 'player.stop'
+  | 'player.rate'
   | 'system.openExternal'
   | 'system.version'
+  | 'system.reset'
   | 'system.updateState'
   | 'system.updateCheck'
   | 'system.updateInstall';
@@ -184,6 +200,8 @@ export const IPC = {
   playerState: 'atlas:player-state',
   playerCommand: 'atlas:player-command',
   updateChanged: 'atlas:update-changed',
+  /** Texto de la IA mientras se escribe ({ id, text }). */
+  aiDelta: 'atlas:ai-delta',
   /** Eventos que envía el preload de la vista del reproductor. */
   playerViewEvent: 'atlas:player-view-event',
 } as const;

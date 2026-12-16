@@ -51,7 +51,10 @@ const bridge: AtlasBridge = {
   ai: {
     status: () => invoke('ai.status'),
     login: (provider) => invoke('ai.login', provider),
-    plan: (request, provider, model) => invoke('ai.plan', request, provider, model),
+    run: (job, provider, choice, streamId) => invoke('ai.run', job, provider, choice, streamId),
+    cancel: (streamId) => invoke('ai.cancel', streamId),
+    onDelta: (listener) => subscribe(IPC.aiDelta, listener),
+    limits: (provider) => invoke('ai.limits', provider),
   },
   knowledge: {
     summary: (topic, lang) => invoke('knowledge.summary', topic, lang),
@@ -65,12 +68,14 @@ const bridge: AtlasBridge = {
     setMuted: (muted) => invoke('player.setMuted', muted),
     setVideoRect: (rect) => invoke('player.setVideoRect', rect),
     stop: () => invoke('player.stop'),
+    rate: (videoId, rating) => invoke('player.rate', videoId, rating),
     onState: (listener) => subscribe(IPC.playerState, listener),
     onCommand: (listener) => subscribe(IPC.playerCommand, listener),
   },
   system: {
     openExternal: (url) => invoke('system.openExternal', url),
     version: () => invoke('system.version'),
+    reset: (options) => invoke('system.reset', options),
     updates: {
       state: () => invoke('system.updateState'),
       check: () => invoke('system.updateCheck'),

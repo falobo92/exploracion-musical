@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { AiPlan, AiPlanRequest } from '../src/shared/types';
-import { PLAN_SCHEMA, PLAN_VERSION, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
-import { AiError, SYSTEM } from './ai';
+import type { AiRunResult } from '../src/shared/types';
+import { SYSTEM_PROMPT, buildPrompt, jobKey, type AiChoice, type AiJob } from '../src/shared/aiTasks';
+import { AiError } from './ai';
 import { cached, cacheKey } from './cache';
 import { kv } from './store';
 
@@ -267,11 +267,12 @@ export async function removeGeminiKey(): Promise<GeminiStatus> {
   return geminiStatus();
 }
 
-/* ───────────── Pedir el plan ───────────── */
+/* ───────────── Pedir un texto ───────────── */
 
 interface GenerateResponse {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
   promptFeedback?: { blockReason?: string };
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; cachedContentTokenCount?: number };
 }
 
 /** Extrae el texto de la respuesta (sin las partes de razonamiento). */
@@ -288,32 +289,39 @@ export function responseText(data: GenerateResponse): string {
   return text;
 }
 
-/**
- * Tres formas de pedir lo mismo, de la más precisa a la más compatible: si un modelo no acepta
- * el esquema JSON o el nivel de razonamiento, se prueba la siguiente.
- */
-function generationConfig(level: number): Record<string, unknown> {
-  const config: Record<string, unknown> = { maxOutputTokens: 8192, responseMimeType: 'application/json' };
-  if (level <= 1) config.responseJsonSchema = PLAN_SCHEMA;
-  if (level === 0) config.thinkingConfig = { thinkingLevel: 'low' };
+const THINKING = new Set(['low', 'high']);
+
+/** Primero con el nivel de razonamiento pedido; si el modelo no lo acepta, sin él. */
+function generationConfig(level: number, effort: string | undefined): Record<string, unknown> {
+  const config: Record<string, unknown> = { maxOutputTokens: 8192, temperature: 0.9 };
+  if (level === 0 && effort && THINKING.has(effort)) config.thinkingConfig = { thinkingLevel: effort };
   return config;
 }
 
-async function planWith(key: string, model: string, prompt: string, deadline: number): Promise<AiPlan> {
+async function runWith(key: string, model: string, prompt: string, effort: string | undefined, deadline: number): Promise<AiRunResult> {
+  const started = Date.now();
   let lastError: unknown;
-  for (let level = 0; level < 3; level++) {
+  for (let level = 0; level < 2; level++) {
     const timeoutMs = deadline - Date.now();
     if (timeoutMs < 3000) break;
     try {
       const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, {
         timeoutMs,
         body: {
-          systemInstruction: { parts: [{ text: SYSTEM }] },
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: generationConfig(level),
+          generationConfig: generationConfig(level, effort),
         },
       })) as GenerateResponse;
-      return { ...parsePlan(responseText(data)), model };
+      const usage = data.usageMetadata;
+      return {
+        text: responseText(data),
+        model,
+        ms: Date.now() - started,
+        usage: usage
+          ? { input: usage.promptTokenCount ?? 0, output: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0), cached: usage.cachedContentTokenCount }
+          : undefined,
+      };
     } catch (error) {
       lastError = error;
       if (!(error instanceof GeminiCallError && error.kind === 'invalid')) throw error;
@@ -322,7 +330,8 @@ async function planWith(key: string, model: string, prompt: string, deadline: nu
   throw lastError ?? new AiError('Gemini tardó demasiado en responder.', 'UPSTREAM');
 }
 
-export async function geminiPlan(request: AiPlanRequest, wanted: unknown, fresh = false): Promise<AiPlan> {
+/** Una tarea (canciones, nota, ficha o pregunta) con tu clave de Gemini. */
+export async function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh = false): Promise<AiRunResult> {
   const active = await activeKey();
   if (!active) throw new AiError('Pega tu clave gratis de Gemini en Ajustes → Inteligencia artificial.', 'UNSUPPORTED');
   let models: GeminiModel[];
@@ -332,33 +341,31 @@ export async function geminiPlan(request: AiPlanRequest, wanted: unknown, fresh 
     if (error instanceof GeminiCallError) throw new AiError(error.message, 'UNSUPPORTED');
     throw error;
   }
-  const chain = modelChain(models, wanted);
+  const chain = modelChain(models, choice?.model);
   if (!chain.length) throw new AiError('Tu clave no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
-  const prompt = buildPlanPrompt(request);
-  return cached(
-    cacheKey('plan', PLAN_VERSION, `gemini:${chain[0]}`, request),
-    7 * 24 * 3600,
-    async () => {
-      const deadline = Date.now() + 52_000;
-      let lastError: unknown;
-      for (const model of chain) {
-        try {
-          return await planWith(active.key, model, prompt, deadline);
-        } catch (error) {
-          lastError = error;
-          // Sin cuota, saturado o retirado: se prueba el siguiente modelo de respaldo.
-          if (!(error instanceof GeminiCallError && ['quota', 'busy', 'gone', 'denied'].includes(error.kind))) break;
-          if (error.kind === 'gone') void listModels(active.key, true).catch(() => undefined);
-          if (deadline - Date.now() < 8000) break;
-        }
+  const prompt = buildPrompt(job);
+  // Las canciones cambian a propósito en cada pedido; notas y fichas se guardan.
+  const run = async () => {
+    const deadline = Date.now() + 52_000;
+    let lastError: unknown;
+    for (const model of chain) {
+      try {
+        return await runWith(active.key, model, prompt, choice?.effort, deadline);
+      } catch (error) {
+        lastError = error;
+        // Sin cuota, saturado o retirado: se prueba el siguiente modelo de respaldo.
+        if (!(error instanceof GeminiCallError && ['quota', 'busy', 'gone', 'denied'].includes(error.kind))) break;
+        if (error.kind === 'gone') void listModels(active.key, true).catch(() => undefined);
+        if (deadline - Date.now() < 8000) break;
       }
-      if (lastError instanceof GeminiCallError) {
-        throw new AiError(lastError.message, lastError.kind === 'badkey' ? 'UNSUPPORTED' : 'UPSTREAM', lastError.kind === 'quota' ? 'quota' : undefined);
-      }
-      throw lastError;
-    },
-    { fresh },
-  );
+    }
+    if (lastError instanceof GeminiCallError) {
+      throw new AiError(lastError.message, lastError.kind === 'badkey' ? 'UNSUPPORTED' : 'UPSTREAM', lastError.kind === 'quota' ? 'quota' : undefined);
+    }
+    throw lastError;
+  };
+  if (job.task === 'picks') return run();
+  return cached(cacheKey('run', `gemini:${chain[0]}`, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, run, { fresh });
 }
 
 /** Solo para pruebas: olvida la clave leída hace poco. */

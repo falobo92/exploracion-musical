@@ -1,6 +1,6 @@
-import type { AiPlan, AiPlanRequest } from '../src/shared/types';
+import type { AiRunResult } from '../src/shared/types';
 import { DEFAULT_GATEWAY_MODEL, GATEWAY_MODELS } from '../src/shared/types';
-import { PLAN_SCHEMA, PLAN_VERSION, buildPlanPrompt, parsePlan } from '../src/shared/aiPlan';
+import { SYSTEM_PROMPT, buildPrompt, jobKey, type AiChoice, type AiJob } from '../src/shared/aiTasks';
 import { cached, cacheKey } from './cache';
 
 /**
@@ -10,8 +10,6 @@ import { cached, cacheKey } from './cache';
  */
 
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1/chat/completions';
-export const SYSTEM =
-  'Eres el curador musical de una app personal de descubrimiento de música del mundo. Respondes solo con el objeto JSON pedido, en español, sin markdown ni texto adicional.';
 
 export interface AiContext {
   /** Token OIDC de la petición (cabecera `x-vercel-oidc-token`). */
@@ -43,18 +41,21 @@ export class AiError extends Error {
   }
 }
 
-async function callGateway(token: string, model: string, prompt: string, structured: boolean): Promise<string> {
+interface GatewayAnswer {
+  text: string;
+  usage?: { input: number; output: number; cached?: number };
+}
+
+async function callGateway(token: string, model: string, prompt: string, effort: string | undefined): Promise<GatewayAnswer> {
   const body: Record<string, unknown> = {
     model,
     max_tokens: 4000,
     messages: [
-      { role: 'system', content: SYSTEM },
+      { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: prompt },
     ],
   };
-  if (structured) {
-    body.response_format = { type: 'json_schema', json_schema: { name: 'plan', strict: true, schema: PLAN_SCHEMA } };
-  }
+  if (effort) body.reasoning_effort = effort;
   let res: Response;
   try {
     res = await fetch(GATEWAY_URL, {
@@ -75,9 +76,17 @@ async function callGateway(token: string, model: string, prompt: string, structu
     (error as AiError & { status?: number }).status = res.status;
     throw error;
   }
-  const data = JSON.parse(text) as { choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }> };
+  const data = JSON.parse(text) as {
+    choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+  };
   const content = data.choices?.[0]?.message?.content;
-  return typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('');
+  return {
+    text: typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join(''),
+    usage: data.usage
+      ? { input: data.usage.prompt_tokens ?? 0, output: data.usage.completion_tokens ?? 0, cached: data.usage.prompt_tokens_details?.cached_tokens }
+      : undefined,
+  };
 }
 
 /** El mensaje de error de la AI Gateway (JSON estilo OpenAI o texto). */
@@ -124,25 +133,27 @@ async function withModelFallback<T>(first: string, run: (model: string) => Promi
   throw lastError;
 }
 
-export async function aiPlan(request: AiPlanRequest, modelInput: unknown, ctx: AiContext, fresh = false): Promise<AiPlan> {
+/** Una tarea (canciones, nota, ficha o pregunta) con la AI Gateway de tu cuenta de Vercel. */
+export async function aiRun(job: AiJob, choice: AiChoice | undefined, ctx: AiContext, fresh = false): Promise<AiRunResult> {
   const token = gatewayToken(ctx);
   if (!token) throw new AiError('La IA de Vercel solo está disponible cuando la app corre en Vercel.', 'UNSUPPORTED');
-  const model = pickModel(modelInput);
-  const prompt = buildPlanPrompt(request);
-  const key = cacheKey('plan', PLAN_VERSION, model, request);
-  return cached(
-    key,
-    7 * 24 * 3600,
-    () =>
-      withModelFallback(model, async (current) => {
-        try {
-          return { ...parsePlan(await callGateway(token, current, prompt, true)), model: current };
-        } catch (error) {
-          // Algunos modelos no aceptan el esquema estricto: se reintenta pidiendo el JSON solo con el texto.
-          if (error instanceof AiError && error.code !== 'UPSTREAM') throw error;
-          return { ...parsePlan(await callGateway(token, current, prompt, false)), model: current };
-        }
-      }),
-    { fresh },
-  );
+  const model = pickModel(choice?.model);
+  const prompt = buildPrompt(job);
+  const run = () =>
+    withModelFallback(model, async (current) => {
+      const started = Date.now();
+      let answer: GatewayAnswer;
+      try {
+        answer = await callGateway(token, current, prompt, choice?.effort);
+      } catch (error) {
+        // Algunos modelos no aceptan el nivel de razonamiento: se reintenta sin él.
+        if (!choice?.effort || !(error instanceof AiError) || error.code !== 'UPSTREAM') throw error;
+        answer = await callGateway(token, current, prompt, undefined);
+      }
+      if (!answer.text.trim()) throw new AiError('La IA de Vercel no devolvió texto.', 'UPSTREAM');
+      return { text: answer.text, model: current, usage: answer.usage, ms: Date.now() - started } satisfies AiRunResult;
+    });
+  // Las canciones cambian a propósito en cada pedido; notas y fichas se guardan.
+  if (job.task === 'picks') return run();
+  return cached(cacheKey('run', model, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, run, { fresh });
 }

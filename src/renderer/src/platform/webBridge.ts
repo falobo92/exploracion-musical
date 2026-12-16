@@ -1,7 +1,8 @@
 import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
-import type { AccountsState, AiPlan, AiProviderStatus, PlaylistSummary, Track } from '@shared/types';
+import type { AccountsState, AiProviderStatus, AiRunResult, PlaylistSummary, Track } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
-import { ollamaPlan, ollamaStatus } from '@shared/ollama';
+import { ollamaRun, ollamaStatus } from '@shared/ollama';
+import { SYSTEM_PROMPT, buildPrompt } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { call } from './api';
 import { IframePlayer } from './iframePlayer';
@@ -16,13 +17,6 @@ const desktopOnly = (what: string) => () =>
   Promise.reject(new Error(encodeBridgeError('UNSUPPORTED', `${what} está disponible en la app de escritorio.`)));
 
 const DISCONNECTED: AccountsState = { youtube: { connected: false }, spotify: { connected: false } };
-
-/** Modelos elegidos en Ajustes para cada IA de la versión web. */
-const models = { gateway: undefined as string | undefined, gemini: '' };
-export function setAiModels(next: { gateway?: string; gemini?: string }): void {
-  models.gateway = next.gateway;
-  models.gemini = next.gemini ?? '';
-}
 
 /** Lo que el servidor cuenta de Gemini con tu clave (sin la clave). */
 export interface GeminiKeyStatus {
@@ -46,6 +40,10 @@ export function createWebBridge(): AtlasBridge {
   let player: IframePlayer | null = null;
   const getPlayer = () => (player ??= new IframePlayer());
 
+  /** Respuestas de Ollama en curso (se escriben en este navegador). */
+  const running = new Map<string, AbortController>();
+  const deltaListeners = new Set<(event: { id: string; text: string }) => void>();
+
   const serverAi = async (): Promise<AiProviderStatus[]> => {
     let status: WebAiStatus | null = null;
     try {
@@ -54,14 +52,14 @@ export function createWebBridge(): AtlasBridge {
       status = null;
     }
     const gemini = status?.gemini;
-    const geminiModel = gemini?.models.find((m) => m.id === models.gemini) ?? gemini?.models[0];
     return [
       {
         id: 'geminiKey',
         label: 'Gemini',
         installed: true,
         signedIn: Boolean(gemini?.configured),
-        account: gemini?.configured ? [geminiModel?.label, gemini.hint && `clave …${gemini.hint}`].filter(Boolean).join(' · ') : undefined,
+        account: gemini?.configured && gemini.hint ? `clave …${gemini.hint}` : undefined,
+        models: gemini?.models.map((m) => m.id),
         error: gemini?.error,
       },
       {
@@ -70,7 +68,6 @@ export function createWebBridge(): AtlasBridge {
         installed: Boolean(status?.available),
         // Si Vercel acaba de pedir tarjeta, no se elige sola (se vuelve a probar en 1 h).
         signedIn: Boolean(status?.available) && !status?.gatewayBlocked,
-        account: models.gateway,
         error: status?.available ? status.gatewayBlocked : undefined,
       },
     ];
@@ -120,12 +117,31 @@ export function createWebBridge(): AtlasBridge {
         return { providers: [...server, ollama] };
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
-      plan: async (request, provider, model) => {
-        if (provider === 'geminiKey') return call<AiPlan>('ai/plan', { body: { request, provider: 'gemini', model: (model ?? models.gemini) || undefined } });
-        if (provider === 'gateway') return call<AiPlan>('ai/plan', { body: { request, model: model || models.gateway } });
-        if (provider === 'ollama') return ollamaPlan((url, init) => fetch(url, init), request, {}, model || undefined);
+      run: async (job, provider, choice, streamId) => {
+        if (provider === 'geminiKey' || provider === 'gateway') {
+          return call<AiRunResult>('ai/run', { body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice } });
+        }
+        if (provider === 'ollama') {
+          const controller = new AbortController();
+          if (streamId) running.set(streamId, controller);
+          try {
+            return await ollamaRun(
+              (url, init) => fetch(url, init),
+              { system: SYSTEM_PROMPT, prompt: buildPrompt(job), choice, signal: controller.signal },
+              (text) => streamId && deltaListeners.forEach((l) => l({ id: streamId, text })),
+            );
+          } finally {
+            if (streamId) running.delete(streamId);
+          }
+        }
         throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
       },
+      cancel: async (streamId) => running.get(streamId)?.abort(),
+      onDelta: (listener) => {
+        deltaListeners.add(listener);
+        return () => deltaListeners.delete(listener);
+      },
+      limits: async () => null,
     },
     knowledge: {
       summary: (topic, lang) => wikipediaSummary((url, init) => fetch(url, init), topic, lang).catch(() => null),
@@ -139,6 +155,7 @@ export function createWebBridge(): AtlasBridge {
       setMuted: (m) => getPlayer().setMuted(m),
       setVideoRect: (r) => getPlayer().setVideoRect(r),
       stop: () => getPlayer().stop(),
+      rate: desktopOnly('Me gusta en YouTube Music'),
       onState: (l) => getPlayer().onState(l),
       onCommand: (l) => getPlayer().onCommand(l),
     },
@@ -147,6 +164,8 @@ export function createWebBridge(): AtlasBridge {
         window.open(url, '_blank', 'noopener');
       },
       version: async () => 'web',
+      // En la web no hay nada fuera de la página: la interfaz borra lo suyo y recarga.
+      reset: async () => undefined,
       updates: {
         // La web se actualiza sola con cada despliegue: no hay nada que instalar.
         state: async () => ({ status: 'unsupported', version: 'web' }),

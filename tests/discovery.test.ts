@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AtlasBridge } from '@shared/bridge';
-import type { AiPlan, ArtistIdentity, Track } from '@shared/types';
+import type { ArtistIdentity, Track } from '@shared/types';
 import { artistLookupKey } from '@shared/musicbrainz';
 import {
   EMPTY_CRITERIA,
@@ -13,6 +13,7 @@ import {
   looksLikeChannel,
   mergeResults,
   resolveOnYouTube,
+  type AiSource,
 } from '@/lib/discovery';
 import { chooseIdentity, describeArtist } from '@/lib/identity';
 import { interpret } from '@/lib/interpret';
@@ -93,12 +94,13 @@ function fakeBridge(
       identify: async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), overrides.artists?.[n] ?? []])),
       areaCountries: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, overrides.areas?.[id] ?? null])),
     },
-    ai: { status: async () => ({ providers: [] }), login: reject, plan: reject },
+    ai: { status: async () => ({ providers: [] }), login: reject, run: reject, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null },
     knowledge: { summary: async () => null },
     player: {} as AtlasBridge['player'],
     system: {
       openExternal: async () => undefined,
       version: async () => 'test',
+      reset: async () => undefined,
       updates: { state: reject, check: reject, install: reject, onChange: () => () => undefined },
     },
   } satisfies AtlasBridge & { queries: string[] };
@@ -262,21 +264,17 @@ describe('discover', () => {
                 t('yt:z', 'Zampoñeros', 'Viento andino', { videoId: 'z', durationSec: 210, kind: 'song' }),
               ],
     });
-    const plan: AiPlan = {
-      title: 'Rock con zampoñas',
-      interpretation: '',
-      story: '',
-      queries: [],
-      tags: [],
-      countries: ['BO'],
-      avoid: ['guitarra'],
-      picks: [
-        { artist: 'Los Kjarkas', title: 'Llorando se fue', countryCode: 'BO', why: 'Clásico andino' },
-        { artist: 'Nadie', title: 'Inventada' },
-      ],
+    // La IA escribe la línea de datos y luego cada canción (como llega en vivo).
+    const ai: AiSource = {
+      run: async ({ onMeta, onPick }) => {
+        onMeta({ title: 'Rock con zampoñas', interpretation: '', queries: [], tags: [], countries: ['BO'], avoid: ['guitarra'] });
+        onPick({ artist: 'Los Kjarkas', title: 'Llorando se fue', countryCode: 'BO', why: 'Clásico andino' });
+        await new Promise((r) => setTimeout(r, 5));
+        onPick({ artist: 'Nadie', title: 'Inventada' });
+      },
     };
     const criteria = { ...EMPTY_CRITERIA, text: 'rock con zampoñas', popularity: 'any' as const, count: 10 };
-    const { tracks, log } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text), plan: Promise.resolve(plan) }, () => 0.3);
+    const { tracks, log } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text), ai }, () => 0.3);
     expect(tracks[0]).toMatchObject({ videoId: 'k', note: 'Clásico andino', origin: 'ai', countryCode: 'BO' });
     expect(log).toMatchObject({ aiPicks: 2, aiVerified: 1 });
     expect(tracks.some((x) => x.videoId === 'g')).toBe(false);

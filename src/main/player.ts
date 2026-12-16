@@ -10,13 +10,18 @@ import type { PlayerCommand, PlayerState, PlayerStatus, Rect } from '@shared/typ
  */
 
 const MUSIC_ORIGIN = 'https://music.youtube.com';
-const POLL_MS = 500;
+const POLL_MS = 400;
 /** Tiempo durante el que un cambio de vídeo se considera "nuestro" tras pedir una carga. */
 const LOAD_GRACE_MS = 6000;
-/** Si a los 12 s la canción no empezó a cargar, algo la frena: se revisa; a los 25 s se recarga; a los 40 s, error. */
-const STUCK_MS = 12_000;
-const RELOAD_MS = 25_000;
-const GIVE_UP_MS = 40_000;
+/**
+ * Si a los 6 s la canción no empezó, algo la frena: se revisa (¿verificación?); a los 9 s se
+ * recarga la página entera (más fiable que cambiar de vídeo en caliente); a los 22 s, error.
+ */
+const STUCK_MS = 6_000;
+const RELOAD_MS = 9_000;
+const GIVE_UP_MS = 22_000;
+/** Un aviso de contenido («puede no ser apropiado») se acepta solo; si no se resuelve en 5 s, error. */
+const CONTENT_CHECK_MS = 5_000;
 const MUSIC_HOST = 'music.youtube.com';
 
 const STATE_SCRIPT = `(() => {
@@ -27,6 +32,20 @@ const STATE_SCRIPT = `(() => {
   if (!p || typeof p.getPlayerState !== 'function') return { ready: false };
   const d = typeof p.getVideoData === 'function' ? p.getVideoData() : null;
   const err = document.querySelector('.ytp-error-content-wrap-reason, .ytp-error .ytp-error-content');
+  // Lo que YouTube dijo de ESTE vídeo: OK, UNPLAYABLE, LOGIN_REQUIRED, CONTENT_CHECK_REQUIRED…
+  let pr = null;
+  try { pr = typeof p.getPlayerResponse === 'function' ? p.getPlayerResponse() : null; } catch (e) { pr = null; }
+  const ps = pr && pr.playabilityStatus;
+  const text = (x) => !x ? '' : x.simpleText || (x.runs || []).map((r) => r.text).join('') || '';
+  const screen = ps && ps.errorScreen && (ps.errorScreen.playerErrorMessageRenderer || ps.errorScreen.playerLegacyDesktopYpcOfferRenderer);
+  let proceeded = false;
+  if (ps && ps.status === 'CONTENT_CHECK_REQUIRED') {
+    // «Este contenido puede no ser apropiado»: se acepta como haría quien escucha.
+    const buttons = document.querySelectorAll('#movie_player .ytp-error button, yt-playability-error-supported-renderers button, ytmusic-player button, tp-yt-paper-dialog button');
+    for (const b of buttons) {
+      if (b.offsetParent && /continuar|continue|reproducir|play|entiendo|understand|proceed|acepto|ver/i.test(b.textContent || '')) { b.click(); proceeded = true; break; }
+    }
+  }
   return {
     ready: true,
     videoId: (d && d.video_id) || null,
@@ -37,6 +56,10 @@ const STATE_SCRIPT = `(() => {
     muted: typeof p.isMuted === 'function' ? p.isMuted() : false,
     ad: p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'),
     error: err ? (err.textContent || '').trim().slice(0, 160) : null,
+    playability: ps ? ps.status || null : null,
+    playabilityId: (pr && pr.videoDetails && pr.videoDetails.videoId) || null,
+    reason: ps ? (ps.reason || text(screen && screen.reason) || text(screen && screen.subreason) || '').slice(0, 160) : '',
+    proceeded,
   };
 })()`;
 
@@ -60,6 +83,24 @@ interface RawState {
   muted?: boolean;
   ad?: boolean;
   error?: string | null;
+  playability?: string | null;
+  playabilityId?: string | null;
+  reason?: string;
+  proceeded?: boolean;
+}
+
+/** Estados de YouTube que no se arreglan esperando: se avisa enseguida para probar otra versión. */
+const FATAL_PLAYABILITY: Record<string, string> = {
+  UNPLAYABLE: 'no está disponible en tu país o la retiraron',
+  ERROR: 'YouTube dice que el vídeo no está disponible',
+  LOGIN_REQUIRED: 'YouTube pide iniciar sesión para escucharla (restricción de edad o privada)',
+  AGE_CHECK_REQUIRED: 'YouTube pide verificar tu edad para escucharla',
+  AGE_VERIFICATION_REQUIRED: 'YouTube pide verificar tu edad para escucharla',
+};
+
+function playabilityError(raw: RawState): string {
+  const reason = (raw.reason ?? '').trim();
+  return reason || FATAL_PLAYABILITY[raw.playability ?? ''] || 'no se pudo reproducir';
 }
 
 function statusFromYt(state: number | undefined): PlayerStatus {
@@ -144,6 +185,86 @@ export class PlayerController {
     this.#view = view;
     this.#startPolling();
     return view;
+  }
+
+  /**
+   * Abre YouTube Music en segundo plano al iniciar: la primera canción solo cambia de vídeo
+   * en una página ya cargada (≈1 s) en vez de cargar la web entera.
+   */
+  warmUp(): void {
+    if (this.#view && !this.#view.webContents.isDestroyed() && this.#view.webContents.getURL()) return;
+    const view = this.#ensureView();
+    if (!view.webContents.getURL()) void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+  }
+
+  /** Recarga la página (p. ej. tras cerrar sesión) para que no quede nada de la sesión anterior. */
+  reloadPage(): void {
+    const view = this.#view;
+    if (!view || view.webContents.isDestroyed()) return;
+    this.#expectedVideoId = null;
+    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined });
+    void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+  }
+
+  async #waitPage(timeoutMs: number): Promise<boolean> {
+    const view = this.#ensureView();
+    if (!view.webContents.getURL()) void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+    const until = Date.now() + timeoutMs;
+    while (Date.now() < until) {
+      if (this.#pageReady) {
+        const ok = await this.#exec<boolean>(`Boolean(window.ytcfg && (window.ytcfg.get ? window.ytcfg.get('INNERTUBE_CONTEXT') : null))`);
+        if (ok) return true;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return false;
+  }
+
+  /**
+   * «Me gusta» como lo hace la propia web de YouTube Music: la petición sale desde la página,
+   * con su contexto y su firma de sesión (la app nunca lee tus cookies).
+   */
+  async rate(videoId: string, rating: 'like' | 'dislike' | 'none'): Promise<void> {
+    if (!/^[\w-]{6,20}$/.test(videoId)) throw new Error('Vídeo inválido.');
+    if (!(await this.#waitPage(15_000))) throw new Error('YouTube Music no terminó de cargar.');
+    const action = rating === 'like' ? 'like' : rating === 'dislike' ? 'dislike' : 'removelike';
+    const result = await this.#exec<{ ok: boolean; status: number; message?: string }>(`(async () => {
+      const cfg = window.ytcfg;
+      const get = (k) => (cfg && typeof cfg.get === 'function' ? cfg.get(k) : undefined);
+      const context = get('INNERTUBE_CONTEXT');
+      if (!context) return { ok: false, status: 0, message: 'sin contexto' };
+      const headers = {
+        'content-type': 'application/json',
+        'x-origin': location.origin,
+        'x-goog-authuser': String(get('SESSION_INDEX') ?? 0),
+        'x-youtube-client-name': String(get('INNERTUBE_CONTEXT_CLIENT_NAME') ?? 67),
+        'x-youtube-client-version': String(get('INNERTUBE_CLIENT_VERSION') ?? ''),
+      };
+      const pageId = get('DELEGATED_SESSION_ID');
+      if (pageId) headers['x-goog-pageid'] = String(pageId);
+      const visitor = get('VISITOR_DATA');
+      if (visitor) headers['x-goog-visitor-id'] = String(visitor);
+      const m = document.cookie.match(/(?:^|;\\s*)(?:SAPISID|__Secure-3PAPISID)=([^;]+)/);
+      if (m) {
+        const ts = Math.floor(Date.now() / 1000);
+        const data = new TextEncoder().encode(ts + ' ' + m[1] + ' ' + location.origin);
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', data))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        headers.authorization = 'SAPISIDHASH ' + ts + '_' + hash;
+      }
+      const key = get('INNERTUBE_API_KEY');
+      const res = await fetch('/youtubei/v1/like/${action}?prettyPrint=false' + (key ? '&key=' + encodeURIComponent(key) : ''), {
+        method: 'POST', credentials: 'include', headers,
+        body: JSON.stringify({ context, target: { videoId: ${JSON.stringify(videoId)} } }),
+      });
+      let message = '';
+      if (!res.ok) { try { const j = await res.json(); message = (j && j.error && j.error.message) || ''; } catch (e) { message = ''; } }
+      return { ok: res.ok, status: res.status, message };
+    })()`);
+    if (!result) throw new Error('No pude hablar con YouTube Music.');
+    if (!result.ok) {
+      if (result.status === 401 || result.status === 403) throw new Error('Tu sesión de YouTube no permite marcar «Me gusta». Vuelve a conectar la cuenta.');
+      throw new Error(`YouTube rechazó el «Me gusta» (${result.status}${result.message ? `: ${result.message}` : ''}).`);
+    }
   }
 
   /** Eventos del preload de la vista (fin de pista, teclas multimedia). */
@@ -285,6 +406,21 @@ export class PlayerController {
       return;
     }
 
+    // YouTube ya respondió que este vídeo no se puede reproducir: no tiene sentido esperar.
+    const about = raw.playabilityId === this.#expectedVideoId;
+    if (about && !raw.ad && raw.playability && FATAL_PLAYABILITY[raw.playability] && raw.state !== 1) {
+      if (this.#state.status !== 'error') this.#setState({ status: 'error', error: playabilityError(raw), position: 0, duration: 0 });
+      this.#stuckHandled = true;
+      return;
+    }
+    if (about && raw.playability === 'CONTENT_CHECK_REQUIRED' && raw.state !== 1) {
+      if (now - this.#loadRequestedAt > CONTENT_CHECK_MS && this.#state.status !== 'error') {
+        this.#stuckHandled = true;
+        this.#setState({ status: 'error', error: raw.reason || 'YouTube pide confirmar un aviso de contenido' });
+      }
+      return;
+    }
+
     let status = statusFromYt(raw.state);
     if (raw.error && !raw.ad && status !== 'playing') status = 'error';
 
@@ -317,7 +453,7 @@ export class PlayerController {
    */
   async #watchdog(): Promise<void> {
     // Solo si pediste que suene: una canción restaurada en pausa puede esperar sin problema.
-    if (this.#stuckHandled || this.#state.verifying || !this.#wantPlaying) return;
+    if (this.#stuckHandled || this.#state.verifying || !this.#wantPlaying || this.#state.status === 'error') return;
     const waited = Date.now() - this.#loadRequestedAt;
     if (waited < STUCK_MS) return;
     const view = this.#view;
@@ -342,7 +478,7 @@ export class PlayerController {
     }
     if (waited >= GIVE_UP_MS) {
       this.#stuckHandled = true;
-      this.#setState({ status: 'error', error: 'se quedó cargando más de 40 segundos' });
+      this.#setState({ status: 'error', error: 'no empezó a sonar en 20 segundos' });
     }
   }
 

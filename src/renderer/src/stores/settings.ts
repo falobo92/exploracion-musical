@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { DEFAULT_GATEWAY_MODEL, type AiProviderId } from '@shared/types';
-import type { ModelTier, TieredProvider } from '@shared/aiModels';
+import { DEFAULT_CHOICES } from '@shared/aiModels';
+import type { AiChoice } from '@shared/aiTasks';
+import type { AiProviderId } from '@shared/types';
 
 interface SettingsState {
   volume: number;
@@ -10,43 +11,70 @@ interface SettingsState {
   continueWithRadio: boolean;
   /** IA preferida: '' = la primera conectada; 'none' = no usar IA. */
   aiProvider: AiProviderId | '' | 'none';
-  /** Modelo de la IA de Vercel (versión web). */
-  gatewayModel: string;
-  /** Modelo de Gemini con tu clave (versión web); '' = el recomendado. */
-  geminiModel: string;
-  /** Nivel de modelo de Claude y ChatGPT en el escritorio; sin valor = automático. */
-  aiTiers: Partial<Record<TieredProvider, ModelTier | ''>>;
-  /** Modelo de Antigravity (Gemini en el escritorio), tal como lo lista `agy models`; '' = automático. */
-  agyModel: string;
-  /** Modelo de Ollama; '' = el primero descargado. */
-  ollamaModel: string;
+  /** Modelo y nivel de razonamiento de cada IA (lo que falte, el recomendado). */
+  aiChoices: Partial<Record<AiProviderId, AiChoice>>;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
+}
+
+export const SETTINGS_KEY = 'atlas.settings.v3';
+
+const DEFAULTS = {
+  volume: 80,
+  muted: false,
+  continueWithRadio: true,
+  aiProvider: '' as SettingsState['aiProvider'],
+  aiChoices: {} as SettingsState['aiChoices'],
+};
+
+/** Ajustes de versiones anteriores (un campo por IA) → modelo + razonamiento. */
+export function migrateSettings(old: Record<string, unknown> | undefined): Partial<SettingsState> {
+  const s = old ?? {};
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const choices: Partial<Record<AiProviderId, AiChoice>> = { ...((s.aiChoices as SettingsState['aiChoices']) ?? {}) };
+  const tiers = (s.aiTiers ?? {}) as Record<string, string>;
+  // Niveles antiguos: «best» / «balanced» / «fast».
+  const claudeTier: Record<string, AiChoice> = { best: { model: 'opus', effort: 'medium' }, balanced: { model: 'sonnet', effort: 'low' }, fast: { model: 'haiku', effort: 'low' } };
+  const codexTier: Record<string, AiChoice> = { best: { effort: 'high' }, balanced: { effort: 'medium' }, fast: { effort: 'low' } };
+  if (!choices.claude && claudeTier[tiers.claude]) choices.claude = claudeTier[tiers.claude];
+  if (!choices.chatgpt && codexTier[tiers.chatgpt]) choices.chatgpt = codexTier[tiers.chatgpt];
+  if (!choices.gemini && str(s.agyModel)) {
+    const id = str(s.agyModel);
+    const effort = id.match(/-(minimal|low|medium|high)$/)?.[1] ?? '';
+    choices.gemini = { model: effort ? id.slice(0, -effort.length - 1) : id, effort };
+  }
+  if (!choices.ollama && str(s.ollamaModel)) choices.ollama = { model: str(s.ollamaModel), effort: DEFAULT_CHOICES.ollama.effort };
+  if (!choices.geminiKey && str(s.geminiModel)) choices.geminiKey = { model: str(s.geminiModel), effort: DEFAULT_CHOICES.geminiKey.effort };
+  if (!choices.gateway && str(s.gatewayModel)) choices.gateway = { model: str(s.gatewayModel), effort: '' };
+  return {
+    volume: typeof s.volume === 'number' ? s.volume : DEFAULTS.volume,
+    muted: typeof s.muted === 'boolean' ? s.muted : DEFAULTS.muted,
+    continueWithRadio: typeof s.continueWithRadio === 'boolean' ? s.continueWithRadio : DEFAULTS.continueWithRadio,
+    aiProvider: (str(s.aiProvider) as SettingsState['aiProvider']) || '',
+    aiChoices: choices,
+  };
 }
 
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
-      volume: 80,
-      muted: false,
-      continueWithRadio: true,
-      aiProvider: '',
-      gatewayModel: DEFAULT_GATEWAY_MODEL,
-      geminiModel: '',
-      aiTiers: {},
-      agyModel: '',
-      ollamaModel: '',
+      ...DEFAULTS,
       set: (patch) => set(patch),
     }),
-    { name: 'atlas.settings.v3' },
+    {
+      name: SETTINGS_KEY,
+      version: 4,
+      migrate: (persisted) => migrateSettings(persisted as Record<string, unknown>) as SettingsState,
+    },
   ),
 );
 
-/** El modelo (o nivel) elegido para esa IA; '' = automático. */
-export function aiModelFor(provider: AiProviderId): string {
-  const s = useSettings.getState();
-  if (provider === 'claude' || provider === 'chatgpt') return s.aiTiers[provider] ?? '';
-  if (provider === 'gemini') return s.agyModel;
-  if (provider === 'ollama') return s.ollamaModel;
-  if (provider === 'geminiKey') return s.geminiModel;
-  return s.gatewayModel;
+/** Modelo y razonamiento elegidos para esa IA (lo no elegido, el recomendado). */
+export function aiChoiceFor(provider: AiProviderId): Required<AiChoice> {
+  const saved = useSettings.getState().aiChoices[provider];
+  return { ...DEFAULT_CHOICES[provider], ...Object.fromEntries(Object.entries(saved ?? {}).filter(([, v]) => typeof v === 'string')) };
+}
+
+export function setAiChoice(provider: AiProviderId, patch: AiChoice): void {
+  const { aiChoices, set } = useSettings.getState();
+  set({ aiChoices: { ...aiChoices, [provider]: { ...aiChoiceFor(provider), ...patch } } });
 }

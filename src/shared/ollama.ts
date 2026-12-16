@@ -1,5 +1,5 @@
-import type { AiPlan, AiPlanRequest, AiProviderStatus } from './types';
-import { PLAN_SCHEMA, buildPlanPrompt, parsePlan, type PlanPromptContext } from './aiPlan';
+import type { AiProviderStatus, AiRunResult } from './types';
+import type { AiChoice } from './aiTasks';
 
 /**
  * IA local opcional: si tienes Ollama abierto (https://ollama.com), la app lo detecta sola.
@@ -8,7 +8,7 @@ import { PLAN_SCHEMA, buildPlanPrompt, parsePlan, type PlanPromptContext } from 
 export type FetchLike = (
   url: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text?(): Promise<string>; body?: ReadableStream<Uint8Array> | null }>;
 
 const BASE = 'http://127.0.0.1:11434';
 
@@ -40,22 +40,79 @@ export async function ollamaStatus(fetchFn: FetchLike): Promise<AiProviderStatus
   };
 }
 
-export async function ollamaPlan(fetchFn: FetchLike, req: AiPlanRequest, ctx: PlanPromptContext = {}, wanted?: string): Promise<AiPlan> {
+/** `think` de Ollama para cada nivel: sin razonar, razonar, o el nivel exacto en gpt-oss. */
+export function ollamaThink(effort: string | undefined, model: string): boolean | 'low' | 'medium' | 'high' | undefined {
+  if (!effort) return undefined;
+  if (effort === 'off') return false;
+  if (effort === 'on') return true;
+  if (effort === 'low' || effort === 'medium' || effort === 'high') return /gpt-oss/i.test(model) ? effort : true;
+  return undefined;
+}
+
+/**
+ * Pide un texto a Ollama, por partes (`onDelta`) mientras lo escribe. Si el modelo no admite
+ * razonamiento, se repite sin pedirlo.
+ */
+export async function ollamaRun(
+  fetchFn: FetchLike,
+  input: { system: string; prompt: string; choice?: AiChoice; signal?: AbortSignal },
+  onDelta?: (text: string) => void,
+): Promise<AiRunResult> {
+  const started = Date.now();
   const models = await ollamaModels(fetchFn);
+  const wanted = input.choice?.model;
   const model = wanted && models?.includes(wanted) ? wanted : models?.[0];
   if (!model) throw new Error('Ollama no está abierto o no tiene modelos.');
-  const res = await fetchFn(`${BASE}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const call = async (think: boolean | string | undefined) => {
+    const body: Record<string, unknown> = {
       model,
-      stream: false,
-      format: PLAN_SCHEMA,
+      stream: true,
       options: { temperature: 0.8 },
-      messages: [{ role: 'user', content: buildPlanPrompt(req, ctx) }],
-    }),
-  });
+      messages: [
+        { role: 'system', content: input.system },
+        { role: 'user', content: input.prompt },
+      ],
+    };
+    if (think !== undefined) body.think = think;
+    return fetchFn(`${BASE}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: input.signal });
+  };
+  const think = ollamaThink(input.choice?.effort, model);
+  let res = await call(think);
+  if (!res.ok && think !== undefined) res = await call(undefined);
   if (!res.ok) throw new Error(`Ollama respondió ${res.status}`);
-  const data = (await res.json()) as { message?: { content?: string } };
-  return { ...parsePlan(data.message?.content ?? ''), model };
+
+  let text = '';
+  let usage: AiRunResult['usage'];
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    try {
+      const data = JSON.parse(line) as { message?: { content?: string }; done?: boolean; prompt_eval_count?: number; eval_count?: number };
+      const piece = data.message?.content ?? '';
+      if (piece) {
+        text += piece;
+        onDelta?.(piece);
+      }
+      if (data.done) usage = { input: data.prompt_eval_count ?? 0, output: data.eval_count ?? 0 };
+    } catch {
+      // línea incompleta o rara: se ignora
+    }
+  };
+  if (res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      lines.forEach(take);
+    }
+    take(buffer);
+  } else {
+    const raw = res.text ? await res.text() : JSON.stringify(await res.json());
+    raw.split('\n').forEach(take);
+  }
+  return { text, model, usage, ms: Date.now() - started };
 }

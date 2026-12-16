@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effortLabel, modelLabel, parseAgyModels, readableDetail, rejectedModel, tierArgs } from '@shared/aiModels';
+import { agyModelId, cliArgs, effortChoices, effortLabel, modelChoices, modelLabel, parseAgyModels, readableDetail, rejectedModel, resolveChoice, splitAgyModel } from '@shared/aiModels';
 
 describe('modelos de IA', () => {
   it('nombra los modelos de forma legible', () => {
@@ -14,13 +14,36 @@ describe('modelos de IA', () => {
     expect(modelLabel(undefined)).toBeUndefined();
   });
 
-  it('cada nivel se traduce a la opción de cada herramienta, y nada más', () => {
-    expect(tierArgs('claude', 'best')).toEqual(['--model', 'opus']);
-    expect(tierArgs('claude', 'fast')).toEqual(['--model', 'haiku']);
-    expect(tierArgs('chatgpt', 'best')).toEqual(['-c', 'model_reasoning_effort=high']);
+  it('modelo y razonamiento se traducen a las opciones de cada herramienta, y nada más', () => {
+    expect(cliArgs('claude', { model: 'opus', effort: 'high' })).toEqual(['--model', 'opus', '--effort', 'high']);
+    expect(cliArgs('claude', { model: 'claude-sonnet-5-5', effort: '' })).toEqual(['--model', 'claude-sonnet-5-5']);
+    expect(cliArgs('chatgpt', { model: 'gpt-5.6-terra', effort: 'low' })).toEqual(['-m', 'gpt-5.6-terra', '-c', 'model_reasoning_effort=low']);
     // Automático o cualquier otro texto: sin argumentos.
-    expect(tierArgs('claude', '')).toEqual([]);
-    expect(tierArgs('claude', '--dangerously-skip-permissions')).toEqual([]);
+    expect(cliArgs('claude', {})).toEqual([]);
+    expect(cliArgs('claude', { model: '--dangerously-skip-permissions', effort: 'turbo' })).toEqual([]);
+    expect(cliArgs('chatgpt', { model: 'a b; rm', effort: 'max' })).toEqual([]);
+  });
+
+  it('todas las IA ofrecen los mismos dos selectores', () => {
+    const claude = { id: 'claude' as const };
+    expect(modelChoices(claude).map((m) => m.id)).toEqual(['', 'fable', 'opus', 'sonnet', 'haiku']);
+    expect(effortChoices(claude, 'sonnet').map((e) => e.id)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+    expect(effortChoices({ id: 'ollama', models: ['gpt-oss:20b'] }, '').map((e) => e.id)).toEqual(['', 'off', 'low', 'medium', 'high']);
+    expect(effortChoices({ id: 'ollama', models: ['llama3.2'] }, '').map((e) => e.id)).toEqual(['', 'off', 'on']);
+    // Lo recomendado si no se eligió nada; lo que ya no existe vuelve a «Automático».
+    expect(resolveChoice(claude, undefined)).toEqual({ model: 'sonnet', effort: 'low' });
+    expect(resolveChoice({ id: 'ollama', models: ['llama3.2'] }, { model: 'borrado', effort: 'high' })).toEqual({ model: '', effort: '' });
+  });
+
+  it('Antigravity: modelo + nivel → el identificador exacto de tu cuenta', () => {
+    const catalog = ['gemini-3.1-pro-high', 'gemini-3.1-pro-low', 'gemini-3-flash'];
+    expect(splitAgyModel('gemini-3.1-pro-high')).toEqual({ id: 'gemini-3.1-pro-high', base: 'gemini-3.1-pro', effort: 'high' });
+    expect(agyModelId({ model: 'gemini-3.1-pro', effort: 'low' }, catalog)).toBe('gemini-3.1-pro-low');
+    expect(agyModelId({ model: 'gemini-3-flash', effort: 'high' }, catalog)).toBe('gemini-3-flash');
+    expect(agyModelId({ model: 'gemini-9', effort: '' }, catalog)).toBeUndefined();
+    const gemini = { id: 'gemini' as const, models: catalog };
+    expect(modelChoices(gemini).map((m) => m.id)).toEqual(['', 'gemini-3.1-pro', 'gemini-3-flash']);
+    expect(effortChoices(gemini, 'gemini-3.1-pro').map((e) => e.id)).toEqual(['', 'high', 'low']);
   });
 });
 

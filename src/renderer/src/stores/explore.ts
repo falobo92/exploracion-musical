@@ -11,7 +11,7 @@ import { countryListening, knownMusic, nextDestinations } from '@/lib/listening'
 import { listeningInput } from '@/hooks/useAtlas';
 import { SCENES } from '@/data/scenes';
 import { pickAi, useAccounts } from './accounts';
-import { aiModelFor, useSettings } from './settings';
+import { aiChoiceFor, useSettings } from './settings';
 import { useUi } from './ui';
 
 export type { ExploreNote } from '@/lib/exploreRun';
@@ -64,10 +64,12 @@ const CACHE_TTL = 7 * DAY;
 /** Qué IA y qué modelo escriben: cambiarlos da una exploración nueva, no la guardada. */
 function aiSignature(): string {
   const ai = pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider);
-  return ai ? `${ai.id}:${aiModelFor(ai.id)}` : 'none';
+  if (!ai) return 'none';
+  const choice = aiChoiceFor(ai.id);
+  return `${ai.id}:${choice.model}:${choice.effort}`;
 }
-// v2: con país verificado y artistas descritos (las exploraciones anteriores no sirven).
-const cacheKeyOf = (c: Criteria) => `explore.v2:${aiSignature()}:${explorationKey(c)}`;
+// v3: canciones de la IA primero (las exploraciones anteriores no sirven).
+const cacheKeyOf = (c: Criteria) => `explore.v3:${aiSignature()}:${explorationKey(c)}`;
 
 let controller: AbortController | null = null;
 /** Exploraciones preparándose en segundo plano, por clave. */
@@ -110,7 +112,10 @@ export const useExplore = create<ExploreStore>()(
   persist(
     (set, get) => {
       /** Muestra en pantalla una exploración (en vivo, de la caché o preparada). */
-      const execute = async (criteria: Criteria, options: { fresh?: boolean; novelty?: boolean; prepared?: Promise<CachedExploration | null> } = {}) => {
+      const execute = async (
+        criteria: Criteria,
+        options: { fresh?: boolean; novelty?: boolean; surprise?: boolean; avoidArtists?: string[]; prepared?: Promise<CachedExploration | null> } = {},
+      ) => {
         controller?.abort();
         const local = new AbortController();
         controller = local;
@@ -144,6 +149,8 @@ export const useExplore = create<ExploreStore>()(
             signal: local.signal,
             variant: get().variant,
             known,
+            surprise: options.surprise,
+            avoidArtists: options.avoidArtists,
             onProgress: (progress) => live() && set({ progress }),
             onPartial: (partial) => live() && set({ results: partial }),
             onNote: (n) => live() && set({ note: { ...n, novelty: options.novelty } }),
@@ -151,7 +158,7 @@ export const useExplore = create<ExploreStore>()(
           if (!live()) return;
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
           if (tracks.length === 0) set({ error: 'No encontré canciones con esa combinación. Prueba con otra popularidad o quita el lugar.' });
-          else if (!options.novelty) void cacheSet(key, { tracks, note: storable(note) }, CACHE_TTL);
+          else if (!options.novelty && !options.surprise) void cacheSet(key, { tracks, note: storable(note) }, CACHE_TTL);
           locateArtists(tracks);
         } catch (error) {
           if (!live()) return;
@@ -183,11 +190,19 @@ export const useExplore = create<ExploreStore>()(
         again: async () => {
           set({ variant: get().variant + 1 });
           if (get().note?.novelty) return get().discoverNew();
-          await execute(get().criteria, { fresh: true });
+          // Otra selección: sin los artistas que acaban de salir.
+          const shown = [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60);
+          await execute(get().criteria, { fresh: true, avoidArtists: shown, surprise: get().note?.surprise });
         },
 
         surprise: async () => {
           const c = get().criteria;
+          // Con IA: ella elige una escena rara de cualquier lugar (punk escocés, rap japonés…).
+          if (pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider) && !c.countryCode) {
+            set({ variant: 0 });
+            await execute({ ...c, text: '', scene: '', countryCode: '', decade: '' }, { fresh: true, surprise: true });
+            return;
+          }
           const codes = Object.keys(SCENES);
           const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0];
           const scene = shuffle(SCENES[code] ?? [])[0];

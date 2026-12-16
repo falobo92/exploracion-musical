@@ -1,12 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, promises as fs, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, promises as fs, readdirSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { shell } from 'electron';
 import { encodeBridgeError } from '@shared/bridge';
-import { PLAN_SCHEMA, buildPlanPrompt, parsePlan, type PlanPromptContext } from '@shared/aiPlan';
-import type { AiPlan, AiPlanRequest, AiProviderId, AiProviderStatus, AiStatus } from '@shared/types';
-import { modelLabel, parseAgyModels, readableDetail, rejectedModel, tierArgs } from '@shared/aiModels';
+import { SYSTEM_PROMPT, buildPrompt, type AiChoice, type AiJob } from '@shared/aiTasks';
+import type { AiLimits, AiProviderId, AiProviderStatus, AiRunResult, AiStatus, AiUsage } from '@shared/types';
+import { agyModelId, cliArgs, modelLabel, parseAgyModels, readableDetail, rejectedModel } from '@shared/aiModels';
+import { claudeLimits, claudeUsage, codexLimits, codexLimitsFromLog, codexUsage, geminiCliUsage } from '@shared/aiUsage';
 
 /**
  * Tu IA con TU cuenta, sin claves ni variables de entorno.
@@ -42,9 +43,7 @@ export const CLIS: Record<CliId, CliSpec> = {
     install: IS_WIN ? 'irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
   },
 };
-const PLAN_TIMEOUT = 180_000;
-const SYSTEM_PROMPT =
-  'Eres el curador musical de una app personal de descubrimiento. Respondes solo con el objeto JSON pedido, en español, sin markdown ni texto adicional. No uses herramientas.';
+const RUN_TIMEOUT = 150_000;
 
 /* ───────────────────────── Encontrar los ejecutables ───────────────────────── */
 
@@ -147,8 +146,14 @@ interface RunResult {
 }
 
 const running = new Map<string, ChildProcess>();
+/** Tareas detenidas a propósito (no son errores). */
+const cancelled = new Set<string>();
 
-function run(bin: string, args: string[], options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string; key?: string } = {}): Promise<RunResult> {
+function run(
+  bin: string,
+  args: string[],
+  options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string; key?: string; onStdout?: (chunk: string) => void } = {},
+): Promise<RunResult> {
   const launch = launcherFor(bin);
   const finalArgs = [...launch.prefix, ...(launch.shell ? args.map(quoteWin) : args)];
   return new Promise((resolve, reject) => {
@@ -165,7 +170,11 @@ function run(bin: string, args: string[], options: { input?: string; timeoutMs?:
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill(), options.timeoutMs ?? 15_000);
-    child.stdout?.on('data', (d: Buffer) => (stdout += d.toString('utf8')));
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d: string) => {
+      stdout += d;
+      options.onStdout?.(d);
+    });
     child.stderr?.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
     child.on('error', (error) => {
       clearTimeout(timer);
@@ -174,6 +183,11 @@ function run(bin: string, args: string[], options: { input?: string; timeoutMs?:
     child.on('close', (code) => {
       clearTimeout(timer);
       if (options.key && running.get(options.key) === child) running.delete(options.key);
+      if (options.key && cancelled.has(options.key)) {
+        cancelled.delete(options.key);
+        reject(new Error(encodeBridgeError('UNKNOWN', 'cancelado')));
+        return;
+      }
       resolve({ code, stdout, stderr });
     });
     child.stdin?.on('error', () => undefined);
@@ -257,6 +271,7 @@ async function cliStatus(id: CliId): Promise<AiProviderStatus> {
       } else {
         status.signedIn = false;
       }
+      status.models = codexCatalog();
     } else if (agySession === false) {
       status.signedIn = false;
     } else if (!existsSync(agyHome())) {
@@ -381,7 +396,7 @@ export async function aiLogin(provider: AiProviderId, ollama: () => Promise<AiPr
   return aiStatus(ollama, true);
 }
 
-/* ───────────────────────── Pedir un plan ───────────────────────── */
+/* ───────────────────────── Ejecutar una tarea ───────────────────────── */
 
 let workDir: string | null = null;
 
@@ -406,6 +421,16 @@ function upstream(label: string, detail: string): Error {
   return new Error(encodeBridgeError('UPSTREAM', `${label} no pudo responder${clean ? `: ${clean}` : '.'}`));
 }
 
+const LIMIT_RE = /usage limit|rate.?limit|limit reached|hit your limit|out of (?:extra )?usage|quota|resource.?exhausted|\b429\b/i;
+
+function limitReached(label: string, limits?: AiLimits | null): Error {
+  const blocked = limits?.windows.find((w) => w.status === 'rejected' || w.usedPct >= 100) ?? limits?.windows[0];
+  const when = blocked?.resetsAt
+    ? ` Se libera ${new Date(blocked.resetsAt).toLocaleString('es', { weekday: 'long', hour: '2-digit', minute: '2-digit' })}.`
+    : '';
+  return new FinalError(encodeBridgeError('UPSTREAM', `Llegaste al límite de uso de ${label} por ahora.${when} Mientras, puedes elegir otra IA en Ajustes.`));
+}
+
 /** El modelo que más respondió, según las cuentas de uso que devuelve la herramienta. */
 function mainModel(usage: unknown): string | undefined {
   if (!usage || typeof usage !== 'object') return undefined;
@@ -418,41 +443,117 @@ function mainModel(usage: unknown): string | undefined {
   return Object.entries(usage as Record<string, unknown>).sort((a, b) => weight(b[1]) - weight(a[1]))[0]?.[0];
 }
 
-async function planWithClaude(bin: string, prompt: string, cwd: string, tier?: string, withSchema = true): Promise<AiPlan> {
+/** Lo último que informó cada herramienta sobre los límites de tu plan. */
+const lastLimits = new Map<AiProviderId, AiLimits>();
+
+interface RunContext {
+  key: string;
+  cwd: string;
+  onDelta: (text: string) => void;
+}
+
+/** Lee la salida línea por línea mientras llega. */
+function lineReader(onLine: (line: string) => void): { push(chunk: string): void; end(): void } {
+  let buffer = '';
+  return {
+    push(chunk) {
+      buffer += chunk;
+      let i: number;
+      while ((i = buffer.indexOf('\n')) >= 0) {
+        onLine(buffer.slice(0, i));
+        buffer = buffer.slice(i + 1);
+      }
+    },
+    end() {
+      if (buffer.trim()) onLine(buffer);
+      buffer = '';
+    },
+  };
+}
+
+/**
+ * Claude Code en modo `stream-json`: el texto llega token a token, y al final vienen los tokens
+ * gastados y los límites de tu plan (ventana de 5 horas y semanal).
+ * Intentos: 0 = con modelo y razonamiento; 1 = sin ellos (versión que no los conoce); 2 = sin streaming.
+ */
+async function runClaude(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext, attempt = 0): Promise<AiRunResult> {
+  const started = Date.now();
+  const stream = attempt < 2;
   const args = [
-    ...tierArgs('claude', tier),
     '-p',
-    '--output-format', 'json',
+    ...(stream ? ['--output-format', 'stream-json', '--verbose', '--include-partial-messages'] : ['--output-format', 'json']),
     '--tools', '',
     '--permission-mode', 'dontAsk',
     '--no-session-persistence',
     '--disable-slash-commands',
     '--strict-mcp-config',
-    '--effort', 'low',
     '--system-prompt', SYSTEM_PROMPT,
+    ...(attempt === 0 ? cliArgs('claude', choice) : []),
   ];
-  if (withSchema && !launcherFor(bin).shell) args.push('--json-schema', JSON.stringify(PLAN_SCHEMA));
-  const out = await run(bin, args, { input: prompt, timeoutMs: PLAN_TIMEOUT, cwd, key: 'claude' });
-  const data = tryJson(out.stdout);
-  if (!data) {
-    if (withSchema && out.code !== 0) return planWithClaude(bin, prompt, cwd, tier, false);
-    throw upstream('Claude', out.stderr || out.stdout);
+  let text = '';
+  let streamed = false;
+  let result: Record<string, unknown> | null = null;
+  let limits: AiLimits | null = null;
+  const reader = lineReader((line) => {
+    const event = tryJson(line);
+    if (!event) return;
+    if (event.type === 'stream_event') {
+      const e = event.event as { type?: string; delta?: { type?: string; text?: unknown } } | undefined;
+      if (e?.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
+        streamed = true;
+        text += e.delta.text;
+        ctx.onDelta(e.delta.text);
+      }
+    } else if (event.type === 'rate_limit_event') {
+      limits = claudeLimits(event.rate_limit_info) ?? limits;
+    } else if (event.type === 'result') {
+      result = event;
+    }
+  });
+  const out = await run(bin, args, { input: prompt, timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key, onStdout: stream ? (c) => reader.push(c) : undefined });
+  reader.end();
+  if (!stream) result = tryJson(out.stdout);
+  if (limits) lastLimits.set('claude', limits);
+  const res = result as Record<string, unknown> | null;
+
+  if (!res) {
+    const detail = out.stderr || out.stdout;
+    if (attempt < 2 && /unknown option|unrecognized|invalid (?:value|choice|argument)|--effort|--model|partial/i.test(detail)) {
+      return runClaude(bin, prompt, choice, ctx, attempt + 1);
+    }
+    if (AUTH_RE.test(detail)) throw notLoggedIn('Claude', detail);
+    if (LIMIT_RE.test(detail)) throw limitReached('Claude', limits);
+    throw upstream('Claude', detail);
   }
-  if (data.is_error === true) {
-    const message = String(data.result ?? data.api_error ?? '');
-    if (AUTH_RE.test(message) || data.api_error === 'no_credential') throw notLoggedIn('Claude', message);
+  if (res.is_error === true) {
+    const message = String(res.result ?? res.api_error ?? '');
+    if (AUTH_RE.test(message) || res.api_error === 'no_credential') throw notLoggedIn('Claude', message);
+    if (LIMIT_RE.test(message)) throw limitReached('Claude', limits);
+    // Un modelo que tu versión o tu plan no tiene: se repite con el de la herramienta.
+    if (attempt === 0 && /model|effort/i.test(message)) return runClaude(bin, prompt, choice, ctx, 1);
     throw upstream('Claude', message);
   }
-  const model = mainModel(data.modelUsage);
-  if (data.structured_output && typeof data.structured_output === 'object') return { ...parsePlan(data.structured_output), model };
-  return { ...parsePlan(String(data.result ?? '')), model };
+  const final = typeof res.result === 'string' ? res.result : '';
+  if (!streamed && final) {
+    text = final;
+    ctx.onDelta(final);
+  } else if (final.length > text.length && final.startsWith(text)) {
+    ctx.onDelta(final.slice(text.length));
+    text = final;
+  }
+  return { text, model: mainModel(res.modelUsage), usage: claudeUsage(res), limits: limits ?? undefined, ms: Date.now() - started };
+}
+
+/* ── Codex (ChatGPT) ── */
+
+function codexHome(): string {
+  return process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
 }
 
 /** El modelo que tienes configurado en Codex (~/.codex/config.toml), si lo fijaste. */
 function codexModel(): string | undefined {
   try {
-    const home = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
-    const text = readFileSync(path.join(home, 'config.toml'), 'utf8');
+    const text = readFileSync(path.join(codexHome(), 'config.toml'), 'utf8');
     // Solo la clave de primer nivel (antes de cualquier [sección]).
     const top = text.split(/^\s*\[/m)[0];
     return top.match(/^\s*model\s*=\s*"([^"]+)"/m)?.[1];
@@ -467,8 +568,7 @@ function codexModel(): string | undefined {
  */
 function codexCatalog(): string[] {
   try {
-    const home = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
-    const data = JSON.parse(readFileSync(path.join(home, 'models_cache.json'), 'utf8')) as unknown;
+    const data = JSON.parse(readFileSync(path.join(codexHome(), 'models_cache.json'), 'utf8')) as unknown;
     const list = Array.isArray(data) ? data : Array.isArray((data as { models?: unknown })?.models) ? (data as { models: unknown[] }).models : [];
     return list
       .filter((m): m is { slug: string; visibility?: unknown } => Boolean(m) && typeof (m as { slug?: unknown }).slug === 'string')
@@ -478,6 +578,65 @@ function codexCatalog(): string[] {
   } catch {
     return [];
   }
+}
+
+/** Los registros de sesión de Codex más recientes (carpetas sessions/AAAA/MM/DD). */
+function recentCodexLogs(maxDays = 3): string[] {
+  const root = path.join(codexHome(), 'sessions');
+  const desc = (dir: string) => {
+    try {
+      return readdirSync(dir).filter((n) => /^\d+$/.test(n)).sort((a, b) => Number(b) - Number(a)).map((n) => path.join(dir, n));
+    } catch {
+      return [];
+    }
+  };
+  const days: string[] = [];
+  for (const year of desc(root)) {
+    for (const month of desc(year)) {
+      for (const day of desc(month)) {
+        days.push(day);
+        if (days.length >= maxDays) break;
+      }
+      if (days.length >= maxDays) break;
+    }
+    if (days.length >= maxDays) break;
+  }
+  const files: Array<{ file: string; mtime: number }> = [];
+  for (const day of days) {
+    try {
+      for (const name of readdirSync(day)) {
+        if (!name.endsWith('.jsonl')) continue;
+        const file = path.join(day, name);
+        files.push({ file, mtime: statSync(file).mtimeMs });
+      }
+    } catch {
+      // carpeta ilegible
+    }
+  }
+  return files.sort((a, b) => b.mtime - a.mtime).map((f) => f.file);
+}
+
+/**
+ * Límites de tu plan de ChatGPT según Codex. Si se da `threadId`, se leen del registro de esa
+ * consulta (que se borra después: es de la app, no tuyo); si no, del registro más reciente.
+ */
+async function codexLimitsFor(threadId?: string): Promise<AiLimits | null> {
+  const files = recentCodexLogs();
+  const own = threadId ? files.find((f) => path.basename(f).includes(threadId)) : undefined;
+  const candidates = own ? [own] : files.slice(0, 4);
+  for (const file of candidates) {
+    try {
+      const limits = codexLimitsFromLog(await fs.readFile(file, 'utf8'));
+      if (own) await fs.unlink(own).catch(() => undefined);
+      if (limits) {
+        lastLimits.set('chatgpt', limits);
+        return limits;
+      }
+    } catch {
+      // sin acceso: sin límites
+    }
+  }
+  return null;
 }
 
 /** Tu plan de ChatGPT no incluye ese modelo (p. ej. el que Codex trae por defecto). */
@@ -490,45 +649,64 @@ class ModelRejected extends Error {
 /** El modelo que sí funcionó con tu cuenta después de un rechazo (dura lo que la app esté abierta). */
 let codexWorking: string | undefined;
 
-async function planWithCodex(bin: string, prompt: string, cwd: string, tier?: string, model?: string): Promise<AiPlan> {
-  const schemaPath = path.join(cwd, 'plan.schema.json');
-  await fs.writeFile(schemaPath, JSON.stringify(PLAN_SCHEMA), 'utf8');
-  const args = ['exec', ...(model ? ['-m', model] : []), ...tierArgs('chatgpt', tier), '--json', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--output-schema', schemaPath, '-C', cwd, '-'];
-  const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: PLAN_TIMEOUT, cwd, key: 'chatgpt' });
+async function runCodex(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
+  const started = Date.now();
+  const args = ['exec', ...cliArgs('chatgpt', choice), '--json', '--skip-git-repo-check', '-s', 'read-only', '-C', ctx.cwd, '-'];
   let text = '';
   let error = '';
   let used: string | undefined;
-  for (const line of out.stdout.split(/\r?\n/)) {
+  let threadId: string | undefined;
+  let usage: AiUsage | undefined;
+  let limits: AiLimits | null = null;
+  const emit = (full: string) => {
+    if (full.startsWith(text)) {
+      const piece = full.slice(text.length);
+      if (piece) ctx.onDelta(piece);
+    } else ctx.onDelta(full);
+    text = full;
+  };
+  const reader = lineReader((line) => {
     const event = tryJson(line);
-    if (!event) continue;
+    if (!event) return;
+    const type = typeof event.type === 'string' ? event.type : '';
     if (typeof event.model === 'string') used = event.model;
+    if (type === 'thread.started' && typeof event.thread_id === 'string') threadId = event.thread_id;
     const item = event.item as Record<string, unknown> | undefined;
-    if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.text === 'string') text = item.text;
-    if (event.type === 'turn.failed' || event.type === 'error') {
+    if ((type === 'item.completed' || type === 'item.updated') && item?.type === 'agent_message' && typeof item.text === 'string') emit(item.text);
+    else if (/delta/.test(type) && typeof event.delta === 'string') emit(text + event.delta);
+    if (type === 'turn.completed') usage = codexUsage(event.usage) ?? usage;
+    if (event.rate_limits) limits = codexLimits(event.rate_limits) ?? limits;
+    if (type === 'turn.failed' || type === 'error') {
       const e = (event.error as Record<string, unknown> | undefined)?.message ?? event.message;
       if (typeof e === 'string') error = e;
     }
-  }
-  if (text) return { ...parsePlan(text), model: used ?? model ?? codexModel() };
+  });
+  const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key, onStdout: (c) => reader.push(c) });
+  reader.end();
+  const planLimits = limits ?? (await codexLimitsFor(threadId));
+  if (limits) lastLimits.set('chatgpt', limits);
+  if (text) return { text, model: used ?? choice?.model ?? codexModel(), usage, limits: planLimits ?? undefined, ms: Date.now() - started };
   const detail = error || out.stderr || out.stdout;
   const rejected = rejectedModel(detail);
-  if (rejected !== null) throw new ModelRejected(rejected || model || codexModel() || '');
+  if (rejected !== null) throw new ModelRejected(rejected || choice?.model || codexModel() || '');
   if (/not logged in|codex login|unauthorized|\b401\b/i.test(detail)) throw notLoggedIn('ChatGPT', detail);
+  if (LIMIT_RE.test(detail)) throw limitReached('ChatGPT', planLimits);
   throw upstream('ChatGPT', detail);
 }
 
-/** Si tu plan no incluye el modelo por defecto de Codex, prueba con los de tu catálogo. */
-async function planWithCodexFallback(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
+/** Si tu plan no incluye el modelo pedido (o el de Codex por defecto), prueba con los de tu catálogo. */
+async function runCodexFallback(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
+  const first = choice?.model ? choice : { ...choice, model: codexWorking };
   try {
-    return await planWithCodex(bin, prompt, cwd, tier, codexWorking);
+    return await runCodex(bin, prompt, first, ctx);
   } catch (error) {
     if (!(error instanceof ModelRejected)) throw error;
-    const tried = new Set([error.model, codexWorking].filter(Boolean) as string[]);
+    const tried = new Set([error.model, first.model].filter(Boolean) as string[]);
     for (const candidate of codexCatalog().filter((slug) => !tried.has(slug)).slice(0, 3)) {
       try {
-        const plan = await planWithCodex(bin, prompt, cwd, tier, candidate);
+        const result = await runCodex(bin, prompt, { ...choice, model: candidate }, ctx);
         codexWorking = candidate;
-        return plan;
+        return result;
       } catch (next) {
         if (!(next instanceof ModelRejected)) throw next;
         tried.add(candidate);
@@ -536,13 +714,12 @@ async function planWithCodexFallback(bin: string, prompt: string, cwd: string, t
     }
     const name = modelLabel(error.model) ?? 'el modelo';
     throw new FinalError(
-      encodeBridgeError(
-        'UPSTREAM',
-        `Tu plan de ChatGPT no incluye ${name}, el que Codex usa por defecto. Actualiza Codex (npm install -g @openai/codex@latest), ábrelo en una terminal con «codex» y elige otro modelo con /model.`,
-      ),
+      encodeBridgeError('UPSTREAM', `Tu plan de ChatGPT no incluye ${name}. Elige otro modelo en Ajustes → Inteligencia artificial, o actualiza Codex (npm install -g @openai/codex@latest).`),
     );
   }
 }
+
+/* ── Antigravity (Gemini) ── */
 
 /** El primer objeto JSON del texto (por si la herramienta escribe algo antes o después). */
 function jsonIn(text: string): Record<string, unknown> | null {
@@ -553,70 +730,98 @@ function jsonIn(text: string): Record<string, unknown> | null {
   return start >= 0 && end > start ? tryJson(text.slice(start, end + 1)) : null;
 }
 
-async function planWithAgy(bin: string, prompt: string, cwd: string, model?: string, withSchema = true): Promise<AiPlan> {
+async function runAgy(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
+  const started = Date.now();
+  const catalog = choice?.model ? (agyCatalog?.models.length ? agyCatalog.models : (await agyModels(bin)).models) : [];
+  const slug = agyModelId(choice, catalog);
   // El texto va en -p y la entrada se cierra enseguida: sin terminal, agy no debe esperar nada.
-  const args = ['-p', `${SYSTEM_PROMPT}\n\n${prompt}`, '--output-format', 'json'];
-  if (withSchema) {
-    const schemaPath = path.join(cwd, 'plan.schema.json');
-    await fs.writeFile(schemaPath, JSON.stringify(PLAN_SCHEMA), 'utf8');
-    args.push('--json-schema', schemaPath);
-  }
-  const slug = typeof model === 'string' && /^[a-z0-9][\w.-]{1,80}$/i.test(model) ? model : undefined;
-  if (slug) args.push('--model', slug);
-  const out = await run(bin, args, { timeoutMs: PLAN_TIMEOUT, cwd, key: 'gemini' });
+  const args = ['-p', `${SYSTEM_PROMPT}\n\n${prompt}`, '--output-format', 'json', ...(slug ? ['--model', slug] : [])];
+  const out = await run(bin, args, { timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key });
   const data = jsonIn(out.stdout);
-  const used = (data && typeof data.model === 'string' ? data.model : undefined) ?? slug;
-  if (data?.structured_output && typeof data.structured_output === 'object') {
+  const used = (data && typeof data.model === 'string' ? data.model : undefined) ?? slug ?? mainModel((data?.stats as Record<string, unknown> | undefined)?.models);
+  const response = data && typeof data.response === 'string' ? data.response : '';
+  if (response.trim()) {
     agySession = true;
-    return { ...parsePlan(data.structured_output), model: used };
-  }
-  if (data && typeof data.response === 'string' && data.response.trim()) {
-    agySession = true;
-    return { ...parsePlan(data.response), model: used };
+    ctx.onDelta(response);
+    return { text: response, model: used, usage: geminiCliUsage(data?.stats), ms: Date.now() - started };
   }
   const err = data?.error;
   const errText = typeof err === 'string' ? err : err && typeof err === 'object' ? JSON.stringify(err) : '';
   const detail = [errText, out.stderr, data ? '' : out.stdout].filter(Boolean).join(' ').trim();
-  if (withSchema && out.code !== 0 && /schema/i.test(detail)) return planWithAgy(bin, prompt, cwd, model, false);
   if (AUTH_RE.test(detail)) {
     agySession = false;
     agyCatalog = null;
     throw notLoggedIn('Gemini', detail);
   }
-  if (/quota|rate.?limit|resource.?exhausted|\b429\b/i.test(detail)) {
-    throw new FinalError(encodeBridgeError('UPSTREAM', 'Llegaste al límite de uso de tu cuenta de Google en Antigravity por ahora. Prueba más tarde o elige otro modelo en Ajustes.'));
-  }
+  if (LIMIT_RE.test(detail)) throw limitReached('tu cuenta de Google en Antigravity');
   if (!detail) throw upstream('Gemini', 'Antigravity terminó sin dar una respuesta. Actualízalo volviendo a ejecutar su instalador y prueba otra vez.');
   throw upstream('Gemini', detail);
 }
 
-export async function aiPlan(
+/* ── Entrada ── */
+
+const ollamaAborts = new Map<string, AbortController>();
+
+export type OllamaRunner = (system: string, prompt: string, choice: AiChoice | undefined, signal: AbortSignal, onDelta: (t: string) => void) => Promise<AiRunResult>;
+
+/**
+ * Ejecuta una tarea con la IA elegida. El texto llega por partes en `onDelta` (Claude y Ollama
+ * token a token; Codex y Antigravity al terminar) y al final se devuelve completo, con el modelo
+ * que respondió, los tokens y, si la herramienta los da, los límites de tu plan.
+ */
+export async function aiRun(
   provider: AiProviderId,
-  request: AiPlanRequest,
-  ctx: PlanPromptContext,
-  ollamaPlan: () => Promise<AiPlan>,
-  tier?: string,
-): Promise<AiPlan> {
-  if (provider === 'ollama') return ollamaPlan();
+  job: AiJob,
+  choice: AiChoice | undefined,
+  streamId: string | undefined,
+  onDelta: (text: string) => void,
+  ollama: OllamaRunner,
+): Promise<AiRunResult> {
+  const key = streamId && /^[\w-]{4,64}$/.test(streamId) ? streamId : `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const prompt = buildPrompt(job);
+  if (provider === 'ollama') {
+    const controller = new AbortController();
+    ollamaAborts.set(key, controller);
+    try {
+      return await ollama(SYSTEM_PROMPT, prompt, choice, controller.signal, onDelta);
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error(encodeBridgeError('UNKNOWN', 'cancelado'));
+      throw new Error(encodeBridgeError('UPSTREAM', `Ollama: ${error instanceof Error ? error.message : String(error)}`));
+    } finally {
+      ollamaAborts.delete(key);
+    }
+  }
   if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));
-  const prompt = buildPlanPrompt(request, ctx);
-  const cwd = await emptyDir();
-  const ask = (level?: string) =>
-    provider === 'claude' ? planWithClaude(bin, prompt, cwd, level) : provider === 'chatgpt' ? planWithCodexFallback(bin, prompt, cwd, level) : planWithAgy(bin, prompt, cwd, level);
-  if (!tier) return ask();
-  try {
-    return await ask(tier);
-  } catch (error) {
-    // Una versión antigua de la herramienta puede no conocer el modelo pedido: se reintenta con el suyo.
-    if (error instanceof FinalError) throw error;
-    return ask();
+  const ctx: RunContext = { key, cwd: await emptyDir(), onDelta };
+  if (provider === 'claude') return runClaude(bin, prompt, choice, ctx);
+  if (provider === 'chatgpt') return runCodexFallback(bin, prompt, choice, ctx);
+  return runAgy(bin, prompt, choice, ctx);
+}
+
+/** Detiene una tarea en curso (al cancelar una exploración o cerrar la ficha). */
+export function aiCancel(streamId: string): void {
+  const child = running.get(streamId);
+  if (child) {
+    cancelled.add(streamId);
+    child.kill();
   }
+  ollamaAborts.get(streamId)?.abort();
+}
+
+/** Los últimos límites conocidos de tu plan (Codex: se leen de sus registros si hace falta). */
+export async function aiLimits(provider: AiProviderId): Promise<AiLimits | null> {
+  if (provider === 'chatgpt') return (await codexLimitsFor()) ?? lastLimits.get('chatgpt') ?? null;
+  return lastLimits.get(provider) ?? null;
 }
 
 export function stopAi(): void {
-  for (const child of running.values()) child.kill();
+  for (const [key, child] of running) {
+    cancelled.add(key);
+    child.kill();
+  }
   running.clear();
+  for (const controller of ollamaAborts.values()) controller.abort();
 }

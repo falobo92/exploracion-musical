@@ -1,5 +1,6 @@
 import type { AtlasBridge } from '@shared/bridge';
-import type { AccountsState, AiPlan, ArtistIdentity, MusicBrainzArtist, Popularity, Track } from '@shared/types';
+import type { AccountsState, AiPick, ArtistIdentity, MusicBrainzArtist, Popularity, Track } from '@shared/types';
+import type { PicksMeta } from '@shared/aiTasks';
 import { normalize, overlap, shuffle, trackKey } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { SCENES, type Scene } from '@/data/scenes';
@@ -13,7 +14,9 @@ import { chooseIdentity, describeArtist, genresOf, identifyArtists, identityKey,
  * Fuentes, de la más rápida a la más lenta:
  *  1. YouTube Music (con tu sesión): búsquedas y listas armadas por personas.
  *  2. MusicBrainz (base abierta): artistas reales del país/estilo/época → su canción en YouTube Music.
- *  3. Tu IA (si conectaste Claude, ChatGPT, Gemini u Ollama): canciones concretas, verificadas una a una.
+ *  3. Tu IA (si conectaste Claude, ChatGPT, Gemini u Ollama): canciones concretas, que se buscan
+ *     en YouTube Music una a una mientras la IA las escribe. Con IA, sus canciones van primero y
+ *     lo demás solo completa.
  * Al final se filtra por popularidad usando las reproducciones que informa YouTube.
  */
 
@@ -149,8 +152,15 @@ function annotate(tracks: Track[], extra: Partial<Track>): Track[] {
  * Busca en YouTube Music la canción exacta (artista + título). El artista tiene que coincidir:
  * un tema con el mismo nombre de otra persona no sirve.
  */
-export async function resolveOnYouTube(bridge: AtlasBridge, artist: string, title: string): Promise<Track | null> {
-  const results = (await bridge.ytm.search(`${artist} ${title}`, { limit: 8 })).filter(isSingleTrack);
+export async function resolveOnYouTube(
+  bridge: AtlasBridge,
+  artist: string,
+  title: string,
+  exclude?: ReadonlySet<string>,
+): Promise<Track | null> {
+  const results = (await bridge.ytm.search(`${artist} ${title}`, { limit: 8 }))
+    .filter(isSingleTrack)
+    .filter((r) => !exclude?.has(r.videoId ?? ''));
   const scored = results
     .map((r) => {
       const titleScore = overlap(title, r.title);
@@ -367,18 +377,34 @@ export interface DiscoveryLog {
   selection: string;
 }
 
+/** Tu IA como fuente: avisa de cada canción en cuanto la escribe. */
+export interface AiSource {
+  run(handlers: { onMeta: (meta: PicksMeta) => void; onPick: (pick: AiPick) => void }): Promise<void>;
+}
+
 export interface DiscoveryContext {
   bridge: AtlasBridge;
   accounts: AccountsState;
   signal?: AbortSignal;
   /** Interpretación sin IA de la frase (si hay frase). */
   interpretation?: Interpretation | null;
-  /** Plan de tu IA: llega más tarde, se espera después de las fuentes rápidas. */
-  plan?: Promise<AiPlan | null>;
+  /** Tu IA: sus canciones van primero y se verifican mientras llegan. */
+  ai?: AiSource;
   onProgress?: (message: string) => void;
   onPartial?: (tracks: Track[]) => void;
   /** Deja fuera pistas (p. ej. artistas que ya escuchaste, para «Absolutamente nuevo»). */
   exclude?: (track: Track) => boolean;
+}
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Espera una tarea como mucho `ms` (lo que no llegue a tiempo se ignora). */
+const within = (task: Promise<unknown>, ms: number) => Promise.race([task.catch(() => undefined), sleep(ms)]);
+
+/** ¿Encaja una canción propuesta por la IA en la popularidad pedida? Solo se descarta con datos claros. */
+export function aiFits(track: Track, popularity: Popularity): boolean {
+  if (popularity === 'any' || track.views === undefined) return true;
+  if (popularity === 'known') return track.views >= 100_000;
+  return track.views <= artistLimit(popularity);
 }
 
 export async function discover(
@@ -417,12 +443,18 @@ export async function discover(
   let fame: Map<string, number> | undefined;
   let avoid = interp?.avoid ?? [];
 
-  /** Grupos priorizados (IA) y normales (búsquedas). */
+  /** Canciones de tu IA ya encontradas, en el orden en que las propuso. */
+  const aiSlots: Array<Track | null> = [];
+  const aiIds = new Set<string>();
+  /** Búsquedas sugeridas por la IA (completan) y búsquedas propias (último recurso). */
   const front: Track[][] = [];
   const groups: Track[][] = [];
   const errors: unknown[] = [];
   const progress = (m: string) => ctx.onProgress?.(m);
   const perArtist = count <= 12 ? 1 : 2;
+  /** Mientras la IA escribe, solo se muestran sus canciones (lo demás completa al final). */
+  let aiRunning = Boolean(ctx.ai);
+  const aiTier = (): Track[] => aiSlots.filter((t): t is Track => t !== null && t !== undefined);
 
   /** skip = no se sabe quién es y no hay cómo comprobarlo (canal, recopilación o vídeo subido por alguien). */
   type Verdict = 'ok' | 'other' | 'unknown' | 'pending' | 'skip';
@@ -430,13 +462,15 @@ export async function discover(
   const verdict = (t: Track): Verdict => {
     if (!strict.length) return 'ok';
     if (t.origin === 'musicbrainz') return t.countryCode && strict.includes(t.countryCode) ? 'ok' : 'other';
+    const aiSays = t.origin === 'ai' && t.countryCode && strict.includes(t.countryCode);
     const found = identities.get(identityKey(t.artist));
-    if (found === undefined) return 'pending';
+    // Tu IA dijo que es de allí: entra ya; si MusicBrainz luego dice otra cosa, sale.
+    if (found === undefined) return aiSays ? 'ok' : 'pending';
     const chosen = chooseIdentity(found, strict);
     if (chosen?.identity.countryCode && strict.includes(chosen.identity.countryCode)) return 'ok';
     if (found?.some((a) => a.countryCode)) return 'other';
     // MusicBrainz no lo conoce: si tu IA lo propuso como de ese país, se le cree (la IA sí lo conoce).
-    if (t.origin === 'ai' && t.countryCode && strict.includes(t.countryCode)) return 'ok';
+    if (aiSays) return 'ok';
     // Canales con nombre de género o de país («Nueva canción chilena», «Chile Music»): no son artistas.
     if (looksLikeChannel(t.artist, strict)) return 'skip';
     // En los vídeos subidos por cualquiera, el «artista» suele ser el canal o el título al revés.
@@ -452,16 +486,20 @@ export async function discover(
     const countryCode = chosen.certain ? chosen.identity.countryCode ?? t.countryCode : t.countryCode;
     return { ...t, about, countryCode };
   };
-  const allGroups = () => [...front, ...groups];
+  const allGroups = () => [aiTier(), ...front, ...groups];
+  /** La IA primero, en su orden; después lo que sugirió buscar; al final las búsquedas propias. */
+  const tiers = (): Track[][][] => (aiRunning ? [[aiTier()]] : [[aiTier()], front, groups]);
+  const merged = (keep: (t: Track) => boolean): Track[] =>
+    mergeResults([tiers().flatMap((tier) => mergeResults(tier.map((g) => g.filter(keep)), count * 3, perArtist))], count * 3, perArtist);
 
   /** Candidatas antes de filtrar por popularidad; en búsqueda estricta, las verificadas primero. */
   const candidates = (final = false): { pool: Track[]; unknown: Set<string> } => {
-    if (!strict.length) return { pool: mergeResults(allGroups(), count * 3, perArtist), unknown: new Set() };
-    const only = (wanted: Verdict[]) => allGroups().map((g) => g.filter((t) => wanted.includes(verdict(t))));
-    const ok = mergeResults(only(['ok']), count * 3, perArtist);
+    if (!strict.length) return { pool: merged(() => true), unknown: new Set() };
+    const ok = merged((t) => verdict(t) === 'ok');
     const okIds = new Set(ok.map((t) => t.id));
     // Sin verificar: solo al final, para completar, y como mucho una de cada cuatro.
-    const unknown = mergeResults(only(final ? ['unknown', 'pending'] : ['unknown']), count * 3, perArtist).filter((t) => !okIds.has(t.id));
+    const wanted: Verdict[] = final ? ['unknown', 'pending'] : ['unknown'];
+    const unknown = merged((t) => wanted.includes(verdict(t))).filter((t) => !okIds.has(t.id));
     return { pool: [...ok, ...unknown], unknown: new Set(unknown.map((t) => t.id)) };
   };
 
@@ -469,12 +507,16 @@ export async function discover(
     const { pool, unknown } = candidates(final);
     const clean = pool.filter((t) => !avoids(t, avoid));
     log.droppedByAvoid = pool.length - clean.length;
-    const { kept, dropped } = applyPopularity(clean, criteria.popularity, count, fame);
-    log.droppedByPopularity = dropped;
-    let out = kept;
+    // Lo de tu IA ya viene pensado para esa popularidad: solo sale si los datos lo contradicen.
+    const fromAi = clean.filter((t) => aiIds.has(t.id));
+    const aiKept = fromAi.filter((t) => aiFits(t, criteria.popularity));
+    const rest = clean.filter((t) => !aiIds.has(t.id));
+    const { kept, dropped } = applyPopularity(rest, criteria.popularity, Math.max(0, count - aiKept.length), fame);
+    log.droppedByPopularity = dropped + fromAi.length - aiKept.length;
+    let out = [...aiKept, ...kept];
     if (unknown.size) {
-      const sure = kept.filter((t) => !unknown.has(t.id));
-      const maybe = kept.filter((t) => unknown.has(t.id)).slice(0, Math.max(0, Math.min(Math.floor(count / 4), count - sure.length)));
+      const sure = out.filter((t) => !unknown.has(t.id));
+      const maybe = out.filter((t) => unknown.has(t.id)).slice(0, Math.max(0, Math.min(Math.floor(count / 4), count - sure.length)));
       out = [...sure, ...maybe];
       log.unverified = maybe.length;
     }
@@ -485,7 +527,7 @@ export async function discover(
   /** En búsqueda estricta, cada artista nuevo se comprueba en MusicBrainz (por lotes). */
   const queued = new Set<string>();
   let identifying: Promise<unknown> = Promise.resolve();
-  const MAX_IDENTIFY = 140;
+  const MAX_IDENTIFY = 90;
   const requestIdentity = (tracks: Track[]) => {
     const names: string[] = [];
     for (const t of tracks) {
@@ -514,7 +556,8 @@ export async function discover(
     log.droppedKnown += incoming.length - tracks.length;
     if (!tracks.length) return;
     (priority ? front : groups).push(tracks);
-    if (strict.length) requestIdentity(tracks);
+    // Mientras la IA escribe, MusicBrainz se reserva para sus canciones.
+    if (strict.length && !aiRunning) requestIdentity(tracks);
     emit();
   };
   const safely = async (label: string, job: () => Promise<void>) => {
@@ -536,7 +579,7 @@ export async function discover(
     safely('ytm', async () => {
       if (!desktop) return;
       log.queries.push(query);
-      progress(`Buscando «${query}» en YouTube Music…`);
+      if (!aiRunning) progress(`Buscando «${query}» en YouTube Music…`);
       const found = (await bridge.ytm.search(query, { limit })).filter(isSingleTrack);
       push(annotate(shuffle(found, random).slice(0, limit), { ...extra, note: extra.note ?? `Encontrada buscando «${query}»` }), priority);
     });
@@ -583,7 +626,7 @@ export async function discover(
         })));
         return;
       }
-      const resolved = await mapLimit(usable, 4, async (artist) => {
+      const resolved = await mapLimit(usable, 6, async (artist) => {
         const track = await trackForArtist(bridge, artist).catch(() => null);
         if (!track) return null;
         return {
@@ -598,19 +641,19 @@ export async function discover(
       push(resolved.filter((t): t is NonNullable<typeof t> => t !== null));
     });
 
-  try {
-    // ── 1) Fuentes rápidas, en paralelo por objetivo ──
-    const fast: Array<Promise<void>> = [];
+  /** Las demás fuentes: listas armadas por personas, el atlas abierto y tu Spotify. */
+  let wideStarted = false;
+  const wideSources = (): Array<Promise<void>> => {
+    if (wideStarted) return [];
+    wideStarted = true;
+    const jobs: Array<Promise<void>> = [];
     targets.forEach((target, i) => {
       const extra: Partial<Track> = { countryHint: target.countryCode, style: target.label, origin: 'ytm-search' };
-      fast.push(searchJob(target.query, extra, perTarget + (wide ? 14 : 8)));
-      if (i === 0 || criteria.popularity !== 'known') fast.push(playlistJob(target.query, extra, Math.max(4, Math.ceil(perTarget / 2))));
-      if (target.countryCode || target.tags.length) fast.push(atlasJob(target, Math.ceil(perTarget / 2) + (wide ? 3 : 1)));
+      if (i === 0 || criteria.popularity !== 'known') jobs.push(playlistJob(target.query, extra, Math.max(4, Math.ceil(perTarget / 2))));
+      if (target.countryCode || target.tags.length) jobs.push(atlasJob(target, Math.ceil(perTarget / 2) + (wide ? 3 : 1)));
     });
-
-    // Spotify (si está conectado y hay frase): otra mirada a la misma búsqueda.
     if (ctx.accounts.spotify.connected && criteria.text.trim()) {
-      fast.push(
+      jobs.push(
         safely('spotify', async () => {
           progress('Buscando en tu Spotify…');
           const q = targets[0]?.query ?? criteria.text;
@@ -619,45 +662,101 @@ export async function discover(
         }),
       );
     }
+    return jobs;
+  };
 
-    // ── 2) Tu IA: canciones concretas, verificadas ──
-    const aiJob = ctx.plan
-      ? (async () => {
-          progress('Tu IA está pensando la selección…');
-          const plan = await ctx.plan!.catch((error) => {
-            errors.push(error);
-            return null;
+  try {
+    // ── 1) Búsquedas rápidas por reglas (y, sin IA, todas las fuentes) ──
+    const fast: Array<Promise<void>> = targets.map((target) =>
+      searchJob(target.query, { countryHint: target.countryCode, style: target.label, origin: 'ytm-search' }, perTarget + (wide ? 14 : 8)),
+    );
+    if (!ctx.ai) fast.push(...wideSources());
+
+    // ── 2) Tu IA: cada canción se busca en YouTube Music en cuanto la escribe ──
+    let aiJob: Promise<void> = Promise.resolve();
+    if (ctx.ai) {
+      progress('Tu IA está eligiendo las canciones…');
+      const resolving: Array<Promise<void>> = [];
+      let active = 0;
+      const waiting: Array<() => void> = [];
+      const slot = async <T>(fn: () => Promise<T>): Promise<T> => {
+        if (active >= 6) await new Promise<void>((resolve) => waiting.push(resolve));
+        active++;
+        try {
+          return await fn();
+        } finally {
+          active--;
+          waiting.shift()?.();
+        }
+      };
+      const aiQueries: Array<Promise<void>> = [];
+      aiJob = (async () => {
+        try {
+          await ctx.ai!.run({
+            onMeta: (meta) => {
+              avoid = [...new Set([...avoid, ...meta.avoid])];
+              // Las búsquedas que sugiere la IA completan la selección (se lanzan ya, sin esperar).
+              for (const q of meta.queries.slice(0, 2)) {
+                aiQueries.push(searchJob(q, { countryHint: meta.countries[0], note: `Búsqueda sugerida por tu IA: «${q}»`, origin: 'ai' }, perTarget + 6, true));
+              }
+            },
+            onPick: (pick) => {
+              const index = log.aiPicks++;
+              aiSlots[index] = null;
+              if (signal?.aborted) return;
+              resolving.push(
+                slot(async () => {
+                  const found = desktop ? await resolveOnYouTube(bridge, pick.artist, pick.title).catch(() => null) : null;
+                  if (signal?.aborted || (!found && desktop)) return;
+                  const base: Track = found ?? { id: trackKey(pick.artist, pick.title), title: pick.title, artist: pick.artist };
+                  const track: Track = {
+                    ...base,
+                    countryCode: pick.countryCode ?? base.countryCode,
+                    year: pick.year ?? base.year,
+                    note: pick.why,
+                    origin: 'ai' as const,
+                  };
+                  if (ctx.exclude?.(track)) {
+                    log.droppedKnown++;
+                    return;
+                  }
+                  aiSlots[index] = track;
+                  aiIds.add(track.id);
+                  log.aiVerified++;
+                  if (strict.length) requestIdentity([track]);
+                  progress(`Tu IA va eligiendo: ${log.aiVerified} canciones encontradas…`);
+                  emit();
+                }),
+              );
+            },
           });
-          check(signal);
-          if (!plan) return;
-          avoid = [...new Set([...avoid, ...plan.avoid])];
-          log.aiPicks = plan.picks.length;
-          progress(`Verificando ${plan.picks.length} canciones propuestas por tu IA…`);
-          const verified = await mapLimit(plan.picks.slice(0, count + 8), 4, async (pick) => {
-            const found = desktop ? await resolveOnYouTube(bridge, pick.artist, pick.title).catch(() => null) : null;
-            if (!found && desktop) return null;
-            const base: Track = found ?? { id: trackKey(pick.artist, pick.title), title: pick.title, artist: pick.artist };
-            return { ...base, countryCode: pick.countryCode ?? base.countryCode, year: pick.year ?? base.year, note: pick.why, origin: 'ai' as const } satisfies Track;
-          }, signal);
-          const ok = verified.filter((t): t is NonNullable<typeof t> => t !== null);
-          log.aiVerified = ok.length;
-          push(ok, true);
-          // Las búsquedas que sugiere la IA completan la selección.
-          await Promise.all(
-            plan.queries.slice(0, 2).map((q) =>
-              searchJob(q, { countryHint: plan.countries[0], note: `Búsqueda sugerida por tu IA: «${q}»`, origin: 'ai' }, perTarget + 6, true),
-            ),
-          );
-        })()
-      : Promise.resolve();
+        } catch (error) {
+          errors.push(error);
+        }
+        await Promise.all(resolving);
+        aiRunning = false;
+        check(signal);
+        // ¿Faltan canciones (o la IA falló)? Ahora sí, el resto de fuentes.
+        const need = count - finalize().length;
+        if (need > 0) {
+          progress('Completando la selección…');
+          if (strict.length) requestIdentity(allGroups().flat());
+          await Promise.all([...aiQueries, ...(need > count / 3 || !log.aiVerified ? wideSources() : [])]);
+        } else {
+          await within(Promise.all(aiQueries), 1500);
+        }
+        emit();
+      })();
+    }
 
     await Promise.all([...fast, aiJob]);
+    aiRunning = false;
 
-    // ── 2b) País: termina de comprobar los artistas pendientes ──
+    // ── 2b) País: termina de comprobar los artistas pendientes (con tiempo máximo) ──
     if (strict.length) {
       const pending = queued.size - [...queued].filter((k) => identities.has(k)).length;
       if (pending > 0) progress(`Comprobando el país de ${pending} artistas en MusicBrainz…`);
-      await identifying;
+      await within(identifying, ctx.ai ? 5000 : 12_000);
       check(signal);
       // Artistas que MusicBrainz ubica en una ciudad sin país («Santiago»): se averigua de qué país es.
       const cityOnly = new Map<string, ArtistIdentity[]>();
@@ -677,24 +776,29 @@ export async function discover(
     }
 
     // ── 3) Popularidad: comprueba a los artistas de los que no hay reproducciones ──
-    // Una subida con pocas vistas no hace desconocido a un artista famoso: se mira su vídeo más visto.
-    if (desktop && criteria.popularity !== 'any') {
-      const pool = candidates(true).pool.filter((t) => !avoids(t, avoid));
+    // Solo hace falta para lo que no eligió tu IA (ella ya eligió por popularidad).
+    const missing = count - finalize(true).filter((t) => aiIds.has(t.id)).length;
+    if (desktop && criteria.popularity !== 'any' && missing > 0) {
+      const pool = candidates(true).pool.filter((t) => !avoids(t, avoid) && !aiIds.has(t.id));
       const seen = new Map<string, number>();
       for (const t of pool) if (t.views !== undefined) seen.set(artistKeyOf(t.artist), Math.max(seen.get(artistKeyOf(t.artist)) ?? 0, t.views));
       const limit = artistLimit(criteria.popularity);
-      const check = new Map<string, string>();
+      const doubts = new Map<string, string>();
       for (const t of pool) {
         const key = artistKeyOf(t.artist);
         const max = seen.get(key);
         // En «conocida» basta con saber de quién no hay datos; en los demás, de todos los que aún parecen pequeños.
         const doubt = criteria.popularity === 'known' ? max === undefined : max === undefined || max <= limit;
-        if (doubt && !check.has(key)) check.set(key, (t.artist.split(',')[0] ?? t.artist).trim());
+        if (doubt && !doubts.has(key)) doubts.set(key, (t.artist.split(',')[0] ?? t.artist).trim());
       }
-      if (check.size) {
-        progress(`Comprobando qué tan conocidos son ${check.size} artistas…`);
-        fame = await probeArtistFame(bridge, [...check.values()].slice(0, 36), signal);
-        log.fameChecked = fame.size;
+      if (doubts.size) {
+        const names = [...doubts.values()].slice(0, Math.min(36, missing * 2 + 4));
+        progress(`Comprobando qué tan conocidos son ${names.length} artistas…`);
+        const probing = probeArtistFame(bridge, names, signal).then((found) => {
+          fame = found;
+          log.fameChecked = found.size;
+        });
+        await within(probing, 7000);
       }
     }
   } catch (error) {
@@ -705,15 +809,18 @@ export async function discover(
   // ── 4) Quién es cada artista: ciudad, estilo y época (y su país, si no se pidió uno) ──
   if (!signal?.aborted) {
     const shown = finalize(true);
-    const missing = shown.filter((t) => t.origin !== 'musicbrainz' && !identities.has(identityKey(t.artist)));
-    if (missing.length) {
+    const unknownArtists = shown.filter((t) => t.origin !== 'musicbrainz' && !identities.has(identityKey(t.artist)));
+    if (unknownArtists.length) {
       progress('Buscando quién es cada artista…');
-      await identifyArtists(bridge, missing.map((t) => t.artist), {
-        signal,
-        onChunk: (found) => {
-          for (const [k, v] of found) identities.set(k, v);
-        },
-      }).catch(() => undefined);
+      await within(
+        identifyArtists(bridge, unknownArtists.map((t) => t.artist), {
+          signal,
+          onChunk: (found) => {
+            for (const [k, v] of found) identities.set(k, v);
+          },
+        }),
+        4000,
+      );
     }
   }
 

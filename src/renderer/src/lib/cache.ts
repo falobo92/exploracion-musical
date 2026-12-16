@@ -1,5 +1,4 @@
 import type { AtlasBridge } from '@shared/bridge';
-import { PLAN_VERSION } from '@shared/aiPlan';
 
 /**
  * Caché local (IndexedDB + memoria) para que todo lo ya consultado sea instantáneo:
@@ -114,8 +113,9 @@ const notEmpty = (value: unknown[]) => value.length > 0;
 const k = (...parts: unknown[]) => JSON.stringify(parts);
 
 /** Envuelve el puente con caché en todas las lecturas que no dependen de tu sesión. */
-export function withCache(bridge: AtlasBridge, extraKey: () => string = () => ''): AtlasBridge {
-  const { ytm, spotify, musicbrainz, ai, knowledge } = bridge;
+/** Las respuestas de la IA se guardan aparte (lib/ai.ts), por tarea y modelo. */
+export function withCache(bridge: AtlasBridge): AtlasBridge {
+  const { ytm, spotify, musicbrainz, knowledge } = bridge;
   return {
     ...bridge,
     ytm: {
@@ -137,11 +137,6 @@ export function withCache(bridge: AtlasBridge, extraKey: () => string = () => ''
       // La caché de identidades (por artista) vive en lib/identity.ts.
       identify: (names) => musicbrainz.identify(names),
       areaCountries: (ids) => musicbrainz.areaCountries(ids),
-    },
-    ai: {
-      ...ai,
-      plan: (request, provider, model) =>
-        cached(k('ai.plan', PLAN_VERSION, provider, model ?? '', extraKey(), request), 7 * DAY, () => ai.plan(request, provider, model)),
     },
     knowledge: {
       summary: (topic, lang) => cached(k('wiki', topic.trim().toLowerCase(), lang ?? 'es'), 14 * DAY, () => knowledge.summary(topic, lang), (v) => v !== null),

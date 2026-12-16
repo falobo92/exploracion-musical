@@ -47,6 +47,9 @@ let consecutiveErrors = 0;
 /** Ya se avisó de la verificación de YouTube en curso. */
 let verifyNotified = false;
 let loadToken = 0;
+/** Pistas para las que ya se probó otra versión (id de pista → vídeos que fallaron). */
+const failedVersions = new Map<string, Set<string>>();
+let recoveredFor: string | null = null;
 
 /** Copia el videoId resuelto a todos los lugares donde vive la pista. */
 function propagate(id: string, patch: Partial<Track>) {
@@ -95,6 +98,29 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     });
   }
 
+  /** Un vídeo no se puede reproducir: primero otra versión de la MISMA canción; si no hay, la siguiente. */
+  async function recover(track: Track, reason?: string): Promise<void> {
+    const token = loadToken;
+    const failed = failedVersions.get(track.id) ?? new Set<string>();
+    if (track.videoId) failed.add(track.videoId);
+    failedVersions.set(track.id, failed);
+    const why = reason ? ` (${reason.replace(/\.$/, '')})` : '';
+    if (isDesktop && failed.size <= 2) {
+      const alternative = await resolveOnYouTube(bridge, track.artist, track.title, failed).catch(() => null);
+      if (token !== loadToken || get().current()?.id !== track.id) return;
+      if (alternative?.videoId) {
+        useUi.getState().toast(`“${track.title}” no se pudo reproducir${why}. Pruebo otra versión.`, 'info');
+        const patch: Partial<Track> = { videoId: alternative.videoId, kind: alternative.kind };
+        set({ queue: get().queue.map((t, i) => (i === get().index ? { ...t, ...patch } : t)) });
+        propagate(track.id, patch);
+        void loadCurrent(get().state.status !== 'paused');
+        return;
+      }
+    }
+    useUi.getState().toast(`No se pudo reproducir “${track.title}”${why}. Paso a la siguiente.`, 'error');
+    if (++consecutiveErrors < 5) setTimeout(() => token === loadToken && void get().next(true), 900);
+  }
+
   return {
     queue: [],
     index: -1,
@@ -123,9 +149,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           useUi.getState().toast('YouTube pide comprobar que eres una persona. Resuélvelo en la ventana que se abrió y la canción seguirá sola.', 'info', { duration: 15_000 });
         }
         if (!state.verifying) verifyNotified = false;
-        if (state.status === 'error') {
-          useUi.getState().toast(`No se pudo reproducir “${current.title}”${state.error ? ` (${state.error.replace(/\.$/, '')})` : ''}. Paso a la siguiente.`, 'error');
-          if (++consecutiveErrors < 5) setTimeout(() => void get().next(true), 1200);
+        if (state.status === 'error' && recoveredFor !== `${current.id}:${state.videoId}`) {
+          recoveredFor = `${current.id}:${state.videoId}`;
+          void recover(current, state.error);
         }
       });
       const offCommand = bridge.player.onCommand((command) => {

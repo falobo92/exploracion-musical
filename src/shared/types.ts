@@ -158,7 +158,7 @@ export interface AiProviderStatus {
   account?: string;
   /** Comando para instalarla, para mostrarlo si falta. */
   install?: string;
-  /** Modelos disponibles para elegir (Ollama: los descargados en tu equipo). */
+  /** Modelos disponibles para elegir (Ollama: los descargados; Codex y Antigravity: los de tu cuenta). */
   models?: string[];
   error?: string;
 }
@@ -207,22 +207,46 @@ export interface AiPlan {
   model?: string;
 }
 
-export interface AiPlanRequest {
+/** Tokens que gastó una llamada a la IA (lo que informe cada herramienta). */
+export interface AiUsage {
+  input: number;
+  output: number;
+  /** Tokens de entrada leídos de la caché del proveedor (más baratos o gratis). */
+  cached?: number;
+  /** Costo informado (solo si la herramienta lo dice; con suscripción no se paga por consulta). */
+  costUsd?: number;
+}
+
+/** Una ventana de límite de uso de tu plan («5 horas», «7 días»). */
+export interface AiLimitWindow {
+  /** five_hour, seven_day, seven_day_opus… o primary/secondary en Codex. */
+  id: string;
+  label: string;
+  /** 0–100. */
+  usedPct: number;
+  /** Cuándo se reinicia (ms desde epoch). */
+  resetsAt?: number;
+  /** allowed, allowed_warning, rejected… */
+  status?: string;
+}
+
+/** Límites de uso de tu plan según la propia herramienta, en un momento dado. */
+export interface AiLimits {
+  provider: AiProviderId;
+  /** Cuándo se leyeron (ms). */
+  at: number;
+  windows: AiLimitWindow[];
+}
+
+/** Resultado de una llamada a la IA (el texto también llega por partes mientras se escribe). */
+export interface AiRunResult {
   text: string;
-  /** Lugar elegido (ISO alfa-2), si lo hay. */
-  country?: string;
-  /** Nombre legible del lugar, en español. */
-  placeName?: string;
-  /** Escena elegida en el mapa («Cumbia amazónica»), si la hay. */
-  scene?: string;
-  /** Década elegida ("1970"), si la hay. */
-  decade?: string;
-  popularity: Popularity;
-  count: number;
-  /** Para pedir otra selección distinta con la misma petición (1, 2, 3…). */
-  variant?: number;
-  /** Artistas que ya conoces: la IA debe evitarlos (botón «Absolutamente nuevo»). */
-  avoidArtists?: string[];
+  /** Modelo que respondió, si la herramienta lo dice. */
+  model?: string;
+  usage?: AiUsage;
+  limits?: AiLimits;
+  /** Duración total (ms). */
+  ms: number;
 }
 
 /** Resumen enciclopédico (Wikipedia) para acompañar una exploración sin IA. */
@@ -231,17 +255,6 @@ export interface KnowledgeSummary {
   extract: string;
   url: string;
   lang: string;
-}
-
-/** @deprecated Usar AiPick. Se mantiene para Ollama. */
-export interface AiSuggestion {
-  artist: string;
-  title: string;
-  countryCode?: string;
-  country?: string;
-  year?: string;
-  style?: string;
-  note?: string;
 }
 
 export interface Rect {

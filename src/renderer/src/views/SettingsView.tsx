@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
-import { GATEWAY_MODELS, type AiProviderStatus, type ServiceId } from '@shared/types';
-import { TIER_CHOICES, effortLabel, isTiered, modelLabel, type TieredProvider } from '@shared/aiModels';
+import type { AiProviderStatus, ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
@@ -77,67 +76,15 @@ const AI_NOTES: Record<string, string> = {
 /** Solo las herramientas del escritorio se conectan con «Iniciar sesión». */
 const CLI_LOGIN = new Set(['claude', 'chatgpt', 'gemini']);
 
-function GatewayModel() {
-  const model = useSettings((s) => s.gatewayModel);
-  return (
-    <ModelPicker
-      label="Modelo de la IA de Vercel"
-      value={model}
-      options={GATEWAY_MODELS.map((m) => ({ id: m.id as string, label: m.label, hint: m.hint }))}
-      onChange={(v) => useSettings.getState().set({ gatewayModel: v })}
-      note="Se paga por uso con el crédito de tu cuenta de Vercel."
-    />
-  );
-}
-
-function TierModel({ provider }: { provider: TieredProvider }) {
-  const tier = useSettings((s) => s.aiTiers[provider] ?? '');
-  return (
-    <ModelPicker
-      label={`Modelo de ${provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}`}
-      value={tier}
-      options={TIER_CHOICES[provider]}
-      onChange={(v) => useSettings.getState().set({ aiTiers: { ...useSettings.getState().aiTiers, [provider]: v } })}
-      note="Con tu suscripción no pagas por consulta: cada exploración cuenta para tu límite de uso."
-    />
-  );
-}
-
-/** Los modelos que tu cuenta de Google tiene en Antigravity (los lista `agy models`). */
-function AgyModel({ models }: { models: string[] }) {
-  const model = useSettings((s) => s.agyModel);
-  if (!models.length) return null;
-  const options = [
-    { id: '', label: 'Automático', hint: 'El modelo que Antigravity use por defecto' },
-    ...models.slice(0, 12).map((m) => {
-      const effort = effortLabel(m);
-      return { id: m, label: `${modelLabel(m) ?? m}${effort ? ` · ${effort}` : ''}`, hint: `Usa «${m}» con tu cuenta de Google` };
-    }),
-  ];
-  return (
-    <ModelPicker
-      label="Modelo de Antigravity"
-      value={models.includes(model) ? model : ''}
-      options={options}
-      onChange={(v) => useSettings.getState().set({ agyModel: v })}
-      note="Con tu cuenta no pagas por consulta: cada exploración cuenta para tu límite de uso."
-    />
-  );
-}
-
-function OllamaModel({ models }: { models: string[] }) {
-  const model = useSettings((s) => s.ollamaModel);
-  if (models.length < 2) return null;
-  return (
-    <ModelPicker
-      label="Modelo de Ollama"
-      value={models.includes(model) ? model : models[0]}
-      options={models.slice(0, 5).map((m) => ({ id: m, label: m.replace(/:latest$/, ''), hint: `Usa «${m}», descargado en tu equipo.` }))}
-      onChange={(v) => useSettings.getState().set({ ollamaModel: v })}
-      note="Corre en tu computador: gratis y sin límite, pero más lento que los de suscripción."
-    />
-  );
-}
+/** Qué se paga con cada IA (debajo del selector de modelo). */
+const COST_NOTES: Partial<Record<string, string>> = {
+  claude: 'Con tu suscripción no pagas por consulta: cada exploración cuenta para tu límite de uso.',
+  chatgpt: 'Con tu suscripción no pagas por consulta: cada exploración cuenta para tu límite de uso.',
+  gemini: 'Con tu cuenta no pagas por consulta: cada exploración cuenta para tu límite de uso.',
+  ollama: 'Corre en tu computador: gratis y sin límite, pero más lento que los de suscripción.',
+  geminiKey: 'Gratis con tu clave; si se acaba la cuota del día, la app prueba sola con otro modelo.',
+  gateway: 'Se paga por uso con el crédito de tu cuenta de Vercel.',
+};
 
 function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
   if (p.id === 'geminiKey' && !p.signedIn) return { text: 'Falta pegar tu clave', tone: 'muted' };
@@ -178,10 +125,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
           </span>
         </div>
         <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
-        {provider.id === 'gateway' && usable && <GatewayModel />}
-        {active && usable && isTiered(provider.id) && <TierModel provider={provider.id} />}
-        {active && usable && provider.id === 'ollama' && <OllamaModel models={provider.models ?? []} />}
-        {active && usable && provider.id === 'gemini' && <AgyModel models={provider.models ?? []} />}
+        {active && usable && <ModelPicker provider={provider} note={COST_NOTES[provider.id]} />}
         {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
