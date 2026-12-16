@@ -3,6 +3,7 @@ import { encodeBridgeError } from '@shared/bridge';
 import type { AccountStatus, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
 import { overlap } from '@shared/text';
 import { hasCookie } from './session';
+import { extractSpDc } from '@shared/spotifyCookie';
 
 /**
  * Spotify con TU sesión: la app abre el reproductor web oficial (oculto) con tus cookies y
@@ -13,7 +14,14 @@ import { hasCookie } from './session';
 const SPOTIFY_URL = 'https://open.spotify.com';
 const API = 'https://api.spotify.com/v1';
 const TOKEN_TTL_MS = 45 * 60 * 1000;
-const TOKEN_WAIT_MS = 25_000;
+const TOKEN_WAIT_MS = 30_000;
+
+/** Spotify respondió que la sesión es anónima: la cookie no vale o caducó. */
+class AnonymousSession extends Error {
+  constructor() {
+    super(encodeBridgeError('NOT_LOGGED_IN', 'Tu sesión de Spotify se cerró o caducó. Vuelve a conectarla en Ajustes.'));
+  }
+}
 
 interface SpotifyImage {
   url: string;
@@ -87,12 +95,9 @@ export class SpotifyService {
    * donde ya iniciaste sesión. Se guarda solo en la sesión de esta app, como haría un navegador.
    */
   async connectWithCookie(raw: string): Promise<void> {
-    const value = String(raw ?? '')
-      .trim()
-      .replace(/^sp_dc\s*[=:]\s*/i, '')
-      .replace(/^["']|["';]$/g, '');
-    if (!/^[A-Za-z0-9_-]{60,1000}$/.test(value)) {
-      throw new Error(encodeBridgeError('UNSUPPORTED', 'Eso no parece el valor de «sp_dc». Copia solo el valor (una línea larga de letras y números).'));
+    const value = extractSpDc(raw);
+    if (!value) {
+      throw new Error(encodeBridgeError('UNSUPPORTED', 'Eso no parece el valor de «sp_dc». Copia el valor de esa cookie (una línea larga de letras, números, «-» y «_»).'));
     }
     await this.ses.cookies.set({
       url: SPOTIFY_URL,
@@ -108,10 +113,21 @@ export class SpotifyService {
     try {
       const me = await this.#api<{ id: string }>('/me');
       this.#meId = me.id;
-    } catch {
-      await this.ses.cookies.remove(SPOTIFY_URL, 'sp_dc').catch(() => undefined);
-      this.forgetToken();
-      throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'Spotify no aceptó esa cookie. Vuelve a copiarla con la sesión iniciada en open.spotify.com.'));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // Solo se borra si Spotify dijo que esa sesión no vale; si fue la red o una demora, se puede reintentar.
+      const rejected = error instanceof AnonymousSession || /\b(401|403)\b|NOT_LOGGED_IN/.test(message);
+      if (rejected) {
+        await this.ses.cookies.remove(SPOTIFY_URL, 'sp_dc').catch(() => undefined);
+        this.forgetToken();
+        throw new Error(
+          encodeBridgeError(
+            'NOT_LOGGED_IN',
+            'Spotify dice que esa cookie no corresponde a una sesión iniciada (o ya caducó). Abre open.spotify.com en tu navegador, comprueba que ves tu cuenta y vuelve a copiar «sp_dc».',
+          ),
+        );
+      }
+      throw error;
     }
   }
 
@@ -140,23 +156,69 @@ export class SpotifyService {
       });
       win.webContents.setAudioMuted(true);
       this.#sniff(win.webContents.id);
+      let done = false;
       const finish = (error: Error | null, token?: string) => {
+        if (done) return;
+        done = true;
         clearTimeout(timer);
         this.#sniff(null);
+        try {
+          if (!win.isDestroyed() && win.webContents.debugger.isAttached()) win.webContents.debugger.detach();
+        } catch {
+          // ya cerrado
+        }
         if (!win.isDestroyed()) win.destroy();
         this.#pendingToken = null;
         if (error) reject(error);
         else resolve(token!);
       };
-      const timer = setTimeout(
-        () => finish(new Error(encodeBridgeError('UPSTREAM', 'Spotify no respondió a tiempo. Intenta de nuevo.'))),
-        TOKEN_WAIT_MS,
-      );
+      const timer = setTimeout(() => {
+        const url = win.isDestroyed() ? '' : win.webContents.getURL();
+        const where = /accounts\.spotify|login/.test(url) ? ' (Spotify mandó a iniciar sesión: la cookie no sirve o caducó)' : '';
+        finish(new Error(encodeBridgeError('UPSTREAM', `El reproductor web de Spotify no entregó acceso a tiempo${where}. Intenta de nuevo.`)));
+      }, TOKEN_WAIT_MS);
       this.#token = force ? null : this.#token;
       this.#tokenWaiters.push((token) => finish(null, token));
+      this.#watchTokenResponse(win, (token, expires) => {
+        this.#token = { value: token, expires: Math.min(expires - 60_000, Date.now() + TOKEN_TTL_MS) };
+        finish(null, token);
+      }, () => finish(new AnonymousSession()));
       win.loadURL(`${SPOTIFY_URL}/`).catch(() => undefined);
     });
     return this.#pendingToken;
+  }
+
+  /**
+   * Lee la respuesta de «/api/token» que pide el propio reproductor web (con el depurador de
+   * Chromium, solo en esa ventana oculta): trae el token y dice si la sesión es anónima.
+   */
+  #watchTokenResponse(win: BrowserWindow, onToken: (token: string, expires: number) => void, onAnonymous: () => void): void {
+    const dbg = win.webContents.debugger;
+    try {
+      dbg.attach('1.3');
+    } catch {
+      return; // otro depurador conectado: queda el método de las cabeceras
+    }
+    const tokenRequests = new Set<string>();
+    dbg.on('message', (_event, method: string, params: Record<string, unknown>) => {
+      if (method === 'Network.responseReceived') {
+        const response = params.response as { url?: string; status?: number } | undefined;
+        if (response?.url && /open\.spotify\.com\/api\/token\b/.test(response.url) && response.status === 200) tokenRequests.add(String(params.requestId));
+      }
+      if (method === 'Network.loadingFinished' && tokenRequests.has(String(params.requestId))) {
+        tokenRequests.delete(String(params.requestId));
+        dbg
+          .sendCommand('Network.getResponseBody', { requestId: params.requestId })
+          .then((result: { body?: string; base64Encoded?: boolean }) => {
+            const text = result.base64Encoded ? Buffer.from(result.body ?? '', 'base64').toString('utf8') : (result.body ?? '');
+            const data = JSON.parse(text) as { accessToken?: string; accessTokenExpirationTimestampMs?: number; isAnonymous?: boolean };
+            if (data.isAnonymous) onAnonymous();
+            else if (data.accessToken) onToken(data.accessToken, data.accessTokenExpirationTimestampMs ?? Date.now() + TOKEN_TTL_MS);
+          })
+          .catch(() => undefined);
+      }
+    });
+    void dbg.sendCommand('Network.enable').catch(() => undefined);
   }
 
   async #api<T>(path: string, init: { method?: string; body?: unknown } = {}, retried = false): Promise<T> {

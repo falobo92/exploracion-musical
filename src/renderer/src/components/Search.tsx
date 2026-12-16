@@ -15,11 +15,15 @@ import { Combobox, IconButton, Segmented, Spinner, useOverlay, type ComboOption 
 
 /** Frases de ejemplo: muestran que se puede pedir con palabras. */
 export const EXAMPLES = [
+  'punk escocés de los 70',
+  'rap japonés',
+  'canciones que conoces sin saberlo',
+  'música de comerciales de los 90',
+  'novedades raras de este año',
   'rock con zampoñas',
-  'rock sin guitarras',
-  'música para escuchar mientras hago aseo',
   'jazz etíope de los 70',
   'cumbia psicodélica',
+  'temas de la tele que todos tararean',
   'electrónica con instrumentos andinos',
   'canciones tristes en portugués',
   'funk turco',

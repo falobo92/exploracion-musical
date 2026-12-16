@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Copy, Earth, Ellipsis, ExternalLink, Heart, ListEnd, ListStart, Play, Radio, Search, ThumbsUp, Trash2 } from 'lucide-react';
+import { Copy, Earth, Ellipsis, ExternalLink, Heart, ListEnd, ListStart, Play, Radio, Search, Sparkles, ThumbsUp, Trash2 } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -45,6 +45,11 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
           .rate(track.videoId!, 'like')
           .then(() => ui.toast('Marcada como «Me gusta» en tu YouTube Music', 'success'))
           .catch((e) => ui.toast(errorMessage(e), 'error')),
+    },
+    {
+      label: 'Sobre la canción y curiosidades',
+      icon: <Sparkles size={15} />,
+      onSelect: () => ui.showInfo(track),
     },
     {
       label: `Más como ${artist}`,

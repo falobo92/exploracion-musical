@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
@@ -167,6 +167,15 @@ export function PlayerBar() {
       <div className="flex items-center justify-end gap-1">
         <IconButton size="sm" label="Radio a partir de esta canción (Shift R)" disabled={!current || !isDesktop} onClick={() => current && void player.startRadio(current)}>
           <Radio size={15} />
+        </IconButton>
+        <IconButton
+          size="sm"
+          label="Sobre la canción: historia y curiosidades (I)"
+          disabled={!current}
+          active={panel === 'info'}
+          onClick={() => (panel === 'info' ? useUi.getState().setPanel(null) : useUi.getState().showInfo(null))}
+        >
+          <Sparkles size={15} />
         </IconButton>
         <span className="relative">
           <IconButton size="sm" label="Sonando, vídeo y cola (Q)" active={panel === 'now'} onClick={() => useUi.getState().togglePanel('now')}>

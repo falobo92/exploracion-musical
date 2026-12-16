@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ExternalLink, GripVertical, ListX, Save, SkipBack, SkipForward, ThumbsUp, X } from 'lucide-react';
+import { ExternalLink, GripVertical, ListX, Save, SkipBack, SkipForward, Sparkles, ThumbsUp, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -14,6 +14,7 @@ import { useUi } from '@/stores/ui';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { PlayButton, Progress } from './PlayerBar';
 import { Cover, Equalizer, IconButton } from './ui';
+import { TrackInfo } from './TrackInfo';
 
 /**
  * Hueco donde se dibuja el reproductor de YouTube Music (una vista nativa encima de la
@@ -172,6 +173,9 @@ function NowPlaying() {
             <button type="button" className="inline-flex items-center gap-1 text-ink-2 hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>
               <ExternalLink size={13} /> YouTube Music
             </button>
+            <button type="button" className="inline-flex items-center gap-1 text-ink-2 hover:text-ink" onClick={() => useUi.getState().showInfo(null)}>
+              <Sparkles size={13} /> Sobre la canción
+            </button>
           </div>
           {isMobile && (
             <div className="mt-5 flex flex-col items-center gap-3">
@@ -238,14 +242,32 @@ export function SidePanel({ floating }: { floating: boolean }) {
           floating ? 'fixed inset-y-0 right-0 z-40 w-[min(400px,100vw)] animate-slide-in shadow-card max-md:w-full' : 'w-[360px] shrink-0 2xl:w-[400px]',
         )}
       >
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-5 pr-3">
-          <span className="text-[13.5px] font-medium text-ink">Reproduciendo</span>
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-3 pr-3">
+          <div role="tablist" aria-label="Panel" className="flex gap-1">
+            {(
+              [
+                ['now', 'Reproduciendo'],
+                ['info', 'Sobre la canción'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={panel === id}
+                onClick={() => (id === 'info' ? useUi.getState().showInfo(useUi.getState().infoTrack) : useUi.getState().setPanel('now'))}
+                className={cx('rounded-full px-3 py-1 text-[13px] transition-colors', panel === id ? 'bg-sunken font-medium text-ink' : 'text-ink-3 hover:text-ink')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <IconButton size="sm" label="Cerrar (Esc)" onClick={() => useUi.getState().setPanel(null)}>
             <X size={16} />
           </IconButton>
         </div>
         <div data-scroll className="min-h-0 flex-1 overflow-y-auto p-5">
-          <NowPlaying />
+          {panel === 'info' ? <TrackInfo /> : <NowPlaying />}
         </div>
       </aside>
     </>

@@ -13,6 +13,7 @@ import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { EXAMPLES, Filters, SearchBox, submitExplore } from '@/components/Search';
 import { TrackList } from '@/components/tracks';
+import { useUsageSummary } from '@/components/AiUsageMonitor';
 import { Button, Chip, EmptyState, Spinner } from '@/components/ui';
 
 /* ─────────────── Portada ─────────────── */
@@ -31,6 +32,7 @@ function useAiName(ai: ReturnType<typeof useActiveAi>): string {
 function AiLine() {
   const ai = useActiveAi();
   const name = useAiName(ai);
+  const usage = useUsageSummary(ai?.id);
   const checked = useAccounts((s) => s.aiChecked);
   if (!checked && isDesktop) return <span />;
   return (
@@ -38,7 +40,7 @@ function AiLine() {
       {ai ? (
         <>
           <span className="mr-1.5 inline-block size-1.5 translate-y-[-1px] rounded-full bg-accent" />
-          {name} escribirá una nota sobre el estilo y elegirá canciones concretas.{' '}
+          {name} escribirá una nota sobre el estilo y elegirá canciones concretas.{usage && <span className="text-ink-3"> ({usage})</span>}{' '}
           <button type="button" onClick={() => useUi.getState().setView('settings')} className="text-ink-3 underline decoration-line-2 underline-offset-2 hover:text-ink">
             Cambiar modelo
           </button>

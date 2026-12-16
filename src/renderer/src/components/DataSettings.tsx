@@ -8,6 +8,7 @@ import { useExplore } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
 import { formatAgo } from '@/lib/format';
 import { Button, IconButton, Spinner } from './ui';
+import { ResetApp } from './ResetApp';
 
 /** Ajustes › Datos y velocidad: caché local y sincronización de la biblioteca. */
 export function DataSettings() {
@@ -65,6 +66,7 @@ export function DataSettings() {
           )}
         </div>
       )}
+      <ResetApp />
     </div>
   );
 }

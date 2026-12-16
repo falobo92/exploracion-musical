@@ -2,10 +2,11 @@
 
 Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux)
 y como **página web privada** en Vercel, con usuario y contraseña.
-Escribe lo que quieres escuchar con tus palabras («rock con zampoñas», «rock sin guitarras», «música para
-escuchar mientras hago aseo»), explora desde el **mapa** o **al azar**, y elige **qué tan conocida** quieres
-que sea la música. Cada exploración trae una **nota** sobre el estilo y el lugar, escrita por tu IA o, si no
-tienes, sacada de Wikipedia.
+Escribe lo que quieres escuchar con tus palabras («punk escocés», «rap japonés», «canciones que conoces sin
+saberlo», «música de comerciales de los 90», «rock sin guitarras»), explora desde el **mapa** o **al azar**, y elige
+**qué tan conocida** quieres que sea la música. Cada exploración trae una **nota** sobre el estilo y el lugar,
+escrita por tu IA o, si no tienes, sacada de Wikipedia. De cualquier canción puedes pedir una **ficha con
+curiosidades** (la canción, el álbum, el artista y qué escuchar después) y hacerle preguntas a la IA.
 
 **No necesita claves de API ni variables de entorno.** En el escritorio no hay servidor: todo corre en tu equipo y
 con tus cuentas. La versión web usa una sola función de Vercel (ver [Versión web privada](#versión-web-privada-vercel)).
@@ -29,8 +30,10 @@ Sin iniciar sesión también funciona: YouTube Music se usa de forma anónima.
 
 Atlas Sónico no pide claves: usa la **herramienta oficial de línea de comandos** de cada servicio, instalada
 en tu equipo y con tu sesión. La app la ejecuta en segundo plano, en una carpeta temporal vacía y sin permiso
-para modificar nada, y le pide un plan en JSON (qué entendió, una nota de 2–3 párrafos, búsquedas y canciones concretas). Cada
-canción propuesta se comprueba en YouTube Music antes de mostrarse. La app nunca ve tu contraseña ni tus tokens.
+para modificar nada. Las respuestas llegan **en vivo**: cada canción que propone la IA se busca en YouTube Music
+en cuanto la escribe, así que las primeras suenan a los pocos segundos. La nota se pide aparte y se guarda por
+tema, de modo que cambiar «qué tan conocida» o pedir «Otra selección» no la vuelve a escribir.
+La app nunca ve tu contraseña ni tus tokens.
 
 | Servicio | Herramienta | Instalar | Iniciar sesión |
 | --- | --- | --- | --- |
@@ -39,6 +42,11 @@ canción propuesta se comprueba en YouTube Music antes de mostrarse. La app nunc
 | Gemini (cuenta de Google) | Antigravity CLI (`agy`), el reemplazo de Gemini CLI | Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex` · Linux/macOS: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | En Ajustes → «Iniciar sesión» (abre `agy`, que te lleva a entrar con Google) |
 | Ollama (local, sin cuenta) | Ollama | [ollama.com](https://ollama.com/download) | No hace falta |
 
+- **Modelo y razonamiento**: todas las IA se configuran igual en Ajustes, con dos selectores (qué modelo y
+  cuánto piensa). Menos razonamiento = respuestas más rápidas y menos uso de tu plan.
+- **Uso de la IA** (Ajustes): tokens de hoy y de la semana, tiempo de respuesta, uso por tarea y, con Claude Code
+  y Codex, el % usado de tu sesión de 5 horas y de tu semana, tal como lo informa la propia herramienta. Puedes
+  ponerte un presupuesto diario de tokens para ver el % diario y semanal.
 - Cada exploración cuenta para los límites de tu plan.
 - **Solo para uso personal.** Las condiciones de Anthropic no permiten que aplicaciones de terceros ofrezcan el
   inicio de sesión de Claude.ai a otras personas. Si algún día distribuyes la app, desactiva esta opción o
@@ -64,18 +72,25 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
 - **Mapa** vectorial (sin teselas externas): toca un país para leer sobre su música, ver sus escenas y explorarlas.
   «País al azar» elige uno por ti. Los países que has escuchado se marcan en azul.
 - **Reproductor** con panel «Reproduciendo» (vídeo y cola, arrastrar para ordenar), radio al terminar,
-  teclas multimedia e historial (cuenta a los 30 s).
+  teclas multimedia e historial (cuenta a los 30 s). Si una versión no se puede reproducir (bloqueada en tu país,
+  retirada, con verificación de edad), lo detecta al momento y prueba otra versión de la misma canción antes de
+  pasar a la siguiente.
+- **Sobre la canción** (`I`, el botón ✦ del reproductor o el menú de cualquier canción): ficha con la historia
+  de la canción, el álbum, el artista, curiosidades y canciones parecidas que puedes poner con un clic, más un
+  cuadro para preguntarle lo que quieras a la IA. Las fichas se guardan: la segunda vez salen al instante.
 - **Tú**: mapa de calor de dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
   tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países
   y **próximos destinos**: países que nunca escuchaste, empezando por los continentes que menos recorres.
 - **Absolutamente nuevo**: un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas
   ni tus listas. La siguiente queda preparada en segundo plano para que el botón responda al instante.
 - **Rápida**: las exploraciones y búsquedas se guardan en caché (una búsqueda repetida sale al instante;
-  «Otra selección» pide canciones distintas). El buscador sugiere tus búsquedas y las de YouTube Music, y
+  «Otra selección» pide canciones distintas, con otro enfoque y sin repetir artistas). El buscador sugiere tus búsquedas y las de YouTube Music, y
   prepara en segundo plano lo que dejas marcado o bajo el cursor.
 - **Biblioteca**: favoritas, exploraciones guardadas, historial, tus listas de YouTube Music y Spotify.
 - **Guardar** en la app, como lista privada de YouTube Music o como lista de Spotify. **Exportar** a texto, CSV, JSON o M3U.
-- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `L` favorita, `1–5` secciones (lista completa en Ajustes).
+- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita, `1–5` secciones (lista completa en Ajustes).
+- **Empezar de cero** (Ajustes → Datos): elige qué borrar (ajustes, caché, exploraciones, uso de la IA, biblioteca
+  y, en el escritorio, las sesiones de YouTube Music y Spotify) y la app vuelve a su estado inicial.
 - Tema claro y oscuro según el sistema.
 
 ## Instalar la app de escritorio
@@ -156,7 +171,8 @@ src/
   main/        Proceso principal de Electron: sesiones, YouTube Music (youtubei.js), Spotify,
                MusicBrainz, IA con tu cuenta (ai.ts) y el reproductor (una vista de YouTube Music)
   preload/     Puente seguro (contextBridge) y el script del reproductor
-  shared/      Tipos, contrato del puente (AtlasBridge), plan de IA, Wikipedia y utilidades
+  shared/      Tipos, contrato del puente (AtlasBridge), tareas y modelos de IA (aiTasks.ts, aiModels.ts),
+               uso y límites (aiUsage.ts), búsqueda en YouTube Music (ytCore.ts), Wikipedia y utilidades
   renderer/    Interfaz React 19 + Tailwind 4 + Zustand + Leaflet
     src/lib/       interpret.ts (frases sin IA), discovery.ts (motor de búsqueda y popularidad)
     src/platform/  bridge.ts (escritorio o web, con caché delante) y webBridge.ts (web → /api)
@@ -231,6 +247,10 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - Precarga: sugerencias marcadas, ejemplos, búsquedas recientes y próximos destinos se preparan en segundo
   plano al dejar el cursor encima.
 - El mapa (Leaflet y la geometría mundial) se descarga aparte, cuando el navegador está libre.
+- La IA responde en streaming (una canción por línea) y cada canción se busca mientras llegan las demás.
+  Las búsquedas de YouTube Music piden canciones y vídeos a la vez; si el filtro de canciones no responde (pasa
+  desde algunas redes), la app usa la búsqueda general y su resultado destacado, que es la versión oficial.
+- MusicBrainz y la medición de popularidad tienen tiempos máximos: si tardan, los resultados se muestran igual.
 
 ## Limitaciones conocidas
 
@@ -238,6 +258,8 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - «Sin guitarras» y similares los resuelve sobre todo la IA; sin IA solo se filtran títulos que nombran lo que no quieres.
 - Spotify no permite reproducir fuera de su app sin una clave de desarrollador: todo suena por YouTube Music.
 - Sin YouTube Premium, YouTube Music muestra anuncios; la app lo indica en el reproductor.
+- Spotify: si «Conectar» no funciona, usa el plan B de Ajustes y pega la cookie «sp_dc» de tu navegador (vale el
+  valor solo, la fila entera o la cabecera Cookie). Si Spotify la considera caducada, la app lo dice y la borra.
 - La API interna de YouTube Music y el reproductor web de Spotify pueden cambiar sin aviso. Si algo deja de
   funcionar, suele bastar con actualizar `youtubei.js` (`npm update youtubei.js`).
 - MusicBrainz admite una consulta por segundo: la ubicación de artistas en el mapa se completa en segundo plano.

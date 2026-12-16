@@ -85,6 +85,7 @@ export function useShortcuts() {
           else if (key === 'r' && e.shiftKey && current) void player.startRadio(current);
           else if (key === 'r') player.cycleRepeat();
           else if (key === 'q' || key === 'v') ui.togglePanel('now');
+          else if (key === 'i') (ui.panel === 'info' ? ui.setPanel(null) : ui.showInfo(null));
           else if (/^[1-5]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
         }
       }

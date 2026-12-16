@@ -12,6 +12,7 @@ import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
 import { GeminiKeySettings } from '@/components/GeminiKeySettings';
 import { ModelPicker } from '@/components/ModelPicker';
+import { AiUsageMonitor } from '@/components/AiUsageMonitor';
 
 const isMac = /Mac/.test(navigator.platform);
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -24,6 +25,7 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
   [<Kbd key="v">↑ ↓</Kbd>, 'Volumen'],
   [<Kbd key="l">L</Kbd>, 'Favorita la que suena'],
   [<Kbd key="q">Q</Kbd>, 'Reproduciendo y cola'],
+  [<Kbd key="i">I</Kbd>, 'Sobre la canción (historia y curiosidades)'],
   [<Kbd key="r">Shift R</Kbd>, 'Radio de la que suena'],
   [<Kbd key="n">1 – 5</Kbd>, 'Cambiar de sección'],
 ];
@@ -258,7 +260,10 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
         <li>
           Pulsa <Kbd>F12</Kbd> → pestaña «Aplicación» (Application) → «Cookies» → https://open.spotify.com.
         </li>
-        <li>Busca la fila «sp_dc», copia su valor (una línea larga) y pégalo aquí.</li>
+        <li>
+          Busca la fila «sp_dc», copia su valor (una línea larga) y pégalo aquí. También vale la fila entera, «sp_dc=…» o la
+          cabecera Cookie completa: Atlas saca el valor solo.
+        </li>
       </ol>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="min-w-0 flex-1 basis-56">
@@ -267,7 +272,7 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
             type="password"
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder="Pega el valor de sp_dc"
+            placeholder="Pega el valor de sp_dc (o la fila entera)"
             autoComplete="off"
             spellCheck={false}
             className="block h-9 w-full border-b border-line-2 bg-transparent font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-accent"
@@ -396,6 +401,9 @@ export function SettingsView() {
         )}
 
         <AiSection />
+        <Section title="Uso de la IA" description="Cuánto gastaste hoy y esta semana, y qué porcentaje de tu plan llevas según la propia herramienta. Todo se calcula en este equipo.">
+          <AiUsageMonitor />
+        </Section>
 
         {isDesktop ? (
           <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. La sesión queda solo en este equipo; desconectar aquí no cierra tu sesión en otros lugares.">
@@ -422,7 +430,7 @@ export function SettingsView() {
           </div>
         </Section>
 
-        <Section title="Datos y velocidad" description="Las búsquedas, las notas y las exploraciones se guardan en este dispositivo para que repetirlas sea instantáneo.">
+        <Section title="Datos y velocidad" description="Las búsquedas, las notas, las fichas y las exploraciones se guardan en este dispositivo para que repetirlas sea instantáneo.">
           <DataSettings />
         </Section>
 
