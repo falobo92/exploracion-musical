@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { WebContentsView, type BrowserWindow, type Session } from 'electron';
+import { BrowserWindow, WebContentsView, type Session } from 'electron';
 import type { PlayerCommand, PlayerState, PlayerStatus, Rect } from '@shared/types';
 
 /**
@@ -13,6 +13,11 @@ const MUSIC_ORIGIN = 'https://music.youtube.com';
 const POLL_MS = 500;
 /** Tiempo durante el que un cambio de vídeo se considera "nuestro" tras pedir una carga. */
 const LOAD_GRACE_MS = 6000;
+/** Si a los 12 s la canción no empezó a cargar, algo la frena: se revisa; a los 25 s se recarga; a los 40 s, error. */
+const STUCK_MS = 12_000;
+const RELOAD_MS = 25_000;
+const GIVE_UP_MS = 40_000;
+const MUSIC_HOST = 'music.youtube.com';
 
 const STATE_SCRIPT = `(() => {
   const p = document.getElementById('movie_player');
@@ -86,6 +91,9 @@ export class PlayerController {
   #cssKey: string | null = null;
   #volume = 80;
   #muted = false;
+  #reloaded = false;
+  #stuckHandled = false;
+  #verifyWindow: BrowserWindow | null = null;
   #state: PlayerState = { videoId: null, status: 'idle', position: 0, duration: 0, volume: 80, muted: false, isAd: false };
 
   constructor(
@@ -163,7 +171,9 @@ export class PlayerController {
     this.#loadRequestedAt = Date.now();
     this.#wantPlaying = autoplay;
     this.#endedSent = false;
-    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined });
+    this.#reloaded = false;
+    this.#stuckHandled = false;
+    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined, verifying: false });
 
     // Camino rápido: la página ya está cargada, cambiamos de vídeo sin recargar.
     const swapped = await this.#exec<boolean>(`(() => {
@@ -259,6 +269,9 @@ export class PlayerController {
   async #poll(): Promise<void> {
     if (!this.#expectedVideoId) return;
     const raw = await this.#exec<RawState>(STATE_SCRIPT);
+    // Sin reproductor, sin empezar (-1) o cargando sin avanzar del segundo 0 (3): puede estar trabada.
+    const neverStarted = raw?.ready && raw.videoId === this.#expectedVideoId && (raw.state === -1 || (raw.state === 3 && (raw.time ?? 0) < 1));
+    if (!raw || !raw.ready || neverStarted) await this.#watchdog();
     if (!raw || !raw.ready) return;
 
     const now = Date.now();
@@ -298,6 +311,87 @@ export class PlayerController {
     if (status === 'ended' && !raw.ad) this.#signalEnded();
   }
 
+  /**
+   * La canción no arranca: YouTube pudo mandar la vista a una verificación («tráfico inusual»,
+   * consentimiento, iniciar sesión) que nadie ve, o la página quedó colgada.
+   */
+  async #watchdog(): Promise<void> {
+    // Solo si pediste que suene: una canción restaurada en pausa puede esperar sin problema.
+    if (this.#stuckHandled || this.#state.verifying || !this.#wantPlaying) return;
+    const waited = Date.now() - this.#loadRequestedAt;
+    if (waited < STUCK_MS) return;
+    const view = this.#view;
+    if (!view || view.webContents.isDestroyed()) return;
+    const url = view.webContents.getURL();
+    let host = '';
+    try {
+      host = new URL(url).host;
+    } catch {
+      // sin URL todavía
+    }
+    if (host && host !== MUSIC_HOST && !view.webContents.isLoading()) {
+      this.#stuckHandled = true;
+      this.#openVerification(url);
+      return;
+    }
+    if (waited >= RELOAD_MS && !this.#reloaded && this.#expectedVideoId) {
+      this.#reloaded = true;
+      const start = Math.floor(this.#state.position || 0);
+      await view.webContents.loadURL(`${MUSIC_ORIGIN}/watch?v=${encodeURIComponent(this.#expectedVideoId)}${start ? `&t=${start}s` : ''}`).catch(() => undefined);
+      return;
+    }
+    if (waited >= GIVE_UP_MS) {
+      this.#stuckHandled = true;
+      this.#setState({ status: 'error', error: 'se quedó cargando más de 40 segundos' });
+    }
+  }
+
+  /** Muestra la página que pide YouTube; al resolverla, la misma canción vuelve a cargar. */
+  #openVerification(url: string): void {
+    this.#setState({ status: 'loading', verifying: true, error: undefined });
+    if (this.#verifyWindow && !this.#verifyWindow.isDestroyed()) {
+      this.#verifyWindow.focus();
+      return;
+    }
+    const win = new BrowserWindow({
+      parent: this.window,
+      width: 520,
+      height: 720,
+      title: 'YouTube pide una verificación',
+      autoHideMenuBar: true,
+      backgroundColor: '#ffffff',
+      webPreferences: { session: this.ses, sandbox: true, contextIsolation: true },
+    });
+    this.#verifyWindow = win;
+    win.webContents.setAudioMuted(true);
+    win.webContents.setWindowOpenHandler(({ url: next }) => {
+      void win.loadURL(next);
+      return { action: 'deny' };
+    });
+    let solved = false;
+    const onNavigate = (_e: unknown, next: string) => {
+      try {
+        if (/(^|\.)youtube\.com$/.test(new URL(next).host) && !solved) {
+          solved = true;
+          setTimeout(() => !win.isDestroyed() && win.close(), 600);
+        }
+      } catch {
+        // URL rara: se ignora
+      }
+    };
+    win.webContents.on('did-navigate', onNavigate);
+    win.on('closed', () => {
+      this.#verifyWindow = null;
+      const videoId = this.#expectedVideoId;
+      if (solved && videoId) {
+        void this.load(videoId, { autoplay: this.#wantPlaying, start: Math.floor(this.#state.position || 0) });
+      } else {
+        this.#setState({ status: 'error', verifying: false, error: 'YouTube pidió una verificación y la ventana se cerró sin completarla.' });
+      }
+    });
+    void win.loadURL(url).catch(() => undefined);
+  }
+
   #signalEnded(): void {
     if (this.#endedSent) return;
     this.#endedSent = true;
@@ -314,7 +408,8 @@ export class PlayerController {
       next.volume !== this.#state.volume ||
       next.muted !== this.#state.muted ||
       next.isAd !== this.#state.isAd ||
-      next.error !== this.#state.error;
+      next.error !== this.#state.error ||
+      next.verifying !== this.#state.verifying;
     this.#state = next;
     if (changed) this.emitState(next);
   }
@@ -324,6 +419,7 @@ export class PlayerController {
   }
 
   destroy(): void {
+    if (this.#verifyWindow && !this.#verifyWindow.isDestroyed()) this.#verifyWindow.close();
     if (this.#pollTimer) clearInterval(this.#pollTimer);
     this.#pollTimer = null;
     if (this.#view && !this.#view.webContents.isDestroyed()) {

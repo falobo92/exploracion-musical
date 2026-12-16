@@ -24,7 +24,9 @@ function useAiName(ai: ReturnType<typeof useActiveAi>): string {
   const geminiModel = useSettings((s) => s.geminiModel);
   const gatewayModel = useSettings((s) => s.gatewayModel);
   const ollamaModel = useSettings((s) => s.ollamaModel);
+  const agyModel = useSettings((s) => s.agyModel);
   if (!ai) return '';
+  if (ai.id === 'gemini') return `${(ai.models ?? []).includes(agyModel) ? modelLabel(agyModel) : 'Gemini'} con tu cuenta de Google`;
   if (ai.id === 'geminiKey') return `${modelLabel(geminiModel) ?? 'Gemini'} con tu clave`;
   if (ai.id === 'gateway') return `${GATEWAY_MODELS.find((m) => m.id === gatewayModel)?.label ?? 'La IA'} de Vercel`;
   if (ai.id === 'ollama') return `${ollamaModel || ai.account || 'Ollama'} en tu equipo`;

@@ -17,6 +17,9 @@ interface AccountsStore {
   /** Conecta Spotify con la cookie de tu navegador. Devuelve el error, si lo hay. */
   spotifyCookie(value: string): Promise<string | null>;
   loginAi(provider: AiProviderId): Promise<void>;
+  /** Abrir la forma alternativa de conectar Spotify (copiar la sesión del navegador). */
+  spotifyHelp: boolean;
+  setSpotifyHelp(open: boolean): void;
 }
 
 const NAMES: Record<ServiceId, string> = { youtube: 'YouTube Music', spotify: 'Spotify' };
@@ -38,6 +41,8 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
   accounts: { youtube: { connected: false }, spotify: { connected: false } },
   ai: { providers: [] },
   aiChecked: false,
+  spotifyHelp: false,
+  setSpotifyHelp: (spotifyHelp) => set({ spotifyHelp }),
   loading: true,
   busy: null,
   init: async () => {
@@ -62,15 +67,19 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
       set({ accounts });
       const status = accounts[service];
       if (status.connected) useUi.getState().toast(`${NAMES[service]} conectado${status.name ? ` como ${status.name}` : ''}`, 'success');
-      else
+      else if (service === 'spotify') {
+        // Spotify suele rechazar el inicio de sesión dentro de apps: se abre la otra forma, que siempre funciona.
+        set({ spotifyHelp: true });
         useUi
           .getState()
           .toast(
-            service === 'spotify'
-              ? 'No se completó el inicio de sesión en Spotify. Si su página da error, usa «Conéctalo desde tu navegador», bajo el botón.'
-              : `No se completó el inicio de sesión en ${NAMES[service]}.`,
+            status.error
+              ? 'Spotify no deja iniciar sesión dentro de la app. Conéctalo desde tu navegador: abajo tienes los pasos.'
+              : 'No se completó el inicio de sesión en Spotify. Si su página da error, conéctalo desde tu navegador: abajo tienes los pasos.',
             'info',
+            { duration: 9000 },
           );
+      } else useUi.getState().toast(`No se completó el inicio de sesión en ${NAMES[service]}.`, 'info');
     } catch (error) {
       useUi.getState().toast(errorMessage(error), 'error');
     } finally {
@@ -108,6 +117,10 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
       if (status?.signedIn) {
         useSettings.getState().set({ aiProvider: provider });
         useUi.getState().toast(`${status.label} conectado. Lo usaré para entender tus búsquedas.`, 'success');
+      } else if (provider === 'gemini' && status?.installed && status.signedIn === null) {
+        // Antigravity no dice si hay sesión: se confirma con la primera exploración.
+        useSettings.getState().set({ aiProvider: provider });
+        useUi.getState().toast('Entra con tu cuenta de Google en la ventana de Antigravity que se abrió. Después prueba una búsqueda.', 'info', { duration: 9000 });
       } else if (provider !== 'ollama') {
         useUi.getState().toast('Todavía no veo la sesión iniciada. Termina el paso en la ventana que se abrió.', 'info');
       }

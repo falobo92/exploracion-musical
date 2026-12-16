@@ -36,7 +36,7 @@ canción propuesta se comprueba en YouTube Music antes de mostrarse. La app nunc
 | --- | --- | --- | --- |
 | Claude (Pro/Max) | Claude Code | `npm install -g @anthropic-ai/claude-code` | En Ajustes → «Iniciar sesión» (abre `claude auth login`) |
 | ChatGPT (Plus/Pro/Team) | Codex CLI | `npm install -g @openai/codex` | En Ajustes → «Iniciar sesión» (abre la página de OpenAI) |
-| Gemini (cuenta de Google) | Gemini CLI | `npm install -g @google/gemini-cli` | En Ajustes → «Iniciar sesión» (abre `gemini` para elegir «Login with Google») |
+| Gemini (cuenta de Google) | Antigravity CLI (`agy`), el reemplazo de Gemini CLI | Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex` · Linux/macOS: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | En Ajustes → «Iniciar sesión» (abre `agy`, que te lleva a entrar con Google) |
 | Ollama (local, sin cuenta) | Ollama | [ollama.com](https://ollama.com/download) | No hace falta |
 
 - Cada exploración cuenta para los límites de tu plan.

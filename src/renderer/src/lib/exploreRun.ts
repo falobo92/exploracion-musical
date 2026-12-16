@@ -148,7 +148,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
         return p;
       },
       async (error) => {
-        const message = isLoginError(error) ? `${ai.label} no tiene la sesión iniciada.` : errorMessage(error);
+        // El mensaje completo: en el escritorio incluye lo que dijo la herramienta (p. ej. «Please run /login»).
+        const message = errorMessage(error) || `${ai.label} no tiene la sesión iniciada.`;
         story = fromWikipedia(message);
         if (isLoginError(error) && ai.id !== 'gateway' && ai.id !== 'geminiKey') void useAccounts.getState().refreshAi();
         return null;

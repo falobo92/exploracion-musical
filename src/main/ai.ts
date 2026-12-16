@@ -6,7 +6,7 @@ import { shell } from 'electron';
 import { encodeBridgeError } from '@shared/bridge';
 import { PLAN_SCHEMA, buildPlanPrompt, parsePlan, type PlanPromptContext } from '@shared/aiPlan';
 import type { AiPlan, AiPlanRequest, AiProviderId, AiProviderStatus, AiStatus } from '@shared/types';
-import { tierArgs } from '@shared/aiModels';
+import { modelLabel, parseAgyModels, readableDetail, rejectedModel, tierArgs } from '@shared/aiModels';
 
 /**
  * Tu IA con TU cuenta, sin claves ni variables de entorno.
@@ -15,7 +15,8 @@ import { tierArgs } from '@shared/aiModels';
  * equipo las herramientas oficiales de línea de comandos en las que tú iniciaste sesión
  *   · Claude  → Claude Code (`claude -p`, modo sin interfaz documentado)
  *   · ChatGPT → Codex CLI con «Sign in with ChatGPT» (`codex exec`)
- *   · Gemini  → Gemini CLI con tu cuenta de Google (`gemini -p`)
+ *   · Gemini  → Antigravity CLI con tu cuenta de Google (`agy -p`). Reemplazó a Gemini CLI, que
+ *               dejó de aceptar cuentas personales en junio de 2026.
  * Nunca lee tus credenciales: pregunta el estado a la propia herramienta, el inicio de sesión
  * ocurre en el flujo oficial de cada servicio y las peticiones cuentan en los límites de tu plan.
  * Solo se les pide texto: sin herramientas, sin permisos de edición, en una carpeta temporal vacía.
@@ -29,13 +30,18 @@ interface CliSpec {
   install: string;
 }
 
+const IS_WIN = process.platform === 'win32';
+
 export const CLIS: Record<CliId, CliSpec> = {
   claude: { bin: 'claude', label: 'Claude', install: 'npm install -g @anthropic-ai/claude-code' },
   chatgpt: { bin: 'codex', label: 'ChatGPT', install: 'npm install -g @openai/codex' },
-  gemini: { bin: 'gemini', label: 'Gemini', install: 'npm install -g @google/gemini-cli' },
+  // Instaladores oficiales de Antigravity CLI (no hay paquete de npm).
+  gemini: {
+    bin: 'agy',
+    label: 'Gemini',
+    install: IS_WIN ? 'irm https://antigravity.google/cli/install.ps1 | iex' : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+  },
 };
-
-const IS_WIN = process.platform === 'win32';
 const PLAN_TIMEOUT = 180_000;
 const SYSTEM_PROMPT =
   'Eres el curador musical de una app personal de descubrimiento. Respondes solo con el objeto JSON pedido, en español, sin markdown ni texto adicional. No uses herramientas.';
@@ -61,6 +67,7 @@ function searchDirs(): string[] {
       path.join(appData, 'npm'),
       path.join(home, '.local', 'bin'),
       path.join(local, 'Programs', 'OpenAI', 'Codex', 'bin'),
+      path.join(local, 'agy', 'bin'),
       path.join(local, 'Volta', 'bin'),
       path.join(home, 'scoop', 'shims'),
       path.join(home, '.bun', 'bin'),
@@ -190,15 +197,41 @@ function tryJson(text: string): Record<string, unknown> | null {
   }
 }
 
-function geminiHome(): string {
-  return path.join(process.env.GEMINI_CLI_HOME ?? os.homedir(), '.gemini');
+/* Antigravity CLI no tiene «auth status»: la sesión vive en el llavero del sistema. */
+
+/** Carpeta de Antigravity CLI: aparece la primera vez que lo abres. */
+function agyHome(): string {
+  return path.join(os.homedir(), '.gemini', 'antigravity-cli');
+}
+
+/** Lo último que se supo de la sesión al explorar (true: respondió; false: pidió iniciar sesión). */
+let agySession: boolean | null = null;
+/** Mientras inicias sesión en la terminal no se le pregunta nada, para no abrir otra ventana de Google. */
+let agyLoginAt = 0;
+let agyCatalog: { at: number; models: string[]; authError: boolean } | null = null;
+
+const AUTH_RE = /\blog ?in\b|\/login|sign ?in|not logged|not authenticated|unauthenticated|unauthori[sz]ed|credential|oauth|\b401\b/i;
+
+/** Modelos de tu cuenta según `agy models`; si responde, también confirma que hay sesión. */
+async function agyModels(bin: string): Promise<{ models: string[]; authError: boolean }> {
+  if (agyCatalog && Date.now() - agyCatalog.at < 10 * 60_000) return agyCatalog;
+  const out = await run(bin, ['models'], { timeoutMs: 20_000 }).catch(() => null);
+  const text = out ? `${out.stdout}\n${out.stderr}` : '';
+  const models = parseAgyModels(text);
+  agyCatalog = { at: Date.now(), models, authError: !models.length && AUTH_RE.test(text) };
+  return agyCatalog;
 }
 
 async function cliStatus(id: CliId): Promise<AiProviderStatus> {
   const spec = CLIS[id];
   const base: AiProviderStatus = { id, label: spec.label, installed: false, signedIn: false, install: spec.install };
   const bin = findBinary(spec.bin);
-  if (!bin) return base;
+  if (!bin) {
+    if (id === 'gemini' && findBinary('gemini')) {
+      return { ...base, error: 'Google cerró Gemini CLI para cuentas personales. Su reemplazo es Antigravity CLI' };
+    }
+    return base;
+  }
   const status: AiProviderStatus = { ...base, installed: true, signedIn: null, version: await version(bin) };
   try {
     if (id === 'claude') {
@@ -224,10 +257,19 @@ async function cliStatus(id: CliId): Promise<AiProviderStatus> {
       } else {
         status.signedIn = false;
       }
+    } else if (agySession === false) {
+      status.signedIn = false;
+    } else if (!existsSync(agyHome())) {
+      // Nunca se abrió: falta el primer inicio de sesión con Google.
+      status.signedIn = false;
+    } else if (Date.now() - agyLoginAt < 3 * 60_000) {
+      status.signedIn = null;
+      status.account = 'Cuenta de Google';
     } else {
-      // Gemini no tiene «auth status»: la sesión de Google queda guardada en este archivo.
-      status.signedIn = existsSync(path.join(geminiHome(), 'oauth_creds.json'));
-      if (status.signedIn) status.account = 'Cuenta de Google';
+      const { models, authError } = await agyModels(bin);
+      status.models = models;
+      status.signedIn = models.length ? true : authError ? false : agySession;
+      if (status.signedIn !== false) status.account = 'Cuenta de Google';
     }
   } catch (error) {
     status.error = error instanceof Error ? error.message : String(error);
@@ -329,9 +371,12 @@ export async function aiLogin(provider: AiProviderId, ollama: () => Promise<AiPr
     openTerminal(bin, ['auth', 'login']);
     await waitFor(async () => (await cliStatus('claude')).signedIn === true);
   } else {
-    // Gemini: en la terminal elige «Sign in with Google»; la sesión queda guardada para el modo sin interfaz.
+    // Antigravity abre tu navegador para entrar con Google la primera vez; la sesión queda en el llavero.
+    agySession = null;
+    agyCatalog = null;
+    agyLoginAt = Date.now();
     openTerminal(bin, []);
-    await waitFor(async () => existsSync(path.join(geminiHome(), 'oauth_creds.json')));
+    await waitFor(async () => existsSync(agyHome()), 60_000, 2000);
   }
   return aiStatus(ollama, true);
 }
@@ -346,12 +391,18 @@ async function emptyDir(): Promise<string> {
   return workDir;
 }
 
-function notLoggedIn(label: string): Error {
-  return new Error(encodeBridgeError('NOT_LOGGED_IN', `No hay sesión iniciada en ${label}. Conéctala en Ajustes → Inteligencia artificial.`));
+/** Error que no tiene sentido reintentar con otro modelo. */
+class FinalError extends Error {}
+
+function notLoggedIn(label: string, detail = ''): Error {
+  const said = readableDetail(detail).slice(0, 160);
+  return new FinalError(
+    encodeBridgeError('NOT_LOGGED_IN', `No hay sesión iniciada en ${label}${said ? ` (dice: «${said}»)` : ''}. Conéctala en Ajustes → Inteligencia artificial.`),
+  );
 }
 
 function upstream(label: string, detail: string): Error {
-  const clean = detail.replace(/\s+/g, ' ').trim().slice(0, 240);
+  const clean = readableDetail(detail).slice(0, 240);
   return new Error(encodeBridgeError('UPSTREAM', `${label} no pudo responder${clean ? `: ${clean}` : '.'}`));
 }
 
@@ -389,7 +440,7 @@ async function planWithClaude(bin: string, prompt: string, cwd: string, tier?: s
   }
   if (data.is_error === true) {
     const message = String(data.result ?? data.api_error ?? '');
-    if (/log ?in|credential|auth/i.test(message) || data.api_error === 'no_credential') throw notLoggedIn('Claude');
+    if (AUTH_RE.test(message) || data.api_error === 'no_credential') throw notLoggedIn('Claude', message);
     throw upstream('Claude', message);
   }
   const model = mainModel(data.modelUsage);
@@ -410,18 +461,47 @@ function codexModel(): string | undefined {
   }
 }
 
-async function planWithCodex(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
+/**
+ * Los modelos que Codex conoce para tu cuenta: los guarda en ~/.codex/models_cache.json al
+ * consultarlos (el mismo catálogo que muestra /model). Vacío si tu versión no lo guarda.
+ */
+function codexCatalog(): string[] {
+  try {
+    const home = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
+    const data = JSON.parse(readFileSync(path.join(home, 'models_cache.json'), 'utf8')) as unknown;
+    const list = Array.isArray(data) ? data : Array.isArray((data as { models?: unknown })?.models) ? (data as { models: unknown[] }).models : [];
+    return list
+      .filter((m): m is { slug: string; visibility?: unknown } => Boolean(m) && typeof (m as { slug?: unknown }).slug === 'string')
+      .filter((m) => m.visibility !== 'hide' && m.visibility !== 'hidden')
+      .map((m) => m.slug)
+      .filter((slug) => /^[\w.:-]{2,60}$/.test(slug));
+  } catch {
+    return [];
+  }
+}
+
+/** Tu plan de ChatGPT no incluye ese modelo (p. ej. el que Codex trae por defecto). */
+class ModelRejected extends Error {
+  constructor(readonly model: string) {
+    super(model);
+  }
+}
+
+/** El modelo que sí funcionó con tu cuenta después de un rechazo (dura lo que la app esté abierta). */
+let codexWorking: string | undefined;
+
+async function planWithCodex(bin: string, prompt: string, cwd: string, tier?: string, model?: string): Promise<AiPlan> {
   const schemaPath = path.join(cwd, 'plan.schema.json');
   await fs.writeFile(schemaPath, JSON.stringify(PLAN_SCHEMA), 'utf8');
-  const args = ['exec', ...tierArgs('chatgpt', tier), '--json', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--output-schema', schemaPath, '-C', cwd, '-'];
+  const args = ['exec', ...(model ? ['-m', model] : []), ...tierArgs('chatgpt', tier), '--json', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '--output-schema', schemaPath, '-C', cwd, '-'];
   const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: PLAN_TIMEOUT, cwd, key: 'chatgpt' });
   let text = '';
   let error = '';
-  let model: string | undefined;
+  let used: string | undefined;
   for (const line of out.stdout.split(/\r?\n/)) {
     const event = tryJson(line);
     if (!event) continue;
-    if (typeof event.model === 'string') model = event.model;
+    if (typeof event.model === 'string') used = event.model;
     const item = event.item as Record<string, unknown> | undefined;
     if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.text === 'string') text = item.text;
     if (event.type === 'turn.failed' || event.type === 'error') {
@@ -429,25 +509,85 @@ async function planWithCodex(bin: string, prompt: string, cwd: string, tier?: st
       if (typeof e === 'string') error = e;
     }
   }
-  if (text) return { ...parsePlan(text), model: model ?? codexModel() };
+  if (text) return { ...parsePlan(text), model: used ?? model ?? codexModel() };
   const detail = error || out.stderr || out.stdout;
-  if (/not logged in|codex login|unauthorized|401/i.test(detail)) throw notLoggedIn('ChatGPT');
+  const rejected = rejectedModel(detail);
+  if (rejected !== null) throw new ModelRejected(rejected || model || codexModel() || '');
+  if (/not logged in|codex login|unauthorized|\b401\b/i.test(detail)) throw notLoggedIn('ChatGPT', detail);
   throw upstream('ChatGPT', detail);
 }
 
-async function planWithGemini(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
-  const args = [...tierArgs('gemini', tier), '-o', 'json', '--approval-mode', 'plan', '--skip-trust', '-p', ''];
-  // GOOGLE_GENAI_USE_GCA: usa la sesión de Google ya guardada (la del inicio de sesión en la terminal).
-  const out = await run(bin, args, { input: `${SYSTEM_PROMPT}\n\n${prompt}`, timeoutMs: PLAN_TIMEOUT, cwd, key: 'gemini', env: { GOOGLE_GENAI_USE_GCA: 'true' } });
-  const data = tryJson(out.stdout);
-  if (data && typeof data.response === 'string' && data.response.trim()) {
-    const stats = data.stats as Record<string, unknown> | undefined;
-    return { ...parsePlan(data.response), model: mainModel(stats?.models) };
+/** Si tu plan no incluye el modelo por defecto de Codex, prueba con los de tu catálogo. */
+async function planWithCodexFallback(bin: string, prompt: string, cwd: string, tier?: string): Promise<AiPlan> {
+  try {
+    return await planWithCodex(bin, prompt, cwd, tier, codexWorking);
+  } catch (error) {
+    if (!(error instanceof ModelRejected)) throw error;
+    const tried = new Set([error.model, codexWorking].filter(Boolean) as string[]);
+    for (const candidate of codexCatalog().filter((slug) => !tried.has(slug)).slice(0, 3)) {
+      try {
+        const plan = await planWithCodex(bin, prompt, cwd, tier, candidate);
+        codexWorking = candidate;
+        return plan;
+      } catch (next) {
+        if (!(next instanceof ModelRejected)) throw next;
+        tried.add(candidate);
+      }
+    }
+    const name = modelLabel(error.model) ?? 'el modelo';
+    throw new FinalError(
+      encodeBridgeError(
+        'UPSTREAM',
+        `Tu plan de ChatGPT no incluye ${name}, el que Codex usa por defecto. Actualiza Codex (npm install -g @openai/codex@latest), ábrelo en una terminal con «codex» y elige otro modelo con /model.`,
+      ),
+    );
   }
-  const err = tryJson(out.stderr) ?? data;
-  const message = String((err?.error as Record<string, unknown> | undefined)?.message ?? out.stderr ?? '');
-  if (out.code === 41 || /auth|log ?in|authorization/i.test(message)) throw notLoggedIn('Gemini');
-  throw upstream('Gemini', message);
+}
+
+/** El primer objeto JSON del texto (por si la herramienta escribe algo antes o después). */
+function jsonIn(text: string): Record<string, unknown> | null {
+  const direct = tryJson(text);
+  if (direct) return direct;
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  return start >= 0 && end > start ? tryJson(text.slice(start, end + 1)) : null;
+}
+
+async function planWithAgy(bin: string, prompt: string, cwd: string, model?: string, withSchema = true): Promise<AiPlan> {
+  // El texto va en -p y la entrada se cierra enseguida: sin terminal, agy no debe esperar nada.
+  const args = ['-p', `${SYSTEM_PROMPT}\n\n${prompt}`, '--output-format', 'json'];
+  if (withSchema) {
+    const schemaPath = path.join(cwd, 'plan.schema.json');
+    await fs.writeFile(schemaPath, JSON.stringify(PLAN_SCHEMA), 'utf8');
+    args.push('--json-schema', schemaPath);
+  }
+  const slug = typeof model === 'string' && /^[a-z0-9][\w.-]{1,80}$/i.test(model) ? model : undefined;
+  if (slug) args.push('--model', slug);
+  const out = await run(bin, args, { timeoutMs: PLAN_TIMEOUT, cwd, key: 'gemini' });
+  const data = jsonIn(out.stdout);
+  const used = (data && typeof data.model === 'string' ? data.model : undefined) ?? slug;
+  if (data?.structured_output && typeof data.structured_output === 'object') {
+    agySession = true;
+    return { ...parsePlan(data.structured_output), model: used };
+  }
+  if (data && typeof data.response === 'string' && data.response.trim()) {
+    agySession = true;
+    return { ...parsePlan(data.response), model: used };
+  }
+  const err = data?.error;
+  const errText = typeof err === 'string' ? err : err && typeof err === 'object' ? JSON.stringify(err) : '';
+  const detail = [errText, out.stderr, data ? '' : out.stdout].filter(Boolean).join(' ').trim();
+  if (withSchema && out.code !== 0 && /schema/i.test(detail)) return planWithAgy(bin, prompt, cwd, model, false);
+  if (AUTH_RE.test(detail)) {
+    agySession = false;
+    agyCatalog = null;
+    throw notLoggedIn('Gemini', detail);
+  }
+  if (/quota|rate.?limit|resource.?exhausted|\b429\b/i.test(detail)) {
+    throw new FinalError(encodeBridgeError('UPSTREAM', 'Llegaste al límite de uso de tu cuenta de Google en Antigravity por ahora. Prueba más tarde o elige otro modelo en Ajustes.'));
+  }
+  if (!detail) throw upstream('Gemini', 'Antigravity terminó sin dar una respuesta. Actualízalo volviendo a ejecutar su instalador y prueba otra vez.');
+  throw upstream('Gemini', detail);
 }
 
 export async function aiPlan(
@@ -465,13 +605,13 @@ export async function aiPlan(
   const prompt = buildPlanPrompt(request, ctx);
   const cwd = await emptyDir();
   const ask = (level?: string) =>
-    provider === 'claude' ? planWithClaude(bin, prompt, cwd, level) : provider === 'chatgpt' ? planWithCodex(bin, prompt, cwd, level) : planWithGemini(bin, prompt, cwd, level);
+    provider === 'claude' ? planWithClaude(bin, prompt, cwd, level) : provider === 'chatgpt' ? planWithCodexFallback(bin, prompt, cwd, level) : planWithAgy(bin, prompt, cwd, level);
   if (!tier) return ask();
   try {
     return await ask(tier);
   } catch (error) {
     // Una versión antigua de la herramienta puede no conocer el modelo pedido: se reintenta con el suyo.
-    if (/NOT_LOGGED_IN/.test(String(error instanceof Error ? error.message : error))) throw error;
+    if (error instanceof FinalError) throw error;
     return ask();
   }
 }

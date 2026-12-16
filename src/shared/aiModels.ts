@@ -1,7 +1,7 @@
 import type { AiProviderId } from './types';
 
 /**
- * Qué modelo usa cada IA. Con suscripción (Claude, ChatGPT, Gemini CLI) no se paga por consulta:
+ * Qué modelo usa cada IA. Con suscripción (Claude, ChatGPT) no se paga por consulta:
  * el modelo más avanzado escribe mejor, pero tarda más y gasta antes el límite de uso del plan.
  * Se eligen por nivel y no por nombre exacto, porque los nombres cambian cada pocos meses y cada
  * herramienta sabe cuál es hoy su «Opus», su «Pro» o su razonamiento «alto».
@@ -14,8 +14,8 @@ export interface TierChoice {
   hint: string;
 }
 
-/** Proveedores de escritorio que se eligen por nivel. */
-export type TieredProvider = 'claude' | 'chatgpt' | 'gemini';
+/** Proveedores de escritorio que se eligen por nivel (Gemini, con Antigravity, elige de tu lista de modelos). */
+export type TieredProvider = 'claude' | 'chatgpt';
 
 export const TIER_CHOICES: Record<TieredProvider, TierChoice[]> = {
   claude: [
@@ -30,17 +30,10 @@ export const TIER_CHOICES: Record<TieredProvider, TierChoice[]> = {
     { id: 'balanced', label: 'Normal', hint: 'Razonamiento medio' },
     { id: 'fast', label: 'Rápido', hint: 'Razonamiento bajo: responde antes y gasta menos' },
   ],
-  gemini: [
-    { id: '', label: 'Automático', hint: 'Gemini CLI elige según la pregunta' },
-    { id: 'best', label: 'Pro', hint: 'El más avanzado: más lento y con menos usos diarios' },
-    { id: 'balanced', label: 'Flash', hint: 'Equilibrado y rápido' },
-    { id: 'fast', label: 'Flash-Lite', hint: 'El más rápido y el que más usos diarios tiene' },
-  ],
 };
 
 const CLAUDE_ALIAS: Record<ModelTier, string> = { best: 'opus', balanced: 'sonnet', fast: 'haiku' };
 const CODEX_EFFORT: Record<ModelTier, string> = { best: 'high', balanced: 'medium', fast: 'low' };
-const GEMINI_ALIAS: Record<ModelTier, string> = { best: 'pro', balanced: 'flash', fast: 'flash-lite' };
 
 export function isTier(value: unknown): value is ModelTier {
   return value === 'best' || value === 'balanced' || value === 'fast';
@@ -50,8 +43,24 @@ export function isTier(value: unknown): value is ModelTier {
 export function tierArgs(provider: TieredProvider, tier: unknown): string[] {
   if (!isTier(tier)) return [];
   if (provider === 'claude') return ['--model', CLAUDE_ALIAS[tier]];
-  if (provider === 'chatgpt') return ['-c', `model_reasoning_effort=${CODEX_EFFORT[tier]}`];
-  return ['-m', GEMINI_ALIAS[tier]];
+  return ['-c', `model_reasoning_effort=${CODEX_EFFORT[tier]}`];
+}
+
+/**
+ * Modelos que lista `agy models` (Antigravity CLI): identificadores como «gemini-3.1-pro-high» o
+ * «claude-sonnet-5-5-low». Se toman del texto, sea tabla o JSON; los nombres «bonitos» se ignoran.
+ */
+export function parseAgyModels(text: string): string[] {
+  const found = text.match(/\b(?:gemini|claude|gpt)(?:[-.][a-z0-9]+)+\b/g) ?? [];
+  return [...new Set(found)].slice(0, 24);
+}
+
+const EFFORTS: Record<string, string> = { none: 'sin pensar', minimal: 'mínimo', low: 'rápido', medium: 'normal', high: 'a fondo', xhigh: 'muy a fondo', max: 'máximo' };
+
+/** El nivel de esfuerzo al final de un identificador de Antigravity («…-high» → «a fondo»). */
+export function effortLabel(id: string): string | undefined {
+  const level = id.match(/-(none|minimal|low|medium|high|xhigh|max)$/)?.[1];
+  return level ? EFFORTS[level] : undefined;
 }
 
 /** Familia de un modelo de Gemini por su id (para elegir el mejor de cada una). */
@@ -72,7 +81,7 @@ export function modelLabel(id: string | undefined): string | undefined {
   if (!id) return undefined;
   let raw = id.trim().replace(/^models\//, '').replace(/^[a-z]+\//, '');
   if (!raw) return undefined;
-  raw = raw.replace(/:latest$/, '').replace(/-\d{8}$/, '');
+  raw = raw.replace(/:latest$/, '').replace(/-\d{8}$/, '').replace(/-(none|minimal|low|medium|high|xhigh|max)$/, '');
   const isPreview = /-(preview|exp)(-[\w.-]+)?$/.test(raw);
   raw = raw.replace(/-(preview|exp)(-[\w.-]+)?$/, '');
   if (/^gpt-/i.test(raw)) {
@@ -91,5 +100,25 @@ function cap(word: string): string {
 
 /** Proveedores para los que se elige por nivel en el escritorio. */
 export function isTiered(provider: AiProviderId): provider is TieredProvider {
-  return provider === 'claude' || provider === 'chatgpt' || provider === 'gemini';
+  return provider === 'claude' || provider === 'chatgpt';
+}
+
+/** El texto útil de un error, aunque venga envuelto en JSON («{"error":{"message":"…"}}»). */
+export function readableDetail(detail: string): string {
+  const text = detail.trim();
+  const messages = [...text.matchAll(/"(?:message|detail)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => {
+    try {
+      return JSON.parse(`"${m[1]}"`) as string;
+    } catch {
+      return m[1];
+    }
+  });
+  const best = messages.filter((m) => !/^\s*[{[]/.test(m)).pop();
+  return (best ?? text).replace(/\s+/g, ' ').trim();
+}
+
+/** El modelo que tu plan de ChatGPT no incluye, según el error de Codex; null si el error es otro. */
+export function rejectedModel(detail: string): string | null {
+  if (!/model_not_found|not_in_accessible_catalog|not supported when using Codex with a ChatGPT account/i.test(detail)) return null;
+  return detail.match(/The '([^']+)' model/)?.[1] ?? '';
 }

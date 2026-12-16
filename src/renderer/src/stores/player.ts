@@ -44,6 +44,8 @@ const IDLE: PlayerState = { videoId: null, status: 'idle', position: 0, duration
 let unshuffled: Track[] | null = null;
 let recordedFor: string | null = null;
 let consecutiveErrors = 0;
+/** Ya se avisó de la verificación de YouTube en curso. */
+let verifyNotified = false;
 let loadToken = 0;
 
 /** Copia el videoId resuelto a todos los lugares donde vive la pista. */
@@ -116,8 +118,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           recordedFor = current.id;
           useLibrary.getState().addHistory(current);
         }
+        if (state.verifying && !verifyNotified) {
+          verifyNotified = true;
+          useUi.getState().toast('YouTube pide comprobar que eres una persona. Resuélvelo en la ventana que se abrió y la canción seguirá sola.', 'info', { duration: 15_000 });
+        }
+        if (!state.verifying) verifyNotified = false;
         if (state.status === 'error') {
-          useUi.getState().toast(`No se pudo reproducir “${current.title}”. Paso a la siguiente.`, 'error');
+          useUi.getState().toast(`No se pudo reproducir “${current.title}”${state.error ? ` (${state.error.replace(/\.$/, '')})` : ''}. Paso a la siguiente.`, 'error');
           if (++consecutiveErrors < 5) setTimeout(() => void get().next(true), 1200);
         }
       });

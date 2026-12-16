@@ -109,11 +109,36 @@ export class AccountsManager {
       };
       win.webContents.on('did-navigate', (_e, url) => void checkDone(url));
       win.webContents.on('did-navigate-in-page', (_e, url) => void checkDone(url));
+
+      // Spotify a veces rechaza el inicio de sesión dentro de apps («Ha habido un error…»): si
+      // aparece ese aviso, se cierra la ventana y la app ofrece conectarlo desde tu navegador.
+      let blocked = false;
+      const probe =
+        service === 'spotify'
+          ? setInterval(() => {
+              if (win.isDestroyed() || closingSoon || blocked) return;
+              if (!/^https:\/\/accounts\.spotify\.com\//.test(win.webContents.getURL())) return;
+              void win.webContents
+                .executeJavaScript('document.body ? document.body.innerText.slice(0, 4000) : ""', true)
+                .then((text: unknown) => {
+                  if (blocked || !/Ha habido un error|Se ha producido un error|Something went wrong|An error occurred/i.test(String(text))) return;
+                  blocked = true;
+                  setTimeout(() => !win.isDestroyed() && win.close(), 1800);
+                })
+                .catch(() => undefined);
+            }, 1500)
+          : null;
+
       win.on('closed', () => {
+        if (probe) clearInterval(probe);
         this.#loginWindow = null;
         if (service === 'youtube') this.youtube.invalidate();
         else this.spotify.forgetToken();
-        void this.#refreshAndNotify().then(resolve);
+        void this.#refreshAndNotify().then((state) => {
+          if (blocked && !state.spotify.connected) {
+            resolve({ ...state, spotify: { ...state.spotify, error: 'Spotify no dejó iniciar sesión dentro de la app.' } });
+          } else resolve(state);
+        });
       });
       void win.loadURL(LOGIN_URLS[service]);
     });

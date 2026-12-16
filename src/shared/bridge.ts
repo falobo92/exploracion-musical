@@ -87,7 +87,7 @@ export interface AtlasBridge {
   };
 
   /**
-   * Tu IA, con tu cuenta y sin claves: Claude Code, Codex (ChatGPT) o Gemini CLI instalados
+   * Tu IA, con tu cuenta y sin claves: Claude Code, Codex (ChatGPT) o Antigravity CLI (Gemini) instalados
    * en tu equipo, u Ollama local. La app nunca ve tus credenciales.
    */
   ai: {

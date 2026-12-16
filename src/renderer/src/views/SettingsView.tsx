@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
 import { GATEWAY_MODELS, type AiProviderStatus, type ServiceId } from '@shared/types';
-import { TIER_CHOICES, isTiered, type TieredProvider } from '@shared/aiModels';
+import { TIER_CHOICES, effortLabel, isTiered, modelLabel, type TieredProvider } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
@@ -68,7 +68,7 @@ function CopyCommand({ command }: { command: string }) {
 const AI_NOTES: Record<string, string> = {
   claude: 'Usa Claude Code con tu cuenta de Claude (Pro o Max).',
   chatgpt: 'Usa Codex con tu cuenta de ChatGPT (Plus, Pro o Team).',
-  gemini: 'Usa Gemini CLI con tu cuenta de Google.',
+  gemini: 'Usa Antigravity CLI, el reemplazo de Gemini CLI, con tu cuenta de Google (gratis, AI Pro o AI Ultra).',
   ollama: 'Un modelo que corre en tu equipo, sin cuenta.',
   gateway: 'La AI Gateway de tu cuenta de Vercel. Su crédito gratis pide una tarjeta registrada en Vercel.',
   geminiKey: 'Gemini de Google con tu clave gratis de AI Studio. Sin tarjeta; funciona también en el celular.',
@@ -94,11 +94,33 @@ function TierModel({ provider }: { provider: TieredProvider }) {
   const tier = useSettings((s) => s.aiTiers[provider] ?? '');
   return (
     <ModelPicker
-      label={`Modelo de ${provider === 'chatgpt' ? 'ChatGPT' : provider === 'claude' ? 'Claude' : 'Gemini'}`}
+      label={`Modelo de ${provider === 'chatgpt' ? 'ChatGPT' : 'Claude'}`}
       value={tier}
       options={TIER_CHOICES[provider]}
       onChange={(v) => useSettings.getState().set({ aiTiers: { ...useSettings.getState().aiTiers, [provider]: v } })}
       note="Con tu suscripción no pagas por consulta: cada exploración cuenta para tu límite de uso."
+    />
+  );
+}
+
+/** Los modelos que tu cuenta de Google tiene en Antigravity (los lista `agy models`). */
+function AgyModel({ models }: { models: string[] }) {
+  const model = useSettings((s) => s.agyModel);
+  if (!models.length) return null;
+  const options = [
+    { id: '', label: 'Automático', hint: 'El modelo que Antigravity use por defecto' },
+    ...models.slice(0, 12).map((m) => {
+      const effort = effortLabel(m);
+      return { id: m, label: `${modelLabel(m) ?? m}${effort ? ` · ${effort}` : ''}`, hint: `Usa «${m}» con tu cuenta de Google` };
+    }),
+  ];
+  return (
+    <ModelPicker
+      label="Modelo de Antigravity"
+      value={models.includes(model) ? model : ''}
+      options={options}
+      onChange={(v) => useSettings.getState().set({ agyModel: v })}
+      note="Con tu cuenta no pagas por consulta: cada exploración cuenta para tu límite de uso."
     />
   );
 }
@@ -120,11 +142,13 @@ function OllamaModel({ models }: { models: string[] }) {
 function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
   if (p.id === 'geminiKey' && !p.signedIn) return { text: 'Falta pegar tu clave', tone: 'muted' };
   if (!p.installed) {
+    if (p.error) return { text: p.error, tone: 'warn' };
     const text = p.id === 'ollama' ? 'No detectado' : p.id === 'gateway' ? 'Se activa al desplegar en Vercel' : 'No instalado';
     return { text, tone: 'muted' };
   }
   if (p.error) return { text: p.error, tone: 'warn' };
   if (p.signedIn === false) return { text: 'Instalado · falta iniciar sesión', tone: 'warn' };
+  if (p.signedIn === null) return { text: ['Instalado', p.account, 'la sesión se comprueba al explorar'].filter(Boolean).join(' · '), tone: 'ok' };
   return { text: ['Conectado', p.account, p.version].filter(Boolean).join(' · '), tone: 'ok' };
 }
 
@@ -157,6 +181,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         {provider.id === 'gateway' && usable && <GatewayModel />}
         {active && usable && isTiered(provider.id) && <TierModel provider={provider.id} />}
         {active && usable && provider.id === 'ollama' && <OllamaModel models={provider.models ?? []} />}
+        {active && usable && provider.id === 'gemini' && <AgyModel models={provider.models ?? []} />}
         {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
@@ -166,7 +191,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
               </button>
             ) : (
               <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
-                Instálalo en una terminal: <CopyCommand command={provider.install} />
+                {provider.install.startsWith('irm ') ? 'Instálalo en PowerShell:' : 'Instálalo en una terminal:'} <CopyCommand command={provider.install} />
               </span>
             )}
           </div>
@@ -264,6 +289,8 @@ const SERVICES: Array<{ id: ServiceId; name: string; text: string }> = [
 
 /** Plan B de Spotify: copiar la cookie «sp_dc» de tu navegador, donde ya iniciaste sesión. */
 function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
+  const ref = useRef<HTMLFormElement>(null);
+  useEffect(() => ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), []);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const busy = useAccounts((s) => s.busy === 'spotify');
@@ -275,7 +302,7 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
     else onDone();
   };
   return (
-    <form onSubmit={(e) => void submit(e)} className="mt-2.5 rounded-lg border border-line bg-sunken/50 p-3.5">
+    <form ref={ref} onSubmit={(e) => void submit(e)} className="mt-2.5 rounded-lg border border-line bg-sunken/50 p-3.5">
       <ol className="list-decimal space-y-1 pl-4 text-[12.5px] leading-relaxed text-ink-2">
         <li>
           En Chrome o Edge abre{' '}
@@ -326,7 +353,13 @@ function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: str
   const account = useAccounts((s) => s.accounts[id]);
   const loading = useAccounts((s) => s.loading);
   const busy = useAccounts((s) => s.busy === id);
-  const [cookie, setCookie] = useState(false);
+  const help = useAccounts((s) => id === 'spotify' && s.spotifyHelp);
+  const [manual, setManual] = useState(false);
+  const cookie = manual || help;
+  const setCookie = (open: boolean) => {
+    setManual(open);
+    if (!open) useAccounts.getState().setSpotifyHelp(false);
+  };
   return (
     <div className="border-b border-line py-3.5 last:border-0">
       <div className="flex items-center gap-4">
@@ -360,7 +393,7 @@ function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: str
           )}
         </div>
       </div>
-      {cookie && !account.connected && <SpotifyCookieForm onDone={() => setCookie(false)} />}
+      {cookie && !account.connected && isDesktop && <SpotifyCookieForm onDone={() => setCookie(false)} />}
     </div>
   );
 }

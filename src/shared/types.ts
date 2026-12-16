@@ -88,6 +88,8 @@ export interface PlayerState {
   /** Se está reproduciendo un anuncio (cuentas sin Premium). */
   isAd: boolean;
   error?: string;
+  /** YouTube pidió una verificación (captcha o consentimiento) en una ventana aparte. */
+  verifying?: boolean;
 }
 
 /** Comandos que llegan "desde fuera" (teclas multimedia, fin de pista, bandeja). */
@@ -137,7 +139,7 @@ export type Popularity = 'hidden' | 'cult' | 'any' | 'known';
 /**
  * Asistentes de IA que la app puede usar con TU cuenta, sin claves:
  * se apoya en las herramientas oficiales de línea de comandos que inicias tú
- * (Claude Code, Gemini CLI, Codex CLI con ChatGPT) o en Ollama local.
+ * (Claude Code, Antigravity CLI para Gemini, Codex CLI con ChatGPT) o en Ollama local.
  * En la versión web: Gemini con tu clave gratis de Google AI Studio (`geminiKey`) o la AI Gateway
  * de tu cuenta de Vercel (`gateway`).
  */
