@@ -1,7 +1,7 @@
-# Instaladores de la app de escritorio (Windows, Mac y Linux).
+# Instaladores de la app de escritorio (Windows y Linux).
 # Se arman solos al subir cambios a main (o a mano desde la pestaña Actions) y quedan
 # como archivos descargables en cada ejecución. Con una etiqueta v* (p. ej. v2.0.1) además
-# se publica una «Release» con los tres instaladores.
+# se publica una «Release» con los instaladores.
 name: Instaladores de escritorio
 
 on:
@@ -28,7 +28,6 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, script: dist:win, files: 'release/*.exe' }
-          - { name: Mac, os: macos-latest, script: dist:mac, files: 'release/*.dmg' }
           - { name: Linux, os: ubuntu-latest, script: dist:linux, files: 'release/*.AppImage' }
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +62,6 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Publicar la versión
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Atlas Sónico $GITHUB_REF_NAME" --notes "Instaladores de Atlas Sónico para Windows, Mac y Linux."
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Atlas Sónico $GITHUB_REF_NAME" --notes "Instaladores de Atlas Sónico para Windows y Linux."
         env:
           GH_TOKEN: ${{ github.token }}

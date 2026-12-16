@@ -86,18 +86,15 @@ La forma fácil, sin instalar nada para compilar:
 2. Abre la ejecución más reciente con el tilde verde y baja hasta **Artifacts**.
 3. Descarga el de tu sistema (hace falta haber iniciado sesión en GitHub):
    - **AtlasSonico-Windows**: dentro viene `AtlasSonico-<versión>-setup.exe`.
-   - **AtlasSonico-Mac**: `…-mac-arm64.dmg` para Mac con chip Apple (M1 en adelante), `…-mac-x64.dmg` para Mac con Intel.
    - **AtlasSonico-Linux**: `…-linux-x64.AppImage` (dale permiso de ejecución y ábrelo).
 4. Descomprime el .zip y abre el instalador.
 
 Los instaladores no llevan firma de pago, así que el sistema avisa la primera vez:
 
 - **Windows** («Windows protegió su PC»): «Más información» → «Ejecutar de todas formas».
-- **Mac** («no se puede abrir porque es de un desarrollador no identificado»): clic derecho en la app → «Abrir» →
-  «Abrir». Si no aparece la opción, ve a Ajustes del Sistema → Privacidad y seguridad → «Abrir igualmente».
 
 Se generan solos cada vez que se suben cambios a `main`. Con una etiqueta `v*` (por ejemplo `v2.0.1`) además
-se publica una versión en **Releases** con los tres instaladores, que no caduca (los de Actions duran 30 días).
+se publica una versión en **Releases** con los instaladores, que no caduca (los de Actions duran 30 días).
 
 Una vez instalada: Ajustes → Cuentas para tu YouTube Music, y Ajustes → Inteligencia artificial para tu
 Claude, ChatGPT o Gemini (instala antes su herramienta, ver la tabla de arriba).
