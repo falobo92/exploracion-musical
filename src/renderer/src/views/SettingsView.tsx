@@ -1,0 +1,284 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Check, Copy, RefreshCw } from 'lucide-react';
+import type { AiProviderStatus, ServiceId } from '@shared/types';
+import { cx } from '@/lib/cx';
+import { bridge, isDesktop } from '@/platform/bridge';
+import { pickAi, useAccounts } from '@/stores/accounts';
+import { useSettings } from '@/stores/settings';
+import { useUi } from '@/stores/ui';
+import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
+
+const isMac = /Mac/.test(navigator.platform);
+const MOD = isMac ? '⌘' : 'Ctrl';
+
+const SHORTCUTS: Array<[ReactNode, string]> = [
+  [<Kbd key="k">{MOD} K</Kbd>, 'Buscar'],
+  [<Kbd key="sp">Espacio</Kbd>, 'Reproducir o pausar'],
+  [<Kbd key="ar">← →</Kbd>, 'Retroceder o avanzar 10 s'],
+  [<Kbd key="nx">{MOD} ← →</Kbd>, 'Anterior o siguiente'],
+  [<Kbd key="v">↑ ↓</Kbd>, 'Volumen'],
+  [<Kbd key="l">L</Kbd>, 'Favorita la que suena'],
+  [<Kbd key="q">Q</Kbd>, 'Reproduciendo y cola'],
+  [<Kbd key="r">Shift R</Kbd>, 'Radio de la que suena'],
+  [<Kbd key="n">1 – 4</Kbd>, 'Cambiar de sección'],
+];
+
+function Section({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
+  return (
+    <section className="border-t border-line pt-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="font-display text-[28px] leading-none text-ink">{title}</h2>
+          {description && <p className="mt-2 max-w-[560px] text-[13px] leading-relaxed text-ink-2">{description}</p>}
+        </div>
+        {aside}
+      </div>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function CopyCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-sunken py-0.5 pl-2 pr-0.5">
+      <code className="select-text truncate font-mono text-[11.5px] text-ink-2">{command}</code>
+      <IconButton
+        size="xs"
+        label={copied ? 'Copiado' : 'Copiar comando'}
+        onClick={() =>
+          void navigator.clipboard.writeText(command).then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1600);
+          })
+        }
+      >
+        {copied ? <Check size={13} className="text-ok" /> : <Copy size={13} />}
+      </IconButton>
+    </span>
+  );
+}
+
+const AI_NOTES: Record<string, string> = {
+  claude: 'Usa Claude Code con tu cuenta de Claude (Pro o Max).',
+  chatgpt: 'Usa Codex con tu cuenta de ChatGPT (Plus, Pro o Team).',
+  gemini: 'Usa Gemini CLI con tu cuenta de Google.',
+  ollama: 'Un modelo que corre en tu equipo, sin cuenta.',
+};
+
+function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
+  if (!p.installed) return { text: p.id === 'ollama' ? 'No detectado' : 'No instalado', tone: 'muted' };
+  if (p.error) return { text: p.error, tone: 'warn' };
+  if (p.signedIn === false) return { text: 'Instalado · falta iniciar sesión', tone: 'warn' };
+  return { text: ['Conectado', p.account, p.version].filter(Boolean).join(' · '), tone: 'ok' };
+}
+
+function AiRow({ provider, active }: { provider: AiProviderStatus; active: boolean }) {
+  const busy = useAccounts((s) => s.busy === provider.id);
+  const state = aiState(provider);
+  const usable = provider.installed && provider.signedIn !== false;
+  return (
+    <div className="flex items-center gap-4 border-b border-line py-3.5">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={active}
+        aria-label={`Usar ${provider.label}`}
+        disabled={!usable}
+        onClick={() => useSettings.getState().set({ aiProvider: provider.id })}
+        className={cx('grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-30', active ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
+      >
+        {active && <span className="size-2.5 rounded-full bg-accent" />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[14px] font-medium text-ink">{provider.label}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
+            <span className={cx('size-1.5 shrink-0 rounded-full', state.tone === 'ok' ? 'bg-ok' : state.tone === 'warn' ? 'bg-[#c98a1b]' : 'bg-line-2')} />
+            <span className="truncate">{state.text}</span>
+          </span>
+        </div>
+        <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
+        {!provider.installed && provider.install && (
+          <div className="mt-1.5">
+            {provider.install.startsWith('http') ? (
+              <button type="button" className="text-[12.5px] text-accent hover:underline" onClick={() => void bridge.system.openExternal(provider.install!)}>
+                Descargar
+              </button>
+            ) : (
+              <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+                Instálalo en una terminal: <CopyCommand command={provider.install} />
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="shrink-0">
+        {provider.installed && provider.signedIn === false && provider.id !== 'ollama' ? (
+          <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
+            {busy ? 'Esperando…' : 'Iniciar sesión'}
+          </Button>
+        ) : usable && !active ? (
+          <Button size="sm" variant="ghost" onClick={() => useSettings.getState().set({ aiProvider: provider.id })}>
+            Usar
+          </Button>
+        ) : active ? (
+          <span className="text-[12.5px] font-medium text-accent">En uso</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function AiSection() {
+  const ai = useAccounts((s) => s.ai);
+  const checked = useAccounts((s) => s.aiChecked);
+  const preferred = useSettings((s) => s.aiProvider);
+  const active = pickAi(ai, preferred);
+  const [checking, setChecking] = useState(false);
+  return (
+    <Section
+      title="Inteligencia artificial"
+      description={
+        <>
+          Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. Usa <b className="font-medium text-ink">tu propia cuenta</b>: Atlas Sónico
+          llama a la herramienta oficial de cada servicio instalada en tu equipo; nunca ve tu contraseña ni usa claves de API. Cada búsqueda cuenta para los límites de tu plan.
+        </>
+      }
+      aside={
+        <IconButton
+          label="Buscar de nuevo"
+          onClick={() => {
+            setChecking(true);
+            void useAccounts.getState().refreshAi().finally(() => setChecking(false));
+          }}
+        >
+          {checking ? <Spinner /> : <RefreshCw size={16} />}
+        </IconButton>
+      }
+    >
+      {!checked ? (
+        <div className="flex items-center gap-2 py-4 text-[13px] text-ink-3">
+          <Spinner /> Buscando Claude, ChatGPT, Gemini y Ollama en este equipo…
+        </div>
+      ) : (
+        <div role="radiogroup" aria-label="IA para explorar">
+          {ai.providers.map((p) => (
+            <AiRow key={p.id} provider={p} active={active?.id === p.id} />
+          ))}
+          <div className="flex items-center gap-4 py-3.5">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={preferred === 'none'}
+              aria-label="No usar IA"
+              onClick={() => useSettings.getState().set({ aiProvider: 'none' })}
+              className={cx('grid size-[18px] shrink-0 place-items-center rounded-full border', preferred === 'none' ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
+            >
+              {preferred === 'none' && <span className="size-2.5 rounded-full bg-accent" />}
+            </button>
+            <div>
+              <div className="text-[14px] text-ink">Sin IA</div>
+              <p className="text-[12.5px] text-ink-3">Las frases se interpretan con reglas sencillas y la nota viene de Wikipedia.</p>
+            </div>
+          </div>
+        </div>
+      )}
+      {!isDesktop && <p className="mt-2 text-[12.5px] text-ink-3">En el navegador solo está disponible Ollama. Claude, ChatGPT y Gemini funcionan en la app de escritorio.</p>}
+    </Section>
+  );
+}
+
+const SERVICES: Array<{ id: ServiceId; name: string; text: string }> = [
+  { id: 'youtube', name: 'YouTube Music', text: 'Reproduce con tu cuenta (sin anuncios si tienes Premium), tus listas y «Me gusta». Sin conectar también funciona, de forma anónima.' },
+  { id: 'spotify', name: 'Spotify', text: 'Busca en su catálogo, abre tus listas y guarda exploraciones como listas de Spotify. El audio suena vía YouTube Music.' },
+];
+
+function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: string }) {
+  const account = useAccounts((s) => s.accounts[id]);
+  const loading = useAccounts((s) => s.loading);
+  const busy = useAccounts((s) => s.busy === id);
+  return (
+    <div className="flex items-center gap-4 border-b border-line py-3.5 last:border-0">
+      <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2">
+        {account.avatar ? <img src={account.avatar} alt="" className="size-full object-cover" /> : name[0]}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[14px] font-medium text-ink">{name}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
+            <span className={cx('size-1.5 shrink-0 rounded-full', account.connected ? 'bg-ok' : 'bg-line-2')} />
+            <span className="truncate">{loading ? 'Comprobando…' : account.connected ? ['Conectado', account.name, account.plan].filter(Boolean).join(' · ') : 'Sin conectar'}</span>
+          </span>
+        </div>
+        <p className="text-[12.5px] text-ink-3">{account.error ?? text}</p>
+      </div>
+      <div className="shrink-0">
+        {account.connected ? (
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void useAccounts.getState().logout(id)}>
+            Desconectar
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" disabled={!isDesktop || busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().login(id)}>
+            {busy ? 'Esperando…' : 'Conectar'}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function SettingsView() {
+  const continueWithRadio = useSettings((s) => s.continueWithRadio);
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    void bridge.system.version().then(setVersion).catch(() => undefined);
+  }, []);
+
+  return (
+    <div data-scroll className="h-full overflow-y-auto">
+      <div className="mx-auto flex max-w-[760px] flex-col gap-10 px-5 pb-20 pt-8 sm:px-8">
+        <h1 className="font-display text-[44px] leading-none text-ink">Ajustes</h1>
+
+        <AiSection />
+
+        <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. La sesión queda solo en este equipo; desconectar aquí no cierra tu sesión en otros lugares.">
+          {SERVICES.map((s) => (
+            <ServiceRow key={s.id} {...s} />
+          ))}
+        </Section>
+
+        <Section title="Reproducción">
+          <div className="flex items-center justify-between gap-4 py-1">
+            <div>
+              <div className="text-[14px] text-ink">Seguir con la radio al terminar</div>
+              <p className="text-[12.5px] text-ink-3">Cuando se acaba la cola, continúa con canciones parecidas.</p>
+            </div>
+            <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
+          </div>
+        </Section>
+
+        <Section title="Atajos">
+          <div className="grid gap-x-8 sm:grid-cols-2">
+            {SHORTCUTS.map(([keys, label]) => (
+              <div key={label} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[13px]">
+                <span className="text-ink-2">{label}</span>
+                {keys}
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Acerca de">
+          <p className="text-[13px] leading-relaxed text-ink-2">
+            Atlas Sónico {version && `${version} `}· uso personal. Tu historial, favoritas y listas guardadas viven solo en este equipo. El país de cada artista se consulta en MusicBrainz, una
+            base musical abierta.
+          </p>
+          <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
+            Volver a explorar
+          </button>
+        </Section>
+      </div>
+    </div>
+  );
+}

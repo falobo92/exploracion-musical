@@ -47,7 +47,11 @@ const bridge: AtlasBridge = {
   },
   ai: {
     status: () => invoke('ai.status'),
-    suggest: (prompt, count, model) => invoke('ai.suggest', prompt, count, model),
+    login: (provider) => invoke('ai.login', provider),
+    plan: (request, provider) => invoke('ai.plan', request, provider),
+  },
+  knowledge: {
+    summary: (topic, lang) => invoke('knowledge.summary', topic, lang),
   },
   player: {
     load: (videoId, options) => invoke('player.load', videoId, options),

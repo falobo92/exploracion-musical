@@ -58,3 +58,37 @@ export function shuffle<T>(items: T[], random: () => number = Math.random): T[] 
   }
   return copy;
 }
+
+/**
+ * Convierte textos de visitas de YouTube / YouTube Music a número:
+ * "1.234.567 views", "1,2 M de visualizaciones", "3,4 mil vistas", "2.1B views",
+ * "1,5 mil M", "8,7 млн просмотров", "No views" / "Sin vistas" (→ 0).
+ * Con sufijo (K, M, B, mil, mill., mil M…) el separador es decimal; sin sufijo es de miles.
+ */
+export function parseViewCount(raw: string | undefined | null): number | undefined {
+  if (!raw) return undefined;
+  const text = raw.toLowerCase().replace(/[    ]/g, ' ').trim();
+  const match = text.match(/\d(?:[\d.,\s]*\d)?/);
+  if (!match) {
+    return /\b(no|sin|0)\b.*(view|vista|visualiz|reproduc|play|просмотр)|^(no|sin)\s/.test(text) ? 0 : undefined;
+  }
+  const rest = text.slice((match.index ?? 0) + match[0].length).trim();
+  const L = '(?![a-zа-яё])';
+  let mult = 1;
+  if (new RegExp(`^(?:mil\\s*m${L}|mil\\s+mill|b${L}|bn${L}|bil${L}|mld${L}|mrd${L}|млрд)`).test(rest)) mult = 1e9;
+  else if (new RegExp(`^(?:m${L}|mm${L}|mill|mln${L}|mio${L}|млн)`).test(rest)) mult = 1e6;
+  else if (new RegExp(`^(?:k${L}|mil${L}|тыс|к${L})`).test(rest)) mult = 1e3;
+
+  const digits = match[0].replace(/\s+/g, '');
+  let value: number;
+  if (mult === 1) {
+    value = Number(digits.replace(/[.,]/g, ''));
+  } else {
+    const normalized = digits.replace(/,/g, '.');
+    const parts = normalized.split('.');
+    // Varios puntos => miles ("1.234 M" improbable); un único separador => decimal.
+    value = parts.length > 2 ? Number(parts.join('')) : Number(normalized);
+  }
+  if (!Number.isFinite(value)) return undefined;
+  return Math.round(value * mult);
+}

@@ -1,10 +1,12 @@
 import { join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { app, BrowserWindow, ipcMain, Menu, net, shell, type Rectangle } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, shell, type Rectangle } from 'electron';
 import { IPC, encodeBridgeError, type InvokeChannel, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
-import type { PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import type { AiPlanRequest, AiProviderId, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
-import { ollamaStatus, ollamaSuggest } from '@shared/ollama';
+import { ollamaPlan, ollamaStatus } from '@shared/ollama';
+import { wikipediaSummary } from '@shared/wikipedia';
+import { aiLogin, aiPlan, aiStatus, stopAi } from './ai';
 import { getServicesSession } from './session';
 import { YouTubeService } from './youtube';
 import { SpotifyService } from './spotify';
@@ -39,9 +41,15 @@ function saveWindowState(win: BrowserWindow): void {
 
 let mainWindow: BrowserWindow | null = null;
 
+/** Colores de la ventana nativa: los mismos de la interfaz (papel claro u oscuro). */
+function chromeColors(): { background: string; symbols: string } {
+  return nativeTheme.shouldUseDarkColors ? { background: '#111214', symbols: '#b4b6bb' } : { background: '#f6f5f1', symbols: '#4b5058' };
+}
+
 function createWindow(): BrowserWindow {
   const saved = loadWindowState();
   const isMac = process.platform === 'darwin';
+  const theme = chromeColors();
   const win = new BrowserWindow({
     width: saved.width ?? 1440,
     height: saved.height ?? 900,
@@ -51,10 +59,10 @@ function createWindow(): BrowserWindow {
     minHeight: 560,
     show: false,
     title: 'Atlas Sónico',
-    backgroundColor: '#050b0c',
+    backgroundColor: theme.background,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: isMac ? undefined : { color: '#050b0c', symbolColor: '#8fb3b1', height: 40 },
-    trafficLightPosition: isMac ? { x: 14, y: 12 } : undefined,
+    titleBarOverlay: isMac ? undefined : { color: theme.background, symbolColor: theme.symbols, height: 48 },
+    trafficLightPosition: isMac ? { x: 16, y: 16 } : undefined,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -64,6 +72,14 @@ function createWindow(): BrowserWindow {
   });
   if (saved.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
+  // Sigue el tema claro/oscuro del sistema en la barra de título nativa.
+  const onTheme = () => {
+    const next = chromeColors();
+    win.setBackgroundColor(next.background);
+    if (!isMac) win.setTitleBarOverlay({ color: next.background, symbolColor: next.symbols, height: 48 });
+  };
+  nativeTheme.on('updated', onTheme);
+  win.on('closed', () => nativeTheme.off('updated', onTheme));
   win.on('close', () => saveWindowState(win));
 
   // Enlaces externos: al navegador del sistema.
@@ -103,6 +119,7 @@ function registerIpc(win: BrowserWindow): PlayerController {
   const userAgent = `AtlasSonico/${app.getVersion()} (aplicación personal de escritorio)`;
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
+  const ollama = () => ollamaStatus(nodeFetch);
 
   const handlers: Record<InvokeChannel, (...args: never[]) => unknown> = {
     'accounts.get': () => accounts.get(),
@@ -130,13 +147,13 @@ function registerIpc(win: BrowserWindow): PlayerController {
     'musicbrainz.artists': (query: MusicBrainzQuery) => musicbrainz.artists(query),
     'musicbrainz.locate': (name: string) => musicbrainz.locate(name),
 
-    'ai.status': () => ollamaStatus(nodeFetch),
-    'ai.suggest': async (prompt: string, count: number, model?: string) => {
-      const status = await ollamaStatus(nodeFetch);
-      const chosen = model && status.models.includes(model) ? model : status.models[0];
-      if (!chosen) throw new Error(encodeBridgeError('UNSUPPORTED', 'No hay IA local (Ollama) disponible.'));
-      return ollamaSuggest(nodeFetch, prompt, count, chosen);
-    },
+    'ai.status': () => aiStatus(ollama),
+    'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
+    'ai.plan': (request: AiPlanRequest, provider: AiProviderId) =>
+      aiPlan(provider, request, {}, () => ollamaPlan(nodeFetch, request)),
+
+    'knowledge.summary': (topic: string, lang?: string) =>
+      wikipediaSummary((url, init) => net.fetch(url, init), topic, lang, userAgent).catch(() => null),
 
     'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
     'player.play': () => player.play(),
@@ -169,7 +186,10 @@ app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   mainWindow = createWindow();
   const player = registerIpc(mainWindow);
-  mainWindow.on('close', () => player.destroy());
+  mainWindow.on('close', () => {
+    player.destroy();
+    stopAi();
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
     // Las ventanas auxiliares (inicio de sesión, token de Spotify) no deben mantener viva la app.

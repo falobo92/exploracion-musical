@@ -39,6 +39,8 @@ export interface Track {
   /** Por qué aparece (texto corto). */
   note?: string;
   origin?: DiscoveryOrigin;
+  /** Reproducciones/visitas que informa YouTube (aprox.), para medir qué tan conocida es. */
+  views?: number;
 }
 
 export type ServiceId = 'youtube' | 'spotify';
@@ -108,12 +110,88 @@ export interface ArtistLocation {
   tags: string[];
 }
 
-export interface AiStatus {
-  available: boolean;
-  models: string[];
+/** Qué tan conocida debe ser la música que se busca. */
+export type Popularity = 'hidden' | 'cult' | 'any' | 'known';
+
+/**
+ * Asistentes de IA que la app puede usar con TU cuenta, sin claves:
+ * se apoya en las herramientas oficiales de línea de comandos que inicias tú
+ * (Claude Code, Gemini CLI, Codex CLI con ChatGPT) o en Ollama local.
+ */
+export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama';
+
+export interface AiProviderStatus {
+  id: AiProviderId;
+  /** Nombre visible: "Claude", "Gemini", "ChatGPT", "Ollama". */
+  label: string;
+  /** La herramienta está instalada en este equipo. */
+  installed: boolean;
+  /** Hay una sesión iniciada (null = no se pudo saber sin gastar un mensaje). */
+  signedIn: boolean | null;
+  version?: string;
+  /** Cuenta o plan, si la herramienta lo informa. */
+  account?: string;
+  /** Comando para instalarla, para mostrarlo si falta. */
+  install?: string;
   error?: string;
 }
 
+export interface AiStatus {
+  providers: AiProviderStatus[];
+}
+
+/** Una canción concreta propuesta por la IA (se verifica después en YouTube Music). */
+export interface AiPick {
+  artist: string;
+  title: string;
+  countryCode?: string;
+  year?: string;
+  /** Por qué encaja, en una frase. */
+  why?: string;
+}
+
+/** Lo que la IA entiende de una petición en lenguaje natural y cómo propone explorarla. */
+export interface AiPlan {
+  /** Título corto para la exploración ("Rock andino con zampoñas"). */
+  title: string;
+  /** Una frase: qué entendió. */
+  interpretation: string;
+  /** Texto (2–4 párrafos breves) sobre el estilo, su país o el criterio de selección. */
+  story: string;
+  /** Búsquedas útiles para YouTube Music. */
+  queries: string[];
+  /** Etiquetas de género en inglés (estilo MusicBrainz). */
+  tags: string[];
+  /** Países ISO-3166 alfa-2 relacionados. */
+  countries: string[];
+  /** Palabras que los títulos NO deberían tener (p. ej. "guitar" en "rock sin guitarras"). */
+  avoid: string[];
+  picks: AiPick[];
+}
+
+export interface AiPlanRequest {
+  text: string;
+  /** Lugar elegido (ISO alfa-2), si lo hay. */
+  country?: string;
+  /** Nombre legible del lugar, en español. */
+  placeName?: string;
+  /** Escena elegida en el mapa («Cumbia amazónica»), si la hay. */
+  scene?: string;
+  /** Década elegida ("1970"), si la hay. */
+  decade?: string;
+  popularity: Popularity;
+  count: number;
+}
+
+/** Resumen enciclopédico (Wikipedia) para acompañar una exploración sin IA. */
+export interface KnowledgeSummary {
+  title: string;
+  extract: string;
+  url: string;
+  lang: string;
+}
+
+/** @deprecated Usar AiPick. Se mantiene para Ollama. */
 export interface AiSuggestion {
   artist: string;
   title: string;

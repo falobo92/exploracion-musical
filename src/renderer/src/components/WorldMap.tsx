@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { GeoJSON, MapContainer, Marker, Pane, useMap, ZoomControl } from 'react-leaflet';
 import { feature } from 'topojson-client';
-import type { Feature, FeatureCollection, Geometry, MultiLineString, Position } from 'geojson';
+import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import world from 'world-atlas/countries-50m.json';
 import { SCENES } from '@/data/scenes';
-import { countryByCode, countryByName, countryByNumeric, continentInfo, type ContinentCode } from '@/data/countries';
+import { countryByCode, countryByName, countryByNumeric, type ContinentCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 
 /* Geometría: países del atlas mundial (sin Antártida, que en Mercator lo ocupa todo). */
@@ -41,20 +41,6 @@ const COUNTRY_SHAPES: FeatureCollection<Geometry, { name: string; code?: string 
   return { type: 'FeatureCollection', features };
 })();
 
-/** Retícula de carta náutica cada 20°. */
-const GRATICULE: Feature<MultiLineString> = (() => {
-  const lines: number[][][] = [];
-  for (let lng = -180; lng <= 180; lng += 20) lines.push(Array.from({ length: 31 }, (_, i) => [lng, -80 + i * (165 / 30)]));
-  for (let lat = -60; lat <= 80; lat += 20) lines.push(Array.from({ length: 73 }, (_, i) => [-180 + i * 5, lat]));
-  return { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } };
-})();
-
-const EQUATOR: Feature<MultiLineString> = {
-  type: 'Feature',
-  properties: {},
-  geometry: { type: 'MultiLineString', coordinates: [Array.from({ length: 73 }, (_, i) => [-180 + i * 5, 0])] },
-};
-
 const WORLD_VIEW: L.LatLngBoundsExpression = [
   [-52, -150],
   [70, 165],
@@ -75,41 +61,67 @@ interface WorldMapProps {
   highlightContinent?: ContinentCode | '';
   /** Vuela al país seleccionado. */
   follow?: boolean;
+  /** Zona tapada por una tarjeta: el país se centra en el espacio que queda libre. */
+  focusInset?: { right?: number; bottomRatio?: number };
   className?: string;
   compact?: boolean;
 }
 
-function countryStyle(code: string | undefined, opts: { passport?: Map<string, number>; selected?: string | null; continent?: string; max: number }): L.PathOptions {
-  const country = countryByCode(code);
+/** Colores del mapa: se leen de las variables CSS para respetar el tema y el acento. */
+interface Palette {
+  land: string;
+  border: string;
+  accent: string;
+}
+
+function readPalette(): Palette {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  return { land: v('--land', '#e6e3db'), border: v('--paper', '#f6f5f1'), accent: v('--accent', '#0057b8') };
+}
+
+function usePalette(): Palette {
+  const [palette, setPalette] = useState(readPalette);
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setPalette(readPalette());
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  return palette;
+}
+
+function countryStyle(
+  code: string | undefined,
+  opts: { passport?: Map<string, number>; selected?: string | null; continent?: string; max: number; palette: Palette },
+): L.PathOptions {
+  const { land, border, accent } = opts.palette;
+  const base = { color: border, weight: 0.7, opacity: 1 };
+  if (code && code === opts.selected) return { ...base, fillColor: accent, fillOpacity: 0.9 };
   const visits = (code && opts.passport?.get(code)) || 0;
-  const inContinent = Boolean(opts.continent && country?.continent === opts.continent);
-  const continentColor = inContinent ? continentInfo(country!.continent)!.color : undefined;
-  const known = Boolean(code && SCENES[code]);
-  if (code && code === opts.selected) {
-    return { fillColor: '#ffb547', fillOpacity: 0.22, color: '#ffb547', weight: 1.6, opacity: 1 };
-  }
   if (visits > 0) {
     const level = Math.log(1 + visits) / Math.log(1 + Math.max(opts.max, 4));
-    return { fillColor: '#0ddff2', fillOpacity: 0.1 + level * 0.38, color: '#0ddff2', weight: 0.9, opacity: 0.55 + level * 0.4 };
+    return { ...base, fillColor: accent, fillOpacity: 0.16 + level * 0.34 };
   }
-  if (continentColor) {
-    return { fillColor: continentColor, fillOpacity: 0.09, color: continentColor, weight: 0.8, opacity: 0.6 };
-  }
-  return { fillColor: '#0ddff2', fillOpacity: known ? 0.035 : 0.015, color: known ? '#2f6d72' : '#20484c', weight: 0.6, opacity: 0.95 };
+  const country = countryByCode(code);
+  if (opts.continent && country?.continent === opts.continent) return { ...base, fillColor: accent, fillOpacity: 0.1 };
+  return { ...base, fillColor: land, fillOpacity: 1 };
 }
 
 function markerIcon(count: number, state: { active: boolean; playing: boolean }) {
   return L.divIcon({
     className: '',
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    html: `<div class="atlas-marker${state.active ? ' is-active' : ''}${state.playing ? ' is-playing' : ''}" style="width:26px;height:26px"><span class="ring"></span><span class="core">${count > 99 ? '99+' : count}</span></div>`,
+    iconSize: [30, 20],
+    iconAnchor: [15, 10],
+    html: `<div class="atlas-marker${state.active ? ' is-active' : ''}${state.playing ? ' is-playing' : ''}" style="width:30px;height:20px"><span>${count > 99 ? '99+' : count}</span></div>`,
   });
 }
 
 /** Vuela al país seleccionado y ajusta el tamaño al cambiar el contenedor. */
-function MapEffects({ selected, follow }: { selected?: string | null; follow?: boolean }) {
+function MapEffects({ selected, follow, inset }: { selected?: string | null; follow?: boolean; inset?: WorldMapProps['focusInset'] }) {
   const map = useMap();
+  const insetRef = useRef(inset);
+  insetRef.current = inset;
   useEffect(() => {
     const el = map.getContainer();
     // Encuadra el mundo habitado según el tamaño real del contenedor.
@@ -128,39 +140,27 @@ function MapEffects({ selected, follow }: { selected?: string | null; follow?: b
   useEffect(() => {
     if (!follow || !selected) return;
     const country = countryByCode(selected);
-    if (country) map.flyTo([country.lat, country.lng], Math.max(map.getZoom(), 3.25), { duration: 1.1 });
+    if (!country) return;
+    const zoom = Math.max(map.getZoom(), 3.25);
+    const pad = insetRef.current;
+    const shift = L.point((pad?.right ?? 0) / 2, ((pad?.bottomRatio ?? 0) * map.getSize().y) / 2);
+    const center = map.unproject(map.project([country.lat, country.lng], zoom).add(shift), zoom);
+    map.flyTo(center, zoom, { duration: 1.1 });
   }, [map, selected, follow]);
   return null;
 }
 
-/** Lectura de coordenadas bajo el cursor, como en un instrumento. */
-function CoordReadout({ target }: { target: React.RefObject<HTMLDivElement | null> }) {
-  const map = useMap();
-  useEffect(() => {
-    const onMove = (e: L.LeafletMouseEvent) => {
-      if (!target.current) return;
-      const { lat, lng } = e.latlng.wrap();
-      target.current.textContent = `${Math.abs(lat).toFixed(2).padStart(5, '0')}°${lat >= 0 ? 'N' : 'S'}  ${Math.abs(lng).toFixed(2).padStart(6, '0')}°${lng >= 0 ? 'E' : 'O'}`;
-    };
-    map.on('mousemove', onMove);
-    return () => {
-      map.off('mousemove', onMove);
-    };
-  }, [map, target]);
-  return null;
-}
-
-export function WorldMap({ markers = [], passport, selected = null, onSelect, playingCode, focusCode, highlightContinent = '', follow = false, className, compact }: WorldMapProps) {
+export function WorldMap({ markers = [], passport, selected = null, onSelect, playingCode, focusCode, highlightContinent = '', follow = false, focusInset, className, compact }: WorldMapProps) {
   const geoRef = useRef<L.GeoJSON | null>(null);
-  const readout = useRef<HTMLDivElement>(null);
+  const palette = usePalette();
   const max = useMemo(() => Math.max(0, ...(passport ? [...passport.values()] : [0])), [passport]);
   const latest = useRef({ passport, selected, highlightContinent, max, onSelect, markers });
   latest.current = { passport, selected, highlightContinent, max, onSelect, markers };
 
   // Leaflet no re-estiliza GeoJSON con props: lo hacemos a mano.
   useEffect(() => {
-    geoRef.current?.setStyle((f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max }));
-  }, [passport, selected, highlightContinent, max]);
+    geoRef.current?.setStyle((f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max, palette }));
+  }, [passport, selected, highlightContinent, max, palette]);
 
   const allMarkers = useMemo(() => {
     const list = [...markers];
@@ -189,17 +189,12 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
         className="size-full"
       >
         {!compact && <ZoomControl position="bottomright" />}
-        <MapEffects selected={selected} follow={follow} />
-        <CoordReadout target={readout} />
-        <Pane name="graticule" style={{ zIndex: 250 }}>
-          <GeoJSON data={GRATICULE} interactive={false} style={{ color: '#93b7b4', opacity: 0.06, weight: 0.8, dashArray: '1 6' }} />
-          <GeoJSON data={EQUATOR} interactive={false} style={{ color: '#ffb547', opacity: 0.16, weight: 1, dashArray: '6 6' }} />
-        </Pane>
+        <MapEffects selected={selected} follow={follow} inset={focusInset} />
         <Pane name="countries" style={{ zIndex: 300 }} className="atlas-countries-pane">
           <GeoJSON
             ref={geoRef}
             data={COUNTRY_SHAPES}
-            style={(f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max })}
+            style={(f) => countryStyle((f as CountryFeature).properties.code, { passport, selected, continent: highlightContinent, max, palette })}
             onEachFeature={(f, layer) => {
               const { code, name } = (f as CountryFeature).properties;
               const country = countryByCode(code);
@@ -210,19 +205,17 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
                   const visits = (code && now.passport?.get(code)) || 0;
                   const results = now.markers.find((m) => m.code === code)?.count ?? 0;
                   const scenes = code ? SCENES[code]?.length ?? 0 : 0;
-                  const lines = [
-                    `<div style="font-weight:600;font-size:13px">${country?.flag ?? ''} ${country?.name ?? name}</div>`,
-                    `<div style="font-family:var(--font-mono);font-size:10.5px;color:#93b7b4;letter-spacing:.06em;margin-top:2px">${[
-                      visits ? `${visits} escucha${visits === 1 ? '' : 's'}` : 'sin sellar',
-                      results ? `${results} en resultados` : '',
-                      scenes ? `${scenes} escenas` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}</div>`,
-                  ];
+                  const detail = [
+                    scenes ? `${scenes} escenas` : '',
+                    results ? `${results} en resultados` : '',
+                    visits ? `${visits} escuchada${visits === 1 ? '' : 's'}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  const lines = [`<span>${country?.name ?? name}</span>`, detail ? `<span style="opacity:.6;font-weight:400"> · ${detail}</span>` : ''];
                   return lines.join('');
                 },
-                { sticky: true, direction: 'top', offset: [0, -10], className: 'atlas-tip', opacity: 1 },
+                { sticky: true, direction: 'top', offset: [0, -12], className: 'atlas-tip', opacity: 1 },
               );
               layer.on('click', () => code && latest.current.onSelect?.(latest.current.selected === code ? null : code));
             }}
@@ -241,12 +234,6 @@ export function WorldMap({ markers = [], passport, selected = null, onSelect, pl
           );
         })}
       </MapContainer>
-      {!compact && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-[500] flex items-center gap-2 rounded-md border border-kelp/60 bg-abyss/75 px-2.5 py-1 font-mono text-[10.5px] tracking-wider text-mist backdrop-blur">
-          <span className="size-1.5 animate-pulse rounded-full bg-sonar" />
-          <span ref={readout}>00.00°N  000.00°E</span>
-        </div>
-      )}
     </div>
   );
 }

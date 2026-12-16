@@ -21,7 +21,7 @@ export interface ContinentInfo {
   color: string;
 }
 
-/** Colores pensados para leerse sobre el fondo teal oscuro del mapa. */
+/** Continentes (el color ya no se usa en la interfaz; se conserva por compatibilidad). */
 export const CONTINENTS: ContinentInfo[] = [
   { code: 'AF', label: 'África', short: 'AF', color: '#ffb547' },
   { code: 'EU', label: 'Europa', short: 'EU', color: '#7aa2ff' },

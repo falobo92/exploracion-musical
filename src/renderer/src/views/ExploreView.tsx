@@ -1,260 +1,298 @@
-import { useMemo, useState } from 'react';
-import { Download, List, ListEnd, Map as MapIcon, Play, Radar, Save, Shuffle, X } from 'lucide-react';
-import type { Track } from '@shared/types';
-import { shuffle } from '@shared/text';
+import { ArrowLeft, ArrowUpRight, Bookmark, Play, Share } from 'lucide-react';
 import { countryByCode } from '@/data/countries';
+import { popularityInfo } from '@/lib/discovery';
+import { plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
-import { isDesktop } from '@/platform/bridge';
-import { useIsWide, useMediaQuery } from '@/hooks/useMediaQuery';
-import { useExplore } from '@/stores/explore';
-import { countryOfTrack, passportCounts, useLibrary } from '@/stores/library';
+import { bridge, isDesktop } from '@/platform/bridge';
+import { useAccounts, useActiveAi } from '@/stores/accounts';
+import { useExplore, type ExploreNote } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
-import { useAccounts } from '@/stores/accounts';
-import { Composer, ROUTES, runRoute } from '@/components/Composer';
-import { CountryInspector } from '@/components/CountryInspector';
+import { EXAMPLES, Filters, SearchBox, submitExplore } from '@/components/Search';
 import { TrackList } from '@/components/tracks';
-import { Button, EmptyState, IconButton } from '@/components/ui';
-import { WorldMap, type MapMarker } from '@/components/WorldMap';
+import { Button, Chip, EmptyState, Spinner } from '@/components/ui';
 
-export function useResultMarkers(tracks: Track[]): MapMarker[] {
-  const cache = useLibrary((s) => s.artistCountry);
-  return useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const t of tracks) {
-      const code = countryOfTrack(t, cache);
-      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
-    }
-    return [...counts].map(([code, count]) => ({ code, count }));
-  }, [tracks, cache]);
-}
+/* ─────────────── Portada ─────────────── */
 
-export function usePassport() {
-  const history = useLibrary((s) => s.history);
-  const cache = useLibrary((s) => s.artistCountry);
-  return useMemo(() => passportCounts(history, cache), [history, cache]);
-}
-
-export function usePlayingCode(): string | undefined {
-  const current = usePlayer((s) => s.queue[s.index]);
-  const cache = useLibrary((s) => s.artistCountry);
-  return current ? countryOfTrack(current, cache) : undefined;
-}
-
-function Skeleton() {
+function AiLine() {
+  const ai = useActiveAi();
+  const checked = useAccounts((s) => s.aiChecked);
+  if (!checked && isDesktop) return <span />;
   return (
-    <div className="flex flex-col gap-1">
-      {Array.from({ length: 7 }, (_, i) => (
-        <div key={i} className="flex items-center gap-3 px-2 py-1.5" style={{ opacity: 1 - i * 0.12 }}>
-          <div className="w-8" />
-          <div className="size-11 animate-pulse rounded-lg bg-reef" />
-          <div className="flex flex-1 flex-col gap-2">
-            <div className="h-3 w-1/2 animate-pulse rounded bg-reef" />
-            <div className="h-2.5 w-1/3 animate-pulse rounded bg-hull" />
+    <p className="text-[13px] leading-relaxed text-ink-3">
+      {ai ? (
+        <>
+          <span className="mr-1.5 inline-block size-1.5 translate-y-[-1px] rounded-full bg-accent" />
+          {ai.label} con tu cuenta escribirá una nota sobre el estilo y elegirá canciones concretas.
+        </>
+      ) : (
+        <>
+          Sin IA conectada, la nota sale de Wikipedia.{' '}
+          <button type="button" onClick={() => useUi.getState().setView('settings')} className="text-accent hover:underline">
+            Conectar Claude, ChatGPT o Gemini
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
+function Hero() {
+  return (
+    <div className="mx-auto flex min-h-full max-w-[960px] flex-col justify-center px-6 py-12 sm:px-10">
+      <div className="stagger flex flex-col">
+        <p className="kicker animate-rise">Música poco conocida de todo el mundo</p>
+        <h1 className="mt-4 animate-rise font-display text-[52px] leading-[0.95] tracking-[-0.015em] text-ink sm:text-[76px]">
+          ¿Qué quieres <span className="italic">descubrir</span>?
+        </h1>
+        <div className="mt-10 animate-rise">
+          <SearchBox variant="hero" />
+        </div>
+        <Filters className="mt-4 animate-rise" />
+        <div className="mt-10 animate-rise">
+          <p className="kicker mb-3">Prueba con</p>
+          <div className="flex flex-wrap gap-x-1.5 gap-y-2">
+            {EXAMPLES.slice(0, 7).map((e) => (
+              <button
+                key={e}
+                type="button"
+                onClick={() => submitExplore(e)}
+                className="rounded-full border border-line px-3 py-1 font-serif text-[15px] italic text-ink-2 transition-colors hover:border-accent hover:text-accent"
+              >
+                {e}
+              </button>
+            ))}
           </div>
         </div>
-      ))}
+        <div className="mt-12 flex animate-rise flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
+          <AiLine />
+          <button
+            type="button"
+            onClick={() => useUi.getState().setView('map')}
+            className="inline-flex items-center gap-1 text-[13px] text-ink-2 transition-colors hover:text-accent"
+          >
+            O explora desde el mapa <ArrowUpRight size={14} />
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Welcome() {
-  const youtube = useAccounts((s) => s.accounts.youtube.connected);
+/* ─────────────── Nota (IA o Wikipedia) ─────────────── */
+
+function StorySkeleton({ label }: { label: string }) {
   return (
-    <div className="flex flex-col gap-6 py-6">
-      <div>
-        <div className="label-mono mb-3">Rutas sugeridas</div>
-        <div className="flex flex-wrap gap-2">
-          {ROUTES.map((r) => (
-            <button
-              key={r.label}
-              type="button"
-              onClick={() => runRoute(r.patch)}
-              className="rounded-xl border border-kelp bg-hull/50 px-3.5 py-2 text-[13px] text-foam/90 transition-all hover:-translate-y-0.5 hover:border-sonar/60 hover:text-sonar"
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
+    <div className="mt-5" aria-live="polite">
+      <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+        <Spinner size={12} /> {label}
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        {[
-          { k: '01', t: 'Elige un rumbo', d: 'Una frase, un país, una escena o una época. O pulsa «Sorpréndeme».' },
-          { k: '02', t: 'Escucha y sella', d: 'Cada canción que escuchas sella su país en tu pasaporte del mapa.' },
-          { k: '03', t: 'Guárdalo donde quieras', d: 'En tu biblioteca local, como lista de YouTube Music o de Spotify.' },
-        ].map((s) => (
-          <div key={s.k} className="rounded-xl border border-kelp/60 bg-deep/40 p-4">
-            <div className="font-mono text-[11px] text-sonar">{s.k}</div>
-            <div className="mt-1 font-display text-[13.5px] font-medium">{s.t}</div>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-mist">{s.d}</p>
-          </div>
+      <div className="mt-4 flex flex-col gap-2.5">
+        {[100, 94, 97, 62].map((w, i) => (
+          <div key={i} className="h-3 animate-pulse rounded-full bg-sunken" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
         ))}
       </div>
-      {isDesktop && !youtube && (
-        <p className="rounded-xl border border-dashed border-kelp p-4 text-[12.5px] leading-relaxed text-mist">
-          Ya puedes explorar sin iniciar sesión. Si conectas tu YouTube Music en <button type="button" className="text-sonar underline-offset-2 hover:underline" onClick={() => useUi.getState().setView('accounts')}>Cuentas</button>, la radio y las búsquedas usan tus gustos, puedes crear listas y, si tienes Premium, escuchas sin anuncios.
+    </div>
+  );
+}
+
+function Note({ note }: { note: ExploreNote }) {
+  const ai = useActiveAi();
+  const paragraphs = note.story
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const countries = note.countries.map((c) => countryByCode(c)).filter((c): c is NonNullable<typeof c> => Boolean(c));
+  return (
+    <article className="min-w-0">
+      <p className="kicker">Nota</p>
+      <h1 className="mt-2 font-display text-[40px] leading-[1] tracking-[-0.01em] text-ink sm:text-[46px]">{note.title}</h1>
+      {note.interpretation && <p className="mt-3 text-[14px] leading-relaxed text-ink-2">{note.interpretation}</p>}
+      {note.chips.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {note.chips.map((c) => (
+            <Chip key={c}>{c}</Chip>
+          ))}
+        </div>
+      )}
+
+      {note.storyStatus === 'loading' && <StorySkeleton label={ai ? `${ai.label} está escribiendo…` : 'Buscando contexto…'} />}
+      {note.storyStatus === 'done' && paragraphs.length > 0 && (
+        <div className="prose-note mt-5 animate-fade">
+          {paragraphs.map((p, i) => (
+            <p key={i}>{p}</p>
+          ))}
+        </div>
+      )}
+      {note.source && note.storyStatus === 'done' && (
+        <p className="mt-3 text-[12px] text-ink-3">
+          {note.source.url ? (
+            <button type="button" className="hover:text-accent hover:underline" onClick={() => void bridge.system.openExternal(note.source!.url!)}>
+              {note.source.label}
+            </button>
+          ) : (
+            note.source.label
+          )}
         </p>
       )}
+      {note.aiProblem && (
+        <p className="mt-3 rounded-lg bg-sunken px-3 py-2 text-[12.5px] leading-snug text-ink-2">
+          La IA no respondió: {note.aiProblem}{' '}
+          <button type="button" className="text-accent hover:underline" onClick={() => useUi.getState().setView('settings')}>
+            Revisar
+          </button>
+        </p>
+      )}
+
+      {note.method && (
+        <details className="group mt-6 border-t border-line pt-4">
+          <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">
+            Cómo elegí estas canciones
+            <span className="text-[16px] leading-none text-ink-3 transition-transform group-open:rotate-45">+</span>
+          </summary>
+          <p className="mt-2 whitespace-pre-line text-[13px] leading-relaxed text-ink-2">{note.method}</p>
+        </details>
+      )}
+
+      {countries.length > 0 && (
+        <div className="mt-5 border-t border-line pt-4">
+          <p className="kicker mb-2">En el mapa</p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            {countries.slice(0, 6).map((c) => (
+              <button
+                key={c.code}
+                type="button"
+                onClick={() => {
+                  useUi.getState().setMapCountry(c.code);
+                  useUi.getState().setView('map');
+                }}
+                className="text-[13px] text-accent hover:underline"
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
+/* ─────────────── Resultados ─────────────── */
+
+function Results() {
+  const results = useExplore((s) => s.results);
+  const note = useExplore((s) => s.note);
+  const status = useExplore((s) => s.status);
+  const progress = useExplore((s) => s.progress);
+  const error = useExplore((s) => s.error);
+  const popularity = useExplore((s) => s.criteria.popularity);
+  const running = status === 'running';
+  const title = note?.title ?? 'Exploración';
+  const pop = popularityInfo(popularity);
+
+  return (
+    <div className="mx-auto max-w-[1240px] px-5 pb-16 pt-6 sm:px-8">
+      <div className="flex items-start gap-3">
+        <button
+          type="button"
+          onClick={() => useExplore.getState().clear()}
+          aria-label="Nueva búsqueda"
+          title="Nueva búsqueda"
+          className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full text-ink-3 transition-colors hover:bg-sunken hover:text-ink"
+        >
+          <ArrowLeft size={17} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <SearchBox variant="compact" />
+          <Filters className="mt-3" autoRun />
+        </div>
+      </div>
+
+      <div className="mt-10 grid gap-10 @min-[1100px]:grid-cols-[minmax(320px,380px)_1fr] @min-[1100px]:gap-14">
+        <aside className="max-w-[680px] @min-[1100px]:sticky @min-[1100px]:top-6 @min-[1100px]:self-start">{note && <Note note={note} />}</aside>
+
+        <section className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-ink">
+                {results.length ? plural(results.length, 'canción', 'canciones') : running ? 'Buscando canciones' : 'Sin canciones'}
+              </div>
+              <div className="truncate text-[12.5px] text-ink-3" aria-live="polite">
+                {running ? progress || 'Explorando…' : `${pop.label} · ${pop.hint.toLowerCase()}`}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {running && (
+                <Button size="sm" variant="ghost" onClick={() => useExplore.getState().cancel()}>
+                  Detener
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Share size={14} />}
+                disabled={!results.length}
+                aria-label="Exportar"
+                onClick={() => useUi.getState().openDialog('export', title, results)}
+              >
+                <span className="max-sm:hidden">Exportar</span>
+              </Button>
+              <Button size="sm" icon={<Bookmark size={14} />} disabled={!results.length} onClick={() => useUi.getState().openDialog('save', title, results)}>
+                Guardar
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Play size={13} className="fill-current" />}
+                disabled={!results.length}
+                onClick={() => usePlayer.getState().playList(results, 0, title)}
+              >
+                Reproducir
+              </Button>
+            </div>
+          </div>
+          {running && <div className="loading-line" />}
+
+          {results.length > 0 ? (
+            <TrackList tracks={results} label={title} className={cx('mt-1')} />
+          ) : running ? (
+            <div className="flex flex-col gap-1 pt-3" aria-hidden>
+              {Array.from({ length: 6 }, (_, i) => (
+                <div key={i} className="flex items-center gap-3 py-2">
+                  <div className="size-10 animate-pulse rounded-md bg-sunken" />
+                  <div className="flex-1">
+                    <div className="h-3 w-1/3 animate-pulse rounded-full bg-sunken" />
+                    <div className="mt-2 h-2.5 w-1/5 animate-pulse rounded-full bg-sunken" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="Nada por aquí"
+              action={
+                popularity !== 'any' ? (
+                  <Button variant="primary" onClick={() => void useExplore.getState().run({ popularity: 'any' })}>
+                    Probar con cualquier popularidad
+                  </Button>
+                ) : undefined
+              }
+            >
+              {error ?? 'No encontré canciones con esa combinación.'}
+            </EmptyState>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
 
 export function ExploreView() {
-  const results = useExplore((s) => s.results);
-  const title = useExplore((s) => s.title);
-  const status = useExplore((s) => s.status);
-  const error = useExplore((s) => s.error);
-  const criteria = useExplore((s) => s.criteria);
-  const cache = useLibrary((s) => s.artistCountry);
-  const mapCountry = useUi((s) => s.mapCountry);
-  const focusTrackId = useUi((s) => s.focusTrackId);
-  const panelOpen = useUi((s) => s.panel !== null);
-  const roomy = useMediaQuery('(min-width: 1720px)');
-  // Lista y mapa lado a lado solo si caben junto al panel lateral.
-  const wide = useIsWide() && (!panelOpen || roomy);
-  const [mode, setMode] = useState<'list' | 'map'>('list');
-  const [onlyCountry, setOnlyCountry] = useState<string | null>(null);
-  const markers = useResultMarkers(results);
-  const passport = usePassport();
-  const playingCode = usePlayingCode();
-
-  const visible = useMemo(
-    () => (onlyCountry ? results.filter((t) => countryOfTrack(t, cache) === onlyCountry) : results),
-    [results, onlyCountry, cache],
-  );
-  const focusCode = useMemo(() => {
-    const t = results.find((r) => r.id === focusTrackId);
-    return t ? countryOfTrack(t, cache) : undefined;
-  }, [results, focusTrackId, cache]);
-  const countriesCount = markers.length;
-  const running = status === 'running';
-  const label = title || 'Exploración';
-  const player = usePlayer.getState();
-
-  const map = (
-    <div className="relative h-full min-h-[380px] overflow-hidden rounded-2xl border border-kelp/50 bg-deep/40">
-      <WorldMap
-        className="absolute inset-0"
-        markers={markers}
-        passport={passport}
-        selected={mapCountry}
-        onSelect={(code) => useUi.getState().setMapCountry(code)}
-        playingCode={playingCode}
-        focusCode={focusCode}
-        highlightContinent={criteria.countryCode ? '' : criteria.continent}
-      />
-      <div className="pointer-events-none absolute left-3 top-3 z-[500] flex items-center gap-2 rounded-md border border-kelp/60 bg-abyss/75 px-2.5 py-1 font-mono text-[10.5px] uppercase tracking-[0.14em] text-mist backdrop-blur">
-        <Radar size={12} className="text-sonar" />
-        {countriesCount ? `${countriesCount} ${countriesCount === 1 ? 'país' : 'países'} en el radar` : 'Radar en espera'}
-      </div>
-      {mapCountry && (
-        <div className="absolute right-3 top-3 z-[600] w-[min(340px,calc(100%-24px))]">
-          <CountryInspector
-            code={mapCountry}
-            results={results}
-            onClose={() => useUi.getState().setMapCountry(null)}
-            onFilter={() => {
-              setOnlyCountry(mapCountry);
-              setMode('list');
-            }}
-          />
-        </div>
-      )}
-    </div>
-  );
-
-  const header = results.length > 0 && (
-    <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-end justify-between gap-3 bg-gradient-to-b from-abyss via-abyss/95 to-abyss/0 px-1 pb-3 pt-4">
-      <div className="min-w-0">
-        <div className="label-mono mb-1">
-          {running ? 'Recibiendo ecos' : 'Resultados'} · {results.length} pistas · {countriesCount} {countriesCount === 1 ? 'país' : 'países'}
-        </div>
-        <h2 className="truncate font-display text-[18px] font-medium tracking-tight">{label}</h2>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button variant="primary" size="sm" icon={<Play size={14} className="fill-abyss" />} onClick={() => player.playList(visible, 0, label)}>
-          Reproducir
-        </Button>
-        <IconButton size="sm" label="Reproducir en aleatorio" onClick={() => player.playList(shuffle(visible), 0, label)}>
-          <Shuffle size={15} />
-        </IconButton>
-        <IconButton size="sm" label="Añadir todo a la cola" onClick={() => player.enqueue(visible, 'end')}>
-          <ListEnd size={15} />
-        </IconButton>
-        <IconButton size="sm" label="Guardar como lista" onClick={() => useUi.getState().openDialog('save', label, visible)}>
-          <Save size={15} />
-        </IconButton>
-        <IconButton size="sm" label="Exportar" onClick={() => useUi.getState().openDialog('export', label, visible)}>
-          <Download size={15} />
-        </IconButton>
-        {!wide && (
-          <div className="ml-1 flex rounded-full border border-kelp p-0.5">
-            <IconButton size="xs" label="Lista" active={mode === 'list'} onClick={() => setMode('list')}>
-              <List size={14} />
-            </IconButton>
-            <IconButton size="xs" label="Mapa" active={mode === 'map'} onClick={() => setMode('map')}>
-              <MapIcon size={14} />
-            </IconButton>
-          </div>
-        )}
-      </div>
-      {onlyCountry && (
-        <div className="flex w-full items-center gap-2">
-          <span className="flex items-center gap-1.5 rounded-full border border-ember/60 bg-ember/10 py-0.5 pl-2.5 pr-1 text-[12px] text-ember">
-            Solo {countryByCode(onlyCountry)?.flag} {countryByCode(onlyCountry)?.name}
-            <button type="button" aria-label="Quitar filtro" onClick={() => setOnlyCountry(null)} className="grid size-5 place-items-center rounded-full hover:bg-ember/20">
-              <X size={12} />
-            </button>
-          </span>
-        </div>
-      )}
-    </div>
-  );
-
-  const list = (
-    <>
-      {header}
-      {results.length > 0 ? (
-        <TrackList tracks={visible} label={label} />
-      ) : running ? (
-        <Skeleton />
-      ) : error ? (
-        <EmptyState icon={<Radar size={22} />} title="Sin ecos esta vez">
-          {error}
-        </EmptyState>
-      ) : (
-        <Welcome />
-      )}
-      {running && results.length > 0 && (
-        <div className="py-4">
-          <Skeleton />
-        </div>
-      )}
-    </>
-  );
-
-  if (wide) {
-    return (
-      <div className="grid h-full min-h-0 grid-cols-[minmax(560px,1.1fr)_minmax(420px,1fr)] gap-5 p-5 pb-4">
-        <div data-scroll className="min-h-0 overflow-y-auto pr-2">
-          <Composer />
-          <div className="mt-2">{list}</div>
-        </div>
-        <div className="min-h-0">{map}</div>
-      </div>
-    );
-  }
-
+  const hasResults = useExplore((s) => s.status !== 'idle' || s.results.length > 0);
   return (
-    <div data-scroll className="h-full overflow-y-auto p-4 md:p-5">
-      <Composer />
-      <div className={cx('mt-2', mode === 'map' && results.length > 0 && 'hidden')}>{list}</div>
-      {mode === 'map' && results.length > 0 && (
-        <>
-          {header}
-          <div className="h-[min(560px,65vh)]">{map}</div>
-        </>
-      )}
+    <div data-scroll className="@container h-full overflow-y-auto">
+      {hasResults ? <Results /> : <Hero />}
     </div>
   );
 }

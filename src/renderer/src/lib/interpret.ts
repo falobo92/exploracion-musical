@@ -1,0 +1,1185 @@
+/**
+ * Intérprete de búsquedas SIN IA (heurístico, determinista, sin red).
+ *
+ * Recibe una frase libre ("rock con zampoñas", "música para escuchar mientras hago aseo",
+ * "cumbia psicodélica peruana de los 70"…) y extrae lo que reconoce: estilos, instrumentos,
+ * países (por nombre, gentilicio, idioma o región de un instrumento), década, ánimo, actividad
+ * y negaciones ("sin guitarras"). Lo que no entiende simplemente no se marca.
+ *
+ * Cómo funciona (en orden; cada fase "consume" las palabras que usa para que la siguiente no las reuse):
+ *   1. Negaciones   "sin X", "no X", "without X"        → `avoid` (y se ignoran como positivo)
+ *   2. Idiomas      "en quechua", "en sardo"            → países + "en quechua" en las queries
+ *   3. Instrumentos tabla INSTRUMENTS (con región)      → `instruments` + países "implícitos"
+ *   4. Estilos      tabla GENRES (reutiliza STYLES)     → `tags`, `chips`
+ *   5. Países       nombres (COUNTRIES) y gentilicios   → `countries`
+ *   6. Décadas      "años 70", "setentero", "1985"…     → `decade`
+ *   7. Ánimo/feel   MOODS + tabla MOOD_RULES            → `mood`
+ *   8. Actividades  tabla ACTIVITIES                    → `activity` (+ estilos genéricos si no hay estilo)
+ *
+ * Prioridad de países: (a) explícitos (nombre o gentilicio) → (b) idioma → (c) solo si no hay (a) ni (b):
+ * los implícitos de instrumentos y estilos (kora → ML, SN…). Máximo 4.
+ *
+ * Limitaciones conocidas:
+ *  - `avoid` es un filtro DÉBIL sobre títulos: solo sirve para descartar pistas cuyo título contenga
+ *    esas palabras; no sabe si una canción realmente lleva guitarras.
+ *  - "indio/a" y "hindú" → India (no "indie", que es un estilo). "americano" NO se mapea (puede ser Americana).
+ *  - "congo" sin más → ['CD','CG']. "gaita" → ES y GB (ambigua). "acordeón", "ukelele", "sintetizador": sin país.
+ *  - Los países implícitos son una pista, no una afirmación: el que llama decide cuánto pesan.
+ *  - Español sobre todo; inglés básico (without, study, sad, 80s, peruvian…).
+ */
+import { COUNTRIES } from '@/data/countries';
+import { DECADES, MOODS, styleByLabel } from '@/data/styles';
+import { SCENES } from '@/data/scenes';
+import { normalize } from '@shared/text';
+
+export interface Interpretation {
+  /** Texto original recortado. */
+  text: string;
+  /** Países ISO alfa-2 detectados, máx. 4, en orden de relevancia. */
+  countries: string[];
+  /** Etiquetas de género en inglés estilo MusicBrainz. */
+  tags: string[];
+  /** Etiquetas visibles en español para chips. */
+  chips: string[];
+  /** 2–6 búsquedas para YouTube Music, de la más específica a la más general. */
+  queries: string[];
+  /** Década ('1970'…) si se menciona. */
+  decade?: string;
+  /** id de MOODS si aplica. */
+  mood?: string;
+  /** Actividad detectada ("aseo", "estudiar", "dormir", "correr", …). */
+  activity?: string;
+  /** Instrumentos detectados (nombre en español). */
+  instruments: string[];
+  /**
+   * Palabras que NO deberían aparecer en los títulos (minúsculas, es + en). FILTRO DÉBIL: solo
+   * compara texto de títulos; no garantiza nada sobre el contenido real de la pista.
+   */
+  avoid: string[];
+  /** Frase corta de lo entendido. Vacía si no se entendió nada. */
+  summary: string;
+  /** 0..1: qué tanto se entendió (0 = nada reconocible; entonces queries = [texto]). */
+  confidence: number;
+}
+
+// ───────────────────────── utilidades de texto ─────────────────────────
+
+/** Compila un patrón (sobre texto ya normalizado) con límites de palabra y plural opcional. */
+function rx(pattern: string, plural = true): RegExp {
+  return new RegExp(`(?<![a-z0-9])(?:${pattern})${plural ? '(?:s|es)?' : ''}(?![a-z0-9])`, 'g');
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+interface Hit {
+  start: number;
+  end: number;
+  text: string;
+}
+
+/** Busca coincidencias que no pisen texto ya consumido; las marca como consumidas. */
+function scan(norm: string, re: RegExp, used: boolean[], mark = true): Hit[] {
+  re.lastIndex = 0;
+  const hits: Hit[] = [];
+  for (let m = re.exec(norm); m; m = re.exec(norm)) {
+    if (m[0].length === 0) {
+      re.lastIndex++;
+      continue;
+    }
+    const start = m.index;
+    const end = start + m[0].length;
+    if (used.slice(start, end).some(Boolean)) continue;
+    if (mark) for (let i = start; i < end; i++) used[i] = true;
+    hits.push({ start, end, text: m[0] });
+  }
+  return hits;
+}
+
+const uniq = <T>(items: T[]): T[] => [...new Set(items)];
+const cap = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+const join = (...parts: Array<string | undefined | false>): string =>
+  parts.filter((p): p is string => Boolean(p)).join(' ').replace(/\s+/g, ' ').trim();
+
+// ───────────────────────── instrumentos ─────────────────────────
+
+interface Instrument {
+  /** Nombre en español (singular). */
+  name: string;
+  /** Término en inglés para las queries. */
+  en: string;
+  re: RegExp;
+  /** Coincidencia completa de una palabra (para resolver "sin guitarras"). */
+  full: RegExp;
+  /** Países/regiones asociados (ISO). Vacío si es ambiguo o universal. */
+  countries: string[];
+  /** Región legible ("Andes"). */
+  region?: string;
+  tags: string[];
+  /** Adjetivo regional en español para la query ("andino") y fusión ("fusión andina"); y en inglés. */
+  adj?: string;
+  fusion?: string;
+  enAdj?: string;
+  /** Palabras a evitar en títulos si el usuario dice "sin <instrumento>". */
+  avoid: string[];
+}
+
+interface InstrumentOpts {
+  region?: string;
+  tags?: string[];
+  adj?: string;
+  fusion?: string;
+  enAdj?: string;
+  avoid?: string[];
+}
+
+const inst = (name: string, en: string, pattern: string, countries: string[], o: InstrumentOpts = {}): Instrument => ({
+  name,
+  en,
+  re: rx(pattern),
+  full: new RegExp(`^(?:${pattern})(?:s|es)?$`),
+  countries,
+  region: o.region,
+  tags: o.tags ?? [],
+  adj: o.adj,
+  fusion: o.fusion,
+  enAdj: o.enAdj,
+  avoid: o.avoid ?? uniq([en.toLowerCase(), name.toLowerCase()]),
+});
+
+const ANDES = 'Andes';
+const OESTE_AFRICA = 'África occidental';
+const ORIENTE = 'Oriente Medio y Norte de África';
+
+/** Más específicos primero (p. ej. "flauta de pan" antes que "flauta"). */
+const INSTRUMENTS: Instrument[] = [
+  // Andes
+  inst('zampoña', 'pan flute', 'zampona|siku|antara|flauta de pan|pan ?flute|panpipe', ['BO', 'PE'], { region: ANDES, tags: ['andean'], adj: 'andino', fusion: 'fusión andina', enAdj: 'andean' }),
+  inst('quena', 'quena', 'quena|kena', ['BO', 'PE', 'EC'], { region: ANDES, tags: ['andean'], adj: 'andino', fusion: 'fusión andina', enAdj: 'andean' }),
+  inst('charango', 'charango', 'charango', ['BO', 'PE', 'EC'], { region: ANDES, tags: ['andean'], adj: 'andino', fusion: 'fusión andina', enAdj: 'andean' }),
+  inst('bombo legüero', 'bombo legüero', 'bombo leguero', ['AR'], { region: 'Folklore argentino', tags: ['folk'], adj: 'folklórico', enAdj: 'argentine folk' }),
+  inst('cajón', 'cajón', 'cajon peruano|cajon', ['PE', 'ES'], { region: 'Perú y España', tags: ['afro-peruvian'] }),
+  // Río de la Plata, Caribe y Latinoamérica
+  inst('bandoneón', 'bandoneon', 'bandoneon', ['AR', 'UY'], { region: 'Río de la Plata', tags: ['tango'], adj: 'tanguero', enAdj: 'tango' }),
+  inst('arpa llanera', 'llanera harp', 'arpa llanera', ['VE', 'CO'], { region: 'Llanos', tags: ['joropo'], enAdj: 'joropo' }),
+  inst('arpa paraguaya', 'paraguayan harp', 'arpa paraguaya', ['PY'], { tags: ['folk'] }),
+  inst('cuatro venezolano', 'cuatro', 'cuatro venezolano|cuatro llanero', ['VE'], { tags: ['joropo'] }),
+  inst('tres cubano', 'tres', 'tres cubano', ['CU'], { tags: ['son cubano'] }),
+  inst('tiple', 'tiple', 'tiple', ['CO'], { tags: ['andean', 'folk'] }),
+  inst('marimba', 'marimba', 'marimba', ['GT', 'MX', 'CO'], { region: 'Guatemala, México y Pacífico colombiano', tags: ['marimba'] }),
+  inst('steelpan', 'steel drum', 'steel ?pan|steel drum|pan de acero|tambor de acero', ['TT'], { region: 'Trinidad y Tobago', tags: ['steelpan'] }),
+  inst('berimbau', 'berimbau', 'berimbau|birimbao', ['BR'], { tags: ['capoeira'] }),
+  inst('cavaquinho', 'cavaquinho', 'cavaquinho|cavaco', ['BR', 'PT']),
+  inst('cuíca', 'cuica', 'cuica', ['BR'], { tags: ['samba'] }),
+  inst('ukelele', 'ukulele', 'ukelele|ukulele|ukele', []),
+  // África
+  inst('kora', 'kora', 'kora', ['ML', 'SN', 'GN', 'GM'], { region: OESTE_AFRICA, tags: ['african'], enAdj: 'west african' }),
+  inst('balafón', 'balafon', 'balafon|balafone', ['ML', 'SN', 'GN', 'BF'], { region: OESTE_AFRICA, tags: ['african'], enAdj: 'west african' }),
+  inst('ngoni', 'ngoni', "ngoni|n'?goni|kamele ?ngoni", ['ML', 'SN', 'GN', 'GM'], { region: OESTE_AFRICA, tags: ['african'], enAdj: 'west african' }),
+  inst('djembé', 'djembe', 'djembe|yembe', ['ML', 'GN', 'SN'], { region: OESTE_AFRICA, tags: ['african'], enAdj: 'west african' }),
+  inst('tambor parlante', 'talking drum', 'tambor parlante|talking drum', ['NG', 'GH'], { region: 'Nigeria y Ghana', tags: ['african'] }),
+  inst('mbira', 'mbira', 'mbira|kalimba|sanza|thumb piano|piano de pulgar', ['ZW'], { region: 'Zimbabue', tags: ['african'], enAdj: 'zimbabwean' }),
+  // Oriente Medio, Asia central y Cáucaso
+  inst('oud', 'oud', 'oud|laud arabe|laud oriental', ['EG', 'LB', 'SY', 'IQ', 'TR', 'MA', 'TN'], { region: ORIENTE, tags: ['arabic'], adj: 'árabe', enAdj: 'arabic' }),
+  inst('qanun', 'qanun', 'qanun|kanun', ['TR', 'EG'], { region: 'Turquía y Egipto', tags: ['arabic'] }),
+  inst('darbuka', 'darbuka', 'darbuka|derbake|doumbek', ['TR', 'EG', 'LB'], { region: ORIENTE, tags: ['arabic'] }),
+  inst('saz', 'saz', 'saz|baglama', ['TR'], { region: 'Turquía', tags: ['turkish folk'], enAdj: 'turkish' }),
+  inst('zurna', 'zurna', 'zurna', ['TR']),
+  inst('santur', 'santur', 'santur', ['IR'], { tags: ['persian'] }),
+  inst('duduk', 'duduk', 'duduk', ['AM'], { tags: ['armenian'] }),
+  inst('bouzouki', 'bouzouki', 'bouzouki', ['GR'], { tags: ['greek'] }),
+  inst('morin khuur', 'morin khuur', 'morin khuur|morin khur|morin juur', ['MN'], { region: 'Mongolia', tags: ['mongolian'] }),
+  // India y Sudeste/Este de Asia
+  inst('sitar', 'sitar', 'sitar', ['IN'], { region: 'India', tags: ['indian classical'], enAdj: 'indian' }),
+  inst('tabla', 'tabla', 'tabla', ['IN'], { region: 'India', tags: ['indian classical'], enAdj: 'indian' }),
+  inst('sarod', 'sarod', 'sarod', ['IN'], { tags: ['indian classical'] }),
+  inst('tanpura', 'tanpura', 'tanpura|tambura', ['IN'], { tags: ['indian classical'] }),
+  inst('armonio', 'harmonium', 'armonio|harmonium', ['IN', 'PK'], { tags: ['indian classical'] }),
+  inst('koto', 'koto', 'koto', ['JP'], { region: 'Japón', tags: ['japanese traditional'], enAdj: 'japanese' }),
+  inst('shamisen', 'shamisen', 'shamisen', ['JP'], { region: 'Japón', tags: ['japanese traditional'], enAdj: 'japanese' }),
+  inst('shakuhachi', 'shakuhachi', 'shakuhachi', ['JP'], { region: 'Japón', tags: ['japanese traditional'], enAdj: 'japanese' }),
+  inst('taiko', 'taiko', 'taiko', ['JP'], { region: 'Japón', tags: ['japanese traditional'] }),
+  inst('gamelán', 'gamelan', 'gamelan', ['ID'], { region: 'Indonesia', tags: ['gamelan'], enAdj: 'javanese' }),
+  inst('erhu', 'erhu', 'erhu', ['CN'], { region: 'China', tags: ['chinese traditional'], enAdj: 'chinese' }),
+  inst('guzheng', 'guzheng', 'guzheng|zheng', ['CN'], { region: 'China', tags: ['chinese traditional'], enAdj: 'chinese' }),
+  inst('pipa', 'pipa', 'pipa', ['CN'], { region: 'China', tags: ['chinese traditional'], enAdj: 'chinese' }),
+  inst('guqin', 'guqin', 'guqin', ['CN'], { region: 'China', tags: ['chinese traditional'] }),
+  inst('gayageum', 'gayageum', 'gayageum|kayagum', ['KR'], { tags: ['korean traditional'] }),
+  // Europa y Oceanía
+  inst('balalaika', 'balalaika', 'balalaika', ['RU'], { region: 'Rusia', tags: ['russian folk'] }),
+  inst('gaita', 'bagpipes', 'gaita de fole|gaita gallega|gaita escocesa|gaita|bagpipe|cornamusa|highland pipe', ['ES', 'GB'], { region: 'Galicia y Escocia', tags: ['celtic', 'folk'], enAdj: 'celtic' }),
+  inst('gaita irlandesa', 'uilleann pipes', 'gaita irlandesa|uilleann pipe|tin whistle|bodhran', ['IE'], { tags: ['celtic', 'folk'] }),
+  inst('arpa celta', 'celtic harp', 'arpa celta|celtic harp', ['IE', 'GB'], { tags: ['celtic'] }),
+  inst('kantele', 'kantele', 'kantele', ['FI'], { tags: ['finnish folk'] }),
+  inst('nyckelharpa', 'nyckelharpa', 'nyckelharpa', ['SE'], { tags: ['swedish folk'] }),
+  inst('cimbalom', 'cimbalom', 'cimbalom', ['HU'], { tags: ['hungarian folk'] }),
+  inst('txalaparta', 'txalaparta', 'txalaparta', ['ES'], { region: 'País Vasco', tags: ['basque'] }),
+  inst('didgeridoo', 'didgeridoo', 'didgeridoo|didjeridu|didjeridoo|yidaki', ['AU'], { region: 'Australia', tags: ['aboriginal'], enAdj: 'aboriginal' }),
+  // Sin país: instrumentos universales o ambiguos
+  inst('acordeón', 'accordion', 'acordeon|accordion|acordeonista', [], { tags: ['accordion'] }),
+  inst('theremin', 'theremin', 'theremin', []),
+  inst('sintetizador modular', 'modular synth', 'sinte(?:tizador)? modular|modular synth(?:esizer)?|eurorack', [], { tags: ['electronic'] }),
+  inst('sintetizador', 'synthesizer', 'sintetizador|sinte|synth|synthesizer|moog', [], { tags: ['synth'], avoid: ['synth', 'synthesizer', 'sintetizador'] }),
+  inst('mellotron', 'mellotron', 'mellotron', []),
+  inst('caja de ritmos', 'drum machine', 'caja de ritmos|drum machine', [], { avoid: ['drum machine', 'caja de ritmos'] }),
+  inst('guitarra', 'guitar', 'guitarra|guitar|guitarrista', [], { avoid: ['guitar', 'guitarra'] }),
+  inst('piano', 'piano', 'piano|pianista', []),
+  inst('violín', 'violin', 'violin|violinista|fiddle', [], { avoid: ['violin', 'violín', 'fiddle'] }),
+  inst('violonchelo', 'cello', 'violonchelo|cello|chelo', [], { avoid: ['cello', 'violonchelo', 'chelo'] }),
+  inst('batería', 'drums', 'bateria|drums|drum|baterista|drummer', [], { avoid: ['drums', 'drum', 'batería', 'bateria'] }),
+  inst('bajo', 'bass', 'bajo electrico|contrabajo|upright bass|bass guitar', [], { avoid: ['bass', 'bajo', 'contrabajo'] }),
+  inst('saxofón', 'saxophone', 'saxofon|saxo|saxophone|sax', [], { avoid: ['saxophone', 'sax', 'saxofón', 'saxo'] }),
+  inst('trompeta', 'trumpet', 'trompeta|trumpet', []),
+  inst('trombón', 'trombone', 'trombon|trombone', [], { avoid: ['trombone', 'trombón'] }),
+  inst('clarinete', 'clarinet', 'clarinete|clarinet', []),
+  inst('flauta', 'flute', 'flauta|flute|flautista', []),
+  inst('arpa', 'harp', 'arpa|harp', []),
+  inst('órgano', 'organ', 'organo|organ', [], { avoid: ['organ', 'órgano'] }),
+  inst('vibráfono', 'vibraphone', 'vibrafono|vibraphone', [], { avoid: ['vibraphone', 'vibráfono'] }),
+];
+
+// ───────────────────────── géneros / estilos ─────────────────────────
+
+interface Genre {
+  label: string;
+  re: RegExp;
+  /** Término de búsqueda en español. */
+  q: string;
+  /** Término en inglés. */
+  qEn: string;
+  /** Etiquetas MusicBrainz. */
+  tags: string[];
+  /** Países asociados con certeza razonable (solo se usan si no hay países explícitos). */
+  countries: string[];
+  /** Si es un modificador ("psicodélico") en vez de un estilo principal. */
+  mod: boolean;
+  /** Forma del modificador después del nombre del estilo ("cumbia psych"). */
+  modQ?: string;
+}
+
+interface GenreOpts {
+  countries?: string[];
+  mod?: boolean;
+  modQ?: string;
+}
+
+/** Género propio (no está en STYLES). */
+const genre = (label: string, pattern: string, q: string, qEn: string, tags: string[], o: GenreOpts = {}): Genre => ({
+  label,
+  re: rx(pattern),
+  q,
+  qEn,
+  tags,
+  countries: o.countries ?? [],
+  mod: o.mod ?? false,
+  modQ: o.modQ,
+});
+
+/** Género respaldado por STYLES: toma label, query y tags de ahí (con respaldo si cambian). */
+const fromStyle = (
+  styleLabel: string,
+  pattern: string,
+  qEn: string,
+  fallback: { q: string; tags: string[] },
+  o: GenreOpts = {},
+): Genre => {
+  const s = styleByLabel(styleLabel);
+  return genre(s?.label ?? styleLabel, pattern, s?.query ?? fallback.q, qEn, s?.tags ?? fallback.tags, o);
+};
+
+/** Específicos primero ("rock progresivo" antes que "rock"; "post punk" antes que "punk"). */
+const GENRES: Genre[] = [
+  fromStyle('Rock progresivo', 'rock progresivo|prog rock|progressive rock|prog', 'progressive rock', { q: 'rock progresivo', tags: ['progressive rock'] }),
+  fromStyle('Post-punk', 'post ?punk', 'post-punk', { q: 'post punk', tags: ['post-punk'] }),
+  fromStyle('Bossa nova', 'bossa ?nova|bossa', 'bossa nova', { q: 'bossa nova', tags: ['bossa nova'] }, { countries: ['BR'] }),
+  fromStyle('Hip hop', 'hip ?hop|rap|rapero', 'hip hop', { q: 'hip hop', tags: ['hip hop'] }),
+  fromStyle('Reggaetón / dembow', 'reggaeton|regueton|perreo|dembow', 'reggaeton', { q: 'reggaeton', tags: ['reggaeton'] }),
+  fromStyle('Shoegaze / dream pop', 'shoegaze|dream ?pop', 'shoegaze', { q: 'shoegaze', tags: ['shoegaze', 'dream pop'] }),
+  fromStyle('Synth / darkwave', 'synthwave|darkwave|synth ?pop', 'synthwave', { q: 'synthwave darkwave', tags: ['synthpop', 'darkwave'] }),
+  fromStyle('Garage / psych', 'garage rock|garage', 'garage rock', { q: 'garage psych', tags: ['garage rock', 'psychedelic rock'] }),
+  fromStyle('R&B / soul', 'soul|r ?& ?b|rnb|rhythm and blues', 'soul', { q: 'soul', tags: ['soul', 'rhythm and blues'] }),
+  fromStyle('Música clásica', 'musica clasica|classical music|orquestal|sinfonic[oa]', 'classical', { q: 'música clásica', tags: ['classical'] }),
+  fromStyle('Música tradicional', 'musica tradicional|musica folclorica|traditional music', 'traditional music', { q: 'música tradicional', tags: ['folk', 'traditional'] }),
+  fromStyle('Rock', 'rock(?: ?(?:and|n|&) ?roll)?|roquer[oa]', 'rock', { q: 'rock', tags: ['rock'] }),
+  fromStyle('Punk', 'punk(?: rock)?|punki', 'punk', { q: 'punk', tags: ['punk'] }),
+  fromStyle('Metal', 'heavy metal|metal(?:ero)?', 'metal', { q: 'metal', tags: ['metal'] }),
+  fromStyle('Pop', 'pop', 'pop', { q: 'pop', tags: ['pop'] }),
+  fromStyle('Jazz', 'jazz|yaz', 'jazz', { q: 'jazz', tags: ['jazz'] }),
+  fromStyle('Blues', 'blues', 'blues', { q: 'blues', tags: ['blues'] }),
+  fromStyle('Folk', 'folk|folclor(?:e|ico|ica)?|folklor(?:e|ico|ica)?', 'folk', { q: 'folk', tags: ['folk'] }),
+  fromStyle('Electrónica', 'electronica|electronic|electro|edm', 'electronic', { q: 'electrónica', tags: ['electronic'] }),
+  fromStyle('Minimal / techno', 'techno|tecno|minimal', 'techno', { q: 'techno', tags: ['techno'] }),
+  fromStyle('House', 'house', 'house', { q: 'house', tags: ['house'] }),
+  fromStyle('Disco', 'disco', 'disco', { q: 'disco', tags: ['disco'] }),
+  fromStyle('Funk', 'funk|funky', 'funk', { q: 'funk', tags: ['funk'] }),
+  fromStyle('Reggae', 'reggae', 'reggae', { q: 'reggae', tags: ['reggae'] }),
+  fromStyle('Ska', 'ska', 'ska', { q: 'ska', tags: ['ska'] }),
+  fromStyle('Salsa', 'salsa', 'salsa', { q: 'salsa', tags: ['salsa'] }),
+  fromStyle('Cumbia', 'cumbia', 'cumbia', { q: 'cumbia', tags: ['cumbia'] }),
+  fromStyle('Tango', 'tango', 'tango', { q: 'tango', tags: ['tango'] }, { countries: ['AR', 'UY'] }),
+  fromStyle('Flamenco', 'flamenco', 'flamenco', { q: 'flamenco', tags: ['flamenco'] }, { countries: ['ES'] }),
+  fromStyle('Afrobeat', 'afrobeat', 'afrobeat', { q: 'afrobeat', tags: ['afrobeat'] }),
+  fromStyle('Ambient', 'ambient|ambiental', 'ambient', { q: 'ambient', tags: ['ambient'] }),
+  fromStyle('Indie', 'indie', 'indie', { q: 'indie', tags: ['indie'] }),
+  fromStyle('New wave', 'new wave|nueva ola', 'new wave', { q: 'new wave', tags: ['new wave'] }),
+  fromStyle('Noise', 'noise|noize', 'noise', { q: 'noise', tags: ['noise'] }),
+  fromStyle('Gospel / espiritual', 'gospel|espirituales', 'gospel', { q: 'gospel', tags: ['gospel'] }),
+  fromStyle('Dub', 'dub', 'dub', { q: 'dub', tags: ['dub'] }),
+  fromStyle('Trap', 'trap', 'trap', { q: 'trap', tags: ['trap'] }),
+  // Modificadores: acompañan a un estilo ("cumbia psicodélica"); si van solos son el estilo.
+  fromStyle('Psicodelia', 'psicodeli[ac][oa]?|psicodelia|psychedelic|psych', 'psychedelic', { q: 'psicodelia', tags: ['psychedelic'] }, { mod: true, modQ: 'psych' }),
+  fromStyle('Experimental', 'experimental', 'experimental', { q: 'experimental', tags: ['experimental'] }, { mod: true, modQ: 'experimental' }),
+  genre('Acústico', 'acustic[oa]|acoustic', 'acústico', 'acoustic', ['acoustic'], { mod: true, modQ: 'acústico' }),
+  // Estilos propios (fuera de STYLES)
+  genre('Canciones de cuna', 'canciones? de cuna|nanas?|arrullos?|lullab(?:y|ie)', 'canciones de cuna', 'lullaby', ['lullaby']),
+  genre('Bolero', 'bolero', 'bolero', 'bolero', ['bolero']),
+  genre('Samba', 'samba', 'samba', 'samba', ['samba'], { countries: ['BR'] }),
+  genre('MPB', 'mpb', 'mpb', 'mpb', ['mpb'], { countries: ['BR'] }),
+  genre('Tropicália', 'tropicalia', 'tropicália', 'tropicalia', ['tropicália'], { countries: ['BR'] }),
+  genre('Forró', 'forro', 'forró', 'forro', ['forró'], { countries: ['BR'] }),
+  genre('Música andina', 'musica andina|andin[oa]|andean', 'música andina', 'andean music', ['andean'], { countries: ['BO', 'PE', 'EC'] }),
+  genre('Huayno', 'huayno|huaino', 'huayno', 'huayno', ['huayno'], { countries: ['PE', 'BO'] }),
+  genre('Chicha', 'chicha', 'chicha', 'chicha', ['chicha', 'cumbia'], { countries: ['PE'] }),
+  genre('Cueca', 'cueca', 'cueca', 'cueca', ['cueca'], { countries: ['CL'] }),
+  genre('Nueva canción', 'nueva cancion', 'nueva canción', 'nueva cancion', ['nueva canción']),
+  genre('Cantautor', 'cantautor(?:a)?|singer.?songwriter', 'cantautor', 'singer-songwriter', ['singer-songwriter']),
+  genre('Ranchera / mariachi', 'ranchera|mariachi', 'ranchera mariachi', 'mariachi', ['ranchera', 'mariachi'], { countries: ['MX'] }),
+  genre('Bachata', 'bachata', 'bachata', 'bachata', ['bachata'], { countries: ['DO'] }),
+  genre('Merengue', 'merengue', 'merengue', 'merengue', ['merengue'], { countries: ['DO'] }),
+  genre('Vallenato', 'vallenato', 'vallenato', 'vallenato', ['vallenato'], { countries: ['CO'] }),
+  genre('Joropo', 'joropo', 'joropo', 'joropo', ['joropo'], { countries: ['VE', 'CO'] }),
+  genre('Candombe', 'candombe', 'candombe', 'candombe', ['candombe'], { countries: ['UY'] }),
+  genre('Chamamé', 'chamame', 'chamamé', 'chamame', ['chamamé'], { countries: ['AR', 'PY'] }),
+  genre('Fado', 'fado', 'fado', 'fado', ['fado'], { countries: ['PT'] }),
+  genre('Rebético', 'rebetiko|rebetika', 'rebetiko', 'rebetiko', ['rebetiko'], { countries: ['GR'] }),
+  genre('Klezmer', 'klezmer', 'klezmer', 'klezmer', ['klezmer']),
+  genre('Highlife', 'highlife', 'highlife', 'highlife', ['highlife'], { countries: ['GH', 'NG'] }),
+  genre('Mbalax', 'mbalax', 'mbalax', 'mbalax', ['mbalax'], { countries: ['SN'] }),
+  genre('Raï', 'rai', 'raï', 'rai', ['rai'], { countries: ['DZ'] }),
+  genre('Gnawa', 'gnawa', 'gnawa', 'gnawa', ['gnawa'], { countries: ['MA'] }),
+  genre('K-pop', 'k ?-?pop', 'k-pop', 'k-pop', ['k-pop'], { countries: ['KR'] }),
+  genre('City pop', 'city ?pop', 'city pop', 'city pop', ['city pop'], { countries: ['JP'] }),
+  genre('Enka', 'enka', 'enka', 'enka', ['enka'], { countries: ['JP'] }),
+  genre('Canto difónico', 'canto difonico|canto de garganta|throat singing|khoomei|overtone singing', 'canto difónico', 'throat singing', ['throat singing'], { countries: ['MN'] }),
+  genre('Lo-fi', 'lo ?-?fi', 'lo-fi', 'lo-fi', ['lo-fi']),
+  genre('Drone', 'drone', 'drone', 'drone', ['drone']),
+  genre('New age', 'new age', 'new age', 'new age', ['new age']),
+  genre('Drum and bass', 'drum ?(?:and|n|&) ?bass|dnb', 'drum and bass', 'drum and bass', ['drum and bass']),
+  genre('Hardcore', 'hardcore', 'hardcore punk', 'hardcore punk', ['hardcore punk']),
+  genre('Grunge', 'grunge', 'grunge', 'grunge', ['grunge']),
+  genre('Country', 'musica country|country music|country rock|outlaw country', 'country', 'country', ['country']),
+];
+
+/** Combinaciones estilo + país con un nombre propio (ayudan a encontrar la escena correcta). */
+const COMBOS: Array<{ tag: string; country: string; queries: string[]; tags: string[] }> = [
+  { tag: 'jazz', country: 'ET', queries: ['ethio jazz', 'éthiopiques'], tags: ['ethio-jazz'] },
+  { tag: 'cumbia', country: 'PE', queries: ['chicha peruana', 'cumbia amazónica'], tags: ['chicha'] },
+  { tag: 'rock', country: 'AR', queries: ['rock nacional argentino'], tags: ['rock nacional'] },
+  { tag: 'rock', country: 'CL', queries: ['rock chileno'], tags: [] },
+  { tag: 'rock', country: 'BR', queries: ['rock brasileiro'], tags: [] },
+  { tag: 'funk', country: 'BR', queries: ['baile funk', 'funk carioca'], tags: ['baile funk'] },
+  { tag: 'reggae', country: 'JM', queries: ['roots reggae jamaica'], tags: [] },
+  { tag: 'hip hop', country: 'JP', queries: ['japanese hip hop'], tags: [] },
+];
+
+// ───────────────────────── países: gentilicios, nombres e idiomas ─────────────────────────
+
+/**
+ * Gentilicios (regex sobre texto normalizado, sin tildes; el plural -s/-es se añade solo).
+ * Varios países se separan con coma. Incluye formas en inglés.
+ */
+const DEMONYMS: Array<[string, string]> = [
+  // Sudamérica
+  ['AR', 'argentin[oa]|argentinian|argentine'],
+  ['BO', 'bolivian[oa]?'],
+  ['BR', 'brasilen[oa]|brasiler[oa]|brazilian'],
+  ['CL', 'chilen[oa]|chilean'],
+  ['CO', 'colombian[oa]?'],
+  ['EC', 'ecuatorian[oa]|ecuadorian'],
+  ['PY', 'paraguay[oa]|paraguayan'],
+  ['PE', 'peruan[oa]|peruvian'],
+  ['UY', 'uruguay[oa]|uruguayan'],
+  ['VE', 'venezolan[oa]|venezuelan'],
+  // Norte, Centroamérica y Caribe
+  ['CU', 'cuban[oa]?'],
+  ['DO', 'dominican[oa]?'],
+  ['HT', 'haitian[oa]?'],
+  ['JM', 'jamaiquin[oa]|jamaican[oa]?'],
+  ['MX', 'mexican[oa]?'],
+  ['PR', 'puertorriquen[oa]|boricua|puerto ?rican'],
+  ['PA', 'panamen[oa]|panamanian'],
+  ['GT', 'guatemaltec[oa]|guatemalan'],
+  ['HN', 'honduren[oa]|honduran'],
+  ['SV', 'salvadoren[oa]|salvadoran'],
+  ['NI', 'nicaraguense|nicaraguan'],
+  ['CR', 'costarricense|costa ?rican[oa]?'],
+  ['TT', 'trinitense|trinidadian|trinitari[oa]'],
+  ['US', 'estadounidense|norteamerican[oa]|gringo|yanqui'],
+  ['CA', 'canadiense|canadian|quebequense'],
+  // Europa
+  ['ES', 'espanol(?:a)?|spanish|andaluz(?:a)?|catalan(?:a)?|vasc[oa]|galleg[oa]|canari[oa]'],
+  ['PT', 'portugues(?:a)?|portuguese'],
+  ['FR', 'frances(?:a)?|french'],
+  ['IT', 'italian[oa]?|napolitan[oa]|sicilian[oa]|sard[oa]'],
+  ['DE', 'aleman(?:a)?|german'],
+  ['GB', 'britanic[oa]|ingles(?:a)?|english|british|escoces(?:a)?|scottish|gales(?:a)?|welsh'],
+  ['IE', 'irlandes(?:a)?|irish'],
+  ['NL', 'holandes(?:a)?|neerlandes(?:a)?|dutch'],
+  ['BE', 'belga|belgian'],
+  ['CH', 'suiz[oa]|swiss'],
+  ['AT', 'austriac[oa]|austrian'],
+  ['SE', 'suec[oa]|swedish'],
+  ['NO', 'norueg[oa]|norwegian'],
+  ['DK', 'danes(?:a)?|danish'],
+  ['FI', 'finlandes(?:a)?|finnish'],
+  ['IS', 'islandes(?:a)?|icelandic'],
+  ['PL', 'polac[oa]'],
+  ['CZ', 'chec[oa]|czech'],
+  ['HU', 'hungar[oa]|hungarian'],
+  ['RO', 'ruman[oa]|romanian'],
+  ['BG', 'bulgar[oa]|bulgarian'],
+  ['RS', 'serbi[oa]|serbian'],
+  ['HR', 'croata|croatian'],
+  ['GR', 'grieg[oa]|greek'],
+  ['TR', 'turc[oa]|turkish'],
+  ['RU', 'rus[oa]|russian|sovietic[oa]'],
+  ['UA', 'ucranian[oa]|ukrainian'],
+  ['GE', 'georgian[oa]'],
+  ['AM', 'armeni[oa]|armenian'],
+  ['AZ', 'azerbaiyan[oa]|azeri|azerbaijani'],
+  // Oriente Medio y Norte de África
+  ['IL', 'israeli'],
+  ['LB', 'libanes(?:a)?|lebanese'],
+  ['SY', 'siri[oa]|syrian'],
+  ['IQ', 'iraqui|iraki|iraqi'],
+  ['IR', 'irani|persa|persian|iranian'],
+  ['SA', 'saudi|saudita'],
+  ['EG', 'egipci[oa]|egyptian'],
+  ['MA', 'marroqui|moroccan'],
+  ['DZ', 'argelin[oa]|algerian'],
+  ['TN', 'tunecin[oa]|tunisian'],
+  ['LY', 'libi[oa]|libyan'],
+  // África subsahariana
+  ['ET', 'etiope|etiopi[oa]|ethiopian|abisini[oa]'],
+  ['NG', 'nigerian[oa]?'],
+  ['NE', 'nigerin[oa]|nigerien'],
+  ['GH', 'ghanes(?:a)?|ghanaian'],
+  ['SN', 'senegales(?:a)?|senegalese'],
+  ['ML', 'maliense|malian'],
+  ['ML,NE', 'tuareg'],
+  ['CD', 'congolen[oa]|congolese'],
+  ['KE', 'kenian[oa]|kenyan'],
+  ['TZ', 'tanzan[oa]|tanzanian'],
+  ['ZA', 'sudafrican[oa]|south african'],
+  ['ZW', 'zimbabuen[oa]|zimbabwean'],
+  ['MZ', 'mozambiquen[oa]|mozambican'],
+  ['AO', 'angolen[oa]|angolan'],
+  ['CV', 'caboverdian[oa]|cabo ?verdian[oa]|capeverdean'],
+  ['SD', 'sudanes(?:a)?|sudanese'],
+  ['SO', 'somali'],
+  ['UG', 'ugandes(?:a)?|ugandan'],
+  ['CM', 'camerunes(?:a)?|cameroonian'],
+  ['GN', 'guinean[oa]?'],
+  ['CI', 'marfilen[oa]|ivorian'],
+  ['MG', 'malgache|malagasy'],
+  // Asia y Oceanía
+  ['IN', 'indi[oa]|hindu|indian'],
+  ['PK', 'pakistani|paquistani'],
+  ['BD', 'bangladesi|bangladeshi'],
+  ['LK', 'cingales(?:a)?|sri ?lankan'],
+  ['NP', 'nepali|nepales(?:a)?|nepalese'],
+  ['JP', 'japones(?:a)?|japanese|nipon(?:a)?|nippon'],
+  ['KR', 'coreano|coreana|korean|surcorean[oa]'],
+  ['KP', 'norcorean[oa]|north korean'],
+  ['CN', 'chin[oa]|chinese'],
+  ['TW', 'taiwanes(?:a)?|taiwanese'],
+  ['MN', 'mongol(?:a)?|mongolian'],
+  ['TH', 'tailandes(?:a)?|thai'],
+  ['VN', 'vietnamit[ae]|vietnamese'],
+  ['ID', 'indonesi[oa]|indonesian|javanes(?:a)?|balines(?:a)?'],
+  ['PH', 'filipin[oa]'],
+  ['MY', 'malay[oa]|malasi[oa]|malaysian'],
+  ['KH', 'camboyan[oa]|cambodian|khmer'],
+  ['MM', 'birman[oa]|burmese'],
+  ['KZ', 'kazaj[oa]|kazakh'],
+  ['UZ', 'uzbek[oa]?'],
+  ['AF', 'afgan[oa]|afghan'],
+  ['AU', 'australian[oa]?|aussie'],
+  ['NZ', 'neozelandes(?:a)?|maori|kiwi'],
+  ['US', 'hawaian[oa]|hawaiian'],
+  ['CA', 'inuit'],
+  ['TR,IQ,IR', 'kurd[oa]|kurdish'],
+  ['PS', 'palestin[oa]|palestinian'],
+];
+
+/** Nombres alternativos (normalizados) que COUNTRIES no trae o que son ambiguos. */
+const NAME_ALIASES: Array<[string, string[]]> = [
+  ['US', ['eeuu', 'ee uu', 'usa', 'estados unidos']],
+  ['GB', ['uk', 'reino unido', 'inglaterra', 'england', 'escocia', 'scotland', 'gales', 'wales']],
+  ['KR', ['corea', 'korea']],
+  ['NL', ['holanda']],
+  ['CZ', ['republica checa', 'chequia']],
+  ['CI', ['costa de marfil', 'ivory coast']],
+  ['IR', ['persia']],
+  ['MM', ['birmania']],
+  ['CD', ['republica democratica del congo', 'rd congo', 'dr congo', 'congo kinshasa']],
+  ['CG', ['republica del congo', 'congo brazzaville']],
+  ['CD,CG', ['congo']],
+  ['CV', ['cabo verde']],
+  ['CN', ['tibet']],
+  ['TT', ['trinidad', 'trinidad y tobago']],
+  ['BA', ['bosnia']],
+  ['MK', ['macedonia']],
+  ['RU', ['siberia']],
+];
+
+/** Nombres de COUNTRIES que chocan con palabras comunes y se ignoran. */
+const COMMON_WORD_NAMES = new Set(['granada', 'jersey', 'man', 'guam', 'reunion', 'cocos', 'cook']);
+
+/** Mapa nombre normalizado → códigos, y su regex única (más largos primero). */
+const NAME_MAP = new Map<string, string[]>();
+function addName(name: string, codes: string[]): void {
+  const key = normalize(name.replace(/\([^)]*\)/g, ''));
+  if (key.length < 3 || COMMON_WORD_NAMES.has(key) || NAME_MAP.has(key)) return;
+  NAME_MAP.set(key, codes);
+}
+// Los alias manuales van primero para ganar a los nombres genéricos de COUNTRIES (p. ej. "congo").
+for (const [codes, names] of NAME_ALIASES) for (const n of names) addName(n, codes.split(','));
+for (const c of COUNTRIES) {
+  if (c.code === 'AQ') continue;
+  addName(c.name, [c.code]);
+  addName(c.nameEn, [c.code]);
+}
+const NAME_RE = new RegExp(
+  `(?<![a-z0-9])(${[...NAME_MAP.keys()].sort((a, b) => b.length - a.length).map(escapeRe).join('|')})(?![a-z0-9])`,
+  'g',
+);
+
+const DEMONYM_RES = DEMONYMS.map(([codes, pattern]) => ({ codes: codes.split(','), re: rx(pattern) }));
+
+interface Language {
+  /** Nombre para la query en español ("en quechua"). */
+  name: string;
+  /** Adjetivo en inglés ("Quechua"). */
+  en: string;
+  re: RegExp;
+  countries: string[];
+}
+
+const lang = (name: string, en: string, pattern: string, countries: string[]): Language => ({
+  name,
+  en,
+  re: new RegExp(`(?<![a-z0-9])(?:en|in)\\s+(?:(?:el|la|idioma|lengua|the|language)\\s+)*(?:${pattern})(?![a-z0-9])`, 'g'),
+  countries,
+});
+
+/** "en <idioma>": países donde se habla y cómo nombrarlo en las queries. */
+const LANGUAGES: Language[] = [
+  lang('quechua', 'Quechua', 'quechua|runasimi', ['PE', 'BO', 'EC']),
+  lang('aymara', 'Aymara', 'aymara', ['BO', 'PE']),
+  lang('guaraní', 'Guarani', 'guarani', ['PY']),
+  lang('mapudungun', 'Mapuche', 'mapudungun|mapuche', ['CL', 'AR']),
+  lang('náhuatl', 'Nahuatl', 'nahuatl', ['MX']),
+  lang('maya', 'Maya', 'maya', ['GT', 'MX']),
+  lang('criollo haitiano', 'Haitian Creole', 'criollo haitiano|creole', ['HT']),
+  lang('árabe', 'Arabic', 'arabe|arabic', ['EG', 'LB', 'SY', 'MA']),
+  lang('japonés', 'Japanese', 'japones|japanese', ['JP']),
+  lang('coreano', 'Korean', 'coreano|korean', ['KR']),
+  lang('chino', 'Chinese', 'chino|mandarin|cantones|chinese', ['CN']),
+  lang('vietnamita', 'Vietnamese', 'vietnamita|vietnamese', ['VN']),
+  lang('tailandés', 'Thai', 'tailandes|thai', ['TH']),
+  lang('indonesio', 'Indonesian', 'indonesio|indonesian|javanes', ['ID']),
+  lang('mongol', 'Mongolian', 'mongol|mongolian', ['MN']),
+  lang('hindi', 'Hindi', 'hindi', ['IN']),
+  lang('tamil', 'Tamil', 'tamil', ['IN']),
+  lang('bengalí', 'Bengali', 'bengali|bengal', ['BD', 'IN']),
+  lang('urdu', 'Urdu', 'urdu', ['PK']),
+  lang('persa', 'Persian', 'persa|farsi|persian', ['IR']),
+  lang('turco', 'Turkish', 'turco|turkish', ['TR']),
+  lang('kurdo', 'Kurdish', 'kurdo|kurdish', ['TR', 'IQ', 'IR']),
+  lang('hebreo', 'Hebrew', 'hebreo|hebrew', ['IL']),
+  lang('griego', 'Greek', 'griego|greek', ['GR']),
+  lang('ruso', 'Russian', 'ruso|russian', ['RU']),
+  lang('ucraniano', 'Ukrainian', 'ucraniano|ukrainian', ['UA']),
+  lang('euskera', 'Basque', 'euskera|vasco|basque', ['ES']),
+  lang('catalán', 'Catalan', 'catalan|catalan', ['ES']),
+  lang('gallego', 'Galician', 'gallego|galician', ['ES']),
+  lang('sardo', 'Sardinian', 'sardo|sardinian', ['IT']),
+  lang('italiano', 'Italian', 'italiano|italian', ['IT']),
+  lang('francés', 'French', 'frances|french', ['FR']),
+  lang('alemán', 'German', 'aleman|german', ['DE']),
+  lang('portugués', 'Portuguese', 'portugues|portuguese', ['BR', 'PT']),
+  lang('irlandés', 'Irish', 'irlandes|gaelico|irish', ['IE']),
+  lang('islandés', 'Icelandic', 'islandes|icelandic', ['IS']),
+  lang('sueco', 'Swedish', 'sueco|swedish', ['SE']),
+  lang('noruego', 'Norwegian', 'noruego|norwegian', ['NO']),
+  lang('danés', 'Danish', 'danes|danish', ['DK']),
+  lang('finlandés', 'Finnish', 'finlandes|finnish', ['FI']),
+  lang('polaco', 'Polish', 'polaco', ['PL']),
+  lang('checo', 'Czech', 'checo|czech', ['CZ']),
+  lang('húngaro', 'Hungarian', 'hungaro|hungarian', ['HU']),
+  lang('rumano', 'Romanian', 'rumano|romanian', ['RO']),
+  lang('serbio', 'Serbian', 'serbio|serbian', ['RS']),
+  lang('georgiano', 'Georgian', 'georgiano|georgian', ['GE']),
+  lang('armenio', 'Armenian', 'armenio|armenian', ['AM']),
+  lang('wolof', 'Wolof', 'wolof', ['SN']),
+  lang('yoruba', 'Yoruba', 'yoruba', ['NG']),
+  lang('hausa', 'Hausa', 'hausa', ['NG', 'NE']),
+  lang('bambara', 'Bambara', 'bambara', ['ML']),
+  lang('lingala', 'Lingala', 'lingala', ['CD']),
+  lang('swahili', 'Swahili', 'swahili|suajili', ['TZ', 'KE']),
+  lang('amárico', 'Amharic', 'amarico|amharic', ['ET']),
+  lang('tigriña', 'Tigrinya', 'tigrinya|tigrina', ['ER', 'ET']),
+  lang('somalí', 'Somali', 'somali', ['SO']),
+  lang('zulú', 'Zulu', 'zulu', ['ZA']),
+  lang('xhosa', 'Xhosa', 'xhosa', ['ZA']),
+  lang('maorí', 'Maori', 'maori', ['NZ']),
+  // Se consumen para que no cuenten como gentilicio, pero no aportan países ni query.
+  lang('inglés', 'English', 'ingles|english', []),
+  lang('español', 'Spanish', 'espanol|castellano|spanish', []),
+];
+
+// ───────────────────────── décadas ─────────────────────────
+
+const DECADE_WORDS: Array<[string, string]> = [
+  ['1950', 'cincuent|fifties'],
+  ['1960', 'sesent|sixties'],
+  ['1970', 'setent|seventies'],
+  ['1980', 'ochent|eighties'],
+  ['1990', 'novent|nineties'],
+];
+
+/** Convierte "70"/"2000"/"1985" en una década de DECADES, o undefined. */
+function toDecade(value: string): string | undefined {
+  let year: number;
+  if (value.length === 4) year = Number(value);
+  else {
+    const n = Number(value);
+    year = n >= 50 ? 1900 + n : 2000 + n;
+  }
+  const decade = String(Math.floor(year / 10) * 10);
+  return DECADES.includes(decade) ? decade : undefined;
+}
+
+function detectDecade(norm: string, used: boolean[]): string | undefined {
+  // 1) Año completo o "2000s": "1985" → 1980
+  for (const h of scan(norm, /(?<![0-9])(19[5-9]\d|20[0-2]\d)(?![0-9])/g, used)) {
+    const d = toDecade(h.text);
+    if (d) return d;
+  }
+  // 2) "70s", "70's", "'80s"
+  for (const h of scan(norm, /(?<![0-9a-z])['’]?(\d0)['’]?s(?![a-z0-9])/g, used)) {
+    const d = toDecade(h.text.replace(/\D/g, ''));
+    if (d) return d;
+  }
+  // 3) "años 70", "los 80", "de los 90", "década del 60" (00/10/20 solo con "años")
+  const prefixed = /(?<![a-z0-9])(?:anos|decada(?: del?| de los)?|(?:de |en )?los)\s+(\d0)(?![0-9a-z])/g;
+  for (const h of scan(norm, prefixed, used, false)) {
+    const digits = h.text.match(/(\d0)$/)?.[1];
+    if (!digits) continue;
+    if (Number(digits) < 50 && !h.text.startsWith('anos')) continue;
+    const d = toDecade(digits);
+    if (d) {
+      for (let i = h.start; i < h.end; i++) used[i] = true;
+      return d;
+    }
+  }
+  // 4) Palabras: "setentas", "ochentero", "años ochenta", "eighties"
+  for (const [decade, stem] of DECADE_WORDS) {
+    const suffixed = rx(`(?:${stem})(?:as|ero|era|eros|eras|oso|osa|osos|osas|ista)?`, false);
+    for (const h of scan(norm, suffixed, used, false)) {
+      // "ochenta"/"setenta" sueltos son números (cantidades): exigir sufijo de década o "años/los" delante.
+      const bare = /(?:enta)$/.test(h.text);
+      const before = norm.slice(Math.max(0, h.start - 14), h.start);
+      if (bare && !/(anos|los|decada)\s+(?:del?\s+|de los\s+)?$/.test(before)) continue;
+      for (let i = h.start; i < h.end; i++) used[i] = true;
+      return decade;
+    }
+  }
+  // 5) Los 2000: "dosmilero", "dos mil"
+  const dosmil = scan(norm, rx('dos ?mil(?:ero|era|eros|eras|es)?|noughties', false), used);
+  if (dosmil.length > 0) return '2000';
+  return undefined;
+}
+
+// ───────────────────────── ánimo, sensaciones y actividades ─────────────────────────
+
+interface MoodRule {
+  id: string;
+  /** Etiqueta de respaldo si MOODS no la trae. */
+  label: string;
+  re: RegExp;
+  /** Palabra para añadir a queries (invariable en género) en español e inglés. */
+  qEs: string;
+  qEn: string;
+}
+
+const MOOD_RULES: MoodRule[] = [
+  { id: 'raro', label: 'Muy raro', re: rx('rar[oa]|rarezas?|extran[oa]|poco conocid[oa]|desconocid[oa]|underground|under(?!\\s+(?:the|a|my|your|it))|obscure|rare|weird|hidden gems?|joyas? ocultas?|(?:artista|musico|disco|cosa)s? oscur[oa]'), qEs: 'obscure', qEn: 'obscure' },
+  { id: 'calma', label: 'Calma', re: rx('tranquil[oa]|relajante|relajad[oa]|relax|chill|suave|calmad[oa]|calma|calm|mellow|seren[oa]|apacible'), qEs: 'relajante', qEn: 'chill' },
+  { id: 'baile', label: 'Para bailar', re: rx('bailable|para bailar|bailar|baile|danceable|groovy|movid[oa]'), qEs: 'bailable', qEn: 'dance' },
+  { id: 'intenso', label: 'Intenso', re: rx('intens[oa]|energic[oa]|energia|potente|animad[oa]|upbeat|energetic|powerful|agresiv[oa]|aggressive'), qEs: 'upbeat', qEn: 'energetic' },
+  { id: 'oscuro', label: 'Oscuro', re: rx('oscur[oa]|dark|siniestr[oa]|tenebros[oa]|gotic[oa]|sombri[oa]'), qEs: 'oscuro', qEn: 'dark' },
+  { id: 'nocturno', label: 'Nocturno', re: rx('nocturn[oa]|de noche|noche|madrugada|medianoche|late night|night'), qEs: 'nocturno', qEn: 'night' },
+];
+
+/** Sensación melancólica: no es un id de MOODS, solo chip y palabra de búsqueda ("triste"). */
+const FEEL_RE = rx('triste|melancoli(?:a|co|ca)|nostalgi(?:a|co|ca)|lluvia|lluvioso|dia gris|dias grises|sad|rainy|melancholic|despecho');
+const FEEL = { label: 'Melancolía', qEs: 'triste', qEn: 'sad melancholic' };
+
+interface GenericStyle {
+  q: string;
+  qEn: string;
+  tags: string[];
+}
+
+interface Activity {
+  id: string;
+  label: string;
+  /** Cómo se dice en el resumen. */
+  phrase: string;
+  re: RegExp;
+  mood?: string;
+  /** Estilos que se usan SOLO si el usuario no pidió un estilo explícito. */
+  styles: GenericStyle[];
+}
+
+const gs = (q: string, qEn: string, tags: string[]): GenericStyle => ({ q, qEn, tags });
+
+const ACTIVITIES: Activity[] = [
+  {
+    id: 'aseo', label: 'Aseo', phrase: 'para hacer aseo', mood: 'baile',
+    re: rx('aseo|limpiar|limpieza|limpiando|ordenar|quehaceres|tareas del hogar|cleaning|chores|housework'),
+    styles: [gs('funk upbeat', 'upbeat funk', ['funk']), gs('disco', 'disco', ['disco']), gs('cumbia bailable', 'cumbia', ['cumbia']), gs('soul upbeat', 'upbeat soul', ['soul'])],
+  },
+  {
+    id: 'estudiar', label: 'Estudiar', phrase: 'para estudiar', mood: 'calma',
+    re: rx('estudiar|estudiando|concentrar(?:me|se)?|concentracion|leer|lectura|study|studying|focus|reading|homework'),
+    styles: [gs('ambient', 'ambient', ['ambient']), gs('jazz instrumental', 'instrumental jazz', ['jazz']), gs('lo-fi', 'lo-fi', ['lo-fi']), gs('piano instrumental', 'solo piano', ['piano'])],
+  },
+  {
+    id: 'trabajar', label: 'Trabajar', phrase: 'para trabajar', mood: 'calma',
+    re: rx('trabajar|trabajando|trabajo|oficina|teletrabajo|programar|programando|working'),
+    styles: [gs('ambient', 'ambient', ['ambient']), gs('jazz instrumental', 'instrumental jazz', ['jazz']), gs('lo-fi', 'lo-fi', ['lo-fi']), gs('electrónica instrumental', 'instrumental electronic', ['electronic'])],
+  },
+  {
+    id: 'dormir', label: 'Dormir', phrase: 'para dormir', mood: 'calma',
+    re: rx('dormir|durmiendo|descansar|siesta|insomnio|conciliar el sueno|sleep|sleeping|bedtime'),
+    styles: [gs('ambient', 'ambient', ['ambient']), gs('canciones de cuna', 'lullaby', ['lullaby']), gs('drone suave', 'soft drone', ['drone']), gs('piano suave', 'soft piano', ['piano'])],
+  },
+  {
+    id: 'correr', label: 'Correr', phrase: 'para entrenar', mood: 'intenso',
+    re: rx('correr|trotar|running|jogging|gimnasio|gym|entrenar|entrenamiento|ejercicio|workout|crossfit|cardio'),
+    styles: [gs('electrónica enérgica', 'energetic electronic', ['electronic']), gs('rock enérgico', 'energetic rock', ['rock']), gs('hip hop', 'workout hip hop', ['hip hop']), gs('drum and bass', 'drum and bass', ['drum and bass'])],
+  },
+  {
+    id: 'cocinar', label: 'Cocinar', phrase: 'para cocinar',
+    re: rx('cocinar|cocinando|cocina|cooking|hornear'),
+    styles: [gs('bossa nova', 'bossa nova', ['bossa nova']), gs('jazz', 'jazz', ['jazz']), gs('soul', 'soul', ['soul']), gs('samba', 'samba', ['samba'])],
+  },
+  {
+    id: 'cena', label: 'Cena', phrase: 'para una cena',
+    re: rx('cena|cenar|sobremesa|almuerzo|dinner|brunch'),
+    styles: [gs('bossa nova', 'bossa nova', ['bossa nova']), gs('jazz', 'jazz', ['jazz']), gs('soul', 'soul', ['soul']), gs('boleros', 'bolero', ['bolero'])],
+  },
+  {
+    id: 'fiesta', label: 'Fiesta', phrase: 'para una fiesta', mood: 'baile',
+    re: rx('fiesta|carrete|carretear|previa|party|asado|cumpleanos'),
+    styles: [gs('cumbia bailable', 'cumbia', ['cumbia']), gs('reggaeton', 'reggaeton', ['reggaeton']), gs('salsa', 'salsa', ['salsa']), gs('disco', 'disco', ['disco']), gs('house', 'house', ['house'])],
+  },
+  {
+    id: 'manejar', label: 'Manejar', phrase: 'para manejar',
+    re: rx('manejar|manejando|conducir|conduciendo|carretera|road ?trip|viaje en auto|viaje en carro|viaje largo|driving'),
+    styles: [gs('rock upbeat', 'upbeat rock', ['rock']), gs('indie upbeat', 'upbeat indie', ['indie']), gs('krautrock motorik', 'motorik krautrock', ['krautrock']), gs('new wave', 'new wave', ['new wave'])],
+  },
+  {
+    id: 'meditar', label: 'Meditar', phrase: 'para meditar', mood: 'calma',
+    re: rx('meditar|meditacion|meditando|yoga|mindfulness|meditation'),
+    styles: [gs('ambient', 'ambient', ['ambient']), gs('drone', 'drone', ['drone']), gs('new age', 'new age', ['new age']), gs('música para meditar instrumental', 'meditation instrumental', ['ambient'])],
+  },
+];
+
+/** Estilos genéricos por ánimo, solo si no hay estilo ni actividad. */
+const MOOD_STYLES: Record<string, GenericStyle[]> = {
+  calma: [gs('ambient', 'ambient', ['ambient']), gs('folk suave', 'soft folk', ['folk']), gs('jazz tranquilo', 'mellow jazz', ['jazz'])],
+  baile: [gs('cumbia bailable', 'cumbia', ['cumbia']), gs('disco', 'disco', ['disco']), gs('funk', 'funk', ['funk'])],
+  intenso: [gs('punk', 'punk', ['punk']), gs('metal', 'metal', ['metal'])],
+  oscuro: [gs('darkwave', 'darkwave', ['darkwave']), gs('post punk', 'post-punk', ['post-punk'])],
+  nocturno: [gs('jazz nocturno', 'late night jazz', ['jazz']), gs('ambient', 'ambient', ['ambient'])],
+};
+
+// ───────────────────────── negaciones ─────────────────────────
+
+/** Palabras de voz/letra: "sin voz" ⇒ instrumental. */
+const VOCAL_RE = /^(?:voz|voces|cantante|cantantes|letra|letras|vocal|vocales|vocals|vocalist|lyrics|cantar|canto|singing|singer|palabras)$/;
+/** Otras palabras frecuentes tras "sin" que no son instrumentos. */
+const AVOID_WORDS: Record<string, string[]> = {
+  coros: ['choir', 'coro', 'coros'],
+  coro: ['choir', 'coro', 'coros'],
+  percusion: ['percussion', 'percusión', 'percusion'],
+  ruido: ['noise', 'ruido'],
+  bajo: ['bass', 'bajo'],
+  autotune: ['autotune', 'auto-tune'],
+  remix: ['remix'],
+  covers: ['cover'],
+  cover: ['cover'],
+  electronica: ['electronic', 'electrónica'],
+};
+const NEG_STOP = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'ningun', 'ninguna', 'de', 'del', 'any', 'the', 'a', 'mucho', 'mucha', 'muchos', 'muchas', 'demasiado', 'tanto', 'tantos', 'tantas', 'nada']);
+const NEG_CONNECT = new Set(['y', 'ni', 'e', 'o', 'and', 'or', ',']);
+const NEG_END = new Set(['con', 'para', 'en', 'mientras', 'que', 'pero', 'como', 'sino', 'by', 'with', 'for', 'while', 'but']);
+const SPANISH_SINGULAR = (w: string): string => (w.endsWith('es') && w.length > 4 ? w.slice(0, -2) : w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w);
+
+interface Negation {
+  avoid: string[];
+  /** Palabras tal como las dijo el usuario (para el resumen). */
+  words: string[];
+  vocal: boolean;
+}
+
+function resolveNegated(word: string, strict: boolean): { avoid: string[]; vocal: boolean } | undefined {
+  if (VOCAL_RE.test(word)) return { avoid: ['vocal', 'lyrics', 'letra'], vocal: true };
+  const forms = uniq([word, SPANISH_SINGULAR(word)]);
+  for (const f of forms) {
+    const known = AVOID_WORDS[f];
+    if (known) return { avoid: known, vocal: false };
+    const ins = INSTRUMENTS.find((i) => i.full.test(f) || i.full.test(word));
+    if (ins) return { avoid: ins.avoid, vocal: false };
+    const g = GENRES.find((x) => {
+      x.re.lastIndex = 0;
+      const m = x.re.exec(f);
+      return !x.mod && m !== null && m[0] === f;
+    });
+    if (g) return { avoid: uniq([normalize(g.qEn), normalize(g.q)]), vocal: false };
+  }
+  // Con "no" solo aceptamos cosas conocidas; con "sin"/"without" cualquier palabra sustantiva.
+  if (strict || word.length < 4 || NEG_STOP.has(word)) return undefined;
+  return { avoid: uniq([word, SPANISH_SINGULAR(word)]), vocal: false };
+}
+
+function parseNegations(norm: string, used: boolean[]): Negation {
+  const result: Negation = { avoid: [], words: [], vocal: false };
+  const tokenRe = /[a-z0-9]+|,/g;
+  const tokens: Hit[] = [];
+  for (let m = tokenRe.exec(norm); m; m = tokenRe.exec(norm)) tokens.push({ start: m.index, end: m.index + m[0].length, text: m[0] });
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    const next = tokens[i + 1];
+    let strict: boolean;
+    let from: number;
+    if (t.text === 'sin' || t.text === 'without') {
+      strict = false;
+      from = i + 1;
+    } else if (t.text === 'no') {
+      strict = true;
+      from = i + 1;
+    } else if (t.text === 'nada' && next?.text === 'de') {
+      strict = false;
+      from = i + 2;
+    } else continue;
+    let consumedEnd = t.end;
+    let expectItem = true;
+    let found = false;
+    for (let j = from; j < tokens.length; j++) {
+      const w = tokens[j].text;
+      if (expectItem) {
+        if (NEG_STOP.has(w)) {
+          consumedEnd = tokens[j].end;
+          continue;
+        }
+        if (NEG_END.has(w) || NEG_CONNECT.has(w)) break;
+        const r = resolveNegated(w, strict);
+        if (!r) break;
+        result.avoid.push(...r.avoid);
+        result.words.push(w);
+        if (r.vocal) result.vocal = true;
+        consumedEnd = tokens[j].end;
+        found = true;
+        expectItem = false;
+        if (strict) break; // "no X": solo una palabra
+      } else {
+        if (NEG_CONNECT.has(w)) {
+          expectItem = true;
+          continue;
+        }
+        break;
+      }
+    }
+    if (found) for (let k = t.start; k < consumedEnd; k++) used[k] = true;
+  }
+  result.avoid = uniq(result.avoid.map((a) => a.toLowerCase()));
+  return result;
+}
+
+// ───────────────────────── intérprete ─────────────────────────
+
+const MAX_COUNTRIES = 4;
+const MAX_QUERIES = 6;
+
+function moodLabel(id: string, fallback: string): string {
+  return MOODS.find((m) => m.id === id)?.label ?? fallback;
+}
+const moodExists = (id: string): boolean => MOODS.some((m) => m.id === id);
+
+function decadeEs(decade: string): string {
+  const n = Number(decade);
+  return n >= 2000 ? `años ${decade}` : `años ${decade.slice(2)}`;
+}
+const decadeEn = (decade: string): string => (Number(decade) >= 2000 ? `${decade}s` : `${decade.slice(2)}s`);
+
+export function interpret(input: string): Interpretation {
+  const text = (input ?? '').trim().slice(0, 300);
+  const norm = normalize(text);
+  const used: boolean[] = new Array<boolean>(norm.length).fill(false);
+
+  // 1) Negaciones ("sin guitarras", "no vocals"): se consumen para no contar como positivas.
+  const neg = parseNegations(norm, used);
+
+  // 2) Idiomas ("en quechua").
+  const languages: Language[] = [];
+  for (const l of LANGUAGES) if (scan(norm, l.re, used).length > 0) languages.push(l);
+  const langWithCountries = languages.filter((l) => l.countries.length > 0);
+
+  // "instrumental" suelto (no negado): sin voz.
+  const instrumentalHits = scan(norm, rx('instrumental(?:es)?|solo instrumental|sin cantar'), used);
+  const instrumental = instrumentalHits.length > 0 || neg.vocal;
+
+  // 3) Instrumentos (en orden de aparición).
+  const instHits: Array<{ pos: number; ins: Instrument }> = [];
+  for (const ins of INSTRUMENTS) for (const h of scan(norm, ins.re, used)) instHits.push({ pos: h.start, ins });
+  instHits.sort((a, b) => a.pos - b.pos);
+  const foundInstruments = uniq(instHits.map((h) => h.ins));
+
+  // 4) Estilos: cabezas por orden de aparición; los modificadores van después ("cumbia psych").
+  const genreHits: Array<{ pos: number; g: Genre }> = [];
+  for (const g of GENRES) for (const h of scan(norm, g.re, used)) genreHits.push({ pos: h.start, g });
+  genreHits.sort((a, b) => a.pos - b.pos);
+  const foundGenres = uniq(genreHits.map((h) => h.g));
+  const heads = foundGenres.filter((g) => !g.mod);
+  const mods = foundGenres.filter((g) => g.mod);
+  // Un modificador sin estilo principal ("psicodelia") pasa a ser el estilo.
+  const styleGenres = heads.length > 0 ? heads : mods;
+  const styleMods = heads.length > 0 ? mods : [];
+
+  // 5) Países: nombres y gentilicios, por orden de aparición.
+  const countryHits: Array<{ pos: number; codes: string[] }> = [];
+  NAME_RE.lastIndex = 0;
+  for (const h of scan(norm, NAME_RE, used)) {
+    const codes = NAME_MAP.get(h.text);
+    if (codes) countryHits.push({ pos: h.start, codes });
+  }
+  for (const d of DEMONYM_RES) for (const h of scan(norm, d.re, used)) countryHits.push({ pos: h.start, codes: d.codes });
+  countryHits.sort((a, b) => a.pos - b.pos);
+  const explicitCountries = uniq(countryHits.flatMap((h) => h.codes));
+
+  // 6) Década.
+  const decade = detectDecade(norm, used);
+
+  // 7) Ánimo y sensación.
+  const moodHits: Array<{ pos: number; rule: MoodRule }> = [];
+  for (const rule of MOOD_RULES) for (const h of scan(norm, rule.re, used)) moodHits.push({ pos: h.start, rule });
+  moodHits.sort((a, b) => a.pos - b.pos);
+  const foundMoods = uniq(moodHits.map((h) => h.rule));
+  const feel = scan(norm, FEEL_RE, used).length > 0;
+
+  // 8) Actividad (la primera mencionada).
+  const actHits: Array<{ pos: number; a: Activity }> = [];
+  for (const a of ACTIVITIES) for (const h of scan(norm, a.re, used)) actHits.push({ pos: h.start, a });
+  actHits.sort((a, b) => a.pos - b.pos);
+  const activity = actHits[0]?.a;
+
+  // ── Ánimo final: el explícito manda sobre el de la actividad. ──
+  const explicitMood = foundMoods[0];
+  const moodId = explicitMood?.id ?? activity?.mood;
+  const mood = moodId && moodExists(moodId) ? moodId : undefined;
+  const moodRule = explicitMood ?? MOOD_RULES.find((r) => r.id === moodId);
+
+  // ── Países finales: explícitos → idioma → implícitos (instrumento/estilo). ──
+  const implied = uniq([...foundInstruments.flatMap((i) => i.countries), ...styleGenres.flatMap((g) => g.countries)]);
+  let countries: string[];
+  let impliedUsed = false;
+  if (explicitCountries.length > 0 || langWithCountries.length > 0) {
+    countries = uniq([...explicitCountries, ...langWithCountries.flatMap((l) => l.countries)]).slice(0, MAX_COUNTRIES);
+  } else {
+    countries = implied.slice(0, MAX_COUNTRIES);
+    impliedUsed = countries.length > 0;
+  }
+
+  const countryName = (code: string): string => COUNTRIES.find((c) => c.code === code)?.name ?? code;
+  const countryNameEn = (code: string): string => COUNTRIES.find((c) => c.code === code)?.nameEn ?? code;
+  const mainCountry = explicitCountries[0];
+
+  // ── Piezas para las queries. ──
+  const useGenericStyles = styleGenres.length === 0 && foundInstruments.length === 0;
+  const genericStyles: GenericStyle[] = useGenericStyles
+    ? activity
+      ? activity.styles
+      : moodId
+        ? (MOOD_STYLES[moodId] ?? [])
+        : []
+    : [];
+
+  const S = join(...styleGenres.map((g) => g.q), ...styleMods.map((g) => g.modQ ?? g.q));
+  const Sh = join(...styleGenres.map((g) => g.q));
+  const SEn = join(...styleMods.map((g) => g.qEn), ...styleGenres.map((g) => g.qEn));
+  const mainInst = foundInstruments[0];
+  const L = langWithCountries[0] ? `en ${langWithCountries[0].name}` : '';
+  const LEn = langWithCountries[0]?.en ?? '';
+  const C = mainCountry ? countryName(mainCountry) : '';
+  const CEn = mainCountry ? countryNameEn(mainCountry) : '';
+  const D = decade ? decadeEs(decade) : '';
+  const DEn = decade ? decadeEn(decade) : '';
+  const F = feel ? FEEL.qEs : '';
+  const FEn = feel ? FEEL.qEn : '';
+  const M = explicitMood ? explicitMood.qEs : '';
+  const MEn = explicitMood ? explicitMood.qEn : '';
+
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  const add = (...parts: Array<string | undefined | false>): void => {
+    const q = join(...parts);
+    const key = normalize(q);
+    if (!q || seen.has(key)) return;
+    seen.add(key);
+    queries.push(q);
+  };
+
+  if (mainInst) {
+    // Estilo + instrumento (+ país/idioma/década), de lo más específico a lo más general.
+    add(S, mainInst.adj, mainInst.name, L, C, D);
+    add(S, mainInst.name, L, C, D);
+    if (mainInst.fusion) add(S, mainInst.fusion);
+    add(mainInst.enAdj, SEn, mainInst.en, CEn && !mainInst.enAdj ? CEn : '', DEn);
+    add(S, mainInst.name);
+    if (foundInstruments[1]) add(S, foundInstruments[1].name, C);
+    if (!S) add(mainInst.name, M, F, D);
+  } else if (styleGenres.length > 0) {
+    // Combos con nombre propio (jazz + Etiopía → "ethio jazz"), solo con país explícito.
+    const combo = COMBOS.filter((c) => explicitCountries.includes(c.country) && styleGenres.some((g) => g.tags.includes(c.tag) || g.qEn === c.tag));
+    add(S, F, M, L, C, D);
+    add(S, F, L, C);
+    if (Sh !== S) add(Sh, L, C, D);
+    add(S, L, C, D);
+    add(S, C);
+    // Sin guitarras: nombres que usan los títulos/etiquetas de YouTube.
+    if (neg.avoid.includes('guitar')) {
+      add(Sh, 'sin guitarras');
+      add(Sh, 'no guitars');
+    }
+    for (const c of combo) for (const q of c.queries) add(q, D);
+    add(LEn, SEn, CEn, DEn);
+    add(S, F, M);
+    add(S);
+  } else if (genericStyles.length > 0) {
+    // Sin estilo explícito: estilos genéricos de la actividad/ánimo (con país si lo hay).
+    for (const g of genericStyles.slice(0, 4)) add(g.q, L, C, D);
+    if (C || L || D) for (const g of genericStyles.slice(0, 2)) add(g.q);
+    add(genericStyles[0]?.qEn, CEn, DEn);
+  }
+
+  // Solo país/idioma/década (con o sin ánimo): "música japonesa rara".
+  if (queries.length === 0 && (explicitCountries.length > 0 || langWithCountries.length > 0)) {
+    for (const code of explicitCountries.slice(0, 2)) add('música', countryName(code), D, M, F);
+    if (explicitCountries.length === 0) add('música', L, D, M, F);
+    add(CEn || LEn, MEn || FEn, 'music', DEn);
+    // Escenas del país: si pide rarezas, las del final de la lista (suelen ser las menos obvias).
+    for (const code of explicitCountries.slice(0, 2)) {
+      const scenes = SCENES[code] ?? [];
+      const picked = explicitMood?.id === 'raro' ? scenes.slice(-2) : scenes.slice(0, 2);
+      for (const sc of picked) add(sc.query, /\d{2}/.test(sc.query) ? '' : D);
+    }
+  }
+  // Solo década: "música de los 80".
+  if (queries.length === 0 && decade) add('música', D, M, F);
+
+  // "Instrumental": se añade a las primeras queries (y se conserva la general al final).
+  let finalQueries = queries;
+  if (instrumental && queries.length > 0) {
+    const withInstr = queries.map((q) => (/instrumental/i.test(q) ? q : `${q} instrumental`));
+    finalQueries = uniq([...withInstr.slice(0, 3), ...queries.slice(0, 3), ...withInstr.slice(3)]);
+  } else if (instrumental) {
+    finalQueries = ['instrumental'];
+  }
+  // "Sin guitarras" pone primero las queries explícitas.
+  if (neg.avoid.includes('guitar') && styleGenres.length > 0) {
+    const first = finalQueries.filter((q) => /guitar/.test(q));
+    finalQueries = uniq([...first, ...finalQueries.filter((q) => !/guitar/.test(q))]);
+  }
+  finalQueries = finalQueries.slice(0, MAX_QUERIES);
+
+  // ── Etiquetas (MusicBrainz) y chips. ──
+  const comboTags = styleGenres.length > 0 ? COMBOS.filter((c) => explicitCountries.includes(c.country) && styleGenres.some((g) => g.tags.includes(c.tag))).flatMap((c) => c.tags) : [];
+  const tags = uniq([
+    ...styleGenres.flatMap((g) => g.tags),
+    ...styleMods.flatMap((g) => g.tags),
+    ...foundInstruments.flatMap((i) => i.tags),
+    ...comboTags,
+    ...genericStyles.slice(0, 3).flatMap((g) => g.tags),
+  ]).slice(0, 10);
+
+  const chips = uniq(
+    [
+      ...styleGenres.map((g) => g.label),
+      ...styleMods.map((g) => g.label),
+      ...foundInstruments.map((i) => cap(i.name)),
+      ...uniq(foundInstruments.map((i) => i.region ?? '')).filter((r) => r && (foundInstruments[0]?.countries.length ?? 0) > 0 && r.length <= 12),
+      ...countries.slice(0, explicitCountries.length > 0 ? MAX_COUNTRIES : 0).map(countryName),
+      ...langWithCountries.map((l) => cap(l.name)),
+      ...(decade ? [cap(decadeEs(decade))] : []),
+      ...(moodId && moodRule ? [moodLabel(moodId, moodRule.label)] : []),
+      ...(feel ? [FEEL.label] : []),
+      ...(activity ? [activity.label] : []),
+      ...(instrumental ? ['Instrumental'] : []),
+    ].filter(Boolean),
+  );
+
+  // ── Resumen legible. ──
+  const parts: string[] = [];
+  if (styleGenres.length > 0) parts.push([...styleGenres, ...styleMods].map((g) => g.label).join(' / '));
+  for (const ins of foundInstruments) {
+    const list = ins.countries.slice(0, 4).map(countryName).join(', ');
+    const where = ins.countries.length > 0 && impliedUsed ? ` (${ins.region ? `${ins.region}: ` : ''}${list})` : '';
+    parts.push(`con ${ins.name}${where}`);
+  }
+  if (explicitCountries.length > 0) parts.push(`de ${explicitCountries.slice(0, MAX_COUNTRIES).map(countryName).join(', ')}`);
+  for (const l of langWithCountries) parts.push(`en ${l.name} (${l.countries.slice(0, 4).map(countryName).join(', ')})`);
+  if (decade) parts.push(decadeEs(decade));
+  if (activity) parts.push(activity.phrase);
+  if (explicitMood) parts.push(explicitMood.id === 'raro' ? 'rarezas' : `ánimo ${moodLabel(explicitMood.id, explicitMood.label).toLowerCase()}`);
+  if (feel) parts.push('melancólico');
+  if (instrumental && !neg.words.some((w) => VOCAL_RE.test(w))) parts.push('solo instrumental');
+  if (neg.words.length > 0) parts.push(`sin ${neg.words.join(' ni ')}`);
+  if (impliedUsed && foundInstruments.length === 0 && countries.length > 0) parts.push(`(${countries.map(countryName).join(', ')})`);
+
+  // ── Confianza: suma de señales reconocidas, tope 1. ──
+  let score = 0;
+  if (styleGenres.length > 0) score += 0.4;
+  if (foundInstruments.length > 0) score += 0.3;
+  if (explicitCountries.length > 0) score += 0.35;
+  else if (langWithCountries.length > 0) score += 0.3;
+  if (decade) score += 0.15;
+  if (explicitMood) score += 0.15;
+  if (activity) score += 0.3;
+  if (feel) score += 0.1;
+  if (neg.words.length > 0) score += 0.1;
+  if (instrumental && neg.words.length === 0) score += 0.1;
+  const confidence = Math.min(1, Math.round(score * 100) / 100);
+
+  if (confidence === 0) {
+    return { text, countries: [], tags: [], chips: [], queries: text ? [text] : [], instruments: [], avoid: [], summary: '', confidence: 0 };
+  }
+
+  return {
+    text,
+    countries,
+    tags,
+    chips,
+    queries: finalQueries.length > 0 ? finalQueries : [text],
+    decade,
+    mood,
+    activity: activity?.id,
+    instruments: foundInstruments.map((i) => i.name),
+    avoid: uniq([...neg.avoid]),
+    summary: parts.filter(Boolean).join(' · '),
+    confidence,
+  };
+}

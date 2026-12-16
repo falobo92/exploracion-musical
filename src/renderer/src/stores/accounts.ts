@@ -1,31 +1,47 @@
 import { create } from 'zustand';
-import type { AccountsState, AiStatus, ServiceId } from '@shared/types';
+import type { AccountsState, AiProviderId, AiProviderStatus, AiStatus, ServiceId } from '@shared/types';
 import { bridge, errorMessage } from '@/platform/bridge';
+import { useSettings } from './settings';
 import { useUi } from './ui';
 
 interface AccountsStore {
   accounts: AccountsState;
   ai: AiStatus;
+  aiChecked: boolean;
   loading: boolean;
-  busy: ServiceId | null;
+  busy: ServiceId | AiProviderId | null;
   init(): Promise<void>;
   refreshAi(): Promise<void>;
   login(service: ServiceId): Promise<void>;
   logout(service: ServiceId): Promise<void>;
+  loginAi(provider: AiProviderId): Promise<void>;
 }
 
 const NAMES: Record<ServiceId, string> = { youtube: 'YouTube Music', spotify: 'Spotify' };
 
+/** La IA que se usará: la elegida si está lista; si no, la primera conectada. */
+export function pickAi(status: AiStatus, preferred: string): AiProviderStatus | null {
+  if (preferred === 'none') return null;
+  const usable = status.providers.filter((p) => p.installed && p.signedIn !== false);
+  return usable.find((p) => p.id === preferred) ?? usable[0] ?? null;
+}
+
+export function useActiveAi(): AiProviderStatus | null {
+  const ai = useAccounts((s) => s.ai);
+  const preferred = useSettings((s) => s.aiProvider);
+  return pickAi(ai, preferred);
+}
+
 export const useAccounts = create<AccountsStore>((set, get) => ({
   accounts: { youtube: { connected: false }, spotify: { connected: false } },
-  ai: { available: false, models: [] },
+  ai: { providers: [] },
+  aiChecked: false,
   loading: true,
   busy: null,
   init: async () => {
     bridge.accounts.onChange((accounts) => set({ accounts }));
     try {
-      const accounts = await bridge.accounts.get();
-      set({ accounts });
+      set({ accounts: await bridge.accounts.get() });
     } catch (error) {
       console.warn('[cuentas]', error);
     } finally {
@@ -34,8 +50,8 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     void get().refreshAi();
   },
   refreshAi: async () => {
-    const ai = await bridge.ai.status().catch(() => ({ available: false, models: [] }));
-    set({ ai });
+    const ai = await bridge.ai.status().catch(() => ({ providers: [] }) as AiStatus);
+    set({ ai, aiChecked: true });
   },
   login: async (service) => {
     set({ busy: service });
@@ -56,6 +72,24 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     try {
       set({ accounts: await bridge.accounts.logout(service) });
       useUi.getState().toast(`Sesión de ${NAMES[service]} cerrada en Atlas Sónico`, 'info');
+    } finally {
+      set({ busy: null });
+    }
+  },
+  loginAi: async (provider) => {
+    set({ busy: provider });
+    try {
+      const ai = await bridge.ai.login(provider);
+      set({ ai, aiChecked: true });
+      const status = ai.providers.find((p) => p.id === provider);
+      if (status?.signedIn) {
+        useSettings.getState().set({ aiProvider: provider });
+        useUi.getState().toast(`${status.label} conectado. Lo usaré para entender tus búsquedas.`, 'success');
+      } else if (provider !== 'ollama') {
+        useUi.getState().toast('Todavía no veo la sesión iniciada. Termina el paso en la ventana que se abrió.', 'info');
+      }
+    } catch (error) {
+      useUi.getState().toast(errorMessage(error), 'error');
     } finally {
       set({ busy: null });
     }

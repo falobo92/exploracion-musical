@@ -7,15 +7,13 @@ import { useUi } from '@/stores/ui';
 
 /* ─────────────── Botones ─────────────── */
 
-type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'danger' | 'ember';
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary:
-    'bg-sonar text-abyss font-semibold hover:bg-[#5ff0ff] shadow-[0_0_0_1px_rgb(13_223_242/0.6),0_8px_28px_-8px_rgb(13_223_242/0.7)] disabled:bg-kelp disabled:text-fog disabled:shadow-none',
-  ghost: 'text-mist hover:text-foam hover:bg-reef disabled:opacity-40',
-  outline: 'border border-kelp text-foam hover:border-sonar/60 hover:text-sonar bg-hull/40 disabled:opacity-40',
-  danger: 'border border-coral/40 text-coral hover:bg-coral/10 disabled:opacity-40',
-  ember: 'bg-ember text-abyss font-semibold hover:bg-[#ffc770] disabled:opacity-40',
+  primary: 'bg-accent text-accent-ink font-medium hover:bg-accent-strong disabled:opacity-40',
+  secondary: 'border border-line-2 bg-surface text-ink hover:border-ink-3 disabled:opacity-40',
+  ghost: 'text-ink-2 hover:text-ink hover:bg-sunken disabled:opacity-40',
+  danger: 'border border-danger/40 text-danger hover:bg-danger/5 disabled:opacity-40',
 };
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -24,13 +22,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
 }
 
-export function Button({ variant = 'outline', size = 'md', icon, className, children, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'secondary', size = 'md', icon, className, children, type = 'button', ...rest }: ButtonProps) {
   return (
     <button
       type={type}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 rounded-full transition-colors duration-150 whitespace-nowrap',
-        size === 'sm' && 'h-8 px-3 text-[12.5px]',
+        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full transition-colors duration-150',
+        size === 'sm' && 'h-8 px-3.5 text-[12.5px]',
         size === 'md' && 'h-9 px-4 text-[13px]',
         size === 'lg' && 'h-11 px-6 text-[14px]',
         VARIANTS[variant],
@@ -63,7 +61,7 @@ export function IconButton({ label, active, size = 'md', className, children, ty
         size === 'sm' && 'size-8',
         size === 'md' && 'size-9',
         size === 'lg' && 'size-11',
-        active ? 'text-sonar bg-sonar/10' : 'text-mist hover:text-foam hover:bg-reef',
+        active ? 'text-accent' : 'text-ink-3 hover:bg-sunken hover:text-ink',
         className,
       )}
       {...rest}
@@ -73,37 +71,60 @@ export function IconButton({ label, active, size = 'md', className, children, ty
   );
 }
 
-export function Chip({
-  active,
-  onClick,
-  children,
-  color,
-  className,
-  title,
-}: {
-  active?: boolean;
-  onClick?: () => void;
-  children: ReactNode;
-  color?: string;
-  className?: string;
-  title?: string;
-}) {
+export function Chip({ children, className, onClick, title }: { children: ReactNode; className?: string; onClick?: () => void; title?: string }) {
+  const Tag = onClick ? 'button' : 'span';
   return (
-    <button
-      type="button"
+    <Tag
+      type={onClick ? 'button' : undefined}
       title={title}
       onClick={onClick}
-      aria-pressed={active}
-      style={active && color ? { borderColor: color, color, boxShadow: `0 0 16px -6px ${color}` } : undefined}
       className={cx(
-        'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] transition-colors duration-150',
-        active ? 'border-sonar bg-sonar/10 text-sonar' : 'border-kelp/80 text-mist hover:border-mist/40 hover:text-foam',
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-line-2 px-2.5 text-[12px] text-ink-2',
+        onClick && 'transition-colors hover:border-ink-3 hover:text-ink',
         className,
       )}
     >
-      {color && <span className="size-1.5 rounded-full" style={{ background: color }} />}
       {children}
-    </button>
+    </Tag>
+  );
+}
+
+/** Selector de opciones en línea (p. ej. qué tan conocida). */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  className,
+}: {
+  value: T;
+  options: Array<{ id: T; label: string; hint?: string }>;
+  onChange: (value: T) => void;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cx('inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-sunken p-0.5', className)}>
+      {options.map((o) => {
+        const on = o.id === value;
+        return (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            title={o.hint}
+            onClick={() => onChange(o.id)}
+            className={cx(
+              'h-7 shrink-0 whitespace-nowrap rounded-full px-3 text-[12.5px] transition-all duration-150',
+              on ? 'bg-surface font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08),0_0_0_1px_var(--line)]' : 'text-ink-3 hover:text-ink',
+            )}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -115,47 +136,36 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cx('relative h-6 w-11 shrink-0 rounded-full border transition-colors', checked ? 'border-sonar bg-sonar/25' : 'border-kelp bg-hull')}
+      className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-line-2')}
     >
-      <span
-        className={cx(
-          'absolute top-0.5 size-[18px] rounded-full transition-all duration-200',
-          checked ? 'left-[22px] bg-sonar shadow-[0_0_12px_rgb(13_223_242/0.8)]' : 'left-0.5 bg-fog',
-        )}
-      />
+      <span className={cx('absolute top-0.5 size-5 rounded-full bg-surface shadow transition-all duration-200', checked ? 'left-[18px]' : 'left-0.5')} />
     </button>
   );
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-kelp bg-hull px-1 font-mono text-[10.5px] text-mist">{children}</kbd>
-  );
+  return <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-line-2 bg-surface px-1 text-[10.5px] text-ink-2">{children}</kbd>;
 }
 
 /* ─────────────── Indicadores ─────────────── */
 
-/** Indicador de carga: barrido de sonar. */
-export function Sonar({ size = 18, className }: { size?: number; className?: string }) {
+export function Spinner({ size = 14, className }: { size?: number; className?: string }) {
   return (
-    <span className={cx('relative inline-block shrink-0', className)} style={{ width: size, height: size }} aria-hidden>
-      <span className="absolute inset-0 rounded-full border border-sonar/40" />
-      <span className="absolute inset-[30%] rounded-full border border-sonar/30" />
-      <span
-        className="absolute inset-0 animate-sweep rounded-full"
-        style={{ background: 'conic-gradient(from 0deg, transparent 0deg, transparent 270deg, rgb(13 223 242 / 0.75) 360deg)' }}
-      />
-    </span>
+    <span
+      aria-hidden
+      className={cx('inline-block shrink-0 animate-spin rounded-full border-[1.5px] border-line-2 border-t-accent', className)}
+      style={{ width: size, height: size }}
+    />
   );
 }
 
 export function Equalizer({ playing = true, className }: { playing?: boolean; className?: string }) {
   return (
-    <span className={cx('inline-flex h-3.5 items-end gap-[2px]', className)} aria-hidden>
-      {[0, 0.25, 0.5, 0.15].map((delay, i) => (
+    <span className={cx('inline-flex h-3 items-end gap-[2px]', className)} aria-hidden>
+      {[0, 0.25, 0.5].map((delay, i) => (
         <span
           key={i}
-          className={cx('w-[3px] rounded-sm bg-sonar', playing ? 'eq-bar' : 'h-1')}
+          className={cx('w-[2.5px] rounded-sm bg-accent', playing ? 'eq-bar' : 'h-1')}
           style={{ height: playing ? '100%' : undefined, animationDelay: `${-delay}s`, animationDuration: `${0.8 + i * 0.13}s` }}
         />
       ))}
@@ -165,11 +175,8 @@ export function Equalizer({ playing = true, className }: { playing?: boolean; cl
 
 /* ─────────────── Imágenes ─────────────── */
 
-const HUES = [186, 160, 28, 205, 340, 265];
-
-export function Cover({ src, alt, size = 44, className, rounded = 'rounded-lg' }: { src?: string; alt: string; size?: number; className?: string; rounded?: string }) {
+export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }: { src?: string; alt: string; size?: number; className?: string; rounded?: string }) {
   const [failed, setFailed] = useState(false);
-  const hue = HUES[Math.abs([...alt].reduce((a, c) => a + c.charCodeAt(0), 0)) % HUES.length];
   const initials = alt
     .split(/\s+/)
     .slice(0, 2)
@@ -177,46 +184,37 @@ export function Cover({ src, alt, size = 44, className, rounded = 'rounded-lg' }
     .join('')
     .toUpperCase();
   return (
-    <div
-      className={cx('relative shrink-0 overflow-hidden bg-reef', rounded, className)}
-      style={{ width: size, height: size }}
-    >
+    <div className={cx('relative shrink-0 overflow-hidden bg-sunken', rounded, className)} style={{ width: size, height: size }}>
       {src && !failed ? (
         <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="size-full object-cover" />
       ) : (
-        <div
-          className="grid size-full place-items-center font-display text-[11px] text-foam/80"
-          style={{ background: `radial-gradient(circle at 30% 25%, hsl(${hue} 70% 40% / 0.55), hsl(${hue} 40% 12%))` }}
-        >
-          {initials}
-        </div>
+        <div className="grid size-full place-items-center font-display text-[13px] text-ink-3">{initials}</div>
       )}
     </div>
   );
 }
 
-/* ─────────────── Estados vacíos ─────────────── */
+/* ─────────────── Estados vacíos y títulos ─────────────── */
 
-export function EmptyState({ icon, title, children, action, className }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
+export function EmptyState({ title, children, action, className }: { title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
   return (
-    <div className={cx('flex flex-col items-center justify-center gap-3 px-6 py-14 text-center', className)}>
-      {icon && <div className="grid size-14 place-items-center rounded-full border border-kelp text-sonar/80">{icon}</div>}
-      <h3 className="font-display text-[15px] font-medium tracking-tight text-foam">{title}</h3>
-      {children && <div className="max-w-md text-[13px] leading-relaxed text-mist">{children}</div>}
-      {action}
+    <div className={cx('flex flex-col items-start gap-2 py-12', className)}>
+      <h3 className="font-display text-[26px] leading-tight text-ink">{title}</h3>
+      {children && <div className="max-w-md text-[13.5px] leading-relaxed text-ink-2">{children}</div>}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }
 
-export function SectionTitle({ kicker, title, children }: { kicker?: string; title: ReactNode; children?: ReactNode }) {
+export function PageTitle({ kicker, title, children }: { kicker?: string; title: ReactNode; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
+    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
       <div className="min-w-0">
-        {kicker && <div className="label-mono mb-1">{kicker}</div>}
-        <h2 className="truncate font-display text-[19px] font-medium tracking-tight text-foam">{title}</h2>
+        {kicker && <div className="kicker mb-2">{kicker}</div>}
+        <h1 className="font-display text-[40px] leading-none tracking-[-0.01em] text-ink">{title}</h1>
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
-    </div>
+    </header>
   );
 }
 
@@ -291,14 +289,13 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
     <div
       ref={ref}
       role="dialog"
-      className={cx('panel fixed z-50 overflow-auto rounded-xl p-1.5 animate-rise', className)}
+      className={cx('fixed z-50 animate-fade overflow-auto rounded-xl border border-line bg-surface p-1 shadow-card', className)}
       style={{
         top: pos?.top ?? -9999,
         left: pos?.left ?? -9999,
         width,
         maxHeight: pos?.maxHeight,
         transform: pos?.up ? 'translateY(-100%)' : undefined,
-        background: 'rgb(8 19 21 / 0.97)',
       }}
     >
       {children}
@@ -320,11 +317,11 @@ export interface MenuItem {
 /** Menú contextual (botón «más» o clic derecho). */
 export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: HTMLElement | null; open: boolean; onClose: () => void; items: MenuItem[]; align?: 'start' | 'end' }) {
   return (
-    <Floating anchor={anchor} open={open} onClose={onClose} align={align} width={248}>
+    <Floating anchor={anchor} open={open} onClose={onClose} align={align} width={240}>
       <ul role="menu" className="flex flex-col">
         {items.map((item, i) => (
           <li key={`${item.label}-${i}`} role="none">
-            {item.divider && <div className="mx-2 my-1 h-px bg-kelp/70" />}
+            {item.divider && <div className="mx-2 my-1 h-px bg-line" />}
             <button
               type="button"
               role="menuitem"
@@ -334,13 +331,13 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
                 item.onSelect();
               }}
               className={cx(
-                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors disabled:opacity-35',
-                item.danger ? 'text-coral hover:bg-coral/10' : 'text-foam/90 hover:bg-reef hover:text-foam',
+                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors disabled:opacity-35',
+                item.danger ? 'text-danger hover:bg-danger/5' : 'text-ink hover:bg-sunken',
               )}
             >
-              <span className="grid w-4 place-items-center text-mist">{item.icon}</span>
+              <span className="grid w-4 place-items-center text-ink-3">{item.icon}</span>
               <span className="flex-1 truncate">{item.label}</span>
-              {item.hint && <span className="font-mono text-[10.5px] text-fog">{item.hint}</span>}
+              {item.hint && <span className="text-[11px] text-ink-3">{item.hint}</span>}
             </button>
           </li>
         ))}
@@ -364,21 +361,21 @@ export function Combobox({
   options,
   onChange,
   placeholder,
-  icon,
   emptyLabel = 'Cualquiera',
   searchPlaceholder = 'Buscar…',
   className,
   width = 280,
+  searchable = true,
 }: {
   value: string;
   options: ComboOption[];
   onChange: (value: string) => void;
   placeholder: string;
-  icon?: ReactNode;
   emptyLabel?: string;
   searchPlaceholder?: string;
   className?: string;
   width?: number;
+  searchable?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -404,71 +401,76 @@ export function Combobox({
     setQuery('');
   };
 
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setCursor((c) => Math.min(filtered.length - 1, c + 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setCursor((c) => Math.max(0, c - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const option = filtered[cursor];
+      if (option) choose(option.value);
+    }
+  };
+
   return (
     <>
       <button
         ref={anchor}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cx(
-          'inline-flex h-8 max-w-[220px] shrink-0 items-center gap-2 rounded-full border pl-3 pr-2 text-[12.5px] transition-colors',
-          value ? 'border-sonar/70 bg-sonar/10 text-sonar' : 'border-kelp text-mist hover:border-mist/40 hover:text-foam',
+          'inline-flex h-8 max-w-[220px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] transition-colors',
+          value ? 'bg-accent/10 font-medium text-accent' : 'text-ink-2 hover:bg-sunken hover:text-ink',
           className,
         )}
       >
-        {selected?.prefix ?? icon}
+        {selected?.prefix}
         <span className="truncate">{selected ? selected.label : placeholder}</span>
-        <ChevronDown size={14} className="shrink-0 opacity-70" />
+        <ChevronDown size={13} className="shrink-0 opacity-60" />
       </button>
       <Floating anchor={anchor.current} open={open} onClose={() => setOpen(false)} width={width} className="!p-0">
-        <div className="flex items-center gap-2 border-b border-kelp/70 px-3">
-          <Search size={14} className="text-fog" />
-          <input
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                setCursor((c) => Math.min(filtered.length - 1, c + 1));
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                setCursor((c) => Math.max(0, c - 1));
-              } else if (e.key === 'Enter') {
-                e.preventDefault();
-                const option = filtered[cursor];
-                if (option) choose(option.value);
-              }
-            }}
-            placeholder={searchPlaceholder}
-            className="h-10 w-full bg-transparent text-[13px] text-foam outline-none placeholder:text-fog"
-          />
-        </div>
-        <div ref={listRef} className="max-h-[300px] overflow-auto p-1.5">
+        {searchable && (
+          <div className="flex items-center gap-2 border-b border-line px-3">
+            <Search size={14} className="text-ink-3" />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onKey}
+              placeholder={searchPlaceholder}
+              className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+            />
+          </div>
+        )}
+        <div ref={listRef} role="listbox" tabIndex={searchable ? -1 : 0} onKeyDown={searchable ? undefined : onKey} className="max-h-[320px] overflow-auto p-1 outline-none">
           {filtered.map((o, i) => {
             const showGroup = o.group && o.group !== filtered[i - 1]?.group;
             return (
               <div key={`${o.value}-${i}`}>
-                {showGroup && <div className="label-mono px-2.5 pb-1 pt-2.5">{o.group}</div>}
+                {showGroup && <div className="kicker px-2.5 pb-1 pt-3">{o.group}</div>}
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={o.value === value}
                   data-index={i}
                   onMouseEnter={() => setCursor(i)}
                   onClick={() => choose(o.value)}
-                  className={cx(
-                    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]',
-                    i === cursor ? 'bg-reef text-foam' : 'text-foam/85',
-                  )}
+                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
                 >
-                  <span className="grid w-5 place-items-center">{o.prefix}</span>
+                  {o.prefix && <span className="grid w-5 place-items-center">{o.prefix}</span>}
                   <span className="flex-1 truncate">{o.label}</span>
-                  {o.hint && <span className="font-mono text-[10.5px] text-fog">{o.hint}</span>}
-                  {o.value === value && <Check size={14} className="text-sonar" />}
+                  {o.hint && <span className="text-[11px] text-ink-3">{o.hint}</span>}
+                  {o.value === value && <Check size={14} className="text-accent" />}
                 </button>
               </div>
             );
           })}
-          {filtered.length === 1 && <div className="px-3 py-4 text-center text-[12.5px] text-fog">Sin coincidencias</div>}
+          {filtered.length === 1 && query && <div className="px-3 py-4 text-center text-[12.5px] text-ink-3">Sin coincidencias</div>}
         </div>
       </Floating>
     </>
@@ -477,7 +479,7 @@ export function Combobox({
 
 /* ─────────────── Diálogo modal ─────────────── */
 
-export function Modal({ open, onClose, title, kicker, children, width = 520 }: { open: boolean; onClose: () => void; title: string; kicker?: string; children: ReactNode; width?: number }) {
+export function Modal({ open, onClose, title, children, width = 480 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: number }) {
   useOverlay(open);
   useEffect(() => {
     if (!open) return;
@@ -492,16 +494,18 @@ export function Modal({ open, onClose, title, kicker, children, width = 520 }: {
   }, [open, onClose]);
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-end bg-abyss/70 backdrop-blur-sm sm:place-items-center" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-ink/25 sm:place-items-center"
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+    >
       <div
         role="dialog"
         aria-modal
         aria-label={title}
-        className="panel ticks w-full animate-rise rounded-t-2xl p-5 sm:rounded-2xl sm:p-6"
-        style={{ maxWidth: width, background: 'rgb(8 19 21 / 0.98)' }}
+        className="w-full animate-rise rounded-t-2xl border border-line bg-surface p-6 shadow-card sm:rounded-2xl sm:p-7"
+        style={{ maxWidth: width }}
       >
-        {kicker && <div className="label-mono mb-1.5 text-sonar/80">{kicker}</div>}
-        <h2 className="mb-4 font-display text-[18px] font-medium tracking-tight">{title}</h2>
+        <h2 className="mb-4 font-display text-[28px] leading-tight text-ink">{title}</h2>
         {children}
       </div>
     </div>,

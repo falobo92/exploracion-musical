@@ -4,13 +4,24 @@ import { useSettings } from '@/stores/settings';
 import { useLibrary } from '@/stores/library';
 import { useUi, type View } from '@/stores/ui';
 
-const VIEWS: View[] = ['explore', 'map', 'library', 'history', 'accounts'];
+const VIEWS: View[] = ['explore', 'map', 'library', 'settings'];
 
 function typing(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+/** Lleva al buscador de Explorar y lo enfoca. */
+function focusSearch(select: boolean) {
+  const ui = useUi.getState();
+  if (ui.view !== 'explore') ui.setView('explore');
+  setTimeout(() => {
+    const input = document.getElementById('search-input') as HTMLInputElement | null;
+    input?.focus();
+    if (select) input?.select();
+  }, 30);
 }
 
 /** Atajos globales de teclado (desactivados mientras escribes o con un diálogo abierto). */
@@ -23,9 +34,7 @@ export function useShortcuts() {
 
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        const input = document.getElementById('quick-search') as HTMLInputElement | null;
-        input?.focus();
-        input?.select();
+        focusSearch(true);
         return;
       }
       if (typing(e.target) || ui.dialog || e.altKey) return;
@@ -63,8 +72,7 @@ export function useShortcuts() {
           break;
         case '/':
           e.preventDefault();
-          ui.setView('explore');
-          setTimeout(() => document.getElementById('composer-input')?.focus(), 30);
+          focusSearch(false);
           break;
         default: {
           if (mod) return;
@@ -76,9 +84,8 @@ export function useShortcuts() {
           } else if (key === 's') player.toggleShuffle();
           else if (key === 'r' && e.shiftKey && current) void player.startRadio(current);
           else if (key === 'r') player.cycleRepeat();
-          else if (key === 'q') ui.togglePanel('queue');
-          else if (key === 'v') ui.togglePanel('now');
-          else if (/^[1-5]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
+          else if (key === 'q' || key === 'v') ui.togglePanel('now');
+          else if (/^[1-4]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
         }
       }
     };

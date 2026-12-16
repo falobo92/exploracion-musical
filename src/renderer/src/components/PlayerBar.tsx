@@ -1,40 +1,21 @@
 import { useState } from 'react';
-import {
-  Heart,
-  ListMusic,
-  MonitorPlay,
-  Pause,
-  Play,
-  Radio,
-  Repeat,
-  Repeat1,
-  Shuffle,
-  SkipBack,
-  SkipForward,
-  Volume1,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import { Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatDuration } from '@shared/text';
+import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { isDesktop } from '@/platform/bridge';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { CountryTag } from './tracks';
-import { Cover, IconButton, Sonar } from './ui';
+import { Cover, IconButton, Spinner } from './ui';
 
 function useCurrent() {
   return usePlayer((s) => s.queue[s.index] ?? null);
 }
 
-export function useIsPlaying() {
-  return usePlayer((s) => s.state.status === 'playing' || s.state.status === 'buffering' || s.state.status === 'loading');
-}
-
-/** Barra de progreso tipo traza de sonar: se puede arrastrar sin saltos. */
-function Progress({ className }: { className?: string }) {
+/** Progreso: se puede arrastrar sin saltos. */
+export function Progress({ className }: { className?: string }) {
   const position = usePlayer((s) => s.state.position);
   const duration = usePlayer((s) => s.state.duration);
   const isAd = usePlayer((s) => s.state.isAd);
@@ -46,8 +27,8 @@ function Progress({ className }: { className?: string }) {
     setScrub(null);
   };
   return (
-    <div className={cx('flex w-full items-center gap-3 font-mono text-[10.5px] tabular-nums text-fog', className)}>
-      <span className="w-10 text-right">{formatDuration(value)}</span>
+    <div className={cx('num flex w-full items-center gap-3 text-[11px] text-ink-3', className)}>
+      <span className="w-9 text-right">{formatDuration(value)}</span>
       <input
         type="range"
         aria-label="Posición"
@@ -60,15 +41,15 @@ function Progress({ className }: { className?: string }) {
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={() => setScrub(null)}
-        className={cx('range flex-1', isAd && '[--color-sonar:var(--color-ember)]')}
+        className="range flex-1"
         style={{ ['--fill' as string]: `${pct}%` }}
       />
-      <span className="w-10">{formatDuration(duration)}</span>
+      <span className="w-9">{formatDuration(duration)}</span>
     </div>
   );
 }
 
-function PlayButton({ size = 'lg' }: { size?: 'md' | 'lg' }) {
+export function PlayButton({ size = 'lg' }: { size?: 'md' | 'lg' }) {
   const status = usePlayer((s) => s.state.status);
   const resolving = usePlayer((s) => s.resolving);
   const hasQueue = usePlayer((s) => s.queue.length > 0);
@@ -80,15 +61,13 @@ function PlayButton({ size = 'lg' }: { size?: 'md' | 'lg' }) {
       onClick={() => usePlayer.getState().toggle()}
       aria-label={playing ? 'Pausar' : 'Reproducir'}
       title={playing ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
+      disabled={!hasQueue}
       className={cx(
-        'relative grid shrink-0 place-items-center rounded-full bg-sonar text-abyss transition-transform duration-150 hover:scale-105 active:scale-95',
-        'shadow-[0_0_0_1px_rgb(13_223_242/0.6),0_0_26px_-4px_rgb(13_223_242/0.8)]',
-        size === 'lg' ? 'size-11' : 'size-9',
-        !hasQueue && 'opacity-60',
+        'relative grid shrink-0 place-items-center rounded-full bg-ink text-paper transition-transform duration-150 hover:scale-[1.04] active:scale-95 disabled:opacity-30 disabled:hover:scale-100',
+        size === 'lg' ? 'size-10' : 'size-9',
       )}
     >
-      {waiting && <span className="absolute -inset-1 animate-ping-slow rounded-full border border-sonar/60" />}
-      {playing ? <Pause size={size === 'lg' ? 20 : 16} className="fill-abyss" /> : <Play size={size === 'lg' ? 20 : 16} className="ml-0.5 fill-abyss" />}
+      {waiting ? <Spinner size={16} className="border-paper/30 border-t-paper" /> : playing ? <Pause size={16} className="fill-current" /> : <Play size={16} className="ml-0.5 fill-current" />}
     </button>
   );
 }
@@ -101,7 +80,7 @@ function Volume() {
   return (
     <div className="flex items-center gap-1">
       <IconButton size="sm" label={muted ? 'Activar sonido (M)' : 'Silenciar (M)'} onClick={() => usePlayer.getState().toggleMute()}>
-        <Icon size={17} />
+        <Icon size={16} />
       </IconButton>
       <input
         type="range"
@@ -110,35 +89,18 @@ function Volume() {
         max={100}
         value={shown}
         onChange={(e) => usePlayer.getState().setVolume(Number(e.target.value))}
-        className="range w-[92px]"
+        className="range w-[84px]"
         style={{ ['--fill' as string]: `${shown}%` }}
       />
     </div>
   );
 }
 
-function StatusLine() {
+function Status() {
   const resolving = usePlayer((s) => s.resolving);
   const isAd = usePlayer((s) => s.state.isAd);
-  const status = usePlayer((s) => s.state.status);
-  if (isAd)
-    return (
-      <span className="rounded-full border border-ember/50 bg-ember/10 px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-ember" title="Sin YouTube Premium, YouTube Music muestra anuncios">
-        Anuncio
-      </span>
-    );
-  if (resolving)
-    return (
-      <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-sonar">
-        <Sonar size={12} /> Buscando
-      </span>
-    );
-  if (status === 'buffering' || status === 'loading')
-    return (
-      <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em] text-fog">
-        <Sonar size={12} /> Cargando
-      </span>
-    );
+  if (isAd) return <span className="text-[11.5px] text-ink-3" title="Sin YouTube Premium, YouTube Music muestra anuncios">· anuncio</span>;
+  if (resolving) return <span className="text-[11.5px] text-ink-3">· buscando…</span>;
   return null;
 }
 
@@ -146,61 +108,49 @@ export function PlayerBar() {
   const current = useCurrent();
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
-  const queueSize = usePlayer((s) => Math.max(0, s.queue.length - s.index - 1));
+  const upcoming = usePlayer((s) => Math.max(0, s.queue.length - s.index - 1));
   const panel = useUi((s) => s.panel);
   const favorite = useLibrary((s) => (current ? s.favorites.some((f) => f.id === current.id) : false));
   const cache = useLibrary((s) => s.artistCountry);
   const player = usePlayer.getState();
+  const place = current ? countryByCode(countryOfTrack(current, cache))?.name : undefined;
 
   return (
-    <footer className="relative z-30 grid h-[84px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(340px,1.3fr)_minmax(0,1fr)] items-center gap-6 border-t border-kelp/50 bg-abyss/90 px-4 backdrop-blur-md">
-      <div className="pointer-events-none absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-sonar/40 to-transparent" />
-      {/* Pista actual */}
+    <footer className="relative z-30 grid h-[76px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(320px,1.2fr)_minmax(0,1fr)] items-center gap-6 border-t border-line bg-surface px-5">
       <div className="flex min-w-0 items-center gap-3">
         {current ? (
           <>
-            <button type="button" onClick={() => useUi.getState().togglePanel('now')} className="shrink-0" title="Ver lo que suena">
-              <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={54} className="ticks" />
+            <button type="button" onClick={() => useUi.getState().togglePanel('now')} className="shrink-0 rounded-md" title="Ver lo que suena y la cola">
+              <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={44} />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-[14px] font-semibold text-foam">{current.title}</span>
-                <StatusLine />
-              </div>
-              <div className="flex min-w-0 items-center gap-2 text-[12.5px] text-mist">
+              <div className="truncate text-[14px] font-medium text-ink">{current.title}</div>
+              <div className="flex min-w-0 items-center gap-1 text-[12.5px] text-ink-2">
                 <span className="truncate">{current.artist}</span>
-                <CountryTag code={countryOfTrack(current, cache)} compact />
+                {place && <span className="shrink-0 text-ink-3">· {place}</span>}
+                <Status />
               </div>
             </div>
             <IconButton size="sm" label={favorite ? 'Quitar de favoritas (L)' : 'Guardar en favoritas (L)'} onClick={() => useLibrary.getState().toggleFavorite(current)}>
-              <Heart size={16} className={favorite ? 'fill-ember text-ember' : ''} />
+              <Heart size={15} className={favorite ? 'fill-accent text-accent' : ''} />
             </IconButton>
           </>
         ) : (
-          <div className="flex items-center gap-3 text-fog">
-            <div className="grid size-[54px] place-items-center rounded-lg border border-dashed border-kelp">
-              <Sonar size={20} />
-            </div>
-            <div>
-              <div className="label-mono">Sin señal</div>
-              <div className="text-[12.5px] text-mist">Elige una canción para empezar</div>
-            </div>
-          </div>
+          <div className="text-[13px] text-ink-3">Nada sonando. Elige una canción.</div>
         )}
       </div>
 
-      {/* Controles */}
-      <div className="flex flex-col items-center gap-1">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col items-center gap-0.5">
+        <div className="flex items-center gap-1.5">
           <IconButton size="sm" label={shuffle ? 'Aleatorio activado (S)' : 'Aleatorio (S)'} active={shuffle} onClick={() => player.toggleShuffle()}>
-            <Shuffle size={16} />
+            <Shuffle size={15} />
           </IconButton>
-          <IconButton label="Anterior (Ctrl ←)" onClick={() => player.previous()}>
-            <SkipBack size={18} className="fill-current" />
+          <IconButton label="Anterior (Ctrl ←)" onClick={() => player.previous()} disabled={!current}>
+            <SkipBack size={17} className="fill-current" />
           </IconButton>
           <PlayButton />
-          <IconButton label="Siguiente (Ctrl →)" onClick={() => void player.next()}>
-            <SkipForward size={18} className="fill-current" />
+          <IconButton label="Siguiente (Ctrl →)" onClick={() => void player.next()} disabled={!current}>
+            <SkipForward size={17} className="fill-current" />
           </IconButton>
           <IconButton
             size="sm"
@@ -208,31 +158,27 @@ export function PlayerBar() {
             active={repeat !== 'off'}
             onClick={() => player.cycleRepeat()}
           >
-            {repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+            {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
           </IconButton>
         </div>
-        <Progress className="max-w-[560px]" />
+        <Progress className="max-w-[520px]" />
       </div>
 
-      {/* Extras */}
       <div className="flex items-center justify-end gap-1">
         <IconButton size="sm" label="Radio a partir de esta canción (Shift R)" disabled={!current || !isDesktop} onClick={() => current && void player.startRadio(current)}>
-          <Radio size={16} />
-        </IconButton>
-        <IconButton size="sm" label="Sonando y vídeo (V)" active={panel === 'now'} onClick={() => useUi.getState().togglePanel('now')}>
-          <MonitorPlay size={16} />
+          <Radio size={15} />
         </IconButton>
         <span className="relative">
-          <IconButton size="sm" label="Cola (Q)" active={panel === 'queue'} onClick={() => useUi.getState().togglePanel('queue')}>
+          <IconButton size="sm" label="Sonando, vídeo y cola (Q)" active={panel === 'now'} onClick={() => useUi.getState().togglePanel('now')}>
             <ListMusic size={16} />
           </IconButton>
-          {queueSize > 0 && (
-            <span className="pointer-events-none absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-sonar px-1 font-mono text-[9px] font-semibold text-abyss">
-              {queueSize > 99 ? '99' : queueSize}
+          {upcoming > 0 && (
+            <span className="num pointer-events-none absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9.5px] font-semibold text-accent-ink">
+              {upcoming > 99 ? '99' : upcoming}
             </span>
           )}
         </span>
-        <div className="ml-2 hidden xl:block">
+        <div className="ml-1 hidden lg:block">
           <Volume />
         </div>
       </div>
@@ -248,25 +194,23 @@ export function MiniPlayer() {
   if (!current) return null;
   const pct = duration > 0 ? (position / duration) * 100 : 0;
   return (
-    <div className="relative z-30 mx-2 mb-1.5 overflow-hidden rounded-xl border border-kelp/70 bg-deep/95 backdrop-blur">
-      <div className="absolute inset-x-0 top-0 h-[2px] bg-kelp/40">
-        <div className="h-full bg-sonar shadow-[0_0_8px_rgb(13_223_242)]" style={{ width: `${pct}%` }} />
+    <div className="relative z-30 border-t border-line bg-surface">
+      <div className="absolute inset-x-0 top-0 h-[2px] bg-line">
+        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
-      <div className="flex items-center gap-3 p-2">
+      <div className="flex items-center gap-3 px-3 py-2">
         <button type="button" onClick={() => useUi.getState().setPanel('now')} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-          <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={42} />
+          <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={40} />
           <div className="min-w-0">
-            <div className="truncate text-[13px] font-semibold">{current.title}</div>
-            <div className="truncate text-[12px] text-mist">{current.artist}</div>
+            <div className="truncate text-[13.5px] font-medium">{current.title}</div>
+            <div className="truncate text-[12px] text-ink-2">{current.artist}</div>
           </div>
         </button>
         <PlayButton size="md" />
         <IconButton label="Siguiente" onClick={() => void usePlayer.getState().next()}>
-          <SkipForward size={18} className="fill-current" />
+          <SkipForward size={17} className="fill-current" />
         </IconButton>
       </div>
     </div>
   );
 }
-
-export { Progress, PlayButton, Volume };

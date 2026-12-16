@@ -2,7 +2,7 @@ import type { Session } from 'electron';
 import { Innertube, YTMusic, YTNodes } from 'youtubei.js';
 import { encodeBridgeError, type YtmSearchOptions } from '@shared/bridge';
 import type { AccountStatus, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
-import { cleanTitle, normalize, splitArtistTitle } from '@shared/text';
+import { cleanTitle, normalize, parseViewCount, splitArtistTitle } from '@shared/text';
 import { cookieHeader, hasCookie } from './session';
 
 /**
@@ -30,6 +30,32 @@ function peopleOf(item: { artists?: Person[]; authors?: Person[]; author?: Perso
   if (item.authors?.length) return item.authors;
   if (item.author?.name) return [item.author];
   return [];
+}
+
+const VIEWS_HINT = /view|vista|visualiz|reproduc|play|просмотр|wiedergab|aufruf|lectures|vues|riproduz|visualiza/i;
+
+/** Busca el texto de visitas en las columnas de un MusicResponsiveListItem ("Artista • 1,2 M de vistas"). */
+function viewsOfListItem(item: ListItem): number | undefined {
+  const direct = parseViewCount(item.views);
+  if (direct !== undefined) return direct;
+  const candidates: string[] = [];
+  for (const col of item.flex_columns ?? []) {
+    const runs = col?.title?.runs;
+    if (runs?.length) for (const run of runs) candidates.push(run.text);
+    else candidates.push(col?.title?.toString?.() ?? '');
+  }
+  for (const col of item.fixed_columns ?? []) candidates.push(col?.title?.toString?.() ?? '');
+  for (const text of candidates) {
+    if (text && VIEWS_HINT.test(text)) {
+      const n = parseViewCount(text);
+      if (n !== undefined) return n;
+    }
+  }
+  // Canciones: "1,2 M de reproducciones" a veces va sin palabra, solo "1,2 M".
+  for (const text of candidates) {
+    if (/^\s*\d[\d.,\s]*\s*(?:k|m|b|mil|mill\.?|mil\s*m)\s*$/i.test(text ?? '')) return parseViewCount(text);
+  }
+  return undefined;
 }
 
 function fromListItem(item: ListItem): Track | null {
@@ -69,6 +95,7 @@ function fromListItem(item: ListItem): Track | null {
     durationSec: item.duration?.seconds || undefined,
     thumbnail: bestThumbnail(item.thumbnails),
     kind: item.item_type === 'song' ? 'song' : 'video',
+    views: viewsOfListItem(item),
   };
 }
 
@@ -86,6 +113,11 @@ function fromPanelVideo(item: YTNodes.PlaylistPanelVideo): Track | null {
     durationSec: item.duration?.seconds || undefined,
     thumbnail: bestThumbnail(item.thumbnail),
     kind: item.album ? 'song' : 'video',
+    // PlaylistPanelVideo no expone visitas en youtubei.js 18.3; por si una versión futura las añade.
+    views: parseViewCount(
+      (item as unknown as { views?: unknown; short_view_count?: unknown }).views?.toString?.() ??
+        (item as unknown as { short_view_count?: unknown }).short_view_count?.toString?.(),
+    ),
   };
 }
 

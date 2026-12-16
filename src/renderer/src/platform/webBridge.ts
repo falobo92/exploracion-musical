@@ -1,7 +1,8 @@
 import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
 import type { AccountsState } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
-import { ollamaStatus, ollamaSuggest } from '@shared/ollama';
+import { ollamaPlan, ollamaStatus } from '@shared/ollama';
+import { wikipediaSummary } from '@shared/wikipedia';
 import { IframePlayer } from './iframePlayer';
 
 /**
@@ -55,13 +56,16 @@ export function createWebBridge(): AtlasBridge {
       locate: (name) => mb.locate(name),
     },
     ai: {
-      status: () => ollamaStatus((url, init) => fetch(url, init)),
-      suggest: async (prompt, count, model) => {
-        const status = await ollamaStatus((url, init) => fetch(url, init));
-        const chosen = model ?? status.models[0];
-        if (!chosen) throw new Error(encodeBridgeError('UNSUPPORTED', 'No hay IA local (Ollama) disponible.'));
-        return ollamaSuggest((url, init) => fetch(url, init), prompt, count, chosen);
+      // En el navegador solo se puede hablar con Ollama local; las CLIs con tu cuenta viven en la app de escritorio.
+      status: async () => ({ providers: [await ollamaStatus((url, init) => fetch(url, init))] }),
+      login: desktopOnly('Conectar tu cuenta de IA'),
+      plan: async (request, provider) => {
+        if (provider !== 'ollama') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
+        return ollamaPlan((url, init) => fetch(url, init), request);
       },
+    },
+    knowledge: {
+      summary: (topic, lang) => wikipediaSummary((url, init) => fetch(url, init), topic, lang).catch(() => null),
     },
     player: {
       load: (id, o) => getPlayer().load(id, o),

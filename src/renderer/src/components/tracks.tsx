@@ -1,23 +1,11 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  Copy,
-  Earth,
-  ExternalLink,
-  Heart,
-  ListEnd,
-  ListStart,
-  Ellipsis,
-  Play,
-  Radio,
-  Search,
-  ThumbsUp,
-  Trash2,
-} from 'lucide-react';
+import { Copy, Earth, Ellipsis, ExternalLink, Heart, ListEnd, ListStart, Play, Radio, Search, ThumbsUp, Trash2 } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
+import { formatViews } from '@/lib/format';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
@@ -26,17 +14,6 @@ import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { Cover, Equalizer, IconButton, Menu, type MenuItem } from './ui';
 
-const ORIGIN_LABEL: Record<NonNullable<Track['origin']>, string> = {
-  'ytm-search': 'YouTube Music',
-  'ytm-playlist': 'Lista de la comunidad',
-  'ytm-radio': 'Radio',
-  'ytm-library': 'Tu biblioteca',
-  musicbrainz: 'Atlas de artistas',
-  spotify: 'Spotify',
-  ai: 'IA local',
-  manual: 'Manual',
-};
-
 export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[] {
   const player = usePlayer.getState();
   const ui = useUi.getState();
@@ -44,14 +21,15 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
   const yt = useAccounts.getState().accounts.youtube;
   const fav = library.isFavorite(track.id);
   const country = countryOfTrack(track, library.artistCountry);
+  const artist = track.artist.split(',')[0];
   return [
     { label: 'Reproducir ahora', icon: <Play size={15} />, onSelect: () => player.playTrack(track) },
     { label: 'Reproducir a continuación', icon: <ListStart size={15} />, onSelect: () => player.enqueue([track], 'next') },
-    { label: 'Añadir a la cola', icon: <ListEnd size={15} />, onSelect: () => player.enqueue([track], 'end'), hint: 'Q' },
-    { label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track), disabled: !isDesktop, hint: 'R' },
+    { label: 'Añadir a la cola', icon: <ListEnd size={15} />, onSelect: () => player.enqueue([track], 'end') },
+    { label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track), disabled: !isDesktop },
     {
       label: fav ? 'Quitar de favoritas' : 'Guardar en favoritas',
-      icon: <Heart size={15} className={fav ? 'fill-ember text-ember' : ''} />,
+      icon: <Heart size={15} className={fav ? 'fill-accent text-accent' : ''} />,
       onSelect: () => {
         const added = useLibrary.getState().toggleFavorite(track);
         ui.toast(added ? 'Guardada en favoritas' : 'Quitada de favoritas', 'success');
@@ -69,11 +47,11 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
           .catch((e) => ui.toast(errorMessage(e), 'error')),
     },
     {
-      label: `Más de ${track.artist.split(',')[0]}`,
+      label: `Más como ${artist}`,
       icon: <Search size={15} />,
       onSelect: () => {
         ui.setView('explore');
-        void useExplore.getState().run({ prompt: track.artist.split(',')[0], continent: '', countryCode: '', scene: '', style: '', decade: '', mood: '', engine: 'youtube' });
+        void useExplore.getState().run({ text: `música parecida a ${artist}`, countryCode: '', scene: '' });
       },
     },
     {
@@ -108,17 +86,6 @@ export function removeItem(label: string, onSelect: () => void): MenuItem {
   return { label, icon: <Trash2 size={15} />, onSelect, danger: true, divider: true };
 }
 
-export function CountryTag({ code, compact }: { code?: string; compact?: boolean }) {
-  const country = countryByCode(code);
-  if (!country) return <span className="text-fog">—</span>;
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5" title={country.name}>
-      <span className="text-[15px] leading-none">{country.flag}</span>
-      {!compact && <span className="truncate">{country.name}</span>}
-    </span>
-  );
-}
-
 interface RowProps {
   track: Track;
   index: number;
@@ -126,22 +93,24 @@ interface RowProps {
   playing: boolean;
   favorite: boolean;
   country?: string;
-  focused: boolean;
   onPlay: (track: Track) => void;
   menuExtra?: (track: Track, index: number) => MenuItem[];
   meta?: ReactNode;
 }
 
-const TrackRow = memo(function TrackRow({ track, index, active, playing, favorite, country, focused, onPlay, menuExtra, meta }: RowProps) {
+const TrackRow = memo(function TrackRow({ track, index, active, playing, favorite, country, onPlay, menuExtra, meta }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
   const resolvable = Boolean(track.videoId) || isDesktop;
+  const place = countryByCode(country)?.name;
+  const why = track.origin === 'ai' && track.note && !track.note.startsWith('Búsqueda') ? track.note : undefined;
 
   return (
     <div
       role="row"
       tabIndex={0}
       data-track-id={track.id}
+      title={track.note && !why ? track.note : undefined}
       onDoubleClick={() => onPlay(track)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onPlay(track);
@@ -150,65 +119,45 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
         e.preventDefault();
         setMenuOpen(true);
       }}
-      onMouseEnter={() => country && useUi.getState().setFocusTrack(track.id)}
       className={cx(
-        'row-visibility group relative grid items-center gap-3 rounded-xl px-2 py-1.5 outline-none transition-colors',
-        'grid-cols-[28px_44px_minmax(0,1fr)_auto] md:grid-cols-[32px_44px_minmax(0,1.6fr)_minmax(0,0.9fr)_52px_auto] 2xl:grid-cols-[32px_44px_minmax(0,1.5fr)_minmax(0,0.8fr)_minmax(0,1.1fr)_52px_auto]',
-        active ? 'bg-sonar/[0.07]' : 'hover:bg-reef/70 focus-visible:bg-reef/70',
-        focused && !active && 'bg-reef/50',
+        'group relative grid items-center gap-3.5 border-b border-line px-1 py-2.5 outline-none transition-colors last:border-b-0',
+        'grid-cols-[24px_40px_minmax(0,1fr)_auto] @2xl:grid-cols-[28px_40px_minmax(0,1fr)_120px_64px_44px_auto]',
+        active ? 'bg-accent/[0.05]' : 'hover:bg-sunken/70 focus-visible:bg-sunken/70',
       )}
     >
-      {active && <span className="absolute inset-y-2 left-0 w-[2px] rounded-full bg-sonar shadow-[0_0_10px_rgb(13_223_242/0.9)]" />}
       <button
         type="button"
         onClick={() => onPlay(track)}
         disabled={!resolvable}
         aria-label={`Reproducir ${track.title}`}
-        className="grid h-8 place-items-center font-mono text-[11.5px] text-fog"
+        className="num grid h-8 place-items-center text-[12px] text-ink-3"
       >
-        <span className={cx(active ? 'hidden' : 'group-hover:hidden')}>{String(index + 1).padStart(2, '0')}</span>
-        {active ? (
-          playing ? (
-            <Equalizer />
-          ) : (
-            <Play size={15} className="fill-sonar text-sonar" />
-          )
-        ) : (
-          <Play size={15} className="hidden fill-foam text-foam group-hover:block" />
-        )}
+        <span className={cx(active ? 'hidden' : 'group-hover:hidden')}>{index + 1}</span>
+        {active ? playing ? <Equalizer /> : <Play size={14} className="fill-accent text-accent" /> : <Play size={14} className="hidden fill-ink text-ink group-hover:block" />}
       </button>
-      <Cover src={track.thumbnail} alt={`${track.artist} ${track.title}`} size={44} />
+      <Cover src={track.thumbnail} alt={`${track.artist} ${track.title}`} size={40} />
       <div className="min-w-0">
-        <div className={cx('truncate text-[13.5px] font-medium', active ? 'text-sonar' : 'text-foam')}>{track.title}</div>
-        <div className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-mist">
-          {track.kind === 'video' && <span className="shrink-0 rounded border border-kelp px-1 font-mono text-[9.5px] uppercase tracking-wider text-fog">vídeo</span>}
+        <div className={cx('truncate text-[14px] font-medium', active ? 'text-accent' : 'text-ink')}>{track.title}</div>
+        <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2">
           <span className="truncate">{track.artist}</span>
-          <span className="shrink-0 md:hidden">
-            <CountryTag code={country} compact />
-          </span>
+          {track.year && <span className="num shrink-0 text-ink-3">· {track.year}</span>}
+          {place && <span className="shrink-0 text-ink-3 @2xl:hidden">· {place}</span>}
         </div>
+        {meta ?? (why && <div className="mt-0.5 line-clamp-1 font-serif text-[13px] italic text-ink-3">{why}</div>)}
       </div>
-      <div className="hidden min-w-0 text-[12.5px] text-mist md:block">
-        <CountryTag code={country} />
-        {track.style && <div className="truncate font-mono text-[10.5px] uppercase tracking-wider text-fog">{track.style}</div>}
+      <div className="hidden truncate text-[13px] text-ink-3 @2xl:block">{place ?? ''}</div>
+      <div className="num hidden text-right text-[12.5px] text-ink-3 @2xl:block" title={track.views !== undefined ? `${track.views.toLocaleString('es')} reproducciones en YouTube` : undefined}>
+        {formatViews(track.views)}
       </div>
-      <div className="hidden min-w-0 text-[12px] leading-snug text-fog 2xl:block">
-        {meta ?? (
-          <>
-            <div className="line-clamp-2">{track.note ?? (track.album ? `${track.album}${track.year ? ` · ${track.year}` : ''}` : '')}</div>
-            {track.origin && <div className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-fog/70">{ORIGIN_LABEL[track.origin]}</div>}
-          </>
-        )}
-      </div>
-      <div className="hidden text-right font-mono text-[11.5px] text-fog md:block">{formatDuration(track.durationSec)}</div>
+      <div className="num hidden text-right text-[12.5px] text-ink-3 @2xl:block">{formatDuration(track.durationSec)}</div>
       <div className="flex items-center">
         <IconButton
           size="sm"
           label={favorite ? 'Quitar de favoritas' : 'Guardar en favoritas'}
           onClick={() => useLibrary.getState().toggleFavorite(track)}
-          className={cx(!favorite && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:hidden')}
+          className={cx(!favorite && 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 @max-2xl:hidden')}
         >
-          <Heart size={15} className={favorite ? 'fill-ember text-ember' : ''} />
+          <Heart size={15} className={favorite ? 'fill-accent text-accent' : ''} />
         </IconButton>
         <IconButton ref={moreRef} size="sm" label="Más opciones" onClick={() => setMenuOpen((o) => !o)} active={menuOpen}>
           <Ellipsis size={16} />
@@ -225,6 +174,7 @@ export function TrackList({
   menuExtra,
   meta,
   className,
+  header = true,
 }: {
   tracks: Track[];
   /** Nombre de la cola cuando se reproduce desde esta lista. */
@@ -232,17 +182,28 @@ export function TrackList({
   menuExtra?: (track: Track, index: number) => MenuItem[];
   meta?: (track: Track, index: number) => ReactNode;
   className?: string;
+  header?: boolean;
 }) {
   const current = usePlayer((s) => s.queue[s.index]?.id);
   const status = usePlayer((s) => s.state.status);
   const favorites = useLibrary((s) => s.favorites);
   const cache = useLibrary((s) => s.artistCountry);
-  const focusTrackId = useUi((s) => s.focusTrackId);
   const favIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites]);
   const onPlay = useCallback((track: Track) => usePlayer.getState().playTrack(track, tracks, label), [tracks, label]);
 
   return (
-    <div role="table" className={cx('flex flex-col', className)}>
+    <div role="table" className={cx('@container flex flex-col', className)}>
+      {header && (
+        <div role="row" className="kicker hidden grid-cols-[28px_40px_minmax(0,1fr)_120px_64px_44px_auto] gap-3.5 border-b border-line px-1 pb-2 @2xl:grid">
+          <span className="text-center">#</span>
+          <span />
+          <span>Canción</span>
+          <span>Lugar</span>
+          <span className="text-right" title="Reproducciones en YouTube">Escuchas</span>
+          <span className="text-right">Dur.</span>
+          <span className="w-16" />
+        </div>
+      )}
       {tracks.map((track, i) => (
         <TrackRow
           key={`${track.id}-${i}`}
@@ -252,7 +213,6 @@ export function TrackList({
           playing={current === track.id && (status === 'playing' || status === 'buffering')}
           favorite={favIds.has(track.id)}
           country={countryOfTrack(track, cache)}
-          focused={focusTrackId === track.id}
           onPlay={onPlay}
           menuExtra={menuExtra}
           meta={meta?.(track, i)}

@@ -1,7 +1,10 @@
 import type {
   AccountsState,
+  AiPlan,
+  AiPlanRequest,
+  AiProviderId,
   AiStatus,
-  AiSuggestion,
+  KnowledgeSummary,
   ArtistLocation,
   CreatedPlaylist,
   MusicBrainzArtist,
@@ -72,9 +75,21 @@ export interface AtlasBridge {
     locate(artistName: string): Promise<ArtistLocation | null>;
   };
 
+  /**
+   * Tu IA, con tu cuenta y sin claves: Claude Code, Codex (ChatGPT) o Gemini CLI instalados
+   * en tu equipo, u Ollama local. La app nunca ve tus credenciales.
+   */
   ai: {
     status(): Promise<AiStatus>;
-    suggest(prompt: string, count: number, model?: string): Promise<AiSuggestion[]>;
+    /** Abre el inicio de sesión oficial de la herramienta. Resuelve con el estado nuevo. */
+    login(provider: AiProviderId): Promise<AiStatus>;
+    /** Interpreta una petición y propone canciones + un texto sobre el estilo. */
+    plan(request: AiPlanRequest, provider: AiProviderId): Promise<AiPlan>;
+  };
+
+  /** Conocimiento abierto (Wikipedia) para acompañar una exploración cuando no hay IA. */
+  knowledge: {
+    summary(topic: string, lang?: string): Promise<KnowledgeSummary | null>;
   };
 
   player: {
@@ -119,7 +134,9 @@ export type InvokeChannel =
   | 'musicbrainz.artists'
   | 'musicbrainz.locate'
   | 'ai.status'
-  | 'ai.suggest'
+  | 'ai.login'
+  | 'ai.plan'
+  | 'knowledge.summary'
   | 'player.load'
   | 'player.play'
   | 'player.pause'

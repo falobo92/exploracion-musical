@@ -215,7 +215,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       const { state } = get();
       if (!get().current()) {
         const results = useExplore.getState().results;
-        if (results.length) get().playList(results, 0, useExplore.getState().title);
+        if (results.length) get().playList(results, 0, useExplore.getState().note?.title ?? 'Exploración');
         return;
       }
       if (state.status === 'playing' || state.status === 'buffering') void bridge.player.pause();
