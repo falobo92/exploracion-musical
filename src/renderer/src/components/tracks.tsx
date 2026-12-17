@@ -120,18 +120,20 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
       tabIndex={0}
       data-track-id={track.id}
       title={track.note && !why ? track.note : undefined}
-      onDoubleClick={() => onPlay(track)}
+      onDoubleClick={(event) => {
+        if (resolvable && !(event.target as HTMLElement).closest('button')) onPlay(track);
+      }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onPlay(track);
+        if (e.target === e.currentTarget && e.key === 'Enter' && resolvable) onPlay(track);
       }}
       onContextMenu={(e) => {
         e.preventDefault();
         setMenuOpen(true);
       }}
       className={cx(
-        'group relative grid items-center gap-3.5 border-b border-line px-1 py-2.5 outline-none transition-colors last:border-b-0',
-        'grid-cols-[24px_40px_minmax(0,1fr)_auto] @2xl:grid-cols-[28px_40px_minmax(0,1fr)_120px_64px_44px_auto]',
-        active ? 'bg-accent/[0.05]' : 'hover:bg-sunken/70 focus-visible:bg-sunken/70',
+        'group relative grid items-center gap-2 border-b border-line px-1 py-2.5 transition-colors last:border-b-0 @lg:gap-3.5',
+        'grid-cols-[40px_minmax(0,1fr)_auto] @lg:grid-cols-[24px_40px_minmax(0,1fr)_auto] @2xl:grid-cols-[28px_40px_minmax(0,1fr)_120px_64px_44px_auto]',
+        active ? 'bg-accent/[0.08]' : 'hover:bg-sunken/70 focus-visible:bg-sunken/70',
       )}
     >
       <button
@@ -139,14 +141,32 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
         onClick={() => onPlay(track)}
         disabled={!resolvable}
         aria-label={`Reproducir ${track.title}`}
-        className="num grid h-8 place-items-center text-[12px] text-ink-3"
+        className="num hidden h-8 place-items-center text-[12px] text-ink-3 @lg:grid"
       >
         <span className={cx(active ? 'hidden' : 'group-hover:hidden')}>{index + 1}</span>
         {active ? playing ? <Equalizer /> : <Play size={14} className="fill-accent text-accent" /> : <Play size={14} className="hidden fill-ink text-ink group-hover:block" />}
       </button>
-      <Cover src={track.thumbnail} alt={`${track.artist} ${track.title}`} size={40} />
+      <button
+        type="button"
+        onClick={() => onPlay(track)}
+        disabled={!resolvable}
+        tabIndex={-1}
+        aria-label={`Escuchar ${track.title}`}
+        className="relative rounded-md"
+      >
+        <Cover src={track.thumbnail} alt={`${track.artist} ${track.title}`} size={40} />
+        {active && playing && <span className="absolute inset-0 grid place-items-center rounded-md bg-black/65 @lg:hidden"><Equalizer /></span>}
+      </button>
       <div className="min-w-0">
-        <div className={cx('truncate text-[14px] font-medium', active ? 'text-accent' : 'text-ink')}>{track.title}</div>
+        <button
+          type="button"
+          className={cx('block max-w-full truncate text-left text-[14px] font-medium enabled:hover:text-accent', active && 'text-accent')}
+          title={track.title}
+          onClick={() => onPlay(track)}
+          disabled={!resolvable}
+        >
+          {track.title}
+        </button>
         <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2">
           <span className="truncate">{track.artist}</span>
           {track.year && (
@@ -155,7 +175,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
             </span>
           )}
           {place && (
-            <span className="shrink-0 text-ink-3 @2xl:hidden" title={placeTitle}>
+            <span className="max-w-[42%] shrink-0 truncate text-ink-3 @max-[380px]:hidden @2xl:hidden" title={placeTitle}>
               · {place}
             </span>
           )}
@@ -179,7 +199,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
           size="sm"
           label={favorite ? 'Quitar de favoritas' : 'Guardar en favoritas'}
           onClick={() => useLibrary.getState().toggleFavorite(track)}
-          className={cx(!favorite && 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 @max-2xl:hidden')}
+          className={cx(!favorite && 'text-ink-3')}
         >
           <Heart size={15} className={favorite ? 'fill-accent text-accent' : ''} />
         </IconButton>

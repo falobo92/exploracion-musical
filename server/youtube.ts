@@ -15,9 +15,16 @@ const timedFetch: typeof fetch = (input, init) => fetch(input, { ...init, signal
 
 export class BlockedError extends Error {}
 
+let renewedAt = 0;
+
 function explain(error: unknown): never {
   const message = error instanceof Error ? error.message : String(error);
   if (/status code 403|status code 429|Sorry/i.test(message)) {
+    // Una sesión marcada por YouTube sigue marcada: se pide otra (como mucho una vez por minuto).
+    if (Date.now() - renewedAt > 60_000) {
+      renewedAt = Date.now();
+      client = null;
+    }
     throw new BlockedError('YouTube está frenando las búsquedas desde el servidor. Prueba de nuevo en unos minutos.');
   }
   throw error;
@@ -46,10 +53,12 @@ const DAY = 24 * HOUR;
 export function search(query: string, options: SearchOptions, fresh = false): Promise<Track[]> {
   const kinds = [...(options.kinds ?? ['song', 'video'])].sort();
   const limit = Math.min(Math.max(options.limit ?? 20, 1), 50);
-  return cached(cacheKey('search', query.trim().toLowerCase(), kinds, limit), 3 * DAY, async () => ytSearch(await youtube(), query, { kinds, limit }).catch(explain), {
+  // Una página cuesta lo mismo pida 8 o 20: se guarda por bloques y se recorta al responder.
+  const block = limit <= 20 ? 20 : 50;
+  return cached(cacheKey('search', query.trim().toLowerCase(), kinds, block), 3 * DAY, async () => ytSearch(await youtube(), query, { kinds, limit: block }).catch(explain), {
     fresh,
     keep: nonEmpty,
-  });
+  }).then((tracks) => tracks.slice(0, limit));
 }
 
 export function searchPlaylists(query: string, limit = 8): Promise<PlaylistSummary[]> {

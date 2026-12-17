@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Pencil, Play, RefreshCw, Share, Shuffle, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bookmark, Compass, Heart, History as HistoryIcon, ListMusic, Pencil, Play, RefreshCw, Share, Shuffle, Trash2 } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -17,6 +17,14 @@ import { removeItem, TrackList } from '@/components/tracks';
 import { Button, Cover, EmptyState, IconButton, Spinner } from '@/components/ui';
 
 type Tab = 'favorites' | 'saved' | 'history' | 'youtube' | 'spotify';
+
+function ExploreButton() {
+  return (
+    <Button variant="primary" icon={<Compass size={16} />} onClick={() => useUi.getState().setView('explore')}>
+      Explorar música
+    </Button>
+  );
+}
 
 function ListHeader({ title, subtitle, tracks, label, children }: { title: string; subtitle?: string; tracks: Track[]; label: string; children?: React.ReactNode }) {
   const player = usePlayer.getState();
@@ -48,8 +56,8 @@ function Favorites() {
   const favorites = useLibrary((s) => s.favorites);
   if (!favorites.length)
     return (
-      <EmptyState title="Aún no hay favoritas">
-        Toca el corazón en cualquier canción (o pulsa L mientras suena) y quedará aquí, guardada en este equipo.
+      <EmptyState title="Aún no hay favoritas" icon={<Heart size={28} />} action={<ExploreButton />}>
+        Toca el corazón junto al título de una canción para guardarla aquí.
       </EmptyState>
     );
   return (
@@ -151,8 +159,8 @@ function Saved() {
   const saved = useLibrary((s) => s.saved);
   if (!saved.length)
     return (
-      <EmptyState title="Nada guardado todavía">
-        Cuando una exploración te guste, usa «Guardar» → «En Atlas Sónico». Queda aquí con su nota y sus filtros.
+      <EmptyState title="Nada guardado todavía" icon={<Bookmark size={28} />} action={<ExploreButton />}>
+        Elige «Guardar» y luego «En Atlas Sónico» para volver a una exploración con su nota y sus filtros.
       </EmptyState>
     );
   return (
@@ -195,7 +203,7 @@ function History() {
 
   if (!history.length)
     return (
-      <EmptyState title="Sin historial">
+      <EmptyState title="Sin historial" icon={<HistoryIcon size={28} />} action={<ExploreButton />}>
         Lo que escuches más de 30 segundos queda aquí, y su país se marca en el mapa.
       </EmptyState>
     );
@@ -294,6 +302,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     return (
       <EmptyState
         title={`Conecta ${name}`}
+        icon={<ListMusic size={28} />}
         action={
           <Button variant="primary" disabled={busy === service} onClick={() => void useAccounts.getState().login(service)}>
             {busy === service ? 'Esperando el inicio de sesión…' : `Iniciar sesión en ${name}`}
@@ -398,10 +407,10 @@ export function LibraryView() {
     { id: 'spotify', label: 'Spotify' },
   ];
   return (
-    <div data-scroll className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1100px] px-5 pb-16 pt-8 sm:px-8">
+    <div data-scroll className="h-full overflow-y-auto [container:library/size]">
+      <div className="mx-auto max-w-[1100px] px-5 py-6 sm:px-8 sm:pt-8">
         <h1 className="font-display text-[44px] leading-none text-ink">Biblioteca</h1>
-        <div role="tablist" className="mt-6 flex gap-5 overflow-x-auto border-b border-line">
+        <div role="tablist" aria-label="Biblioteca" className="mt-5 flex flex-wrap gap-x-1.5 gap-y-2 border-b border-line pb-4 sm:gap-2">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -409,15 +418,14 @@ export function LibraryView() {
               role="tab"
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
-              className={cx('relative shrink-0 pb-3 text-[13.5px] transition-colors', tab === t.id ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink')}
+              className={cx('inline-flex h-9 shrink-0 items-center rounded-full border px-3 text-[13px] font-medium transition-colors sm:px-4', tab === t.id ? 'border-accent/30 bg-accent/10 text-accent' : 'border-line bg-surface text-ink-2 hover:border-line-2 hover:text-ink')}
             >
               {t.label}
               {t.count ? <span className="ml-1.5 text-[12px] font-normal text-ink-3">{t.count}</span> : null}
-              {tab === t.id && <span className="absolute inset-x-0 bottom-[-1px] h-[2px] rounded-full bg-accent" />}
             </button>
           ))}
         </div>
-        <div className="mt-6 animate-fade" key={tab}>
+        <div role="tabpanel" aria-label={tabs.find((t) => t.id === tab)?.label} className="mt-6 animate-fade" key={tab}>
           {tab === 'favorites' && <Favorites />}
           {tab === 'saved' && <Saved />}
           {tab === 'history' && <History />}

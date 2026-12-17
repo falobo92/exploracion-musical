@@ -46,7 +46,7 @@ const bridge: AtlasBridge = {
     artists: (query) => invoke('musicbrainz.artists', query),
     recordings: (ids, years) => invoke('musicbrainz.recordings', ids, years),
     locate: (name) => invoke('musicbrainz.locate', name),
-    identify: (names) => invoke('musicbrainz.identify', names),
+    identify: (names, options) => invoke('musicbrainz.identify', names, options),
     areaCountries: (ids) => invoke('musicbrainz.areaCountries', ids),
   },
   ai: {

@@ -34,7 +34,8 @@ describe('interpret (intérprete heurístico sin IA)', () => {
     expect(r.countries).toEqual(['PE']);
     expect(r.decade).toBe('1970');
     expect(r.tags).toEqual(expect.arrayContaining(['cumbia', 'psychedelic']));
-    expect(r.queries[0]).toBe('cumbia psych Perú años 70');
+    // Se busca con el gentilicio escrito, como titula la gente sus vídeos y listas.
+    expect(r.queries[0]).toBe('cumbia psych peruana años 70');
     expect(r.queries.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -58,7 +59,7 @@ describe('interpret (intérprete heurístico sin IA)', () => {
     expect(r.countries).toEqual(['CL']);
     expect(r.decade).toBe('1980');
     expect(r.tags).toContain('punk');
-    expect(r.queries[0]).toBe('punk Chile años 80');
+    expect(r.queries[0]).toBe('punk chileno años 80');
   });
 
   it('"música japonesa rara": JP, mood raro y escenas del país', () => {

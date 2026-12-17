@@ -28,13 +28,32 @@ function db(): Promise<IDBDatabase | null> {
     try {
       const request = indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        resolve(request.result);
+        // Lo caducado no se lee, pero ocupa espacio: se barre una vez por sesión, sin apuro.
+        setTimeout(() => sweep(request.result), 15_000);
+      };
       request.onerror = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
   return dbPromise;
+}
+
+function sweep(database: IDBDatabase) {
+  try {
+    const now = Date.now();
+    const cursor = database.transaction(STORE, 'readwrite').objectStore(STORE).openCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      if (((row.value as Entry | undefined)?.exp ?? 0) <= now) row.delete();
+      row.continue();
+    };
+  } catch {
+    // sin base: nada que barrer
+  }
 }
 
 function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
@@ -110,6 +129,8 @@ export async function cached<T>(key: string, ttlMs: number, produce: () => Promi
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 const notEmpty = (value: unknown[]) => value.length > 0;
+/** Tamaño del bloque que se pide y se guarda para una búsqueda de `limit` resultados. */
+export const searchBlock = (limit: number) => (limit <= 20 ? 20 : 50);
 const k = (...parts: unknown[]) => JSON.stringify(parts);
 
 /** Envuelve el puente con caché en todas las lecturas que no dependen de tu sesión. */
@@ -120,7 +141,13 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
     ...bridge,
     ytm: {
       ...ytm,
-      search: (q, o) => cached(k('ytm.search', q.trim().toLowerCase(), o?.limit ?? 20, [...(o?.kinds ?? ['song', 'video'])].sort()), 3 * DAY, () => ytm.search(q, o), notEmpty),
+      // Una página de YouTube cuesta lo mismo pida 8 o 20: se guarda por bloques y se recorta al leer.
+      search: (q, o) => {
+        const limit = o?.limit ?? 20;
+        const block = searchBlock(limit);
+        const kinds = [...(o?.kinds ?? ['song', 'video'])].sort() as Array<'song' | 'video'>;
+        return cached(k('ytm.search', q.trim().toLowerCase(), block, kinds), 3 * DAY, () => ytm.search(q, { kinds, limit: block }), notEmpty).then((r) => r.slice(0, limit));
+      },
       searchPlaylists: (q, limit) => cached(k('ytm.playlists', q.trim().toLowerCase(), limit), 3 * DAY, () => ytm.searchPlaylists(q, limit), notEmpty),
       // Tus «Me gusta» cambian a menudo: esos no se guardan.
       playlistTracks: (id, limit) => (id === 'LM' ? ytm.playlistTracks(id, limit) : cached(k('ytm.playlist', id, limit), 6 * HOUR, () => ytm.playlistTracks(id, limit), notEmpty)),
@@ -136,7 +163,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       recordings: (ids, years) => cached(k('mb.recordings', ids, years), 3 * DAY, () => musicbrainz.recordings(ids, years), notEmpty),
       locate: (name) => cached(k('mb.locate', name.trim().toLowerCase()), 30 * DAY, () => musicbrainz.locate(name)),
       // La caché de identidades (por artista) vive en lib/identity.ts.
-      identify: (names) => musicbrainz.identify(names),
+      identify: (names, options) => musicbrainz.identify(names, options),
       areaCountries: (ids) => musicbrainz.areaCountries(ids),
     },
     knowledge: {

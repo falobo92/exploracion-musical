@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, RefreshCw } from 'lucide-react';
+import { ChartNoAxesCombined, Check, Copy, Database, Info, Keyboard, LockKeyhole, Music2, RefreshCw, Sparkles } from 'lucide-react';
 import type { AiProviderStatus, ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
-import { useUi } from '@/stores/ui';
+import { useUi, type SettingsSection } from '@/stores/ui';
 import { useUpdates } from '@/stores/updates';
 import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
@@ -32,10 +32,10 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
 
 function Section({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="border-t border-line pt-6">
+    <section className="min-w-0 border-t border-line pt-6 first:border-0 first:pt-0">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="font-display text-[28px] leading-none text-ink">{title}</h2>
+          <h2 className="font-display text-[32px] leading-tight text-ink">{title}</h2>
           {description && <p className="mt-2 max-w-[560px] text-[13px] leading-relaxed text-ink-2">{description}</p>}
         </div>
         {aside}
@@ -106,7 +106,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
   const state = aiState(provider);
   const usable = provider.installed && provider.signedIn !== false;
   return (
-    <div className="flex items-start gap-4 border-b border-line py-3.5">
+    <div className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-line py-4 sm:grid-cols-[18px_minmax(0,1fr)_auto]">
       <button
         type="button"
         role="radio"
@@ -119,7 +119,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         {active && <span className="size-2.5 rounded-full bg-accent" />}
       </button>
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-[14px] font-medium text-ink">{provider.label}</span>
           <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
             <span className={cx('size-1.5 shrink-0 rounded-full', state.tone === 'ok' ? 'bg-ok' : state.tone === 'warn' ? 'bg-[#c98a1b]' : 'bg-line-2')} />
@@ -143,7 +143,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
           </div>
         )}
       </div>
-      <div className="shrink-0">
+      <div className="shrink-0 empty:hidden max-sm:col-start-2">
         {provider.installed && provider.signedIn === false && CLI_LOGIN.has(provider.id) ? (
           <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
             {busy ? 'Esperando…' : 'Iniciar sesión'}
@@ -171,10 +171,7 @@ function AiSection() {
       title="Inteligencia artificial"
       description={
         isDesktop ? (
-          <>
-            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. Usa <b className="font-medium text-ink">tu propia cuenta</b>: Atlas Sónico
-            llama a la herramienta oficial de cada servicio instalada en tu equipo; nunca ve tu contraseña ni usa claves de API. Cada búsqueda cuenta para los límites de tu plan.
-          </>
+          'Elige qué IA interpreta tus búsquedas, propone canciones y escribe las notas. Atlas usa la herramienta oficial de cada servicio en tu equipo. Las consultas cuentan para los límites de tu plan.'
         ) : (
           <>
             Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web lo más simple es{' '}
@@ -312,11 +309,11 @@ function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: str
   return (
     <div className="border-b border-line py-3.5 last:border-0">
       <div className="flex items-center gap-4">
-        <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2">
+        <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2 max-sm:hidden">
           {account.avatar ? <img src={account.avatar} alt="" className="size-full object-cover" /> : name[0]}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[14px] font-medium text-ink">{name}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
               <span className={cx('size-1.5 shrink-0 rounded-full', account.connected ? 'bg-ok' : 'bg-line-2')} />
@@ -382,82 +379,135 @@ function UpdatesRow() {
   );
 }
 
+const SETTINGS_SECTIONS = ([
+  { id: 'ai', title: 'Inteligencia artificial', icon: Sparkles },
+  { id: 'usage', title: 'Uso de la IA', icon: ChartNoAxesCombined },
+  { id: 'music', title: 'Música y reproducción', icon: Music2 },
+  { id: 'access', title: 'Acceso', icon: LockKeyhole },
+  { id: 'data', title: 'Datos y velocidad', icon: Database },
+  { id: 'keys', title: 'Atajos', icon: Keyboard },
+  { id: 'about', title: 'Acerca de', icon: Info },
+] as const).filter(({ id }) => id !== 'access' || !isDesktop);
+
 export function SettingsView() {
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
   const [version, setVersion] = useState('');
+  const section = useUi((s) => s.settingsSection);
+  const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void bridge.system.version().then(setVersion).catch(() => undefined);
   }, []);
+  useEffect(() => {
+    scroll.current?.scrollTo({ top: 0 });
+  }, [section]);
 
   return (
-    <div data-scroll className="h-full overflow-y-auto">
-      <div className="mx-auto flex max-w-[760px] flex-col gap-10 px-5 pb-20 pt-8 sm:px-8">
+    <div data-scroll ref={scroll} className="@container h-full overflow-y-auto">
+      <div className="mx-auto max-w-[1080px] px-5 pt-7 pb-16 sm:px-8">
         <h1 className="font-display text-[44px] leading-none text-ink">Ajustes</h1>
-
-        {!isDesktop && (
-          <Section title="Acceso" description="Esta página es privada: pide tu usuario y contraseña en cada dispositivo nuevo.">
-            <AccessSettings />
-          </Section>
-        )}
-
-        <AiSection />
-        <Section title="Uso de la IA" description="Cuánto gastaste hoy y esta semana, y qué porcentaje de tu plan llevas según la propia herramienta. Todo se calcula en este equipo.">
-          <AiUsageMonitor />
-        </Section>
-
-        {isDesktop ? (
-          <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. La sesión queda solo en este equipo; desconectar aquí no cierra tu sesión en otros lugares.">
-            {SERVICES.map((s) => (
-              <ServiceRow key={s.id} {...s} />
-            ))}
-          </Section>
-        ) : (
-          <Section
-            title="Música"
-            description="En la web las búsquedas en YouTube Music son anónimas y la música suena con el reproductor de YouTube. Tus listas y «Me gusta» de YouTube Music y Spotify se conectan en la app de escritorio."
-          >
-            {null}
-          </Section>
-        )}
-
-        <Section title="Reproducción">
-          <div className="flex items-center justify-between gap-4 py-1">
-            <div>
-              <div className="text-[14px] text-ink">Seguir con la radio al terminar</div>
-              <p className="text-[12.5px] text-ink-3">Cuando se acaba la cola, continúa con canciones parecidas.</p>
+        <div className="mt-6 grid grid-cols-1 items-start gap-6 @min-[800px]:grid-cols-[214px_minmax(0,1fr)] @min-[800px]:gap-10">
+          <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper py-2 @min-[800px]:top-4 @min-[800px]:py-0">
+            <select
+              className="h-11 w-full rounded-xl border border-line-2 bg-surface px-3 text-[15px] @min-[800px]:hidden"
+              aria-label="Sección de ajustes"
+              value={section}
+              onChange={(e) => useUi.getState().showSettings(e.target.value as SettingsSection)}
+            >
+              {SETTINGS_SECTIONS.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+            </select>
+            <div className="hidden flex-col gap-1 @min-[800px]:flex">
+              {SETTINGS_SECTIONS.map(({ id, title, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-current={section === id ? 'page' : undefined}
+                  className={cx(
+                    'flex h-11 items-center gap-3 rounded-xl px-3 text-left text-[13.5px] font-medium transition-colors',
+                    section === id ? 'bg-accent/10 text-accent' : 'text-ink-2 hover:bg-sunken hover:text-ink',
+                  )}
+                  onClick={() => useUi.getState().showSettings(id)}
+                >
+                  <Icon size={17} aria-hidden /> {title}
+                </button>
+              ))}
             </div>
-            <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
-          </div>
-        </Section>
-
-        <Section title="Datos y velocidad" description="Las búsquedas, las notas, las fichas y las exploraciones se guardan en este dispositivo para que repetirlas sea instantáneo.">
-          <DataSettings />
-        </Section>
-
-        <Section title="Atajos">
-          <div className="grid gap-x-8 sm:grid-cols-2">
-            {SHORTCUTS.map(([keys, label]) => (
-              <div key={label} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[13px]">
-                <span className="text-ink-2">{label}</span>
-                {keys}
+          </nav>
+          <div className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6">
+            {!isDesktop && (
+              <div hidden={section !== 'access'}>
+                <Section title="Acceso" description="Usa tu nombre de usuario y contraseña para entrar desde otro dispositivo.">
+                  <AccessSettings />
+                </Section>
               </div>
-            ))}
-          </div>
-        </Section>
+            )}
+            <div hidden={section !== 'ai'}>
+              <AiSection />
+            </div>
+            <div hidden={section !== 'usage'}>
+              <Section title="Uso de la IA" description="Consulta el consumo de hoy, los últimos siete días y los límites de tu plan.">
+                <AiUsageMonitor />
+              </Section>
+            </div>
+            <div hidden={section !== 'music'} className="space-y-6">
+              {isDesktop ? (
+                <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. Puedes desconectarte aquí sin cerrar la sesión en otros equipos.">
+                  {SERVICES.map((s) => (
+                    <ServiceRow key={s.id} {...s} />
+                  ))}
+                </Section>
+              ) : (
+                <Section
+                  title="Música"
+                  description="En la web las búsquedas en YouTube Music son anónimas y la música suena con el reproductor de YouTube. Tus listas y «Me gusta» de YouTube Music y Spotify se conectan en la app de escritorio."
+                >
+                  {null}
+                </Section>
+              )}
 
-        <Section title="Acerca de">
-          <p className="text-[13px] leading-relaxed text-ink-2">
-            Atlas Sónico {version && `${version} `}· uso personal.{' '}
-            {isDesktop
-              ? 'Tu historial, favoritas y listas guardadas viven solo en este equipo.'
-              : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
-            El país de cada artista se consulta en MusicBrainz, una base musical abierta.
-          </p>
-          {isDesktop && <UpdatesRow />}
-          <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
-            Volver a explorar
-          </button>
-        </Section>
+              <Section title="Reproducción">
+                <div className="flex items-center justify-between gap-4 py-1">
+                  <div>
+                    <div className="text-[14px] text-ink">Seguir con la radio al terminar</div>
+                    <p className="text-[12.5px] text-ink-3">Cuando se acaba la cola, continúa con canciones parecidas.</p>
+                  </div>
+                  <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
+                </div>
+              </Section>
+            </div>
+            <div hidden={section !== 'data'}>
+              <Section title="Datos y velocidad" description="Atlas guarda búsquedas, notas y fichas en este dispositivo para abrirlas más rápido.">
+                <DataSettings />
+              </Section>
+            </div>
+            <div hidden={section !== 'keys'}>
+              <Section title="Atajos">
+                <div className="grid gap-x-8 sm:grid-cols-2">
+                  {SHORTCUTS.map(([keys, label]) => (
+                    <div key={label} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[13px]">
+                      <span className="text-ink-2">{label}</span>
+                      {keys}
+                    </div>
+                  ))}
+                </div>
+              </Section>
+            </div>
+            <div hidden={section !== 'about'}>
+              <Section title="Acerca de">
+                <p className="text-[13px] leading-relaxed text-ink-2">
+                  Atlas Sónico {version && `${version} `}· uso personal.{' '}
+                  {isDesktop
+                    ? 'Tu historial, favoritas y listas guardadas viven solo en este equipo.'
+                    : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
+                  El país de cada artista se consulta en MusicBrainz, una base musical abierta.
+                </p>
+                {isDesktop && <UpdatesRow />}
+                <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
+                  Volver a explorar
+                </button>
+              </Section>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

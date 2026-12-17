@@ -9,8 +9,9 @@ export function normalize(value: string): string {
 }
 
 export function tokens(value: string): string[] {
+  // Cualquier alfabeto: «Сплин» o «椎名林檎» también tienen palabras.
   return normalize(value)
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length > 1);
 }
 
@@ -27,7 +28,7 @@ export function trackKey(artist: string, title: string): string {
   return `q:${normalize(artist)}::${normalize(title)}`.replace(/\s+/g, '-');
 }
 
-const NOISE = /\s*[([](official|oficial|video|vídeo|videoclip|audio|lyric|lyrics|letra|hd|hq|4k|remaster(ed)?|visualizer|music video)[^)\]]*[)\]]/gi;
+const NOISE = /\s*[([](official|oficial|video|vídeo|videoclip|audio|lyric|lyrics|letra|hd|hq|4k|remaster(ed)?|visuali[sz]er|music video)[^)\]]*[)\]]/gi;
 
 /** Separa "Artista - Título (Official Video)" cuando YouTube no da el artista por separado. */
 export function splitArtistTitle(raw: string): { artist?: string; title: string } {

@@ -5,7 +5,7 @@ import { bridge, errorMessage } from '@/platform/bridge';
 import { countryByCode } from '@/data/countries';
 import { useAccounts } from '@/stores/accounts';
 import { activeAi, authorLine, runAi } from './ai';
-import { describeMethod, discover, type AiSource, type Criteria } from './discovery';
+import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 
 /** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
@@ -115,6 +115,8 @@ function examples(tracks: Track[]): string {
  */
 export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ tracks: Track[]; note: ExploreNote }> {
   const interp = criteria.text.trim() ? interpret(criteria.text) : null;
+  // Un nombre escrito no hereda el país ni la década que quedaron marcados en el mapa (ni para la IA).
+  criteria = scopeCriteria(criteria, interp);
   const country = countryByCode(criteria.countryCode);
   // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
   const place = country ?? (interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined);

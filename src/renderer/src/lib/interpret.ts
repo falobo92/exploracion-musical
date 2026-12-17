@@ -69,6 +69,16 @@ export interface Interpretation {
   summary: string;
   /** 0..1: qué tanto se entendió (0 = nada reconocible; entonces queries = [texto]). */
   confidence: number;
+  /** Palabras que no se reconocieron (nombres de artistas, canciones, ciudades, subgéneros…). */
+  rest: string[];
+  /**
+   * Texto libre: quedan palabras sin reconocer y ningún estilo, instrumento, ánimo ni actividad.
+   * Suele ser un artista o una canción («Mauricio Redolés», «Indio Solari»): se busca tal cual, sin
+   * convertir «Mauricio» o «Indio» en un país ni aplicar los filtros que quedaron en el mapa.
+   */
+  free?: boolean;
+  /** El lugar es una región («escocés», «vasca», «hawaiana»): no se usan las escenas de todo el país. */
+  region?: boolean;
 }
 
 // ───────────────────────── utilidades de texto ─────────────────────────
@@ -227,14 +237,14 @@ const INSTRUMENTS: Instrument[] = [
   inst('acordeón', 'accordion', 'acordeon|accordion|acordeonista', [], { tags: ['accordion'] }),
   inst('theremin', 'theremin', 'theremin', []),
   inst('sintetizador modular', 'modular synth', 'sinte(?:tizador)? modular|modular synth(?:esizer)?|eurorack', [], { tags: ['electronic'] }),
-  inst('sintetizador', 'synthesizer', 'sintetizador|sinte|synth|synthesizer|moog', [], { tags: ['synth'], avoid: ['synth', 'synthesizer', 'sintetizador'] }),
+  inst('sintetizador', 'synthesizer', 'sintetizador|sinte|synth(?! ?pop)|synthesizer|moog', [], { tags: ['synth'], avoid: ['synth', 'synthesizer', 'sintetizador'] }),
   inst('mellotron', 'mellotron', 'mellotron', []),
   inst('caja de ritmos', 'drum machine', 'caja de ritmos|drum machine', [], { avoid: ['drum machine', 'caja de ritmos'] }),
   inst('guitarra', 'guitar', 'guitarra|guitar|guitarrista', [], { avoid: ['guitar', 'guitarra'] }),
   inst('piano', 'piano', 'piano|pianista', []),
   inst('violín', 'violin', 'violin|violinista|fiddle', [], { avoid: ['violin', 'violín', 'fiddle'] }),
   inst('violonchelo', 'cello', 'violonchelo|cello|chelo', [], { avoid: ['cello', 'violonchelo', 'chelo'] }),
-  inst('batería', 'drums', 'bateria|drums|drum|baterista|drummer', [], { avoid: ['drums', 'drum', 'batería', 'bateria'] }),
+  inst('batería', 'drums', 'bateria|drums|drum(?! ?(?:and|n|&) ?bass)|baterista|drummer', [], { avoid: ['drums', 'drum', 'batería', 'bateria'] }),
   inst('bajo', 'bass', 'bajo electrico|contrabajo|upright bass|bass guitar', [], { avoid: ['bass', 'bajo', 'contrabajo'] }),
   inst('saxofón', 'saxophone', 'saxofon|saxo|saxophone|sax', [], { avoid: ['saxophone', 'sax', 'saxofón', 'saxo'] }),
   inst('trompeta', 'trumpet', 'trompeta|trumpet', []),
@@ -308,6 +318,11 @@ const GENRES: Genre[] = [
   fromStyle('R&B / soul', 'soul|r ?& ?b|rnb|rhythm and blues', 'soul', { q: 'soul', tags: ['soul', 'rhythm and blues'] }),
   fromStyle('Música clásica', 'musica clasica|classical music|orquestal|sinfonic[oa]', 'classical', { q: 'música clásica', tags: ['classical'] }),
   fromStyle('Música tradicional', 'musica tradicional|musica folclorica|traditional music', 'traditional music', { q: 'música tradicional', tags: ['folk', 'traditional'] }),
+  // Antes que «pop» y «punk», que si no se quedan con la palabra.
+  genre('K-pop', 'k ?-?pop', 'k-pop', 'k-pop', ['k-pop'], { countries: ['KR'] }),
+  genre('J-pop', 'j ?-?pop', 'j-pop', 'j-pop', ['j-pop'], { countries: ['JP'] }),
+  genre('City pop', 'city ?pop', 'city pop', 'city pop', ['city pop'], { countries: ['JP'] }),
+  genre('Hardcore', 'hardcore(?: punk)?', 'hardcore punk', 'hardcore punk', ['hardcore punk']),
   fromStyle('Rock', 'rock(?: ?(?:and|n|&) ?roll)?|roquer[oa]', 'rock', { q: 'rock', tags: ['rock'] }),
   fromStyle('Punk', 'punk(?: rock)?|punki', 'punk', { q: 'punk', tags: ['punk'] }),
   fromStyle('Metal', 'heavy metal|metal(?:ero)?', 'metal', { q: 'metal', tags: ['metal'] }),
@@ -318,7 +333,7 @@ const GENRES: Genre[] = [
   fromStyle('Electrónica', 'electronica|electronic|electro|edm', 'electronic', { q: 'electrónica', tags: ['electronic'] }),
   fromStyle('Minimal / techno', 'techno|tecno|minimal', 'techno', { q: 'techno', tags: ['techno'] }),
   fromStyle('House', 'house', 'house', { q: 'house', tags: ['house'] }),
-  fromStyle('Disco', 'disco', 'disco', { q: 'disco', tags: ['disco'] }),
+  fromStyle('Disco', 'disco(?!s\\s+(?:de|del)\\b)', 'disco', { q: 'disco', tags: ['disco'] }),
   fromStyle('Funk', 'funk|funky', 'funk', { q: 'funk', tags: ['funk'] }),
   fromStyle('Reggae', 'reggae', 'reggae', { q: 'reggae', tags: ['reggae'] }),
   fromStyle('Ska', 'ska', 'ska', { q: 'ska', tags: ['ska'] }),
@@ -341,6 +356,8 @@ const GENRES: Genre[] = [
   // Estilos propios (fuera de STYLES)
   genre('Canciones de cuna', 'canciones? de cuna|nanas?|arrullos?|lullab(?:y|ie)', 'canciones de cuna', 'lullaby', ['lullaby']),
   genre('Bolero', 'bolero', 'bolero', 'bolero', ['bolero']),
+  genre('Trova', 'nueva trova|trova', 'trova', 'trova', ['trova'], { countries: ['CU'] }),
+  genre('Rumba', 'rumba', 'rumba', 'rumba', ['rumba']),
   genre('Samba', 'samba', 'samba', 'samba', ['samba'], { countries: ['BR'] }),
   genre('MPB', 'mpb', 'mpb', 'mpb', ['mpb'], { countries: ['BR'] }),
   genre('Tropicália', 'tropicalia', 'tropicália', 'tropicalia', ['tropicália'], { countries: ['BR'] }),
@@ -365,15 +382,12 @@ const GENRES: Genre[] = [
   genre('Mbalax', 'mbalax', 'mbalax', 'mbalax', ['mbalax'], { countries: ['SN'] }),
   genre('Raï', 'rai', 'raï', 'rai', ['rai'], { countries: ['DZ'] }),
   genre('Gnawa', 'gnawa', 'gnawa', 'gnawa', ['gnawa'], { countries: ['MA'] }),
-  genre('K-pop', 'k ?-?pop', 'k-pop', 'k-pop', ['k-pop'], { countries: ['KR'] }),
-  genre('City pop', 'city ?pop', 'city pop', 'city pop', ['city pop'], { countries: ['JP'] }),
   genre('Enka', 'enka', 'enka', 'enka', ['enka'], { countries: ['JP'] }),
   genre('Canto difónico', 'canto difonico|canto de garganta|throat singing|khoomei|overtone singing', 'canto difónico', 'throat singing', ['throat singing'], { countries: ['MN'] }),
   genre('Lo-fi', 'lo ?-?fi', 'lo-fi', 'lo-fi', ['lo-fi']),
   genre('Drone', 'drone', 'drone', 'drone', ['drone']),
   genre('New age', 'new age', 'new age', 'new age', ['new age']),
   genre('Drum and bass', 'drum ?(?:and|n|&) ?bass|dnb', 'drum and bass', 'drum and bass', ['drum and bass']),
-  genre('Hardcore', 'hardcore', 'hardcore punk', 'hardcore punk', ['hardcore punk']),
   genre('Grunge', 'grunge', 'grunge', 'grunge', ['grunge']),
   genre('Country', 'musica country|country music|country rock|outlaw country', 'country', 'country', ['country']),
 ];
@@ -400,7 +414,7 @@ const DEMONYMS: Array<[string, string]> = [
   // Sudamérica
   ['AR', 'argentin[oa]|argentinian|argentine'],
   ['BO', 'bolivian[oa]?'],
-  ['BR', 'brasilen[oa]|brasiler[oa]|brazilian'],
+  ['BR', 'brasilen[oa]|brasiler[oa]|brasileir[oa]|brazilian'],
   ['CL', 'chilen[oa]|chilean'],
   ['CO', 'colombian[oa]?'],
   ['EC', 'ecuatorian[oa]|ecuadorian'],
@@ -526,7 +540,8 @@ const NAME_ALIASES: Array<[string, string[]]> = [
   ['GB', ['uk', 'reino unido', 'inglaterra', 'england', 'escocia', 'scotland', 'gales', 'wales']],
   ['KR', ['corea', 'korea']],
   ['NL', ['holanda']],
-  ['CZ', ['republica checa', 'chequia']],
+  ['CZ', ['republica checa', 'chequia', 'czech republic', 'czechia']],
+  ['TR', ['turkey', 'turquia']],
   ['CI', ['costa de marfil', 'ivory coast']],
   ['IR', ['persia']],
   ['MM', ['birmania']],
@@ -548,7 +563,8 @@ const COMMON_WORD_NAMES = new Set(['granada', 'jersey', 'man', 'guam', 'reunion'
 const NAME_MAP = new Map<string, string[]>();
 function addName(name: string, codes: string[]): void {
   const key = normalize(name.replace(/\([^)]*\)/g, ''));
-  if (key.length < 3 || COMMON_WORD_NAMES.has(key) || NAME_MAP.has(key)) return;
+  // «uk» cuenta; las siglas de una letra no.
+  if (key.length < 2 || COMMON_WORD_NAMES.has(key) || NAME_MAP.has(key)) return;
   NAME_MAP.set(key, codes);
 }
 // Los alias manuales van primero para ganar a los nombres genéricos de COUNTRIES (p. ej. "congo").
@@ -833,7 +849,11 @@ const AVOID_WORDS: Record<string, string[]> = {
   cover: ['cover'],
   electronica: ['electronic', 'electrónica'],
 };
-const NEG_STOP = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'ningun', 'ninguna', 'de', 'del', 'any', 'the', 'a', 'mucho', 'mucha', 'muchos', 'muchas', 'demasiado', 'tanto', 'tantos', 'tantas', 'nada']);
+const NEG_STOP = new Set([
+  'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'ningun', 'ninguna', 'de', 'del', 'any', 'the', 'a', 'mucho', 'mucha', 'muchos', 'muchas', 'demasiado', 'tanto', 'tantos', 'tantas', 'nada',
+  // «no quiero reggaetón», «que no tenga guitarras»: el verbo no corta la negación.
+  'quiero', 'queremos', 'quiere', 'want', 'tenga', 'tengan', 'lleve', 'lleven', 'sea', 'sean', 'use', 'usen', 'haya',
+]);
 const NEG_CONNECT = new Set(['y', 'ni', 'e', 'o', 'and', 'or', ',']);
 const NEG_END = new Set(['con', 'para', 'en', 'mientras', 'que', 'pero', 'como', 'sino', 'by', 'with', 'for', 'while', 'but']);
 const SPANISH_SINGULAR = (w: string): string => (w.endsWith('es') && w.length > 4 ? w.slice(0, -2) : w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w);
@@ -924,6 +944,38 @@ function parseNegations(norm: string, used: boolean[]): Negation {
 const MAX_COUNTRIES = 4;
 const MAX_QUERIES = 6;
 
+/** Palabras que no dicen qué buscar: si solo quedan estas, se entendió todo. */
+const FILLER = new Set([
+  'musica', 'music', 'canciones', 'cancion', 'songs', 'song', 'temas', 'tema', 'de', 'del', 'la', 'el', 'lo', 'los', 'las', 'y', 'e', 'o', 'u', 'a', 'al',
+  'con', 'para', 'por', 'en', 'que', 'un', 'una', 'unos', 'unas', 'algo', 'mas', 'muy', 'the', 'of', 'from', 'and', 'in', 'for', 'by', 'with', 'to', 'some',
+  'bandas', 'banda', 'grupos', 'grupo', 'artistas', 'artista', 'bands', 'band', 'artists', 'quiero', 'escuchar', 'poner', 'pon', 'dame', 'busca', 'buscar',
+  'hacer', 'mientras', 'entre', 'desde', 'hasta', 'este', 'esta', 'ano', 'anos', 'decada', 'epoca', 'year', 'years', 'emergente', 'emergentes', 'nuevos', 'nuevas',
+  'nuevo', 'nueva', 'formadas', 'formados', 'formada', 'formado', 'fundadas', 'fundados', 'formed', 'founded', 'estilo', 'genero', 'tipo', 'onda', 'sonidos',
+  'sonido', 'mix', 'playlist', 'lista', 'buena', 'buenas', 'bueno', 'buenos', 'mejores', 'mejor', 'top', 'otra', 'otro', 'otras', 'otros', 'como',
+  // Quién canta o toca: «cantantes peruanas», «un músico mongol».
+  'cantantes', 'cantante', 'singers', 'singer', 'musicos', 'musico', 'musicas', 'musicians', 'musician', 'interpretes', 'compositores', 'compositoras',
+  'compositor', 'solistas', 'solista', 'mujeres', 'mujer', 'hombres', 'women', 'female', 'male', 'chicas', 'chicos', 'duos', 'duo', 'orquestas', 'orquesta',
+  'instrumentos', 'instrumento', 'instruments', 'emerging', 'new', 'recent', 'reciente', 'recientes', 'actual', 'actuales', 'descubrir', 'conocer',
+  // Portugués: «música brasileira dos anos 70».
+  'dos', 'das', 'da', 'do', 'anos', 'musicas',
+]);
+
+/** Delante de un gentilicio o un país, estas palabras dicen que es un lugar («música chilena», «rock de Chile»). */
+const PLACE_LEAD = new Set(['musica', 'music', 'canciones', 'cancion', 'songs', 'temas', 'bandas', 'banda', 'grupos', 'artistas', 'cantantes', 'musicos', 'bands', 'artists', 'singers', 'de', 'del', 'from', 'en', 'in']);
+
+/** Cómo se dice cada región en inglés, que es como titula la mayoría fuera del mundo hispano. */
+const REGION_EN: Array<[RegExp, string]> = [
+  [/^(escoc|scot)/, 'scottish'], [/^(gales|wales|welsh)/, 'welsh'], [/^catal/, 'catalan'], [/^(vasc|euskadi)/, 'basque'], [/^galleg|^galicia/, 'galician'],
+  [/^andalu/, 'andalusian'], [/^canari/, 'canarian'], [/^hawai/, 'hawaiian'], [/^quebec/, 'quebecois'], [/^napolitan/, 'neapolitan'], [/^sicilian/, 'sicilian'],
+  [/^sard/, 'sardinian'], [/^tuareg/, 'tuareg'], [/^kurd/, 'kurdish'], [/^maori/, 'maori'], [/^inuit/, 'inuit'], [/^breton/, 'breton'], [/^cors/, 'corsican'],
+];
+
+/** Países donde se busca primero en español; en el resto, primero en inglés. */
+const SPANISH_FIRST = new Set(['AR', 'BO', 'CL', 'CO', 'CR', 'CU', 'DO', 'EC', 'ES', 'GQ', 'GT', 'HN', 'MX', 'NI', 'PA', 'PE', 'PR', 'PY', 'SV', 'UY', 'VE']);
+
+/** Gentilicios y nombres de regiones: el país es más grande que lo que se pide. */
+const REGION_WORD = /^(escoc|scot|gales|wales|welsh|catalan|catalun|vasc|euskadi|galleg|galicia|andaluz|andalucia|canari|hawai|quebec|napolitan|sicilian|sard|tuareg|kurd|maori|inuit|bretona|breton|corso|corsican)/;
+
 function moodLabel(id: string, fallback: string): string {
   return MOODS.find((m) => m.id === id)?.label ?? fallback;
 }
@@ -937,7 +989,8 @@ const decadeEn = (decade: string): string => (Number(decade) >= 2000 ? `${decade
 
 export function interpret(input: string): Interpretation {
   const text = (input ?? '').trim().slice(0, 300);
-  const norm = normalize(text);
+  // «hip-hop», «post-punk», «k-pop», «lo-fi»: el guion cuenta como espacio (mismo largo, mismas posiciones).
+  const norm = normalize(text).replace(/[-‐-―_]/g, ' ');
   const used: boolean[] = new Array<boolean>(norm.length).fill(false);
 
   // 1) Negaciones ("sin guitarras", "no vocals"): se consumen para no contar como positivas.
@@ -970,15 +1023,17 @@ export function interpret(input: string): Interpretation {
   const styleMods = heads.length > 0 ? mods : [];
 
   // 5) Países: nombres y gentilicios, por orden de aparición.
-  const countryHits: Array<{ pos: number; codes: string[] }> = [];
+  const countryHits: Array<{ pos: number; codes: string[]; word: string; demonym: boolean }> = [];
   NAME_RE.lastIndex = 0;
   for (const h of scan(norm, NAME_RE, used)) {
     const codes = NAME_MAP.get(h.text);
-    if (codes) countryHits.push({ pos: h.start, codes });
+    if (codes) countryHits.push({ pos: h.start, codes, word: h.text, demonym: false });
   }
-  for (const d of DEMONYM_RES) for (const h of scan(norm, d.re, used)) countryHits.push({ pos: h.start, codes: d.codes });
+  for (const d of DEMONYM_RES) for (const h of scan(norm, d.re, used)) countryHits.push({ pos: h.start, codes: d.codes, word: h.text, demonym: true });
   countryHits.sort((a, b) => a.pos - b.pos);
   const explicitCountries = uniq(countryHits.flatMap((h) => h.codes));
+  // «punk escocés», «música vasca»: el lugar es una región de su país.
+  const region = countryHits.some((h) => REGION_WORD.test(h.word));
 
   // 6) Década.
   const intent = searchIntent(text);
@@ -999,6 +1054,20 @@ export function interpret(input: string): Interpretation {
   actHits.sort((a, b) => a.pos - b.pos);
   const activity = actHits[0]?.a;
 
+  // 9) Lo que no se reconoció: nombres propios, ciudades, subgéneros («cumbia villera», «Daft Punk»).
+  const rest = [...norm.matchAll(/[\p{L}\p{N}]+/gu)]
+    .filter((m) => !used.slice(m.index, m.index + m[0].length).some(Boolean) && m[0].length > 1 && !/^\d+$/.test(m[0]) && !FILLER.has(m[0]))
+    .map((m) => m[0]);
+  const free = rest.length > 0 && styleGenres.length === 0 && foundInstruments.length === 0 && !activity && foundMoods.length === 0 && !feel;
+  // En texto libre, un país solo cuenta si se nombra como lugar («música chilena reciente»), no dentro
+  // de un nombre («Indio Solari», «Chino y Nacho», «Mauricio Redolés»).
+  const tokenBefore = (pos: number) => norm.slice(0, pos).trim().split(' ').pop() ?? '';
+  // Un gentilicio detrás de otra palabra califica («muscia chilena», «Los Prisioneros chilenos»);
+  // al principio suele ser parte del nombre («Chino y Nacho»).
+  const placeNamed = countryHits.some((h) => PLACE_LEAD.has(tokenBefore(h.pos)) || (h.demonym && h.pos > 0));
+  // Las frases largas no se mandan enteras a YouTube.
+  const short = text.split(/\s+/).length <= 7;
+
   // ── Ánimo final: el explícito manda sobre el de la actividad. ──
   const explicitMood = foundMoods[0];
   const moodId = explicitMood?.id ?? activity?.mood;
@@ -1016,9 +1085,22 @@ export function interpret(input: string): Interpretation {
     impliedUsed = countries.length > 0;
   }
 
-  const countryName = (code: string): string => COUNTRIES.find((c) => c.code === code)?.name ?? code;
-  const countryNameEn = (code: string): string => COUNTRIES.find((c) => c.code === code)?.nameEn ?? code;
+  // Para buscar, sin aclaraciones entre paréntesis («Congo (Rep. Dem.)» → «Congo»).
+  const plain = (name: string) => name.replace(/\s*\([^)]*\)/g, '').trim();
+  const countryName = (code: string): string => plain(COUNTRIES.find((c) => c.code === code)?.name ?? code);
+  const countryNameEn = (code: string): string => plain(COUNTRIES.find((c) => c.code === code)?.nameEn ?? code);
   const mainCountry = explicitCountries[0];
+  // Se busca con la palabra que usaste («rap japonés», «punk escocés»), no con el nombre oficial del país.
+  // Los gentilicios en inglés («scottish», «japanese») van delante del estilo en la búsqueda en inglés.
+  const typedHit = countryHits.find((h) => h.demonym || region);
+  // Inglés: «scottish», «japanese», «peruvian»… sin tildes en lo escrito («alemán» es español).
+  const typedRaw = typedHit ? text.slice(typedHit.pos, typedHit.pos + typedHit.word.length) : '';
+  const typedEnglish = typedHit && /(?:ish|ese|an|ch)$/.test(typedHit.word) && !/[^\x00-\x7f]/.test(typedRaw) ? typedHit.word : undefined;
+  const regionEnglish = region && typedHit ? REGION_EN.find(([re]) => re.test(typedHit.word))?.[1] : undefined;
+  const englishWord = typedEnglish ?? regionEnglish;
+  // En plural («bandas chilenas») no concuerda con el estilo: mejor el país. Una región, siempre tal cual.
+  const plural = typedHit && /(?:as|os|eses|ies)$/.test(typedHit.word);
+  const typedPlace = region ? typedHit?.word : typedEnglish || plural ? undefined : typedHit?.word;
 
   // ── Piezas para las queries. ──
   const useGenericStyles = styleGenres.length === 0 && foundInstruments.length === 0;
@@ -1034,10 +1116,12 @@ export function interpret(input: string): Interpretation {
   const Sh = join(...styleGenres.map((g) => g.q));
   const SEn = join(...styleMods.map((g) => g.qEn), ...styleGenres.map((g) => g.qEn));
   const mainInst = foundInstruments[0];
-  const L = langWithCountries[0] ? `en ${langWithCountries[0].name}` : '';
-  const LEn = langWithCountries[0]?.en ?? '';
-  const C = mainCountry ? countryName(mainCountry) : '';
-  const CEn = mainCountry ? countryNameEn(mainCountry) : '';
+  // «rock en español» también lleva su idioma, aunque el idioma no apunte a un país.
+  const L = languages[0] && !mainCountry ? `en ${languages[0].name}` : '';
+  const LEn = languages[0]?.en ?? '';
+  const C = typedPlace ?? (mainCountry ? countryName(mainCountry) : '');
+  // Una región no es su país entero: en inglés se omite («scottish punk» ≠ «punk United Kingdom»).
+  const CEn = englishWord || !mainCountry || region ? '' : countryNameEn(mainCountry);
   const D = periodLabel || (decade ? decadeEs(decade) : '');
   const DEn = periodLabel || (decade ? decadeEn(decade) : '');
   const F = feel ? FEEL.qEs : '';
@@ -1069,18 +1153,46 @@ export function interpret(input: string): Interpretation {
     const combo = COMBOS.filter((c) => explicitCountries.includes(c.country) && styleGenres.some((g) => g.tags.includes(c.tag) || g.qEn === c.tag));
     add(S, F, M, L, C, D);
     add(S, F, L, C);
-    if (Sh !== S) add(Sh, L, C, D);
+    // El estilo sin su modificador solo con lugar o época: «cumbia» a secas trae cualquier cumbia.
+    if (Sh !== S && (L || C || D)) add(Sh, L, C, D);
     add(S, L, C, D);
-    add(S, C);
-    // Sin guitarras: nombres que usan los títulos/etiquetas de YouTube.
+    if (C) add(S, C);
+    // Sin guitarras: lo que suele sonar en su lugar. «rock sin guitarras» trae vídeos que las nombran,
+    // y esos títulos son justo los que se descartan después.
     if (neg.avoid.includes('guitar')) {
-      add(Sh, 'sin guitarras');
-      add(Sh, 'no guitars');
+      add(Sh, 'synth', C);
+      add(Sh, 'piano', C);
     }
     for (const c of combo) for (const q of c.queries) add(q, D);
-    add(LEn, SEn, CEn, DEn);
-    add(S, F, M);
-    add(S);
+    // En inglés: «scottish punk 70s». Sin forma inglesa del lugar, no se busca el estilo a secas.
+    if (englishWord || CEn || LEn || !C) {
+      add(LEn, englishWord, SEn, CEn, DEn);
+      // Fuera del mundo hispano, la búsqueda en inglés trae mucho mejor material: va primero.
+      const en = normalize(join(LEn, englishWord, SEn, CEn, DEn));
+      const at = queries.findIndex((q) => normalize(q) === en);
+      if (at > 0 && mainCountry && !SPANISH_FIRST.has(mainCountry)) {
+        queries.unshift(...queries.splice(at, 1));
+        // «punk escoces», «hip hop japones»: en YouTube eso trae sobre todo música en español
+        // (bases «estilo japonés», bandas que cantan sobre Escocia). Fuera, si hay versión en inglés.
+        // Solo si quedan al menos dos búsquedas sin él (si no, el estilo a secas sería peor).
+        const word = typedPlace && !region ? normalize(typedPlace) : '';
+        const withWord = (q: string) => Boolean(word) && normalize(q).split(' ').includes(word);
+        if (word && queries.filter((q) => !withWord(q)).length >= 2) {
+          for (let i = queries.length - 1; i > 0; i--) if (withWord(queries[i])) queries.splice(i, 1);
+        } else if (region && regionEnglish) {
+          const word = normalize(typedPlace ?? '');
+          let kept = 0;
+          for (let i = 1; i < queries.length; i++) {
+            if (word && normalize(queries[i]).split(' ').includes(word) && kept++ >= 1) queries.splice(i--, 1);
+          }
+        }
+      }
+    }
+    // El estilo a secas solo si no hay nada más específico.
+    if (queries.length < 2) {
+      add(S, F, M);
+      add(S);
+    }
   } else if (genericStyles.length > 0) {
     // Sin estilo explícito: estilos genéricos de la actividad/ánimo (con país si lo hay).
     for (const g of genericStyles.slice(0, 4)) add(g.q, L, C, D);
@@ -1090,12 +1202,14 @@ export function interpret(input: string): Interpretation {
 
   // Solo país/idioma/década (con o sin ánimo): "música japonesa rara".
   if (queries.length === 0 && (explicitCountries.length > 0 || langWithCountries.length > 0)) {
-    for (const code of explicitCountries.slice(0, 2)) add('música', countryName(code), D, M, F);
+    if (typedPlace) add('música', typedPlace, D, M, F);
+    for (const code of explicitCountries.slice(0, region ? 0 : 2)) add('música', countryName(code), D, M, F);
     if (explicitCountries.length === 0) add('música', L, D, M, F);
     // En inglés solo si el país no tiene escenas propias: «Chile music» trae «Chili Peppers».
     if (!explicitCountries.some((code) => (SCENES[code] ?? []).length > 0)) add(CEn || LEn, MEn || FEn, 'music', DEn);
     // Escenas del país: si pide rarezas, las del final de la lista (suelen ser las menos obvias).
-    for (const code of explicitCountries.slice(0, 2)) {
+    // Las escenas son del país entero: no sirven para una región («música vasca»).
+    for (const code of explicitCountries.slice(0, region ? 0 : 2)) {
       const scenes = SCENES[code] ?? [];
       const picked = explicitMood?.id === 'raro' ? scenes.slice(-2) : scenes.slice(0, 2);
       for (const sc of picked) add(sc.query, /\d{2}/.test(sc.query) ? '' : D);
@@ -1112,15 +1226,24 @@ export function interpret(input: string): Interpretation {
   } else if (instrumental) {
     finalQueries = ['instrumental'];
   }
-  // "Sin guitarras" pone primero las queries explícitas.
-  if (neg.avoid.includes('guitar') && styleGenres.length > 0) {
-    const first = finalQueries.filter((q) => /guitar/.test(q));
-    finalQueries = uniq([...first, ...finalQueries.filter((q) => !/guitar/.test(q))]);
-  }
   if (period || intent.emerging) {
     // Las alternativas generales perdían el intervalo, el país y la condición de emergente.
     const terms = join(intent.bands && 'bandas', S || genericStyles[0]?.q, mainInst?.name, L, C, intent.emerging && 'emergente', D);
-    finalQueries = uniq([text, terms].filter(Boolean));
+    // «música de 2025» no se queda en buscar «2025» a secas; las búsquedas buenas conservan la fecha.
+    // Con «emergente», cada búsqueda conserva esa condición: bastan la frase y sus términos.
+    // Con fecha de formación («bandas formadas en 1985»), «música 1985» sería otra cosa.
+    const dated = intent.emerging || intent.formed ? [] : finalQueries.slice(0, 3).map((q) => (D && !q.includes(D) ? `${q} ${D}` : q));
+    finalQueries = uniq([text, terms === D ? '' : terms, ...dated].filter(Boolean));
+  }
+  if (free) {
+    // Un nombre se busca tal cual (más la época, si se dijo una).
+    const phrase = short ? text : rest.slice(0, 6).join(' ');
+    finalQueries = uniq([phrase, D && join(...rest.slice(0, 6), D)].filter((q): q is string => Boolean(q)));
+  } else if (rest.length > 0 && short) {
+    // Quedan palabras sin reconocer («cumbia villera», «rock de Medellín», «Daft Punk»): primero la
+    // frase tal cual, y fuera el estilo a secas, que no dice nada de lo que se pidió.
+    const bare = new Set([normalize(S), normalize(Sh)]);
+    finalQueries = uniq([text, ...finalQueries.filter((q) => !bare.has(normalize(q)))]);
   }
   finalQueries = finalQueries.slice(0, MAX_QUERIES);
 
@@ -1140,7 +1263,7 @@ export function interpret(input: string): Interpretation {
       ...styleMods.map((g) => g.label),
       ...foundInstruments.map((i) => cap(i.name)),
       ...uniq(foundInstruments.map((i) => i.region ?? '')).filter((r) => r && (foundInstruments[0]?.countries.length ?? 0) > 0 && r.length <= 12),
-      ...countries.slice(0, explicitCountries.length > 0 ? MAX_COUNTRIES : 0).map(countryName),
+      ...(free && !placeNamed ? [] : countries.slice(0, explicitCountries.length > 0 ? MAX_COUNTRIES : 0).map(countryName)),
       ...langWithCountries.map((l) => cap(l.name)),
       ...(intent.emerging ? ['Emergente'] : []),
       ...(D ? [cap(D)] : []),
@@ -1159,10 +1282,10 @@ export function interpret(input: string): Interpretation {
     const where = ins.countries.length > 0 && impliedUsed ? ` (${ins.region ? `${ins.region}: ` : ''}${list})` : '';
     parts.push(`con ${ins.name}${where}`);
   }
-  if (explicitCountries.length > 0) parts.push(`de ${explicitCountries.slice(0, MAX_COUNTRIES).map(countryName).join(', ')}`);
+  if (explicitCountries.length > 0 && (!free || placeNamed)) parts.push(`de ${explicitCountries.slice(0, MAX_COUNTRIES).map(countryName).join(', ')}`);
   for (const l of langWithCountries) parts.push(`en ${l.name} (${l.countries.slice(0, 4).map(countryName).join(', ')})`);
   if (intent.emerging) parts.push(intent.bands ? 'bandas emergentes' : 'artistas emergentes');
-  if (D) parts.push(intent.formed ? 'formación ' + D : D);
+  if (D) parts.push(intent.formed || intent.formation ? 'formación ' + D : D);
   if (activity) parts.push(activity.phrase);
   if (explicitMood) parts.push(explicitMood.id === 'raro' ? 'rarezas' : `ánimo ${moodLabel(explicitMood.id, explicitMood.label).toLowerCase()}`);
   if (feel) parts.push('melancólico');
@@ -1186,13 +1309,17 @@ export function interpret(input: string): Interpretation {
   const confidence = Math.min(1, Math.round(score * 100) / 100);
 
   if (confidence === 0) {
-    return { text, countries: [], places: [], tags: [], chips: [], queries: text ? [text] : [], instruments: [], avoid: [], summary: '', confidence: 0 };
+    return { text, countries: [], places: [], tags: [], chips: [], queries: text ? [text] : [], instruments: [], avoid: [], summary: '', confidence: 0, rest, free: Boolean(text) };
   }
 
   return {
     text,
-    countries,
-    places: explicitCountries.slice(0, MAX_COUNTRIES),
+    countries: free && !placeNamed ? [] : countries,
+    // Texto libre («Indio Solari», «Chino y Nacho»): el país que asoma en el nombre no filtra.
+    places: free && !placeNamed ? [] : explicitCountries.slice(0, MAX_COUNTRIES),
+    rest,
+    free,
+    region,
     intent,
     genres: uniq(styleGenres.flatMap((g) => g.tags)),
     tags,

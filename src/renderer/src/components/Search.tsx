@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { ArrowRight, Clock, Lightbulb, Search as SearchIcon, Shuffle, Sparkles, X } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChartNoAxesColumn, Clock, Disc3, Globe2, Lightbulb, Search as SearchIcon, Shuffle, Sparkles, X } from 'lucide-react';
 import { normalize } from '@shared/text';
+import type { Popularity } from '@shared/types';
 import { COUNTRIES, CONTINENTS, countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { DECADES } from '@/data/styles';
@@ -9,9 +10,9 @@ import { cx } from '@/lib/cx';
 import { hoverIntent } from '@/lib/intent';
 import { interpret } from '@/lib/interpret';
 import { bridge } from '@/platform/bridge';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useExplore, type RecentSearch } from '@/stores/explore';
-import { useUi } from '@/stores/ui';
-import { Combobox, IconButton, Segmented, Spinner, useOverlay, type ComboOption } from './ui';
+import { Combobox, IconButton, Kbd, Spinner, useOverlay, type ComboOption } from './ui';
 
 /** Frases de ejemplo: muestran que se puede pedir con palabras. */
 export const EXAMPLES = [
@@ -45,16 +46,7 @@ const COUNTRY_OPTIONS: ComboOption[] = (() => {
 
 const DECADE_OPTIONS: ComboOption[] = DECADES.map((d) => ({ value: d, label: `Años ${d.slice(2)}`, hint: d }));
 
-/** Placeholder que va rotando entre ejemplos. */
-function useRotatingExample(active: boolean) {
-  const [i, setI] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setI((n) => (n + 1) % EXAMPLES.length), 3200);
-    return () => clearInterval(id);
-  }, [active]);
-  return EXAMPLES[i];
-}
+const POPULARITY_OPTIONS: ComboOption[] = POPULARITY.map((p) => ({ value: p.id, label: p.label, hint: p.hint }));
 
 /** Lanza la exploración con lo que haya; sin nada escrito ni lugar, sorprende. */
 export function submitExplore(text?: string) {
@@ -125,13 +117,15 @@ const KIND_ICON = { recent: Clock, suggest: SearchIcon, example: Lightbulb } as 
 
 /** El buscador por frase. `hero` = grande, en portada; `compact` = encima de los resultados. */
 export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
+  const mobile = useIsMobile();
   const text = useExplore((s) => s.criteria.text);
   const running = useExplore((s) => s.status === 'running');
   const [draft, setDraft] = useState(text);
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const example = useRotatingExample(!draft && !focused);
+  const hasFilters = useExplore((s) => Boolean(s.criteria.countryCode || s.criteria.scene || s.criteria.decade));
+  const surprise = !draft.trim() && !hasFilters;
   const listId = useId();
   useEffect(() => setDraft(text), [text]);
 
@@ -139,6 +133,9 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
   const showList = open && focused && items.length > 0;
   useOverlay(showList);
   useEffect(() => setActive(-1), [items]);
+  useEffect(() => {
+    if (showList && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [active, showList, listId]);
 
   // Predice: si una sugerencia queda marcada un momento, la prepara en segundo plano.
   const highlighted = active >= 0 ? items[active]?.text : undefined;
@@ -167,11 +164,11 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
           submitExplore(draft.trim());
         }}
         className={cx(
-          'group flex items-center gap-3 border-b-[1.5px] transition-colors',
-          focused ? 'border-accent' : 'border-line-2 hover:border-ink-3',
-          hero ? 'pb-3' : 'pb-2',
+          'flex items-center gap-2 border border-line-2 bg-surface transition-[border-color,box-shadow] hover:border-ink-3 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15 sm:gap-3',
+          hero ? 'h-14 rounded-2xl pr-1.5 pl-4 shadow-card sm:h-16 sm:pr-2 sm:pl-5' : 'h-12 rounded-[14px] pr-1.5 pl-4',
         )}
       >
+        <SearchIcon size={hero ? 21 : 18} className={cx('shrink-0', focused ? 'text-accent' : 'text-ink-3')} aria-hidden />
         <input
           id="search-input"
           value={draft}
@@ -191,6 +188,7 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
               setActive((a) => (a + 1) % items.length);
             } else if (e.key === 'ArrowUp' && items.length) {
               e.preventDefault();
+              setOpen(true);
               setActive((a) => (a <= 0 ? items.length - 1 : a - 1));
             } else if (e.key === 'Escape') {
               if (showList) {
@@ -202,34 +200,45 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
               }
             }
           }}
-          placeholder={hero ? example : 'Describe lo que quieres escuchar'}
+          placeholder={mobile ? '¿Qué buscas?' : 'Describe lo que quieres escuchar…'}
+          aria-keyshortcuts="Control+k Meta+k"
           aria-label="Describe lo que quieres escuchar"
           role="combobox"
           aria-expanded={showList}
-          aria-controls={listId}
+          aria-controls={showList ? listId : undefined}
           aria-autocomplete="list"
           aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
           autoComplete="off"
           spellCheck={false}
           className={cx(
-            'min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3/80',
-            hero ? 'font-serif text-[26px] leading-tight sm:text-[30px]' : 'font-serif text-[20px] leading-tight',
+            'h-full min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-3',
+            hero ? 'sm:text-[17px]' : 'sm:text-[15px]',
           )}
         />
-        {draft && !running && (
-          <IconButton size="sm" label="Borrar" onClick={() => setDraft('')} className="opacity-0 group-hover:opacity-100">
+        {draft ? (
+          <IconButton
+            size="sm"
+            label="Borrar"
+            onClick={() => {
+              setDraft('');
+              document.getElementById('search-input')?.focus();
+            }}
+          >
             <X size={15} />
           </IconButton>
+        ) : hero && !focused && (
+          <span aria-hidden className="mr-1 hidden sm:flex"><Kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</Kbd></span>
         )}
         <button
           type="submit"
-          aria-label={draft.trim() ? 'Explorar' : 'Explorar al azar'}
-          title={draft.trim() ? 'Explorar (Enter)' : 'Sin frase: explora al azar'}
+          aria-label={surprise ? 'Explorar al azar' : 'Explorar'}
+          title={surprise ? 'Explorar al azar (Enter)' : 'Explorar (Enter)'}
           className={cx(
-            'grid shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-[transform,background-color] hover:bg-accent-strong active:scale-95',
-            hero ? 'size-11' : 'size-9',
+            'flex shrink-0 items-center justify-center gap-2 rounded-[11px] bg-accent text-[14px] font-semibold text-accent-ink transition-[transform,background-color] hover:bg-accent-strong active:scale-95',
+            hero ? 'h-11 px-3 sm:h-12 sm:px-5' : 'h-9 px-2.5 sm:px-4',
           )}
         >
+          <span className="max-sm:hidden">Explorar</span>
           {running ? <Spinner size={hero ? 16 : 14} className="text-accent-ink" /> : <ArrowRight size={hero ? 20 : 17} />}
         </button>
       </form>
@@ -239,7 +248,7 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
           id={listId}
           role="listbox"
           aria-label="Sugerencias"
-          className="absolute inset-x-0 top-full z-40 mt-2 animate-fade overflow-hidden rounded-xl border border-line bg-surface py-1.5 shadow-card"
+          className="absolute inset-x-0 top-full z-40 mt-2 max-h-[min(340px,40dvh)] animate-fade overflow-y-auto rounded-xl border border-line-2 bg-surface py-1.5 shadow-card"
           onMouseDown={(e) => e.preventDefault()}
         >
           {!draft.trim() && <li className="kicker px-4 pb-1 pt-1.5">Tus búsquedas</li>}
@@ -266,7 +275,7 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
                       e.stopPropagation();
                       useExplore.getState().forgetRecent(item.text);
                     }}
-                    className="grid size-6 place-items-center rounded-full text-ink-3 opacity-0 transition-opacity hover:bg-line hover:text-ink group-hover/item:opacity-100"
+                    className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-line hover:text-ink"
                   >
                     <X size={12} />
                   </button>
@@ -280,27 +289,34 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
   );
 }
 
-/** «Absolutamente nuevo»: un país que nunca escuchaste y artistas fuera de tu historial. */
-export function DiscoverNewButton({ className, size = 'sm' }: { className?: string; size?: 'sm' | 'md' }) {
-  const running = useExplore((s) => s.status === 'running');
+export function CountryFilter({ value, onChange, placeholder = 'País' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   return (
-    <button
-      type="button"
-      disabled={running}
-      onClick={() => {
-        void useExplore.getState().discoverNew();
-        useUi.getState().setView('explore');
-      }}
-      {...hoverIntent(() => useExplore.getState().prepareNew(), 200)}
-      title="Un país que nunca escuchaste, con artistas que no están en tu historial ni en tus listas"
-      className={cx(
-        'inline-flex items-center gap-1.5 rounded-full font-medium text-accent transition-colors hover:bg-accent/10 disabled:opacity-40',
-        size === 'sm' ? 'h-8 px-3 text-[12.5px]' : 'h-9 px-4 text-[13px]',
-        className,
-      )}
-    >
-      <Sparkles size={size === 'sm' ? 13 : 15} /> Absolutamente nuevo
-    </button>
+    <Combobox
+      label="País"
+      icon={<Globe2 size={15} className="shrink-0" />}
+      value={value}
+      options={COUNTRY_OPTIONS}
+      onChange={onChange}
+      placeholder={placeholder}
+      emptyLabel="Todos los países"
+      searchPlaceholder="Buscar país…"
+    />
+  );
+}
+
+export function PopularityFilter({ value, onChange }: { value: Popularity; onChange: (value: Popularity) => void }) {
+  return (
+    <Combobox
+      label="Popularidad"
+      placeholder="Popularidad"
+      value={value}
+      icon={<ChartNoAxesColumn size={16} className="shrink-0" />}
+      options={POPULARITY_OPTIONS}
+      emptyLabel={null}
+      searchable={false}
+      width={340}
+      onChange={(id) => onChange(id as Popularity)}
+    />
   );
 }
 
@@ -320,53 +336,55 @@ export function Filters({ className, autoRun = false }: { className?: string; au
   };
 
   return (
-    <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-2', className)}>
-      <span className="mr-0.5 text-[12.5px] text-ink-3 max-sm:hidden">Qué tan conocida</span>
-      <Segmented
-        label="Qué tan conocida"
-        value={criteria.popularity}
-        options={POPULARITY.map((p) => ({ id: p.id, label: p.label, hint: p.hint }))}
-        onChange={(popularity) => change({ popularity })}
-      />
-      <span className="mx-1 hidden h-4 w-px bg-line-2 sm:block" />
-      <Combobox
-        value={criteria.countryCode}
-        options={COUNTRY_OPTIONS}
-        onChange={(countryCode) => change({ countryCode, scene: '' })}
-        placeholder="Cualquier lugar"
-        emptyLabel="Cualquier lugar"
-        searchPlaceholder="Buscar país…"
-      />
-      {country && sceneOptions.length > 0 && (
+    <div className={cx('@container/filters flex flex-wrap items-center gap-2', className)}>
+      <div className="filter-options flex flex-wrap items-center gap-2">
+        <PopularityFilter value={criteria.popularity} onChange={(popularity) => change({ popularity })} />
+        <CountryFilter value={criteria.countryCode} onChange={(countryCode) => change({ countryCode, scene: '' })} />
+        {country && sceneOptions.length > 0 && (
+          <Combobox
+            value={criteria.scene}
+            options={sceneOptions}
+            onChange={(scene) => change({ scene })}
+            placeholder="Escena"
+            icon={<Disc3 size={15} className="shrink-0" />}
+            emptyLabel="Todas las escenas"
+            searchable={false}
+            width={240}
+          />
+        )}
         <Combobox
-          value={criteria.scene}
-          options={sceneOptions}
-          onChange={(scene) => change({ scene })}
-          placeholder="Cualquier escena"
-          emptyLabel="Cualquier escena"
+          value={criteria.decade}
+          options={DECADE_OPTIONS}
+          onChange={(decade) => change({ decade })}
+          placeholder="Época"
+          emptyLabel="Todas las épocas"
+          icon={<CalendarDays size={15} className="shrink-0" />}
           searchable={false}
-          width={240}
+          width={200}
         />
-      )}
-      <Combobox
-        value={criteria.decade}
-        options={DECADE_OPTIONS}
-        onChange={(decade) => change({ decade })}
-        placeholder="Cualquier época"
-        emptyLabel="Cualquier época"
-        searchable={false}
-        width={200}
-      />
-      <button
-        type="button"
-        disabled={running}
-        onClick={() => void useExplore.getState().surprise()}
-        title={country ? `Una escena al azar de ${country.name}` : 'Un país y una escena al azar'}
-        className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-ink-2 transition-colors hover:bg-sunken hover:text-ink disabled:opacity-40"
-      >
-        <Shuffle size={13} /> Al azar
-      </button>
-      <DiscoverNewButton />
+      </div>
+      <div className="flex items-center gap-1 @max-[675px]/filters:w-full @max-[675px]/filters:justify-center @min-[675px]/filters:ml-auto">
+        <button
+          type="button"
+          disabled={running}
+          onClick={() => void useExplore.getState().surprise()}
+          title={country ? `Una escena al azar de ${country.name}` : 'Un país y una escena al azar'}
+          className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink disabled:opacity-40"
+        >
+          <Shuffle size={15} /> Al azar
+        </button>
+        <span aria-hidden className="h-4 w-px bg-line-2" />
+        <button
+          type="button"
+          disabled={running}
+          onClick={() => void useExplore.getState().discoverNew()}
+          {...hoverIntent(() => useExplore.getState().prepareNew(), 200)}
+          title="Un país que nunca escuchaste, con artistas que no están en tu historial ni en tus listas"
+          className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-accent transition-colors hover:bg-accent/10 disabled:opacity-40"
+        >
+          <Sparkles size={15} /> Nuevo para mí
+        </button>
+      </div>
     </div>
   );
 }

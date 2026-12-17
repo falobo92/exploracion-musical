@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 
 const SANTIAGO = '77ec97c2-5377-4ac7-b156-620470e71940';
@@ -68,4 +68,103 @@ it('pide fechas originales y descarta reediciones y créditos secundarios', asyn
     ] });
   });
   expect(await client.recordings([artist, 'invalid'], { from: 2024, to: 2026 })).toEqual([{ artistId: artist, title: 'A pedazos', year: '2026' }]);
+});
+
+describe('MusicBrainz: cola con prioridades', () => {
+  const artistsJson = () => json({ artists: [] });
+
+  it('lo de una búsqueda adelanta a las tareas de fondo ya encoladas', async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const client = new MusicBrainzClient(async (url) => {
+        order.push(new URL(url).searchParams.get('query')!);
+        return artistsJson();
+      });
+      const background = ['Uno', 'Dos', 'Tres'].map((name) => client.locate(name));
+      const search = client.artists({ countryCode: 'CL' });
+      await vi.runAllTimersAsync();
+      await Promise.all([...background, search]);
+      // La primera de fondo ya había salido; la búsqueda va justo después.
+      expect(order).toEqual(['artist:"Uno"', 'country:CL AND (type:group OR type:person)', 'artist:"Dos"', 'artist:"Tres"']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('espacia los inicios sin esperar a que termine la anterior', async () => {
+    vi.useFakeTimers();
+    try {
+      const started: number[] = [];
+      const t0 = Date.now();
+      const client = new MusicBrainzClient(async () => {
+        started.push(Date.now() - t0);
+        await new Promise((r) => setTimeout(r, 4000));
+        return artistsJson();
+      });
+      const all = Promise.all([client.artists({ countryCode: 'CL' }), client.artists({ countryCode: 'PE' }), client.artists({ countryCode: 'AR' })]);
+      await vi.runAllTimersAsync();
+      await all;
+      expect(started).toEqual([0, 1050, 2100]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('comparte una consulta idéntica en curso y reintenta tras un 503', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const client = new MusicBrainzClient(async () => {
+        calls++;
+        return calls === 1 ? new Response('', { status: 503 }) : artistsJson();
+      });
+      const both = Promise.all([client.artists({ countryCode: 'CL' }), client.artists({ countryCode: 'CL' })]);
+      await vi.runAllTimersAsync();
+      expect(await both).toEqual([[], []]);
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('MusicBrainz: identificar nombres difíciles', () => {
+  const artist = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, score: 100, country: 'CL', ...extra });
+
+  it('no confunde «Earth, Wind & Fire» con «Earth» y prefiere el nombre entero', async () => {
+    const client = new MusicBrainzClient((async () =>
+      json({ artists: [artist('e', 'Earth', { country: 'US' }), artist('f', 'Earth, Wind & Fire', { country: 'US', score: 90 })] })) as unknown as typeof fetch);
+    const found = await client.identify(['Earth, Wind & Fire']);
+    expect(found.earth.map((a) => a.name)).toEqual(['Earth, Wind & Fire', 'Earth']);
+  });
+
+  it('repite en lotes pequeños lo que tapó un lote repleto, y después busca por alias y por el primer artista', async () => {
+    vi.useFakeTimers();
+    try {
+      const queries: string[] = [];
+      const many = Array.from({ length: 100 }, (_, i) => artist(`luna${i}`, `Luna ${i}`));
+      const client = new MusicBrainzClient((async (url: string) => {
+        const query = new URL(url).searchParams.get('query')!;
+        queries.push(query);
+        if (queries.length === 1) return json({ artists: many, count: 400 });
+        if (query.includes('artist:"Kudai"')) return json({ artists: [artist('k', 'Kudai')] });
+        if (query.includes('alias:')) {
+          return json({ artists: [artist('s', 'Сплин', { country: 'RU', aliases: [{ name: 'Splean' }] }), artist('b', 'Bad Bunny', { country: 'PR' })] });
+        }
+        return json({ artists: [] });
+      }) as unknown as typeof fetch);
+      const pending = client.identify(['Kudai', 'Splean', 'Bad Bunny & J Balvin']);
+      await vi.runAllTimersAsync();
+      const found = await pending;
+      expect(found.kudai[0]).toMatchObject({ name: 'Kudai' });
+      expect(found.splean[0]).toMatchObject({ name: 'Сплин', countryCode: 'RU' });
+      expect(found['bad bunny j balvin'][0]).toMatchObject({ name: 'Bad Bunny', countryCode: 'PR' });
+      expect(queries).toHaveLength(3);
+      expect(queries[2]).toContain('alias:"Splean"');
+      expect(queries[2]).toContain('artist:"Bad Bunny"');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

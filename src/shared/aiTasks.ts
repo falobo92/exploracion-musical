@@ -293,13 +293,37 @@ export class JsonObjectStream {
   #start = -1;
   #inString = false;
   #escape = false;
+  /** Justo después de un «{» de primer nivel: lo siguiente debe ser «"» o «}». */
+  #opening = false;
+
+  /** Un objeto roto no arrastra a los siguientes: se descarta y se sigue leyendo. */
+  #reset() {
+    this.#depth = 0;
+    this.#start = -1;
+    this.#inString = false;
+    this.#escape = false;
+    this.#opening = false;
+  }
 
   push(chunk: string): unknown[] {
     this.#buf += chunk;
     const out: unknown[] = [];
     for (; this.#pos < this.#buf.length; this.#pos++) {
       const c = this.#buf[this.#pos];
+      if (this.#opening && !/\s/.test(c)) {
+        this.#opening = false;
+        // «…la selección { en formato JSON:» no abre un objeto.
+        if (c !== '"' && c !== '}') {
+          this.#reset();
+          continue;
+        }
+      }
       if (this.#inString) {
+        // Una cadena JSON no admite saltos de línea: una comilla sin escapar («12" version») rompió el objeto.
+        if (c === '\n') {
+          this.#reset();
+          continue;
+        }
         if (this.#escape) this.#escape = false;
         else if (c === '\\') this.#escape = true;
         else if (c === '"') this.#inString = false;
@@ -308,7 +332,10 @@ export class JsonObjectStream {
       if (c === '"') {
         if (this.#depth > 0) this.#inString = true;
       } else if (c === '{') {
-        if (this.#depth === 0) this.#start = this.#pos;
+        if (this.#depth === 0) {
+          this.#start = this.#pos;
+          this.#opening = true;
+        }
         this.#depth++;
       } else if (c === '}' && this.#depth > 0) {
         this.#depth--;

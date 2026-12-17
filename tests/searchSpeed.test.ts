@@ -39,7 +39,8 @@ it('agrupa las comprobaciones de una respuesta de veinte canciones', async () =>
     await vi.runAllTimersAsync();
     const { elapsed, tracks } = await result;
     expect(tracks).toHaveLength(20);
-    expect({ batches, elapsed }).toEqual({ batches: [10, 10], elapsed: 2200 });
+    // Los lotes se solapan: la cola de MusicBrainz (no la exploración) es la que espacia las consultas.
+    expect({ batches, elapsed }).toEqual({ batches: [10, 10], elapsed: 1100 });
   } finally {
     vi.useRealTimers();
   }

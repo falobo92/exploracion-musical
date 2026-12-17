@@ -33,27 +33,20 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="relative grid h-full place-items-center overflow-hidden bg-paper px-6 text-ink">
-      {/* Ondas: el mismo motivo del icono, muy tenue. */}
-      <svg aria-hidden className="pointer-events-none absolute -right-40 -bottom-40 size-[720px] text-line" viewBox="0 0 200 200" fill="none">
-        {[30, 50, 70, 90].map((r) => (
-          <circle key={r} cx="100" cy="100" r={r} stroke="currentColor" strokeWidth="0.6" />
-        ))}
-        <circle cx="100" cy="100" r="10" fill="var(--accent)" opacity="0.9" />
-      </svg>
-
-      <form onSubmit={submit} className="relative w-full max-w-[380px] animate-fade" noValidate>
-        <p className="kicker flex items-center gap-1.5">
-          <Lock size={12} aria-hidden /> Acceso privado
-        </p>
-        <h1 className="mt-3 font-display text-[56px] leading-[0.95] tracking-[-0.01em]">
-          Atlas <em className="text-accent">Sónico</em>
-        </h1>
-        <p className="mt-3 font-serif text-[17px] text-ink-2">Música poco conocida de todo el mundo.</p>
+    <div className="grid h-full place-items-center overflow-y-auto bg-paper p-4 text-ink">
+      <form onSubmit={submit} className="w-full max-w-[520px] animate-fade overflow-hidden rounded-3xl border border-line bg-surface px-6 pb-8 shadow-card sm:px-9" noValidate>
+        <header className="login-art -mx-6 mb-7 flex h-40 flex-col justify-center gap-2 px-6 text-white sm:-mx-9 sm:h-48 sm:px-9">
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.12em] text-[#b6d4ff] uppercase">
+            <Lock size={12} aria-hidden /> Acceso privado
+          </p>
+          <h1 className="font-display text-[40px] leading-none tracking-[-0.01em] sm:text-[52px]">
+            Atlas <em className="text-[#a6caff]">Sónico</em>
+          </h1>
+        </header>
 
         {notice && <p className="mt-6 rounded-lg bg-sunken px-3 py-2 text-[13px] text-ink-2">{notice}</p>}
 
-        <label className="mt-9 block">
+        <label className="mt-6 block">
           <span className="text-[12px] font-medium text-ink-3">Usuario</span>
           <input
             value={user}
@@ -62,7 +55,7 @@ export function LoginScreen() {
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
-            className="mt-1 block h-11 w-full border-b border-line-2 bg-transparent text-[17px] outline-none transition-colors focus:border-accent"
+            className="mt-1 block h-11 w-full rounded-xl border border-line-2 bg-paper px-3 text-[16px] outline-none transition-colors focus:border-accent"
           />
         </label>
         <label className="mt-5 block">
@@ -73,7 +66,7 @@ export function LoginScreen() {
               onChange={(e) => setPassword(e.target.value)}
               type={show ? 'text' : 'password'}
               autoComplete="current-password"
-              className="block h-11 w-full border-b border-line-2 bg-transparent pr-10 text-[17px] outline-none transition-colors focus:border-accent"
+              className="block h-11 w-full rounded-xl border border-line-2 bg-paper pr-10 pl-3 text-[16px] outline-none transition-colors focus:border-accent"
             />
             <button
               type="button"
@@ -93,7 +86,7 @@ export function LoginScreen() {
         <button
           type="submit"
           disabled={busy}
-          className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-accent text-[15px] font-medium text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-60"
+          className="mt-3 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-accent text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-60"
         >
           {busy ? <Spinner size={16} /> : <>Entrar <ArrowRight size={16} /></>}
         </button>

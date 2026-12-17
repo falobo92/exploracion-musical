@@ -175,7 +175,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'musicbrainz.artists': (query: MusicBrainzQuery) => musicbrainz.artists(query),
     'musicbrainz.recordings': (ids: string[], years: Parameters<MusicBrainzClient['recordings']>[1]) => musicbrainz.recordings(ids, years),
     'musicbrainz.locate': (name: string) => musicbrainz.locate(name),
-    'musicbrainz.identify': (names: string[]) => musicbrainz.identify(Array.isArray(names) ? names.slice(0, 200).map(String) : []),
+    'musicbrainz.identify': (names: string[], options?: { background?: boolean }) =>
+      musicbrainz.identify(Array.isArray(names) ? names.slice(0, 200).map(String) : [], { background: options?.background === true }),
     'musicbrainz.areaCountries': (ids: string[]) => musicbrainz.areaCountries(Array.isArray(ids) ? ids.slice(0, 12).map(String) : []),
 
     'ai.status': () => aiStatus(ollama),

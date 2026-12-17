@@ -59,7 +59,8 @@ it('un modelo atascado se cancela sin esperar el cierre del proceso', async () =
   vi.useFakeTimers();
   vi.mocked(bridge.ai.run).mockImplementationOnce(() => new Promise(() => {}));
   const result = runExploration(criteria);
-  await vi.advanceTimersByTimeAsync(35_001);
+  // ChatGPT (Codex) responde de una vez: se le da un minuto entero.
+  await vi.advanceTimersByTimeAsync(60_001);
   const { tracks, note } = await result;
   expect(bridge.ai.cancel).toHaveBeenCalledTimes(1);
   expect(note.aiProblem).toContain('tardó demasiado');

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { normalize } from '@shared/text';
@@ -27,7 +27,7 @@ export function Button({ variant = 'secondary', size = 'md', icon, className, ch
     <button
       type={type}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full transition-colors duration-150',
+        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl transition-colors duration-150',
         size === 'sm' && 'h-8 px-3.5 text-[12.5px]',
         size === 'md' && 'h-9 px-4 text-[13px]',
         size === 'lg' && 'h-11 px-6 text-[14px]',
@@ -61,7 +61,7 @@ export function IconButton({ label, active, size = 'md', className, children, ty
         size === 'sm' && 'size-8',
         size === 'md' && 'size-9',
         size === 'lg' && 'size-11',
-        active ? 'text-accent' : 'text-ink-3 hover:bg-sunken hover:text-ink',
+        active ? 'bg-accent/10 text-accent' : 'text-ink-2 enabled:hover:bg-sunken enabled:hover:text-ink',
         className,
       )}
       {...rest}
@@ -86,45 +86,6 @@ export function Chip({ children, className, onClick, title }: { children: ReactN
     >
       {children}
     </Tag>
-  );
-}
-
-/** Selector de opciones en línea (p. ej. qué tan conocida). */
-export function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-  className,
-}: {
-  value: T;
-  options: Array<{ id: T; label: string; hint?: string }>;
-  onChange: (value: T) => void;
-  label: string;
-  className?: string;
-}) {
-  return (
-    <div role="radiogroup" aria-label={label} className={cx('inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-sunken p-0.5', className)}>
-      {options.map((o) => {
-        const on = o.id === value;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            title={o.hint}
-            onClick={() => onChange(o.id)}
-            className={cx(
-              'h-7 shrink-0 whitespace-nowrap rounded-full px-3 text-[12.5px] transition-all duration-150',
-              on ? 'bg-surface font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.08),0_0_0_1px_var(--line)]' : 'text-ink-3 hover:text-ink',
-            )}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -176,7 +137,7 @@ export function Equalizer({ playing = true, className }: { playing?: boolean; cl
 /* ─────────────── Imágenes ─────────────── */
 
 export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }: { src?: string; alt: string; size?: number; className?: string; rounded?: string }) {
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string>();
   const initials = alt
     .split(/\s+/)
     .slice(0, 2)
@@ -185,8 +146,8 @@ export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }
     .toUpperCase();
   return (
     <div className={cx('relative shrink-0 overflow-hidden bg-sunken', rounded, className)} style={{ width: size, height: size }}>
-      {src && !failed ? (
-        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className="size-full object-cover" />
+      {src && src !== failed ? (
+        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(src)} className="size-full object-cover" />
       ) : (
         <div className="grid size-full place-items-center font-display text-[13px] text-ink-3">{initials}</div>
       )}
@@ -196,12 +157,13 @@ export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }
 
 /* ─────────────── Estados vacíos y títulos ─────────────── */
 
-export function EmptyState({ title, children, action, className }: { title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
+export function EmptyState({ title, children, action, icon, className }: { title: string; children?: ReactNode; action?: ReactNode; icon?: ReactNode; className?: string }) {
   return (
-    <div className={cx('flex flex-col items-start gap-2 py-12', className)}>
-      <h3 className="font-display text-[26px] leading-tight text-ink">{title}</h3>
-      {children && <div className="max-w-md text-[13.5px] leading-relaxed text-ink-2">{children}</div>}
-      {action && <div className="mt-2">{action}</div>}
+    <div className={cx('empty-state flex flex-col items-center gap-2 py-12 text-center', className)}>
+      {icon && <div aria-hidden className="empty-state-icon mb-3 grid size-16 place-items-center rounded-full bg-accent/10 text-accent">{icon}</div>}
+      <h3 className="font-display text-[32px] leading-tight text-ink">{title}</h3>
+      {children && <div className="max-w-sm text-[14px] leading-relaxed text-ink-2">{children}</div>}
+      {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
@@ -260,7 +222,12 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
     };
     place();
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    const scroller = anchor.closest('[data-scroll]');
+    scroller?.addEventListener('scroll', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      scroller?.removeEventListener('scroll', place);
+    };
   }, [open, anchor, align, width]);
 
   useEffect(() => {
@@ -274,6 +241,7 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+        anchor?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('pointerdown', onDown, true);
@@ -293,7 +261,7 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
       style={{
         top: pos?.top ?? -9999,
         left: pos?.left ?? -9999,
-        width,
+        width, maxWidth: 'calc(100vw - 16px)',
         maxHeight: pos?.maxHeight,
         transform: pos?.up ? 'translateY(-100%)' : undefined,
       }}
@@ -361,6 +329,8 @@ export function Combobox({
   options,
   onChange,
   placeholder,
+  label = placeholder,
+  icon,
   emptyLabel = 'Cualquiera',
   searchPlaceholder = 'Buscar…',
   className,
@@ -371,7 +341,9 @@ export function Combobox({
   options: ComboOption[];
   onChange: (value: string) => void;
   placeholder: string;
-  emptyLabel?: string;
+  label?: string;
+  icon?: ReactNode;
+  emptyLabel?: string | null;
   searchPlaceholder?: string;
   className?: string;
   width?: number;
@@ -382,36 +354,51 @@ export function Combobox({
   const [cursor, setCursor] = useState(0);
   const anchor = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   const selected = options.find((o) => o.value === value);
 
   const filtered = useMemo(() => {
     const q = normalize(query);
     const list = q ? options.filter((o) => normalize(`${o.label} ${o.hint ?? ''} ${o.value}`).includes(q)) : options;
-    return [{ value: '', label: emptyLabel } as ComboOption, ...list];
+    return emptyLabel && !q ? [{ value: '', label: emptyLabel } as ComboOption, ...list] : list;
   }, [options, query, emptyLabel]);
 
-  useEffect(() => setCursor(0), [query, open]);
-  useEffect(() => {
-    listRef.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [cursor]);
-
-  const choose = (v: string) => {
-    onChange(v);
+  const close = () => {
     setOpen(false);
     setQuery('');
+  };
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (!searchable) listRef.current?.focus({ preventScroll: true });
+    setCursor(Math.max(0, filtered.findIndex((o) => o.value === value)));
+  }, [open, searchable, filtered, value]);
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [cursor, open]);
+
+  const choose = (v: string) => {
+    close();
+    anchor.current?.focus({ preventScroll: true });
+    onChange(v);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setCursor((c) => Math.min(filtered.length - 1, c + 1));
+      e.stopPropagation();
+      if (filtered.length) setCursor((c) => (c + 1) % filtered.length);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setCursor((c) => Math.max(0, c - 1));
-    } else if (e.key === 'Enter') {
+      e.stopPropagation();
+      if (filtered.length) setCursor((c) => c === 0 ? filtered.length - 1 : c - 1);
+    } else if (e.key === 'Enter' || (!searchable && e.key === ' ')) {
       e.preventDefault();
+      e.stopPropagation();
       const option = filtered[cursor];
       if (option) choose(option.value);
+    } else if (e.key === 'Tab') {
+      close();
+      anchor.current?.focus({ preventScroll: true });
     }
   };
 
@@ -422,23 +409,30 @@ export function Combobox({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        aria-label={selected ? `${label} · ${selected.label}` : placeholder}
+        aria-controls={open ? listId : undefined}
+        onClick={() => open ? close() : setOpen(true)}
         className={cx(
-          'inline-flex h-8 max-w-[220px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12.5px] transition-colors',
-          value ? 'bg-accent/10 font-medium text-accent' : 'text-ink-2 hover:bg-sunken hover:text-ink',
+          'inline-flex h-9 max-w-[220px] items-center gap-2 rounded-full border px-3.5 text-[13px] font-medium transition-colors',
+          value ? 'border-accent/35 bg-accent/10 text-accent hover:border-accent/70' : 'border-line-2 bg-surface text-ink-2 hover:border-ink-3 hover:text-ink',
           className,
         )}
       >
-        {selected?.prefix}
+        {icon ?? selected?.prefix}
         <span className="truncate">{selected ? selected.label : placeholder}</span>
         <ChevronDown size={13} className="shrink-0 opacity-60" />
       </button>
-      <Floating anchor={anchor.current} open={open} onClose={() => setOpen(false)} width={width} className="!p-0">
+      <Floating anchor={anchor.current} open={open} onClose={close} width={width} className="!p-0">
         {searchable && (
           <div className="flex items-center gap-2 border-b border-line px-3">
             <Search size={14} className="text-ink-3" />
             <input
               autoFocus
+              role="combobox"
+              aria-label={searchPlaceholder}
+              aria-controls={listId}
+              aria-expanded
+              aria-activedescendant={filtered[cursor] ? `${listId}-${cursor}` : undefined}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}
@@ -447,7 +441,7 @@ export function Combobox({
             />
           </div>
         )}
-        <div ref={listRef} role="listbox" tabIndex={searchable ? -1 : 0} onKeyDown={searchable ? undefined : onKey} className="max-h-[320px] overflow-auto p-1 outline-none">
+        <div ref={listRef} id={listId} role="listbox" aria-label={label} aria-activedescendant={!searchable && filtered[cursor] ? `${listId}-${cursor}` : undefined} tabIndex={searchable ? -1 : 0} onKeyDown={searchable ? undefined : onKey} className="max-h-[min(320px,48dvh)] overflow-auto p-1 outline-none">
           {filtered.map((o, i) => {
             const showGroup = o.group && o.group !== filtered[i - 1]?.group;
             return (
@@ -456,21 +450,23 @@ export function Combobox({
                 <button
                   type="button"
                   role="option"
+                  id={`${listId}-${i}`}
+                  tabIndex={-1}
                   aria-selected={o.value === value}
                   data-index={i}
                   onMouseEnter={() => setCursor(i)}
                   onClick={() => choose(o.value)}
-                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
+                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[13px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
                 >
                   {o.prefix && <span className="grid w-5 place-items-center">{o.prefix}</span>}
                   <span className="flex-1 truncate">{o.label}</span>
-                  {o.hint && <span className="text-[11px] text-ink-3">{o.hint}</span>}
+                  {o.hint && <span className="max-w-[58%] text-right text-[11.5px] text-ink-3">{o.hint}</span>}
                   {o.value === value && <Check size={14} className="text-accent" />}
                 </button>
               </div>
             );
           })}
-          {filtered.length === 1 && query && <div className="px-3 py-4 text-center text-[12.5px] text-ink-3">Sin coincidencias</div>}
+          {!filtered.length && <div className="px-3 py-4 text-center text-[12.5px] text-ink-3">Sin coincidencias</div>}
         </div>
       </Floating>
     </>
@@ -495,14 +491,14 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-ink/25 sm:place-items-center"
+      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-black/50 backdrop-blur-sm sm:place-items-center"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         role="dialog"
         aria-modal
         aria-label={title}
-        className="w-full animate-rise rounded-t-2xl border border-line bg-surface p-6 shadow-card sm:rounded-2xl sm:p-7"
+        className="max-h-[95dvh] w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:rounded-2xl sm:p-7"
         style={{ maxWidth: width }}
       >
         <h2 className="mb-4 font-display text-[28px] leading-tight text-ink">{title}</h2>

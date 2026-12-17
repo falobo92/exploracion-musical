@@ -226,6 +226,8 @@ describe('discover', () => {
     expect(chooseIdentity(kudai, ['CL'])?.identity.countryCode).toBe('CL');
     const tryo = [who('Tryo', 'FR', { score: 100 }), who('Tryo', 'CL', { score: 91 })];
     expect(chooseIdentity(tryo, ['CL'])?.identity.countryCode).toBe('FR');
+    // …pero no se afirma: puede ser cualquiera de los dos.
+    expect(chooseIdentity(tryo, ['CL'])).toMatchObject({ certain: false, ambiguous: true });
     // Sin país pedido no se puede afirmar quién es.
     expect(chooseIdentity(tryo)?.ambiguous).toBe(true);
   });
@@ -387,5 +389,86 @@ describe('rock emergente entre 2024 y 2026', () => {
     });
     expect(result.tracks).toMatchObject([{ year: '2024', videoId: 'Bruma', spotifyUri: 'spotify:track:si', estimatedYear: false }]);
     expect(result.log.spotify).toBe(1);
+  });
+});
+
+describe('búsquedas que antes fallaban', () => {
+  const accounts = { youtube: { connected: false }, spotify: { connected: false } };
+  const song = (id: string, artist: string, title: string, extra: Partial<Track> = {}) => t(`yt:${id}`, artist, title, { videoId: id, durationSec: 220, kind: 'song', ...extra });
+
+  it('una década no exige año: entra el artista que estaba en actividad entonces', async () => {
+    const bridge = fakeBridge({
+      search: () => [song('a', 'Los Mirlos', 'La Danza del Petrolero'), song('b', 'Grupo Nuevo', 'Cumbia moderna'), song('c', 'Sin Ficha', 'Algo')],
+      artists: {
+        'Los Mirlos': [who('Los Mirlos', 'PE', { type: 'Group', begin: '1972' })],
+        'Grupo Nuevo': [who('Grupo Nuevo', 'PE', { type: 'Group', begin: '2015' })],
+      },
+    });
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, text: 'cumbia peruana de los 70', popularity: 'any', count: 5 }, { bridge, accounts });
+    expect(tracks.map((x) => x.videoId)).toEqual(['a']);
+  });
+
+  it('un nombre escrito no hereda el país del mapa ni se descarta por famoso', async () => {
+    const bridge = fakeBridge({
+      search: () => [song('m', 'Los Mirlos', 'Sonido amazónico', { views: 40_000_000 }), song('o', 'Otro Grupo', 'Tema', { views: 30_000_000 })],
+      artists: { 'Los Mirlos': [who('Los Mirlos', 'PE')] },
+    });
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'Los Mirlos', countryCode: 'CL', popularity: 'hidden', count: 5 }, { bridge, accounts });
+    expect(log.strict).toEqual([]);
+    expect(tracks.map((x) => x.videoId)).toEqual(['m']);
+  });
+
+  it('«Daft Punk» trae sus canciones, todas, aunque se pida poca fama', async () => {
+    const hits = ['Da Funk', 'One More Time', 'Around the World', 'Get Lucky'].map((title, i) => song(`dp${i}`, 'Daft Punk', title, { views: 50_000_000 }));
+    const bridge = fakeBridge({ search: () => [...hits, song('x', 'Otro Grupo', 'Algo', { views: 300 })] });
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, text: 'Daft Punk', popularity: 'hidden', count: 20 }, { bridge, accounts });
+    expect(tracks.slice(0, 4).map((x) => x.artist)).toEqual(['Daft Punk', 'Daft Punk', 'Daft Punk', 'Daft Punk']);
+  });
+
+  it('si faltan canciones, completa con radios de lo ya elegido', async () => {
+    const bridge = fakeBridge({ search: () => [song('s1', 'Grupo Semilla', 'Primera'), song('s2', 'Otro Semilla', 'Segunda')] });
+    const radios: string[] = [];
+    bridge.ytm.radio = async (videoId: string) => {
+      radios.push(videoId);
+      return Array.from({ length: 6 }, (_, i) => song(`${videoId}-r${i}`, `Parecido ${videoId} ${i}`, `Tema ${i}`));
+    };
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, text: 'shoegaze', popularity: 'any', count: 10 }, { bridge, accounts });
+    expect(radios.sort()).toEqual(['s1', 's2']);
+    expect(tracks).toHaveLength(10);
+    expect(tracks.filter((x) => x.origin === 'ytm-radio').length).toBeGreaterThan(0);
+  });
+
+  it('con años escritos y MusicBrainz caído, no queda vacía', async () => {
+    const bridge = fakeBridge({
+      search: () => [
+        song('e1', 'Banda Emergente Sin Ficha', 'Nueva'),
+        song('e2', 'Otra Emergente Sin Ficha', 'Debut'),
+        // Millones de reproducciones: no es emergente, aunque no se sepa quién es.
+        song('e3', 'Banda Consagrada Sin Ficha', 'Clásico', { views: 40_000_000 }),
+      ],
+    });
+    bridge.musicbrainz.identify = async () => {
+      throw new Error('503');
+    };
+    bridge.musicbrainz.artists = async () => {
+      throw new Error('503');
+    };
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', popularity: 'any', count: 5 }, { bridge, accounts });
+    expect(tracks.map((x) => x.videoId).sort()).toEqual(['e1', 'e2']);
+    expect(log.unchecked).toBe(2);
+  });
+
+  it('si MusicBrainz no responde, entrega lo que nadie contradice y lo avisa', async () => {
+    const bridge = fakeBridge({
+      // Nombres que ningún otro test identificó (la caché de identidades es compartida).
+      search: () => [song('1', 'Banda Sin Ficha Uno', 'Tren'), song('2', 'Banda Sin Ficha Dos', 'Pared'), song('3', 'Banda Española Sin Ficha', 'Escapar', { countryCode: 'ES' })],
+    });
+    bridge.musicbrainz.identify = async () => {
+      throw new Error('503');
+    };
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'rock chileno', popularity: 'any', count: 5 }, { bridge, accounts });
+    expect(tracks.map((x) => x.videoId).sort()).toEqual(['1', '2']);
+    expect(tracks.every((x) => x.countryCode === undefined)).toBe(true);
+    expect(log.unchecked + log.unverified).toBeGreaterThan(0);
   });
 });

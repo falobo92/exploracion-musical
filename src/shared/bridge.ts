@@ -85,8 +85,9 @@ export interface AtlasBridge {
     /**
      * Busca varios artistas a la vez (una consulta por lote). Devuelve, por nombre normalizado,
      * los artistas de MusicBrainz con ese nombre exacto (puede haber homónimos), el más probable primero.
+     * Con `background`, espera a que no haya consultas de una búsqueda en curso.
      */
-    identify(names: string[]): Promise<Record<string, ArtistIdentity[]>>;
+    identify(names: string[], options?: { background?: boolean }): Promise<Record<string, ArtistIdentity[]>>;
     /** País (código ISO) de ciudades o regiones de MusicBrainz, por id de área. */
     areaCountries(ids: string[]): Promise<Record<string, string | null>>;
   };

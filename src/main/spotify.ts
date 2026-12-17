@@ -14,7 +14,15 @@ import { extractSpDc } from '@shared/spotifyCookie';
 const SPOTIFY_URL = 'https://open.spotify.com';
 const API = 'https://api.spotify.com/v1';
 const TOKEN_TTL_MS = 45 * 60 * 1000;
-const TOKEN_WAIT_MS = 12_000;
+/** El reproductor web completo tarda en cargar, más la primera vez o con la red lenta. */
+const TOKEN_WAIT_MS = 20_000;
+/** Si no entregó acceso, no se reintenta en cada consulta (cada intento abre el reproductor oculto). */
+const TOKEN_RETRY_MS = 60_000;
+/** Se renueva el acceso antes de que caduque, si se usó Spotify hace poco: la siguiente búsqueda no espera. */
+const RENEW_BEFORE_MS = 3 * 60 * 1000;
+const RECENT_USE_MS = 2 * 60 * 60 * 1000;
+/** Spotify a veces pide esperar horas; más de 15 minutos dejaría la función muerta sin aviso. */
+const MAX_WAIT_S = 15 * 60;
 
 /** Spotify respondió que la sesión es anónima: la cookie no vale o caducó. */
 class AnonymousSession extends Error {
@@ -28,6 +36,8 @@ class SpotifyApiError extends Error {
     super(encodeBridgeError('UPSTREAM', message));
   }
 }
+
+const waitLabel = (seconds: number) => (seconds < 120 ? `${Math.ceil(seconds)} segundos` : `${Math.ceil(seconds / 60)} minutos`);
 
 function legacyEndpoint(error: unknown) {
   return error instanceof SpotifyApiError && [404, 405].includes(error.status);
@@ -72,8 +82,12 @@ export class SpotifyService {
   #pendingToken: Promise<string> | null = null;
   #tokenWaiters: Array<(token: string) => void> = [];
   #meId: string | null = null;
+  #name: string | null = null;
   #retryAt = 0;
   #session = new AbortController();
+  #tokenFailure: { at: number; error: Error } | null = null;
+  #renewTimer: ReturnType<typeof setTimeout> | null = null;
+  #lastUse = 0;
 
   constructor(private readonly ses: Session) {}
 
@@ -150,6 +164,25 @@ export class SpotifyService {
     this.#session = new AbortController();
     this.#token = null;
     this.#meId = null;
+    this.#name = null;
+    this.#tokenFailure = null;
+    if (this.#renewTimer) clearTimeout(this.#renewTimer);
+    this.#renewTimer = null;
+  }
+
+  /** Programa la renovación del acceso un poco antes de que caduque (solo si se está usando Spotify). */
+  #scheduleRenewal(): void {
+    if (this.#renewTimer) clearTimeout(this.#renewTimer);
+    this.#renewTimer = null;
+    if (!this.#token) return;
+    const wait = Math.max(30_000, this.#token.expires - Date.now() - RENEW_BEFORE_MS);
+    this.#renewTimer = setTimeout(() => {
+      this.#renewTimer = null;
+      if (Date.now() - this.#lastUse > RECENT_USE_MS || this.#pendingToken) return;
+      this.#token = null;
+      void this.#getToken().catch(() => undefined);
+    }, wait);
+    this.#renewTimer.unref?.();
   }
 
   async #getToken(): Promise<string> {
@@ -160,6 +193,8 @@ export class SpotifyService {
     }
     session.throwIfAborted();
     if (this.#pendingToken) return this.#pendingToken;
+    // Acaba de fallar: se responde lo mismo en vez de abrir otra vez el reproductor por cada consulta.
+    if (this.#tokenFailure && Date.now() - this.#tokenFailure.at < TOKEN_RETRY_MS) throw this.#tokenFailure.error;
 
     this.#pendingToken = new Promise<string>((resolve, reject) => {
       const win = new BrowserWindow({
@@ -185,8 +220,15 @@ export class SpotifyService {
         }
         if (!win.isDestroyed()) win.destroy();
         this.#pendingToken = null;
-        if (error) reject(error);
-        else resolve(token!);
+        if (error) {
+          if (!(error instanceof AnonymousSession)) this.#tokenFailure = { at: Date.now(), error };
+          reject(error);
+        } else {
+          this.#tokenFailure = null;
+          if (!this.#token || this.#token.value !== token) this.#token = { value: token!, expires: Date.now() + TOKEN_TTL_MS };
+          this.#scheduleRenewal();
+          resolve(token!);
+        }
       };
       const timer = setTimeout(() => {
         const url = win.isDestroyed() ? '' : win.webContents.getURL();
@@ -241,7 +283,10 @@ export class SpotifyService {
   }
 
   async #api<T>(path: string, init: { method?: string; body?: unknown } = {}, retried = false): Promise<T> {
-    if (Date.now() < this.#retryAt) throw new SpotifyApiError(429, 'Spotify pide esperar antes de volver a consultar.');
+    this.#lastUse = Date.now();
+    if (Date.now() < this.#retryAt) {
+      throw new SpotifyApiError(429, `Spotify pide esperar ${waitLabel((this.#retryAt - Date.now()) / 1000)} antes de volver a consultar.`);
+    }
     const session = this.#session.signal;
     const token = await this.#getToken();
     session.throwIfAborted();
@@ -262,9 +307,9 @@ export class SpotifyService {
       throw new AnonymousSession();
     }
     if (res.status === 429) {
-      const seconds = Math.max(1, Number(res.headers.get('Retry-After')) || 30);
+      const seconds = Math.min(MAX_WAIT_S, Math.max(1, Number(res.headers.get('Retry-After')) || 30));
       this.#retryAt = Math.max(this.#retryAt, Date.now() + seconds * 1000);
-      throw new SpotifyApiError(429, `Spotify pide esperar ${seconds} segundos antes de volver a consultar.`);
+      throw new SpotifyApiError(429, `Spotify pide esperar ${waitLabel(seconds)} antes de volver a consultar.`);
     }
     if (res.status === 403) throw new SpotifyApiError(403, 'Spotify no autorizó esta operación con tu cuenta.');
     if (!res.ok) throw new SpotifyApiError(res.status, `Spotify respondió con un error (${res.status}).`);
@@ -277,15 +322,22 @@ export class SpotifyService {
     try {
       const me = await this.#api<{ id: string; display_name?: string; images?: SpotifyImage[]; product?: string }>('/me');
       this.#meId = me.id;
+      this.#name = me.display_name || me.id;
       return {
         connected: true,
-        name: me.display_name || me.id,
+        name: this.#name,
         avatar: pickImage(me.images, 64),
         plan: me.product === 'premium' ? 'Premium' : me.product ? 'Free' : undefined,
       };
     } catch (error) {
       this.#meId = null;
-      return { connected: false, error: decodeBridgeError(error).message };
+      // Solo una sesión cerrada desconecta. Una demora del reproductor web, la red o una pausa
+      // pedida por Spotify son pasajeras: la cuenta sigue conectada y la próxima consulta reintenta.
+      if (error instanceof AnonymousSession || (error instanceof SpotifyApiError && error.status === 403)) {
+        return { connected: false, error: decodeBridgeError(error).message };
+      }
+      console.warn('[spotify] cuenta:', decodeBridgeError(error).message);
+      return { connected: true, name: this.#name ?? 'Spotify' };
     }
   }
 

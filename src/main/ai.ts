@@ -151,12 +151,19 @@ interface RunResult {
 const running = new Map<string, ChildProcess>();
 /** Tareas detenidas a propósito (no son errores). */
 const cancelled = new Set<string>();
+/**
+ * Cancelaciones que llegaron antes de que existiera el proceso (mientras se prepara la carpeta,
+ * se consultan los modelos o entre reintentos): el siguiente proceso de esa tarea ni arranca.
+ */
+const cancelRequested = new Set<string>();
+const cancelledError = () => new Error(encodeBridgeError('UNKNOWN', 'cancelado'));
 
 function run(
   bin: string,
   args: string[],
   options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; cwd?: string; key?: string; onStdout?: (chunk: string) => void } = {},
 ): Promise<RunResult> {
+  if (options.key && cancelRequested.has(options.key)) return Promise.reject(cancelledError());
   const launch = launcherFor(bin);
   const finalArgs = [...launch.prefix, ...(launch.shell ? args.map(quoteWin) : args)];
   return new Promise((resolve, reject) => {
@@ -192,7 +199,7 @@ function run(
       if (options.key && running.get(options.key) === child) running.delete(options.key);
       if (options.key && cancelled.has(options.key)) {
         cancelled.delete(options.key);
-        reject(new Error(encodeBridgeError('UNKNOWN', 'cancelado')));
+        reject(cancelledError());
         return;
       }
       resolve({ code, timedOut, stdout, stderr });
@@ -796,6 +803,7 @@ export async function aiRun(
   if (provider === 'ollama') {
     const controller = new AbortController();
     ollamaAborts.set(key, controller);
+    if (cancelRequested.has(key)) controller.abort();
     try {
       return await ollama(SYSTEM_PROMPT, prompt, choice, controller.signal, onDelta);
     } catch (error) {
@@ -809,14 +817,22 @@ export async function aiRun(
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));
-  const ctx: RunContext = { key, cwd: await emptyDir(), onDelta };
-  if (provider === 'claude') return runClaude(bin, prompt, choice, ctx);
-  if (provider === 'chatgpt') return runCodexFallback(bin, prompt, choice, ctx);
-  return runAgy(bin, prompt, choice, ctx);
+  try {
+    const ctx: RunContext = { key, cwd: await emptyDir(), onDelta };
+    if (cancelRequested.has(key)) throw cancelledError();
+    if (provider === 'claude') return await runClaude(bin, prompt, choice, ctx);
+    if (provider === 'chatgpt') return await runCodexFallback(bin, prompt, choice, ctx);
+    return await runAgy(bin, prompt, choice, ctx);
+  } finally {
+    cancelRequested.delete(key);
+  }
 }
 
-/** Detiene una tarea en curso (al cancelar una exploración o cerrar la ficha). */
+/** Detiene una tarea en curso (al cancelar una exploración o cerrar la ficha), también si aún no arranca. */
 export function aiCancel(streamId: string): void {
+  cancelRequested.add(streamId);
+  // Si la tarea ya terminó, el aviso caduca solo.
+  setTimeout(() => cancelRequested.delete(streamId), 5 * 60_000).unref?.();
   const child = running.get(streamId);
   if (child) {
     cancelled.add(streamId);

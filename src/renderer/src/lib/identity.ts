@@ -59,7 +59,12 @@ export function knownIdentities(names: string[]): Map<string, ArtistIdentity[]> 
 export async function identifyArtists(
   bridge: AtlasBridge,
   names: string[],
-  options: { signal?: AbortSignal; onChunk?: (found: Map<string, ArtistIdentity[] | null>) => void } = {},
+  options: {
+    signal?: AbortSignal;
+    onChunk?: (found: Map<string, ArtistIdentity[] | null>) => void;
+    /** Tarea de fondo: espera a que no haya consultas de una búsqueda en curso. */
+    background?: boolean;
+  } = {},
 ): Promise<Map<string, ArtistIdentity[] | null>> {
   const result = new Map<string, ArtistIdentity[] | null>();
   const todo: string[] = [];
@@ -78,7 +83,7 @@ export async function identifyArtists(
     const batch = todo.slice(i, i + IDENTIFY_BATCH);
     const chunk = new Map<string, ArtistIdentity[] | null>();
     try {
-      const found = await bridge.musicbrainz.identify(batch);
+      const found = await bridge.musicbrainz.identify(batch, options.background ? { background: true } : undefined);
       for (const name of batch) {
         const key = identityKey(name);
         const list = found[key] ?? [];
@@ -172,9 +177,9 @@ export function chooseIdentity(
   if (prefer.length) {
     const match = list.find((a) => a.countryCode && prefer.includes(a.countryCode));
     // Si un homónimo de otro país es más relevante en MusicBrainz (Tryo francés frente a Tryo
-    // chileno), lo más probable es que la canción sea suya: no se da por buena.
+    // chileno), la canción puede ser de cualquiera de los dos: ni se da por buena ni se descarta.
     const rival = match && list.find((a) => a.countryCode && !prefer.includes(a.countryCode) && a.score > match.score);
-    if (rival) return { identity: rival, certain: true, ambiguous: false };
+    if (rival) return { identity: rival, certain: false, ambiguous: true };
     if (match) return { identity: match, certain: true, ambiguous: false };
   }
   const countries = new Set(list.map((a) => a.countryCode).filter(Boolean));

@@ -98,8 +98,8 @@ function QueueRow({ track, index, current, playing }: { track: Track; index: num
         <Equalizer playing={playing} className="mr-2" />
       ) : (
         <>
-          <span className="num text-[11px] text-ink-3 group-hover:hidden">{formatDuration(track.durationSec)}</span>
-          <IconButton size="xs" label="Quitar de la cola" onClick={() => usePlayer.getState().removeAt(index)} className="hidden group-hover:inline-grid">
+          <span className="num text-[11px] text-ink-3">{formatDuration(track.durationSec)}</span>
+          <IconButton size="xs" label="Quitar de la cola" onClick={() => usePlayer.getState().removeAt(index)}>
             <X size={13} />
           </IconButton>
         </>
@@ -149,6 +149,7 @@ function NowPlaying() {
                 type="button"
                 onClick={() => {
                   useUi.getState().setMapCountry(country.code);
+                  useUi.getState().setPanel(null);
                   useUi.getState().setView('map');
                 }}
                 className="text-accent hover:underline"
@@ -234,16 +235,16 @@ export function SidePanel({ floating }: { floating: boolean }) {
   if (!panel) return null;
   return (
     <>
-      {floating && <div className="fixed inset-0 z-30 animate-fade bg-ink/20" onClick={() => useUi.getState().setPanel(null)} />}
+      {floating && <div className="fixed inset-x-0 top-14 bottom-0 z-30 animate-fade bg-black/35 md:bottom-[82px]" onClick={() => useUi.getState().setPanel(null)} />}
       <aside
         aria-label="Reproduciendo"
         className={cx(
           'flex min-h-0 flex-col border-l border-line bg-surface',
-          floating ? 'fixed inset-y-0 right-0 z-40 w-[min(400px,100vw)] animate-slide-in shadow-card max-md:w-full' : 'w-[360px] shrink-0 2xl:w-[400px]',
+          floating ? 'fixed top-14 right-0 bottom-0 z-40 w-full animate-slide-in shadow-card md:bottom-[82px] md:w-[400px]' : 'w-[360px] shrink-0 2xl:w-[400px]',
         )}
       >
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-line pl-3 pr-3">
-          <div role="tablist" aria-label="Panel" className="flex gap-1">
+          <div role="tablist" aria-label="Panel" className="flex min-w-0 items-center gap-1">
             {(
               [
                 ['now', 'Reproduciendo'],
@@ -256,7 +257,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
                 role="tab"
                 aria-selected={panel === id}
                 onClick={() => (id === 'info' ? useUi.getState().showInfo(useUi.getState().infoTrack) : useUi.getState().setPanel('now'))}
-                className={cx('rounded-full px-3 py-1 text-[13px] transition-colors', panel === id ? 'bg-sunken font-medium text-ink' : 'text-ink-3 hover:text-ink')}
+                className={cx('rounded-full px-2 py-1.5 text-[12px] transition-colors min-[380px]:px-3 min-[380px]:text-[13px]', panel === id ? 'bg-accent/10 font-medium text-accent' : 'text-ink-3 hover:text-ink')}
               >
                 {label}
               </button>

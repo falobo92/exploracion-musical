@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Track } from '@shared/types';
 
 export type View = 'explore' | 'map' | 'profile' | 'library' | 'settings';
+export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'data' | 'keys' | 'about';
 /** Panel lateral: «Reproduciendo» (vídeo + cola) o «Sobre la canción» (ficha con IA). */
 export type SidePanel = 'now' | 'info' | null;
 
@@ -20,6 +21,7 @@ export interface Toast {
 
 interface UiState {
   view: View;
+  settingsSection: SettingsSection;
   panel: SidePanel;
   /** País seleccionado en el mapa. */
   mapCountry: string | null;
@@ -34,6 +36,7 @@ interface UiState {
   pushOverlay(): void;
   popOverlay(): void;
   setView(view: View): void;
+  showSettings(section: SettingsSection): void;
   setPanel(panel: SidePanel): void;
   togglePanel(panel: Exclude<SidePanel, null>): void;
   setMapCountry(code: string | null): void;
@@ -48,6 +51,7 @@ let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
   view: 'explore',
+  settingsSection: 'ai',
   panel: null,
   mapCountry: null,
   toasts: [],
@@ -57,7 +61,8 @@ export const useUi = create<UiState>((set, get) => ({
   overlays: 0,
   pushOverlay: () => set({ overlays: get().overlays + 1 }),
   popOverlay: () => set({ overlays: Math.max(0, get().overlays - 1) }),
-  setView: (view) => set({ view }),
+  setView: (view) => set({ view, settingsSection: 'ai' }),
+  showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
   setPanel: (panel) => set({ panel }),
   togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
   setMapCountry: (mapCountry) => set({ mapCountry }),

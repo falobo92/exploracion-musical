@@ -109,7 +109,7 @@ export function createWebBridge(): AtlasBridge {
       artists: (q) => mb.artists(q),
       recordings: (ids, years) => mb.recordings(ids, years),
       locate: (name) => mb.locate(name),
-      identify: (names) => mb.identify(names),
+      identify: (names, options) => mb.identify(names, options),
       areaCountries: (ids) => mb.areaCountries(ids),
     },
     ai: {

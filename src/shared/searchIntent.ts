@@ -36,7 +36,8 @@ export function searchIntent(input: string, now = new Date().getFullYear()) {
   const emerging = /\b(emergentes?|emerging|revelacion|debutantes?|nuev[oa]s? (?:bandas?|grupos?|artistas?|proyectos?)|(?:bandas?|grupos?|artistas?) nuev[oa]s?)\b/.test(text);
   const bands = /\b(bandas?(?! sonoras?| sinaloenses?)|grupos?|bands?)\b/.test(text);
   const formation = /\b(formad[ao]s?|fundad[ao]s?|formed|founded)\b/.test(text);
-  return { released: formation ? undefined : years, formed: formation ? years : undefined, emerging, bands };
+  // «formadas en los 80»: sin años escritos, la década (que se detecta aparte) es la de formación.
+  return { released: formation ? undefined : years, formed: formation ? years : undefined, formation, emerging, bands };
 }
 
 /** En la escena emergente admitimos los cinco años previos al período de referencia. */

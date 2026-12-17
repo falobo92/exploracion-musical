@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Heart, ListMusic, Music2, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
@@ -28,7 +28,7 @@ export function Progress({ className }: { className?: string }) {
   };
   return (
     <div className={cx('num flex w-full items-center gap-3 text-[11px] text-ink-3', className)}>
-      <span className="w-9 text-right">{formatDuration(value)}</span>
+      <span className="min-w-8 text-right">{formatDuration(value) || '0:00'}</span>
       <input
         type="range"
         aria-label="Posición"
@@ -41,10 +41,10 @@ export function Progress({ className }: { className?: string }) {
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={() => setScrub(null)}
-        className="range flex-1"
+        className="range flex-1 [--range-fill:var(--accent)]"
         style={{ ['--fill' as string]: `${pct}%` }}
       />
-      <span className="w-9">{formatDuration(duration)}</span>
+      <span className="min-w-8">{formatDuration(duration) || '0:00'}</span>
     </div>
   );
 }
@@ -63,7 +63,7 @@ export function PlayButton({ size = 'lg' }: { size?: 'md' | 'lg' }) {
       title={playing ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
       disabled={!hasQueue}
       className={cx(
-        'relative grid shrink-0 place-items-center rounded-full bg-ink text-paper transition-transform duration-150 hover:scale-[1.04] active:scale-95 disabled:opacity-30 disabled:hover:scale-100',
+        'relative grid shrink-0 place-items-center rounded-full bg-ink text-paper transition-transform duration-150 hover:scale-[1.04] active:scale-95 disabled:opacity-60 disabled:hover:scale-100',
         size === 'lg' ? 'size-10' : 'size-9',
       )}
     >
@@ -89,7 +89,7 @@ function Volume() {
         max={100}
         value={shown}
         onChange={(e) => usePlayer.getState().setVolume(Number(e.target.value))}
-        className="range w-[84px]"
+        className="range w-14 min-[860px]:w-[84px]"
         style={{ ['--fill' as string]: `${shown}%` }}
       />
     </div>
@@ -116,18 +116,18 @@ export function PlayerBar() {
   const place = current ? countryByCode(countryOfTrack(current, cache))?.name : undefined;
 
   return (
-    <footer className="relative z-30 grid h-[76px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(320px,1.2fr)_minmax(0,1fr)] items-center gap-6 border-t border-line bg-surface px-5">
+    <footer aria-label="Reproductor" className="relative z-30 grid h-[82px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(240px,1.25fr)_minmax(0,1fr)] items-center gap-3 border-t border-line bg-surface px-4 lg:gap-6 lg:px-7">
       <div className="flex min-w-0 items-center gap-3">
         {current ? (
           <>
             <button type="button" onClick={() => useUi.getState().togglePanel('now')} className="shrink-0 rounded-md" title="Ver lo que suena y la cola">
-              <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={44} />
+              <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={48} rounded="rounded-lg" />
             </button>
             <div className="min-w-0">
               <div className="truncate text-[14px] font-medium text-ink">{current.title}</div>
               <div className="flex min-w-0 items-center gap-1 text-[12.5px] text-ink-2">
                 <span className="truncate">{current.artist}</span>
-                {place && <span className="shrink-0 text-ink-3">· {place}</span>}
+                {place && <span className="max-w-[48%] shrink-0 truncate text-ink-3 max-lg:hidden">· {place}</span>}
                 <Status />
               </div>
             </div>
@@ -136,11 +136,16 @@ export function PlayerBar() {
             </IconButton>
           </>
         ) : (
-          <div className="text-[13px] text-ink-3">Nada sonando. Elige una canción.</div>
+          <>
+            <span className="grid size-12 shrink-0 place-items-center rounded-lg border border-line bg-sunken text-ink-3" aria-hidden>
+              <Music2 size={20} />
+            </span>
+            <span className="text-[13px] font-medium text-ink-3">Elige una canción</span>
+          </>
         )}
       </div>
 
-      <div className="flex flex-col items-center gap-0.5">
+      <div className="flex min-w-0 flex-col items-center gap-1">
         <div className="flex items-center gap-1.5">
           <IconButton size="sm" label={shuffle ? 'Aleatorio activado (S)' : 'Aleatorio (S)'} active={shuffle} onClick={() => player.toggleShuffle()}>
             <Shuffle size={15} />
@@ -164,7 +169,7 @@ export function PlayerBar() {
         <Progress className="max-w-[520px]" />
       </div>
 
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex items-center justify-end min-[900px]:gap-1">
         <IconButton size="sm" label="Radio a partir de esta canción (Shift R)" disabled={!current || !isDesktop} onClick={() => current && void player.startRadio(current)}>
           <Radio size={15} />
         </IconButton>
@@ -187,7 +192,7 @@ export function PlayerBar() {
             </span>
           )}
         </span>
-        <div className="ml-1 hidden lg:block">
+        <div className="ml-1 border-l border-line pl-1 min-[900px]:ml-2 min-[900px]:pl-3">
           <Volume />
         </div>
       </div>
@@ -203,7 +208,7 @@ export function MiniPlayer() {
   if (!current) return null;
   const pct = duration > 0 ? (position / duration) * 100 : 0;
   return (
-    <div className="relative z-30 border-t border-line bg-surface">
+    <div className="relative z-30 shrink-0 border-t border-line bg-surface">
       <div className="absolute inset-x-0 top-0 h-[2px] bg-line">
         <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>

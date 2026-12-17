@@ -134,23 +134,21 @@ function markerIcon(count: number, state: { active: boolean; playing: boolean })
 /** Vuela al país seleccionado y ajusta el tamaño al cambiar el contenedor. */
 function MapEffects({ selected, follow, inset }: { selected?: string | null; follow?: boolean; inset?: WorldMapProps['focusInset'] }) {
   const map = useMap();
+  const focusedCountry = follow ? selected : null;
   const insetRef = useRef(inset);
   insetRef.current = inset;
   useEffect(() => {
     const el = map.getContainer();
     // Encuadra el mundo habitado según el tamaño real del contenedor.
-    const fit = () => map.fitBounds(WORLD_VIEW, { animate: false, padding: [8, 8] });
-    let fitted = false;
     const observer = new ResizeObserver(() => {
       map.invalidateSize({ pan: false });
-      if (!fitted && el.clientWidth > 0 && el.clientHeight > 0) {
-        fitted = true;
-        if (!selected || !follow) fit();
+      if (el.clientWidth > 0 && el.clientHeight > 0 && !focusedCountry) {
+        map.stop().fitBounds(WORLD_VIEW, { animate: false, padding: [8, 8] });
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [map]);
+  }, [map, focusedCountry]);
   useEffect(() => {
     if (!follow || !selected) return;
     const country = countryByCode(selected);
@@ -159,7 +157,7 @@ function MapEffects({ selected, follow, inset }: { selected?: string | null; fol
     const pad = insetRef.current;
     const shift = L.point((pad?.right ?? 0) / 2, ((pad?.bottomRatio ?? 0) * map.getSize().y) / 2);
     const center = map.unproject(map.project([country.lat, country.lng], zoom).add(shift), zoom);
-    map.flyTo(center, zoom, { duration: 1.1 });
+    map.flyTo(center, zoom, { duration: 0.8, animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches });
   }, [map, selected, follow]);
   return null;
 }
@@ -188,7 +186,7 @@ export function WorldMap({ markers = [], passport, heat, describe, selected = nu
       <MapContainer
         center={[18, 10]}
         zoom={compact ? 1.5 : 2}
-        minZoom={compact ? 0.25 : 1.25}
+        minZoom={0.25}
         maxZoom={7}
         zoomSnap={0.25}
         zoomDelta={0.5}

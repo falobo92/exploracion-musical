@@ -13,14 +13,13 @@
 
   --paper: #f6f5f1;
   --surface: #ffffff;
-  --sunken: #efede7;
+  --sunken: #edece7;
   --ink: #16181b;
   --ink-2: #4b5058;
-  --ink-3: #686d75;
-  --line: #e5e2da;
-  --line-2: #d4d0c6;
-  --land: #e6e3db;
-  --land-hover: #d9d5ca;
+  --ink-3: #626771;
+  --line: #e1dfd9;
+  --line-2: #d2cfc8;
+  --land: #d4dce6;
   --danger: #b42318;
   --ok: #1d7a4b;
   --shadow: 0 1px 2px rgb(22 24 27 / 0.04), 0 12px 32px -16px rgb(22 24 27 / 0.18);
@@ -29,20 +28,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --accent: #4d8eff;
-    --accent-strong: #75a8ff;
-    --accent-ink: #0b0c0e;
+    --accent: #86b7ff;
+    --accent-strong: #a9caff;
+    --accent-ink: #0b1a30;
 
     --paper: #111214;
-    --surface: #18191c;
-    --sunken: #0c0d0f;
-    --ink: #ecebe7;
-    --ink-2: #b4b6bb;
-    --ink-3: #7b7f87;
-    --line: #26282c;
-    --line-2: #34373c;
-    --land: #212328;
-    --land-hover: #2c2f35;
+    --surface: #1a1c20;
+    --sunken: #23262c;
+    --ink: #f5f5f3;
+    --ink-2: #c6c9d1;
+    --ink-3: #9b9fa9;
+    --line: #2d3036;
+    --line-2: #3e424b;
+    --land: #303844;
     --danger: #ff7a6e;
     --ok: #4cc38a;
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 16px 40px -18px rgb(0 0 0 / 0.7);
@@ -198,9 +196,143 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* La portada se adapta al ancho disponible también con la cola abierta. */
+  .explore-home {
+    --title-height: clamp(226px, 28.5cqw, 336px);
+    position: relative;
+    isolation: isolate;
+  }
+
+  .explore-art {
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc(var(--title-height) + 32px);
+    background: #0e1a2a;
+    pointer-events: none;
+  }
+
+  .explore-art::before {
+    content: '';
+    display: block;
+    max-width: 1280px;
+    height: 100%;
+    margin: 0 auto;
+    background:
+      linear-gradient(to right, #07122088, transparent 52%),
+      url('./assets/hero.webp') 60% top / cover no-repeat;
+  }
+
+  .explore-art::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 19%;
+    background: linear-gradient(to top, #0e1a2a88, transparent);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .explore-art::after {
+      background: linear-gradient(to top, var(--paper), transparent);
+    }
+  }
+
+  .explore-title {
+    height: var(--title-height);
+    font-size: clamp(58px, 7.9cqw, 92px);
+  }
+
+  .login-art {
+    background: linear-gradient(to right, #071220db, transparent 75%), url('./assets/hero.webp') 65% center / cover no-repeat #0e1a2a;
+  }
+  .search-idea {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    min-height: 36px;
+    padding: 7px 14px;
+    text-align: left;
+    background: var(--surface);
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-size: 13px;
+    transition: color 160ms, border-color 160ms;
+  }
+
+  .search-idea svg {
+    flex: none;
+    color: var(--ink-3);
+  }
+
+  .search-idea:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+
+  @container (width < 680px) {
+    .explore-home {
+      --title-height: clamp(165px, 40cqw, 222px);
+    }
+    .explore-art::before {
+      background:
+        linear-gradient(to right, #071220cf, #07122070 38%, transparent 62%),
+        url('./assets/hero.webp') 66% center / cover no-repeat;
+    }
+    .explore-title {
+      font-size: clamp(36px, 10.5cqw, 58px);
+    }
+  }
+
+  @container (width > 1280px) {
+    .explore-art::before {
+      mask-image: linear-gradient(to right, transparent, black 15%, black 89%, transparent);
+    }
+  }
+
+}
+
+@layer utilities {
+  @container library (height < 610px) {
+    .empty-state {
+      padding-block: 8px;
+    }
+  }
+
+  @container library (height < 530px) {
+    .empty-state-icon {
+      display: none;
+    }
+  }
+
+  @container filters (width < 410px) {
+    .filter-options {
+      gap: 5px;
+    }
+    .filter-options button {
+      padding-inline: 10px;
+      font-size: 12px;
+      gap: 5px;
+    }
+  }
+  @container filters (width < 338px) {
+    .filter-options button[aria-haspopup="listbox"] > svg:first-child {
+      display: none;
+    }
+  }
+
+}
+
+@layer components {
   /* Texto largo de la nota (IA o Wikipedia). */
   .prose-note p + p {
     margin-top: 0.85em;
+  }
+  .prose-note {
+    font: 17px/1.55 var(--font-serif);
+    user-select: text;
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
   }
 
   .eq-bar {
@@ -329,6 +461,7 @@
 .range {
   -webkit-appearance: none;
   appearance: none;
+  min-width: 0;
   height: 16px;
   background: transparent;
   cursor: pointer;
@@ -358,4 +491,14 @@
 .range:disabled {
   cursor: default;
   opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

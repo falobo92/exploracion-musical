@@ -99,8 +99,8 @@ function WorldMeter({ heard, total, continents }: { heard: number; total: number
       </div>
       <p className="mt-3 max-w-[460px] text-[13.5px] leading-relaxed text-ink-2">
         {heard === 0
-          ? 'Tu mapa está en blanco. Cada canción que escuches pinta su país: la meta es llenar el mundo.'
-          : `Te faltan ${total - heard} países. La meta es escuchar música de todo el mundo.`}
+          ? 'Escucha una canción para marcar su país en el mapa.'
+          : `Te quedan ${total - heard} países por descubrir.`}
       </p>
     </div>
   );
@@ -258,8 +258,8 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
           ) : (
             <>
               Conecta YouTube Music o Spotify en{' '}
-              <button type="button" className="text-accent hover:underline" onClick={() => useUi.getState().setView('settings')}>
-                Ajustes
+              <button type="button" className="text-accent hover:underline" onClick={() => useUi.getState().showSettings('music')}>
+                Música y reproducción
               </button>{' '}
               para sumar tus «Me gusta» y listas.
             </>
@@ -300,8 +300,9 @@ export function ProfileView() {
   return (
     <div data-scroll className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1100px] px-5 pb-16 pt-8 sm:px-8">
-        <p className="kicker">{user ? `Tu mapa de escucha · ${user}` : 'Tu mapa de escucha'}</p>
-        <div className="mt-4 flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
+        <h1 className="font-display text-[44px] leading-none text-ink">Tu mapa de escucha</h1>
+        {user && <p className="mt-2 text-ink-3">{user}</p>}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-x-10 gap-y-6">
           <WorldMeter heard={cov.heard} total={cov.total} continents={continents} />
           <div className="flex max-w-[320px] flex-col items-start gap-2">
             <Button
@@ -311,7 +312,7 @@ export function ProfileView() {
               onClick={() => discover()}
               onPointerEnter={() => useExplore.getState().prepareNew()}
             >
-              Absolutamente nuevo
+              Nuevo para mí
             </Button>
             <p className="text-[12.5px] leading-relaxed text-ink-3">Un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas ni tus listas.</p>
           </div>

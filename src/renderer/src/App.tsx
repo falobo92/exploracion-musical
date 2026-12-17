@@ -60,6 +60,9 @@ function Shell() {
   useEffect(() => {
     if (!isDesktop && storage) startSync();
   }, [storage]);
+  useEffect(() => {
+    if (!roomForPanel) useUi.getState().setPanel(null);
+  }, [view, roomForPanel]);
   useShortcuts();
   useWebNotice();
 
@@ -78,7 +81,7 @@ function Shell() {
             </Suspense>
           </div>
         </main>
-        <SidePanel floating={mobile || !roomForPanel} />
+        <SidePanel floating={!roomForPanel} />
       </div>
       {mobile ? (
         <>

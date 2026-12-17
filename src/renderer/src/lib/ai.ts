@@ -63,6 +63,12 @@ function listen(id: string, onChunk: (text: string) => void): () => void {
   return () => listeners.delete(id);
 }
 
+/** Elegir canciones: primera palabra (IA que escribe por partes), silencio entre partes, respuesta entera y tope. */
+const PICKS_FIRST_MS = 45_000;
+const PICKS_IDLE_MS = 20_000;
+const PICKS_WHOLE_MS = 60_000;
+const PICKS_MAX_MS = 90_000;
+
 let counter = 0;
 const newStreamId = () => `s${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
@@ -101,11 +107,18 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
   options.signal?.throwIfAborted();
   const id = newStreamId();
   let text = '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Para elegir canciones: un plazo que se renueva mientras la IA sigue escribiendo. */
+  const watch = (ms: number) => {
+    if (job.task !== 'picks' || Date.now() + ms > deadline) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), ms);
+  };
   const stop = listen(id, (chunk) => {
     text += chunk;
+    watch(PICKS_IDLE_MS);
     if (!options.signal?.aborted) options.onText?.(text);
   });
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let interrupt: (error: Error) => void;
   const interrupted = new Promise<never>((_, reject) => { interrupt = reject; });
   const cancel = (reason: Error) => {
@@ -113,8 +126,11 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
     void bridge.ai.cancel(id).catch(() => undefined);
   };
   const onAbort = () => cancel(new DOMException('cancelado', 'AbortError'));
+  // Claude y Ollama escriben token a token; las demás responden de una vez al final.
+  const streams = provider.id === 'claude' || provider.id === 'ollama';
+  const deadline = Date.now() + PICKS_MAX_MS;
   if (job.task === 'picks') {
-    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), 35_000);
+    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), streams ? PICKS_FIRST_MS : PICKS_WHOLE_MS);
   }
   options.signal?.addEventListener('abort', onAbort, { once: true });
   const started = Date.now();

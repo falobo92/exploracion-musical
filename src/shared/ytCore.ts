@@ -1,4 +1,4 @@
-import { YTMusic, YTNodes, type Innertube } from 'youtubei.js';
+import { Log, YTMusic, YTNodes, type Innertube } from 'youtubei.js';
 import type { PlaylistSummary, Track } from './types';
 import { cleanTitle, normalize, parseViewCount, splitArtistTitle } from './text';
 
@@ -6,6 +6,10 @@ import { cleanTitle, normalize, parseViewCount, splitArtistTitle } from './text'
  * Lectura de YouTube Music (InnerTube) común a la app de escritorio (con tu sesión) y al
  * servidor web (anónimo). Solo transforma lo que devuelve youtubei.js en `Track`.
  */
+
+// El analizador avisa (con la clase entera) cada vez que YouTube estrena un nodo que aún no conoce,
+// como «LiveBadge». No afecta a la búsqueda: solo los errores llegan a la consola.
+Log.setLevel(Log.Level.ERROR);
 
 /** Parámetro de búsqueda de YouTube Music para "Listas de la comunidad". */
 const COMMUNITY_PLAYLISTS_PARAMS = 'EgeKAQQoAEABagwQBRAEEBUQEBAKEBE%3D';
@@ -53,7 +57,16 @@ function viewsOfListItem(item: ListItem): number | undefined {
   return undefined;
 }
 
-export function fromListItem(item: ListItem): Track | null {
+/** Palabras de tipo que YouTube Music pone delante en la segunda columna («Canción • 3:15»). */
+const TYPE_WORD = /^(canci[oó]n|song|v[ií]deo|video|episodio|episode|single|sencillo|ep|[aá]lbum|album)$/i;
+
+/** El artista de la segunda columna: ni la palabra de tipo, ni la duración, ni las visitas. */
+function artistFromColumn(text: string): string | undefined {
+  const parts = text.split(' • ').map((p) => p.trim());
+  return parts.find((p, i) => p && !(i === 0 && TYPE_WORD.test(p)) && !/^\d{1,2}(:\d{2}){1,2}$/.test(p) && !VIEWS_HINT.test(p));
+}
+
+export function fromListItem(item: ListItem, fallbackArtist?: string): Track | null {
   const videoId = item.id;
   if (!videoId || !item.title) return null;
   if (item.item_type !== 'song' && item.item_type !== 'video' && item.item_type !== 'unknown' && item.item_type !== undefined) {
@@ -63,9 +76,10 @@ export function fromListItem(item: ListItem): Track | null {
   let people = peopleOf(item).filter((p) => p.name);
   let title = item.title;
   if (people.length === 0) {
-    // En listas, la segunda columna trae el artista ("Artista • 1,2 M de vistas").
+    // En listas, la segunda columna trae el artista ("Artista • 1,2 M de vistas"). En la tarjeta de
+    // un artista dice solo "Canción • 3:15": entonces el artista es el de la tarjeta.
     const second = item.flex_columns?.[1]?.title?.toString?.() ?? '';
-    const name = second.split(' • ')[0]?.trim();
+    const name = artistFromColumn(second) ?? fallbackArtist;
     if (name) people = [{ name }];
   }
   if (item.item_type !== 'song') {
@@ -187,11 +201,14 @@ function fromCardShelf(card: YTNodes.MusicCardShelf): Track | null {
  * (tarjeta destacada + resultados) en vez de gastar una petición inútil en cada búsqueda.
  */
 let songFilterMisses = 0;
-const SONG_FILTER_BROKEN = 2;
+/** Mientras tanto, solo búsqueda general; después se vuelve a probar el filtro (nunca para siempre). */
+let songFilterRetryAt = 0;
+const SONG_FILTER_BROKEN = 3;
+const SONG_FILTER_PAUSE_MS = 10 * 60_000;
 
 function collect(result: { contents?: unknown } | null): Track[] {
   return listItems(result)
-    .map(fromListItem)
+    .map((item) => fromListItem(item))
     .filter((t): t is Track => t !== null);
 }
 
@@ -202,10 +219,13 @@ function collectGeneral(result: YTMusic.Search | null): Track[] {
     if (section.is(YTNodes.MusicCardShelf)) {
       const top = fromCardShelf(section);
       if (top) tracks.push(top);
+      // Tarjeta de un artista («Artista • 2,3 M de suscriptores»): sus canciones son suyas.
+      const subtitle = section.subtitle?.toString?.() ?? '';
+      const owner = /^(artista|artist)\b/i.test(subtitle) ? section.title?.toString?.() : undefined;
       for (const node of (section.contents ?? []) as unknown[]) {
         const item = node as ListItem;
         if (item?.is?.(YTNodes.MusicResponsiveListItem)) {
-          const track = fromListItem(item);
+          const track = fromListItem(item, owner);
           if (track) tracks.push(track);
         }
       }
@@ -219,17 +239,23 @@ export async function ytSearch(yt: Innertube, query: string, options: SearchOpti
   const kinds = options.kinds ?? ['song', 'video'];
   const wantSongs = kinds.includes('song');
   const errors: unknown[] = [];
-  const guard = <T>(promise: Promise<T>) =>
-    promise.catch((error: unknown) => {
-      errors.push(error);
-      return null;
-    });
-  const general = () => guard(yt.music.search(query));
-  const filterBroken = songFilterMisses >= SONG_FILTER_BROKEN;
+  // Un tropiezo puntual (429, red) se reintenta una vez antes de darlo por perdido.
+  const attempt = <T>(run: () => Promise<T>) =>
+    run()
+      .catch(async () => {
+        await new Promise((r) => setTimeout(r, 400));
+        return run();
+      })
+      .catch((error: unknown) => {
+        errors.push(error);
+        return null;
+      });
+  const general = () => attempt(() => yt.music.search(query));
+  const filterBroken = Date.now() < songFilterRetryAt;
 
   const [songs, videos, all] = await Promise.all([
-    wantSongs && !filterBroken ? guard(yt.music.search(query, { type: 'song' })) : null,
-    kinds.includes('video') ? guard(yt.music.search(query, { type: 'video' })) : null,
+    wantSongs && !filterBroken ? attempt(() => yt.music.search(query, { type: 'song' })) : null,
+    kinds.includes('video') ? attempt(() => yt.music.search(query, { type: 'video' })) : null,
     wantSongs && filterBroken ? general() : null,
   ]);
   const requested = (wantSongs ? 1 : 0) + (kinds.includes('video') ? 1 : 0);
@@ -240,7 +266,10 @@ export async function ytSearch(yt: Innertube, query: string, options: SearchOpti
   if (wantSongs && !filterBroken && songs && songTracks.length === 0) {
     // ¿Sin canciones o filtro roto? La búsqueda general lo aclara (y rescata la versión oficial).
     generalTracks = collectGeneral(await general());
-    if (generalTracks.some((t) => t.kind === 'song')) songFilterMisses++;
+    if (generalTracks.some((t) => t.kind === 'song') && ++songFilterMisses >= SONG_FILTER_BROKEN) {
+      songFilterRetryAt = Date.now() + SONG_FILTER_PAUSE_MS;
+      songFilterMisses = 0;
+    }
   } else if (songTracks.length) {
     songFilterMisses = 0;
   }

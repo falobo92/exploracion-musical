@@ -79,6 +79,17 @@ describe('selección de grabaciones en Spotify y YouTube Music', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it('una pausa de horas se acota a 15 minutos', async () => {
+    const { client } = service(() => new Response(null, { status: 429, headers: { 'Retry-After': '86400' } }));
+    await expect(client.search('norte')).rejects.toThrow('15 minutos');
+  });
+
+  it('un tropiezo pasajero no desconecta la cuenta', async () => {
+    const { client } = service(() => new Response(null, { status: 502 }));
+    expect(await client.account()).toMatchObject({ connected: true });
+    expect((await client.account()).error).toBeUndefined();
+  });
+
   it('crea una única lista privada con coincidencias paralelas en el orden original', async () => {
     const { client, fetch } = service((url) => {
       if (url.endsWith('/me')) return Response.json({ id: 'user' });

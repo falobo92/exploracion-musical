@@ -13,23 +13,36 @@ import { cookieHeader, hasCookie } from './session';
 const YT_URL = 'https://www.youtube.com';
 const AUTH_COOKIES = ['SAPISID', '__Secure-3PAPISID'];
 
-function wrapError(error: unknown, context: string): never {
+const statusOf = (error: unknown) => /status code (\d{3})/.exec(error instanceof Error ? error.message : String(error))?.[1];
+
+function wrapError(error: unknown, context: string, loggedIn = true): never {
   const message = error instanceof Error ? error.message : String(error);
-  if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|net::/i.test(message)) {
+  if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|net::|aborted|timeout/i.test(message)) {
     throw new Error(encodeBridgeError('NETWORK', `Sin conexión con YouTube (${context}).`));
   }
-  const status = /failed with status code (\d{3})/.exec(message)?.[1];
+  const status = statusOf(error);
   if (status === '400') {
     throw new Error(encodeBridgeError('UPSTREAM', `YouTube rechazó la petición (${context}). Prueba de nuevo en unos segundos.`));
   }
-  if (/401|403|login|sign in/i.test(message)) {
+  // Sin sesión, un 403/429 es YouTube frenando peticiones automáticas, no una sesión vencida.
+  if (status === '429' || (!loggedIn && status === '403')) {
+    throw new Error(encodeBridgeError('UPSTREAM', `YouTube está frenando las búsquedas (${context}). Prueba de nuevo en un momento.`));
+  }
+  if (/\b(401|403)\b|login|sign in/i.test(message)) {
     throw new Error(encodeBridgeError('NOT_LOGGED_IN', 'Tu sesión de YouTube expiró. Vuelve a conectar la cuenta.'));
   }
   throw new Error(encodeBridgeError('UPSTREAM', `YouTube (${context}): ${message.slice(0, 200)}`));
 }
 
+/** Tarda como mucho `ms`; si no, falla (la creación local del cliente toma el relevo). */
+function soon<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([promise, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
+}
+
 export class YouTubeService {
   #client: Promise<Innertube> | null = null;
+  /** Cliente sin tu sesión: si YouTube rechaza tus cookies, las lecturas siguen funcionando. */
+  #anonymous: Promise<Innertube> | null = null;
   #invalidateTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly ses: Session) {
@@ -79,8 +92,9 @@ export class YouTubeService {
           retrieve_player: false,
           user_agent: this.ses.getUserAgent(),
         };
+        // La sesión remota es un poco mejor, pero no puede retrasar la primera búsqueda.
         try {
-          return await Innertube.create({ ...base, generate_session_locally: false });
+          return await soon(Innertube.create({ ...base, generate_session_locally: false }), 2500);
         } catch {
           return Innertube.create({ ...base, generate_session_locally: true });
         }
@@ -90,6 +104,41 @@ export class YouTubeService {
       });
     }
     return this.#client;
+  }
+
+  #anonymousClient(): Promise<Innertube> {
+    this.#anonymous ??= Innertube.create({
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10_000) })) as typeof fetch,
+      lang: 'es',
+      location: 'CL',
+      retrieve_player: false,
+      generate_session_locally: true,
+    }).catch((error: unknown) => {
+      this.#anonymous = null;
+      throw error;
+    });
+    return this.#anonymous;
+  }
+
+  /**
+   * Lectura que no necesita tu cuenta: con tu sesión, y si YouTube la rechaza (401/403),
+   * sin ella. Así una cookie vencida no deja la app sin búsquedas.
+   */
+  async #read<T>(context: string, run: (yt: Innertube) => Promise<T>): Promise<T> {
+    const loggedIn = await this.isLoggedIn();
+    try {
+      return await run(await this.client());
+    } catch (error) {
+      const status = statusOf(error);
+      if (loggedIn && (status === '401' || status === '403')) {
+        try {
+          return await run(await this.#anonymousClient());
+        } catch (retry) {
+          wrapError(retry, context, false);
+        }
+      }
+      wrapError(error, context, loggedIn);
+    }
   }
 
   async account(): Promise<AccountStatus> {
@@ -109,36 +158,28 @@ export class YouTubeService {
     }
   }
 
-  async search(query: string, options: YtmSearchOptions = {}): Promise<Track[]> {
-    try {
-      return await ytSearch(await this.client(), query, options);
-    } catch (error) {
-      wrapError(error, 'búsqueda');
-    }
+  search(query: string, options: YtmSearchOptions = {}): Promise<Track[]> {
+    return this.#read('búsqueda', (yt) => ytSearch(yt, query, options));
   }
 
-  async searchPlaylists(query: string, limit = 8): Promise<PlaylistSummary[]> {
-    try {
-      return await ytSearchPlaylists(await this.client(), query, limit);
-    } catch (error) {
-      wrapError(error, 'listas');
-    }
+  searchPlaylists(query: string, limit = 8): Promise<PlaylistSummary[]> {
+    return this.#read('listas', (yt) => ytSearchPlaylists(yt, query, limit));
   }
 
   async playlistTracks(playlistId: string, limit = 100): Promise<Track[]> {
-    try {
-      return await ytPlaylistTracks(await this.client(), playlistId, limit);
-    } catch (error) {
-      wrapError(error, 'lista');
+    // Tus «Me gusta» y listas privadas solo existen con tu sesión.
+    if (playlistId === 'LM' || playlistId === 'VLLM') {
+      try {
+        return await ytPlaylistTracks(await this.client(), playlistId, limit);
+      } catch (error) {
+        wrapError(error, 'lista');
+      }
     }
+    return this.#read('lista', (yt) => ytPlaylistTracks(yt, playlistId, limit));
   }
 
-  async radio(videoId: string, limit = 25): Promise<Track[]> {
-    try {
-      return await ytRadio(await this.client(), videoId, limit);
-    } catch (error) {
-      wrapError(error, 'radio');
-    }
+  radio(videoId: string, limit = 25): Promise<Track[]> {
+    return this.#read('radio', (yt) => ytRadio(yt, videoId, limit));
   }
 
   async suggestions(input: string): Promise<string[]> {

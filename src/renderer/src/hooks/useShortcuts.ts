@@ -16,6 +16,7 @@ function typing(target: EventTarget | null): boolean {
 /** Lleva al buscador de Explorar y lo enfoca. */
 function focusSearch(select: boolean) {
   const ui = useUi.getState();
+  if (ui.panel && window.innerWidth < 1280) ui.setPanel(null);
   if (ui.view !== 'explore') ui.setView('explore');
   setTimeout(() => {
     const input = document.getElementById('search-input') as HTMLInputElement | null;
@@ -31,13 +32,15 @@ export function useShortcuts() {
       const mod = e.ctrlKey || e.metaKey;
       const ui = useUi.getState();
       const player = usePlayer.getState();
+      if (e.defaultPrevented || ui.dialog || (e.target as HTMLElement | null)?.closest?.('[role="dialog"]')) return;
 
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         focusSearch(true);
         return;
       }
-      if (typing(e.target) || ui.dialog || e.altKey) return;
+      if (typing(e.target) || e.altKey) return;
+      if (e.key.startsWith('Arrow') && (e.target as HTMLElement | null)?.closest?.('.leaflet-container')) return;
       // Deja que los botones y filas enfocados respondan a Espacio/Enter.
       const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, [role="row"], a');
       if (e.key === ' ' && focusedControl) return;

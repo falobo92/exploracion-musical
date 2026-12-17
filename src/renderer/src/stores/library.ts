@@ -44,6 +44,8 @@ interface LibraryState extends LibraryData {
   /** Reemplaza todo (al mezclar con la copia sincronizada de otros dispositivos). */
   replaceData(data: LibraryData): void;
   setArtistCountry(artist: string, code: string): void;
+  /** Varios a la vez (claves de `artistKey`): una sola escritura en vez de una por artista. */
+  setArtistCountries(codes: Record<string, string>): void;
   /** Actualiza datos de una pista guardada (p. ej. su videoId al resolverla). */
   patchTrack(id: string, patch: Partial<Track>): void;
 }
@@ -114,6 +116,9 @@ export const useLibrary = create<LibraryState>()(
         }),
       replaceData: (data) => set(data),
       setArtistCountry: (artist, code) => set({ artistCountry: { ...get().artistCountry, [artistKey(artist)]: code } }),
+      setArtistCountries: (codes) => {
+        if (Object.keys(codes).length) set({ artistCountry: { ...get().artistCountry, ...codes } });
+      },
       patchTrack: (id, patch) => {
         const apply = (t: Track) => (t.id === id ? { ...t, ...patch } : t);
         set({

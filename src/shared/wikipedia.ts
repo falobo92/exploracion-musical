@@ -14,6 +14,9 @@ export async function wikipediaSummary(fetchFn: FetchLike, topic: string, lang =
   const q = topic.trim();
   if (!q) return null;
   const headers: Record<string, string> = userAgent ? { 'User-Agent': userAgent, 'Api-User-Agent': userAgent } : {};
+  // Sin respuesta en 5 s, la nota sigue sin Wikipedia (nunca deja una petición colgada).
+  const raw = fetchFn;
+  fetchFn = (url, init) => raw(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(5000) });
   const base = `https://${lang}.wikipedia.org`;
   const search = await fetchFn(
     `${base}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=1&srnamespace=0&format=json&origin=*`,
