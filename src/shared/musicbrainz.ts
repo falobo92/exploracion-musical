@@ -370,7 +370,7 @@ export class MusicBrainzClient {
     const artists = data.artists ?? [];
     return {
       found: artists.map((raw) => ({ raw, identity: toIdentity(raw), name: catalogKey(raw.name), aliases: (raw.aliases ?? []).map((a) => catalogKey(a.name ?? '')).filter(Boolean) })),
-      crowded: artists.length >= 100 || (data.count ?? 0) > artists.length,
+      crowded: artists.length >= 100,
     };
   }
 

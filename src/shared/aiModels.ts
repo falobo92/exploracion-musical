@@ -52,7 +52,7 @@ const EFFORTS: Partial<Record<AiProviderId, string[]>> = {
 export const DEFAULT_CHOICES: Record<AiProviderId, Required<AiChoice>> = {
   claude: { model: 'sonnet', effort: 'low' },
   chatgpt: { model: '', effort: 'low' },
-  gemini: { model: '', effort: '' },
+  gemini: { model: '', effort: 'low' },
   ollama: { model: '', effort: 'off' },
   geminiKey: { model: '', effort: 'low' },
   gateway: { model: DEFAULT_GATEWAY_MODEL, effort: '' },
@@ -107,6 +107,10 @@ export function effortChoices(provider: ProviderModels, model: string): Choice[]
   if (provider.id === 'gemini') {
     const levels = [...new Set((provider.models ?? []).map(splitAgyModel).filter((m) => !model || m.base === model).map((m) => m.effort))]
       .filter((e) => e && EFFORT_INFO[e]);
+    if (!model) {
+      const autoLevels = levels.length ? (levels.includes('low') ? levels : ['low', ...levels]) : ['none', 'low', 'medium', 'high'];
+      return [EFFORT_INFO[''], ...autoLevels.map((e) => EFFORT_INFO[e])];
+    }
     return [EFFORT_INFO[''], ...levels.map((e) => EFFORT_INFO[e])];
   }
   if (provider.id === 'ollama') {

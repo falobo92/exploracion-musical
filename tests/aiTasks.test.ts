@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Track } from '@shared/types';
-import { buildPicksPrompt, cleanNote, JsonObjectStream, parseInfo, parsePicks, parseSuggestion, PicksReader, randomAngle, sanitizeJob, type PicksMeta } from '@shared/aiTasks';
+import {
+  buildInfoPrompt,
+  buildPicksPrompt,
+  cleanNote,
+  JsonObjectStream,
+  parseInfo,
+  parsePicks,
+  parseSuggestion,
+  parseTrackInfo,
+  PicksReader,
+  randomAngle,
+  sanitizeJob,
+  type PicksMeta,
+} from '@shared/aiTasks';
 import { claudeLimits, claudeUsage, codexLimitsFromLog, codexUsage } from '@shared/aiUsage';
 import { extractSpDc } from '@shared/spotifyCookie';
 import { dailySeries, startOfDay, totals, type UsageEntry } from '@/stores/aiUsage';
@@ -187,4 +200,76 @@ it('pide los dos intervalos correctos y admite una nota y menos canciones que el
   ].join('\n'));
   expect(result.story).toBe('Santiago en 2025.');
   expect(result.picks).toMatchObject([{ artist: 'Candelabro', year: '2025', debut: '2021' }]);
+});
+
+describe('esquema JSON fijo en streaming y ficha estructurada', () => {
+  it('PicksReader emite meta y cada pick incrementalmente antes de cerrarse el objeto raíz', () => {
+    const events: string[] = [];
+    const reader = new PicksReader(
+      (meta) => events.push(`meta:${meta.title}:${meta.countries.join(',')}:${(meta.regions ?? []).join(',')}`),
+      (pick, idx) => events.push(`pick:${idx}:${pick.artist}:${pick.city ?? ''}:${pick.genre ?? ''}`),
+    );
+    const head =
+      '{"title":"Post-punk de Valparaíso","interpretation":"Escena porteña oscura","location":{"countries":["CL"],"regions":["Valparaíso"]},"queries":["post punk valparaiso"],"tags":["post-punk"],"avoid":[],"picks":[';
+    const p1 = '{"artist":"Fiskales Ad-Hok","title":"Río Abajo","album":"Fiesta","year":"1998","debut":"","country":"CL","city":"Santiago de Chile","genre":"punk rock","why":"Guitarras crudas y bajo porteño"}';
+    const p2 = '{"artist":"Diavol Strâin","title":"Demencia","album":"Elegía","year":"2018","debut":"","country":"CL","city":"Valparaíso","genre":"darkwave","why":"Sintetizadores fríos de cerros"}';
+    const tail = '],"description":{"summary":"Resumen claro.","sound":"Sonido oscuro.","context":"Contexto porteño."}}';
+
+    reader.push(head);
+    expect(events).toEqual(['meta:Post-punk de Valparaíso:CL:Valparaíso']);
+
+    // Troceado dentro del primer pick: no se emite hasta cerrar su `}`.
+    reader.push(p1.slice(0, 40));
+    expect(events).toHaveLength(1);
+    reader.push(p1.slice(40) + ',');
+    expect(events).toHaveLength(2);
+    expect(events[1]).toBe('pick:0:Fiskales Ad-Hok:Santiago de Chile:punk rock');
+
+    // Segundo pick antes de que llegue description ni el cierre raíz `}`.
+    reader.push(p2);
+    expect(events).toHaveLength(3);
+    expect(events[2]).toBe('pick:1:Diavol Strâin:Valparaíso:darkwave');
+    expect(reader.story).toBe('');
+
+    reader.push(tail);
+    const plan = reader.plan('gemini-4');
+    expect(plan.regions).toEqual(['Valparaíso']);
+    expect(plan.picks[0]).toMatchObject({ album: 'Fiesta', city: 'Santiago de Chile', genre: 'punk rock' });
+    expect(plan.description).toEqual({ summary: 'Resumen claro.', sound: 'Sonido oscuro.', context: 'Contexto porteño.' });
+    expect(plan.story).toBe('Resumen claro.\n\nSonido oscuro.\n\nContexto porteño.');
+  });
+
+  it('PicksReader conserva meta y picks ya cerrados si el JSON se trunca', () => {
+    const reader = new PicksReader();
+    reader.push(
+      '{"title":"Cumbia peruana","interpretation":"Chicha","location":{"countries":["PE"],"regions":["Lima"]},"queries":["chicha peru"],"tags":["chicha"],"avoid":[],"picks":[{"artist":"Los Mirlos","title":"La Danza de los Mirlos","album":"","year":"1975","debut":"","country":"PE","city":"Moyobamba","genre":"cumbia amazónica","why":"Guitarra eléctrica selvática"},{"artist":"Juaneco"',
+    );
+    const plan = reader.plan();
+    expect(plan.title).toBe('Cumbia peruana');
+    expect(plan.countries).toEqual(['PE']);
+    expect(plan.picks).toHaveLength(1);
+    expect(plan.picks[0].city).toBe('Moyobamba');
+  });
+
+  it('parseTrackInfo lee JSON completo, envuelto en markdown, parcial y devuelve null para markdown plano', () => {
+    const prompt = buildInfoPrompt({ artist: 'Los Jaivas', title: 'Alturas de Machu Picchu', city: 'Viña del Mar', style: 'folk rock' });
+    expect(prompt).toContain('Viña del Mar');
+    expect(prompt).toContain('"similar"');
+
+    const full = parseTrackInfo(
+      '```json\n{"song":"Suite andina progresiva.","album":"Alturas de Machu Picchu (1981)","artist":"Banda nacida en Viña del Mar.","origin":{"country":"CL","city":"Viña del Mar"},"facts":["Grabada en París en 1981"],"similar":[{"artist":"Congreso","title":"Hijo del Sol Luminoso","country":"CL","why":"Fusión andina y rock progresivo"}]}\n```',
+    );
+    expect(full).toEqual({
+      song: 'Suite andina progresiva.',
+      album: 'Alturas de Machu Picchu (1981)',
+      artist: 'Banda nacida en Viña del Mar.',
+      origin: { countryCode: 'CL', city: 'Viña del Mar' },
+      facts: ['Grabada en París en 1981'],
+      similar: [{ artist: 'Congreso', title: 'Hijo del Sol Luminoso', countryCode: 'CL', why: 'Fusión andina y rock progresivo' }],
+    });
+
+    const partial = parseTrackInfo('{"song":"Texto parcial.","album":"Disco","artist":"Banda"');
+    expect(partial).toMatchObject({ song: 'Texto parcial.', album: 'Disco', artist: 'Banda' });
+    expect(parseTrackInfo('## La canción\nTexto en markdown sin JSON')).toBeNull();
+  });
 });

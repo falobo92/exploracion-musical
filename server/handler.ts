@@ -12,8 +12,8 @@ import {
   usingInitialPassword,
   type Session,
 } from './auth';
-import { AiError, aiAvailable, aiRun } from './ai';
-import { geminiRun, geminiStatus, removeGeminiKey, saveGeminiKey } from './gemini';
+import { AiError, aiAvailable, aiRun, aiStream } from './ai';
+import { geminiRun, geminiStatus, geminiStream, removeGeminiKey, saveGeminiKey } from './gemini';
 import { kv } from './store';
 import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
@@ -228,7 +228,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       }
     }
     if (path === '/api/ai/run' && method === 'POST') {
-      const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean }>(request, 16 * 1024);
+      const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean; stream?: boolean }>(request, 16 * 1024);
       const job = sanitizeJob(data?.job);
       if (!job) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
       const raw = (data?.choice ?? {}) as Record<string, unknown>;
@@ -236,6 +236,45 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         model: typeof raw.model === 'string' ? raw.model.slice(0, 80) : undefined,
         effort: typeof raw.effort === 'string' && /^[a-z]{0,10}$/.test(raw.effort) ? raw.effort : undefined,
       };
+      if (data?.stream) {
+        const enc = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            const send = (payload: unknown) => {
+              try {
+                controller.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
+              } catch {
+                // flujo cerrado por el cliente
+              }
+            };
+            const onDelta = (delta: string) => send({ delta });
+            try {
+              const result =
+                data.provider === 'gemini'
+                  ? await geminiStream(job, choice, onDelta, Boolean(data.fresh))
+                  : await aiStream(job, choice, ctx, onDelta, Boolean(data.fresh));
+              send({ result });
+            } catch (error) {
+              if (error instanceof AiError && error.refusal === 'billing') {
+                await kv().set(GATEWAY_BLOCKED, error.message, { ttlSec: 3600 }).catch(() => undefined);
+              }
+              const message = error instanceof Error ? error.message : String(error);
+              const code = error instanceof AiError ? error.code : /fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|timeout|aborted/i.test(message) ? 'NETWORK' : 'UPSTREAM';
+              send({ error: message, code });
+            } finally {
+              try {
+                controller.close();
+              } catch {
+                // ya cerrado
+              }
+            }
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform' },
+        });
+      }
       try {
         if (data?.provider === 'gemini') return json(await geminiRun(job, choice, Boolean(data.fresh)));
         return json(await aiRun(job, choice, ctx, Boolean(data?.fresh)));

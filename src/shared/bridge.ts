@@ -1,5 +1,6 @@
 import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
+import type { WikiOptions } from './wikipedia';
 import type {
   AccountsState,
   AiLimits,
@@ -114,7 +115,7 @@ export interface AtlasBridge {
 
   /** Conocimiento abierto (Wikipedia) para acompañar una exploración cuando no hay IA. */
   knowledge: {
-    summary(topic: string, lang?: string): Promise<KnowledgeSummary | null>;
+    summary(topic: string, options?: string | WikiOptions): Promise<KnowledgeSummary | null>;
   };
 
   player: {

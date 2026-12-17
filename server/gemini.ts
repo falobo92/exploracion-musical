@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { AiRunResult } from '../src/shared/types';
-import { SYSTEM_PROMPT, buildPrompt, jobKey, type AiChoice, type AiJob } from '../src/shared/aiTasks';
+import { SYSTEM_PROMPT, buildPrompt, jobKey, schemaFor, type AiChoice, type AiJob } from '../src/shared/aiTasks';
 import { AiError } from './ai';
 import { cached, cacheKey } from './cache';
 import { kv } from './store';
@@ -123,6 +123,27 @@ class GeminiCallError extends Error {
   ) {
     super(message);
   }
+}
+
+async function googleStream(key: string, path: string, init: { body: unknown; timeoutMs?: number }): Promise<ReadableStream<Uint8Array>> {
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(init.body),
+      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+    });
+  } catch (error) {
+    throw new AiError(`No se pudo hablar con Gemini (${error instanceof Error ? error.message : String(error)}).`, 'NETWORK');
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    const { kind, message } = classifyGemini(readError(res.status, text));
+    throw new GeminiCallError(kind, message);
+  }
+  if (!res.body) throw new GeminiCallError('other', 'Gemini no entregó flujo de respuesta.');
+  return res.body;
 }
 
 async function google(key: string, path: string, init: { body?: unknown; timeoutMs?: number } = {}): Promise<unknown> {
@@ -291,31 +312,104 @@ export function responseText(data: GenerateResponse): string {
 
 const THINKING = new Set(['low', 'high']);
 
-/** Primero con el nivel de razonamiento pedido; si el modelo no lo acepta, sin él. */
-function generationConfig(level: number, effort: string | undefined): Record<string, unknown> {
-  const config: Record<string, unknown> = { maxOutputTokens: 8192, temperature: 0.9 };
-  if (level === 0 && effort && THINKING.has(effort)) config.thinkingConfig = { thinkingLevel: effort };
+/** Primero con el nivel de razonamiento y esquema JSON pedidos; si el modelo no los acepta, sin ellos. */
+function generationConfig(
+  model: string,
+  level: number,
+  effort: string | undefined,
+  task: AiJob['task'],
+  schema: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const temperature = task === 'info' ? 0.35 : task === 'picks' ? 0.5 : 0.65;
+  const config: Record<string, unknown> = { maxOutputTokens: 8192, temperature };
+  if (schema) {
+    config.responseMimeType = 'application/json';
+    if (level === 0) config.responseJsonSchema = schema;
+  }
+  if (level === 0 && effort && THINKING.has(effort)) {
+    const ver = version(model);
+    if (ver >= 3) config.thinkingConfig = { thinkingLevel: effort };
+    else if (ver >= 2.5) config.thinkingConfig = { thinkingBudget: effort === 'high' ? 2048 : 0 };
+  }
   return config;
 }
 
-async function runWith(key: string, model: string, prompt: string, effort: string | undefined, deadline: number): Promise<AiRunResult> {
+async function runWith(
+  key: string,
+  model: string,
+  prompt: string,
+  effort: string | undefined,
+  task: AiJob['task'],
+  schema: Record<string, unknown> | undefined,
+  deadline: number,
+  onDelta?: (delta: string) => void,
+): Promise<AiRunResult> {
   const started = Date.now();
   let lastError: unknown;
   for (let level = 0; level < 2; level++) {
     const timeoutMs = deadline - Date.now();
     if (timeoutMs < 3000) break;
+    const body = {
+      systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: generationConfig(model, level, effort, task, schema),
+    };
     try {
-      const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, {
-        timeoutMs,
-        body: {
-          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: generationConfig(level, effort),
-        },
-      })) as GenerateResponse;
-      const usage = data.usageMetadata;
+      if (!onDelta) {
+        const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, { timeoutMs, body })) as GenerateResponse;
+        const usage = data.usageMetadata;
+        return {
+          text: responseText(data),
+          model,
+          ms: Date.now() - started,
+          usage: usage
+            ? { input: usage.promptTokenCount ?? 0, output: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0), cached: usage.cachedContentTokenCount }
+            : undefined,
+        };
+      }
+      const stream = await googleStream(key, `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { timeoutMs, body });
+      const reader = stream.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let text = '';
+      let usage: GenerateResponse['usageMetadata'];
+      let blockReason: string | undefined;
+      let finishReason: string | undefined;
+      const takeEvent = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) return;
+        const raw = trimmed.slice(5).trim();
+        if (!raw || raw === '[DONE]') return;
+        try {
+          const chunk = JSON.parse(raw) as GenerateResponse;
+          if (chunk.usageMetadata) usage = chunk.usageMetadata;
+          if (chunk.promptFeedback?.blockReason) blockReason = chunk.promptFeedback.blockReason;
+          const cand = chunk.candidates?.[0];
+          if (cand?.finishReason) finishReason = cand.finishReason;
+          const delta = (cand?.content?.parts ?? [])
+            .filter((p) => !p.thought)
+            .map((p) => p.text ?? '')
+            .join('');
+          if (delta) {
+            text += delta;
+            onDelta(delta);
+          }
+        } catch {
+          // trozo SSE incompleto o inválido: se ignora
+        }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const l of lines) takeEvent(l);
+      }
+      if (buf.trim()) takeEvent(buf);
+      if (!text) throw new GeminiCallError('other', `Gemini no devolvió una respuesta (${blockReason ?? finishReason ?? 'sin texto'}).`);
       return {
-        text: responseText(data),
+        text,
         model,
         ms: Date.now() - started,
         usage: usage
@@ -330,8 +424,7 @@ async function runWith(key: string, model: string, prompt: string, effort: strin
   throw lastError ?? new AiError('Gemini tardó demasiado en responder.', 'UPSTREAM');
 }
 
-/** Una tarea (canciones, nota, ficha o pregunta) con tu clave de Gemini. */
-export async function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh = false): Promise<AiRunResult> {
+async function runGemini(job: AiJob, choice: AiChoice | undefined, fresh = false, onDelta?: (delta: string) => void): Promise<AiRunResult> {
   const active = await activeKey();
   if (!active) throw new AiError('Pega tu clave gratis de Gemini en Ajustes → Inteligencia artificial.', 'UNSUPPORTED');
   let models: GeminiModel[];
@@ -344,15 +437,24 @@ export async function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh 
   const chain = modelChain(models, choice?.model);
   if (!chain.length) throw new AiError('Tu clave no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
   const prompt = buildPrompt(job);
+  const schema = schemaFor(job);
   // Las canciones cambian a propósito en cada pedido; notas y fichas se guardan.
   const run = async () => {
     const deadline = Date.now() + 52_000;
     let lastError: unknown;
     for (const model of chain) {
+      let emitted = false;
+      const forward = onDelta
+        ? (delta: string) => {
+            emitted = true;
+            onDelta(delta);
+          }
+        : undefined;
       try {
-        return await runWith(active.key, model, prompt, choice?.effort, deadline);
+        return await runWith(active.key, model, prompt, choice?.effort, job.task, schema, deadline, forward);
       } catch (error) {
         lastError = error;
+        if (emitted) break;
         // Sin cuota, saturado o retirado: se prueba el siguiente modelo de respaldo.
         if (!(error instanceof GeminiCallError && ['quota', 'busy', 'gone', 'denied'].includes(error.kind))) break;
         if (error.kind === 'gone') void listModels(active.key, true).catch(() => undefined);
@@ -365,7 +467,28 @@ export async function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh 
     throw lastError;
   };
   if (job.task === 'picks') return run();
-  return cached(cacheKey('run', `gemini:${chain[0]}`, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, run, { fresh });
+  return cached(
+    cacheKey('run', `gemini:${chain[0]}`, choice?.effort ?? '', jobKey(job)),
+    30 * 24 * 3600,
+    async () => {
+      const res = await run();
+      return res;
+    },
+    { fresh },
+  ).then((res) => {
+    if (onDelta && res.text) onDelta(res.text);
+    return res;
+  });
+}
+
+/** Una tarea (canciones, nota, ficha o pregunta) con tu clave de Gemini. */
+export function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh = false): Promise<AiRunResult> {
+  return runGemini(job, choice, fresh);
+}
+
+/** Igual que `geminiRun`, emitiendo cada fragmento en vivo por `onDelta`. */
+export function geminiStream(job: AiJob, choice: AiChoice | undefined, onDelta: (delta: string) => void, fresh = false): Promise<AiRunResult> {
+  return runGemini(job, choice, fresh, onDelta);
 }
 
 /** Solo para pruebas: olvida la clave leída hace poco. */

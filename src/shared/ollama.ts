@@ -12,7 +12,10 @@ export type FetchLike = (
 
 const BASE = 'http://127.0.0.1:11434';
 
-export async function ollamaModels(fetchFn: FetchLike): Promise<string[] | null> {
+let cachedTags: { at: number; models: string[] } | null = null;
+
+export async function ollamaModels(fetchFn: FetchLike, fresh = false): Promise<string[] | null> {
+  if (!fresh && cachedTags && Date.now() - cachedTags.at < 30_000) return cachedTags.models;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1500);
@@ -20,14 +23,16 @@ export async function ollamaModels(fetchFn: FetchLike): Promise<string[] | null>
     clearTimeout(timer);
     if (!res.ok) return null;
     const data = (await res.json()) as { models?: Array<{ name: string }> };
-    return (data.models ?? []).map((m) => m.name);
+    const models = (data.models ?? []).map((m) => m.name);
+    cachedTags = { at: Date.now(), models };
+    return models;
   } catch {
     return null;
   }
 }
 
 export async function ollamaStatus(fetchFn: FetchLike): Promise<AiProviderStatus> {
-  const models = await ollamaModels(fetchFn);
+  const models = await ollamaModels(fetchFn, true);
   return {
     id: 'ollama',
     label: 'Ollama',
@@ -55,7 +60,7 @@ export function ollamaThink(effort: string | undefined, model: string): boolean 
  */
 export async function ollamaRun(
   fetchFn: FetchLike,
-  input: { system: string; prompt: string; choice?: AiChoice; signal?: AbortSignal },
+  input: { system: string; prompt: string; choice?: AiChoice; schema?: Record<string, unknown>; temperature?: number; signal?: AbortSignal },
   onDelta?: (text: string) => void,
 ): Promise<AiRunResult> {
   const started = Date.now();
@@ -63,22 +68,28 @@ export async function ollamaRun(
   const wanted = input.choice?.model;
   const model = wanted && models?.includes(wanted) ? wanted : models?.[0];
   if (!model) throw new Error('Ollama no está abierto o no tiene modelos.');
-  const call = async (think: boolean | string | undefined) => {
+  const call = async (think: boolean | string | undefined, withSchema: boolean) => {
     const body: Record<string, unknown> = {
       model,
       stream: true,
-      options: { temperature: 0.8 },
+      options: { temperature: input.temperature ?? 0.55 },
       messages: [
         { role: 'system', content: input.system },
         { role: 'user', content: input.prompt },
       ],
     };
     if (think !== undefined) body.think = think;
+    if (withSchema && input.schema) body.format = input.schema;
     return fetchFn(`${BASE}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: input.signal });
   };
   const think = ollamaThink(input.choice?.effort, model);
-  let res = await call(think);
-  if (!res.ok && think !== undefined) res = await call(undefined);
+  let withSchema = Boolean(input.schema);
+  let res = await call(think, withSchema);
+  if (!res.ok && withSchema) {
+    withSchema = false;
+    res = await call(think, false);
+  }
+  if (!res.ok && think !== undefined) res = await call(undefined, withSchema);
   if (!res.ok) throw new Error(`Ollama respondió ${res.status}`);
 
   let text = '';

@@ -298,6 +298,38 @@ describe('Gemini con tu clave', () => {
     expect(res.status).toBe(502);
     expect((await res.json()).error).toMatch(/cuota gratis/);
   });
+
+  it('usa thinkingBudget en Gemini 2.5, responseJsonSchema en JSON y soporta streaming SSE en /api/ai/run', async () => {
+    const key = 'AIzaClaveStreamDePrueba11111111111111';
+    const models25 = { models: [{ name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] }] };
+    respond = (url) => {
+      if (url.includes('/models?')) return new Response(JSON.stringify(models25));
+      if (url.includes(':streamGenerateContent')) {
+        const sse = [
+          `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"title":"Chicha"' }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: ',"queries":["chicha peruana"]}' }] } }], usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40 } })}\n\n`,
+        ].join('');
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return googleError(500, 'unexpected');
+    };
+    const cookie = await signedIn();
+    await request('ai/gemini', { cookie, body: { action: 'save', key } });
+    const res = await request('ai/run', {
+      cookie,
+      body: { provider: 'gemini', job: picksJob('chicha'), choice: { effort: 'low' }, stream: true },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const bodyText = await res.text();
+    expect(bodyText).toContain('"delta":"{\\"title\\":\\"Chicha\\""');
+    expect(bodyText).toContain('"result":');
+    const streamCall = calls.find((c) => c.url.includes(':streamGenerateContent'))!.body!;
+    const genConfig = streamCall.generationConfig as Record<string, unknown>;
+    expect(genConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    expect(genConfig.responseMimeType).toBe('application/json');
+    expect(genConfig.responseJsonSchema).toBeTruthy();
+  });
 });
 
 describe('Gemini con clave: modelos para elegir', () => {

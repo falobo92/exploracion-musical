@@ -167,7 +167,15 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       areaCountries: (ids) => musicbrainz.areaCountries(ids),
     },
     knowledge: {
-      summary: (topic, lang) => cached(k('wiki', topic.trim().toLowerCase(), lang ?? 'es'), 14 * DAY, () => knowledge.summary(topic, lang), (v) => v !== null),
+      summary: (topic, options) => {
+        const opts = typeof options === 'string' ? { lang: options } : (options ?? {});
+        return cached(
+          k('wiki.v2', topic.trim().toLowerCase(), opts.lang ?? 'es', opts.kind ?? 'music', (opts.hint ?? '').trim().toLowerCase()),
+          14 * DAY,
+          () => knowledge.summary(topic, options),
+          (v) => v !== null,
+        );
+      },
     },
   };
 }

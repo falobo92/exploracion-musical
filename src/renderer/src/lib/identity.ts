@@ -1,6 +1,7 @@
 import type { AtlasBridge } from '@shared/bridge';
 import type { ArtistIdentity } from '@shared/types';
 import { IDENTIFY_BATCH, artistLookupKey } from '@shared/musicbrainz';
+import { countryForCity } from '@shared/cityCountry';
 import { countryByCode } from '@/data/countries';
 
 /**
@@ -121,8 +122,8 @@ const areas: Map<string, string | null> = (() => {
 function applyAreas(list: ArtistIdentity[]): boolean {
   let changed = false;
   for (const a of list) {
-    if (a.countryCode || !a.areaId) continue;
-    const code = areas.get(a.areaId);
+    if (a.countryCode) continue;
+    const code = (a.areaId ? areas.get(a.areaId) : undefined) ?? countryForCity(a.area);
     if (code) {
       a.countryCode = code;
       changed = true;

@@ -2,9 +2,9 @@ import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
 import type { AccountsState, AiProviderStatus, AiRunResult, PlaylistSummary, Track } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
-import { SYSTEM_PROMPT, buildPrompt } from '@shared/aiTasks';
+import { SYSTEM_PROMPT, buildPrompt, schemaFor } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
-import { call } from './api';
+import { call, callStream } from './api';
 import { IframePlayer } from './iframePlayer';
 
 /**
@@ -124,14 +124,26 @@ export function createWebBridge(): AtlasBridge {
           if (streamId) running.set(streamId, controller);
           try {
             if (provider !== 'ollama') {
-              return await call<AiRunResult>('ai/run', {
-                body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice },
-                signal: controller.signal,
-              });
+              const emit = (text: string) => streamId && deltaListeners.forEach((l) => l({ id: streamId, text }));
+              return await callStream<AiRunResult>(
+                'ai/run',
+                {
+                  body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice, stream: true },
+                  signal: controller.signal,
+                },
+                emit,
+              );
             }
             return await ollamaRun(
               (url, init) => fetch(url, init),
-              { system: SYSTEM_PROMPT, prompt: buildPrompt(job), choice, signal: controller.signal },
+              {
+                system: SYSTEM_PROMPT,
+                prompt: buildPrompt(job),
+                choice,
+                schema: schemaFor(job),
+                temperature: job.task === 'info' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65,
+                signal: controller.signal,
+              },
               (text) => streamId && deltaListeners.forEach((l) => l({ id: streamId, text })),
             );
           } finally {
@@ -148,7 +160,7 @@ export function createWebBridge(): AtlasBridge {
       limits: async () => null,
     },
     knowledge: {
-      summary: (topic, lang) => wikipediaSummary((url, init) => fetch(url, init), topic, lang).catch(() => null),
+      summary: (topic, options) => wikipediaSummary((url, init) => fetch(url, init), topic, options).catch(() => null),
     },
     player: {
       load: (id, o) => getPlayer().load(id, o),

@@ -34,6 +34,8 @@ export interface Track {
   spotifyUri?: string;
   /** País de origen del artista (ISO-3166 alfa-2), si se conoce con certeza. */
   countryCode?: string;
+  /** Ciudad o región de origen del artista, cuando se conoce. */
+  city?: string;
   /** País del contexto en que se encontró (la búsqueda o la escena); se usa si no se sabe el real. */
   countryHint?: string;
   /** Estilo o escena con el que se encontró. */
@@ -188,12 +190,22 @@ export const DEFAULT_GATEWAY_MODEL = GATEWAY_MODELS[0].id;
 export interface AiPick {
   artist: string;
   title: string;
+  album?: string;
   countryCode?: string;
+  city?: string;
+  genre?: string;
   year?: string;
   /** Inicio del proyecto, solo cuando se pide un artista emergente. */
   debut?: string;
   /** Por qué encaja, en una frase. */
   why?: string;
+}
+
+/** Descripción estructurada de la escena o criterio elegido. */
+export interface ExploreDescription {
+  summary: string;
+  sound: string;
+  context: string;
 }
 
 /** Lo que la IA entiende de una petición en lenguaje natural y cómo propone explorarla. */
@@ -204,17 +216,42 @@ export interface AiPlan {
   interpretation: string;
   /** Texto (2–4 párrafos breves) sobre el estilo, su país o el criterio de selección. */
   story: string;
+  /** Descripción estructurada en tres partes (origen de `story`). */
+  description?: ExploreDescription;
   /** Búsquedas útiles para YouTube Music. */
   queries: string[];
   /** Etiquetas de género en inglés (estilo MusicBrainz). */
   tags: string[];
   /** Países ISO-3166 alfa-2 relacionados. */
   countries: string[];
+  /** Regiones o ciudades clave de la escena. */
+  regions?: string[];
   /** Palabras que los títulos NO deberían tener (p. ej. "guitar" en "rock sin guitarras"). */
   avoid: string[];
   picks: AiPick[];
   /** Modelo que la escribió, si la herramienta lo dice («claude-opus-5-5», «gemini-3-flash»…). */
   model?: string;
+}
+
+/** Canción parecida sugerida dentro de la ficha «Sobre la canción». */
+export interface TrackInfoSimilar {
+  artist: string;
+  title: string;
+  countryCode?: string;
+  why?: string;
+}
+
+/** Ficha estructurada de una canción («Sobre la canción»). */
+export interface TrackInfoData {
+  song: string;
+  album?: string;
+  artist: string;
+  origin?: {
+    countryCode?: string;
+    city?: string;
+  };
+  facts: string[];
+  similar: TrackInfoSimilar[];
 }
 
 /** Tokens que gastó una llamada a la IA (lo que informe cada herramienta). */

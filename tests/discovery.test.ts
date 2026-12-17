@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AtlasBridge } from '@shared/bridge';
 import type { ArtistIdentity, Track } from '@shared/types';
 import { artistLookupKey } from '@shared/musicbrainz';
@@ -56,7 +56,7 @@ describe('describeCriteria', () => {
 const who = (name: string, countryCode?: string, extra: Partial<ArtistIdentity> = {}): ArtistIdentity => ({ name, countryCode, tags: [], score: 100, ...extra });
 
 function fakeBridge(
-  overrides: { search?: (q: string) => Track[]; artists?: Record<string, ArtistIdentity[]>; areas?: Record<string, string | null> } = {},
+  overrides: { search?: (q: string, options?: { limit?: number; kinds?: Array<'song' | 'video'> }) => Track[]; artists?: Record<string, ArtistIdentity[]>; areas?: Record<string, string | null> } = {},
 ): AtlasBridge & { queries: string[] } {
   const queries: string[] = [];
   const reject = async () => {
@@ -67,10 +67,10 @@ function fakeBridge(
     queries,
     accounts: { get: reject, login: reject, logout: reject, spotifyCookie: reject, onChange: () => () => undefined },
     ytm: {
-      search: async (q: string) => {
+      search: async (q: string, options?: { limit?: number; kinds?: Array<'song' | 'video'> }) => {
         queries.push(q);
         return (
-          overrides.search?.(q) ?? [
+          overrides.search?.(q, options) ?? [
             t('yt:a', 'Los Mirlos', 'La Danza del Petrolero', { videoId: 'a', durationSec: 228, kind: 'song' }),
             t('yt:b', 'Juaneco y su Combo', 'Vacilando con Ayahuasca', { videoId: 'b', durationSec: 190, kind: 'song' }),
             t('yt:c', 'Selector', 'Cumbia Amazónica Mix 1 hora', { videoId: 'c', durationSec: 3600, kind: 'video' }),
@@ -470,5 +470,40 @@ describe('búsquedas que antes fallaban', () => {
     expect(tracks.map((x) => x.videoId).sort()).toEqual(['1', '2']);
     expect(tracks.every((x) => x.countryCode === undefined)).toBe(true);
     expect(log.unchecked + log.unverified).toBeGreaterThan(0);
+  });
+
+  it('resolveOnYouTube busca canción y vídeo en una sola llamada', async () => {
+    const calls: Array<Array<'song' | 'video'> | undefined> = [];
+    const bridge = fakeBridge({
+      search: (_q, opts) => {
+        calls.push(opts?.kinds);
+        return [song('v1', 'Los Tres', 'La espada y la pared')];
+      },
+    });
+    const found = await resolveOnYouTube(bridge, 'Los Tres', 'La espada y la pared');
+    expect(found).toMatchObject({ videoId: 'v1' });
+    expect(calls).toEqual([['song', 'video']]);
+  });
+
+  it('sin filtro de país ni época, no bloquea esperando a MusicBrainz y conserva ciudad y género de la IA', async () => {
+    const mbIdentify = vi.fn(async () => ({}));
+    const bridge = fakeBridge({
+      search: () => [song('a1', 'Diavol Strain', 'Demencia')],
+    });
+    bridge.musicbrainz.identify = mbIdentify;
+    const { tracks } = await discover(
+      { ...EMPTY_CRITERIA, text: 'darkwave latino', popularity: 'any', count: 5 },
+      {
+        bridge,
+        accounts,
+        ai: {
+          run: async ({ onPick }) => {
+            onPick({ artist: 'Diavol Strain', title: 'Demencia', countryCode: 'CL', city: 'Valparaíso', genre: 'darkwave', why: 'Escena porteña' });
+          },
+        },
+      },
+    );
+    expect(mbIdentify).not.toHaveBeenCalled();
+    expect(tracks[0]).toMatchObject({ countryCode: 'CL', city: 'Valparaíso', style: 'darkwave', about: 'darkwave · Valparaíso' });
   });
 });

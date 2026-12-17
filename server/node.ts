@@ -52,6 +52,19 @@ export default async function nodeHandler(req: IncomingMessage, res: ServerRespo
     });
     const setCookies = response.headers.getSetCookie();
     if (setCookies.length) res.setHeader('Set-Cookie', setCookies);
+    if (response.headers.get('content-type')?.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        res.end();
+      }
+      return;
+    }
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
     console.error('[api]', error);

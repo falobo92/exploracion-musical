@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { shell } from 'electron';
 import { encodeBridgeError } from '@shared/bridge';
-import { SYSTEM_PROMPT, buildPrompt, type AiChoice, type AiJob } from '@shared/aiTasks';
+import { SYSTEM_PROMPT, buildPrompt, schemaFor, type AiChoice, type AiJob, type AiTaskId } from '@shared/aiTasks';
 import type { AiLimits, AiProviderId, AiProviderStatus, AiRunResult, AiStatus, AiUsage } from '@shared/types';
-import { agyModelId, cliArgs, modelLabel, parseAgyModels, readableDetail, rejectedModel } from '@shared/aiModels';
+import { agyModelId, cliArgs, modelLabel, parseAgyModels, readableDetail, rejectedModel, splitAgyModel } from '@shared/aiModels';
 import { claudeLimits, claudeUsage, codexLimits, codexLimitsFromLog, codexUsage, geminiCliUsage } from '@shared/aiUsage';
 
 /**
@@ -464,7 +464,25 @@ interface RunContext {
   key: string;
   cwd: string;
   onDelta: (text: string) => void;
+  schemaFile?: string;
 }
+
+const schemaCache = new Map<string, string>();
+
+/** Guarda el esquema JSON de la tarea en la carpeta temporal para pasarlo por ruta a las CLI. */
+async function schemaFileFor(cwd: string, job: AiJob): Promise<string | undefined> {
+  const schema = schemaFor(job);
+  if (!schema) return undefined;
+  const cacheKey = `${cwd}:${job.task}`;
+  const existing = schemaCache.get(cacheKey);
+  if (existing && existsSync(existing)) return existing;
+  const file = path.join(cwd, `schema-${job.task}.json`);
+  await fs.writeFile(file, JSON.stringify(schema), 'utf8');
+  schemaCache.set(cacheKey, file);
+  return file;
+}
+
+const UNKNOWN_FLAG_RE = /unknown (?:option|flag|argument)|unrecognized|unexpected argument|invalid (?:value|choice|argument)|--effort|--model|--no-chrome|--ephemeral|--ignore-rules|--output-schema|--json-schema|--disable-slash-commands|stream-json|partial/i;
 
 /** Lee la salida línea por línea mientras llega. */
 function lineReader(onLine: (line: string) => void): { push(chunk: string): void; end(): void } {
@@ -501,6 +519,7 @@ async function runClaude(bin: string, prompt: string, choice: AiChoice | undefin
     '--no-session-persistence',
     '--disable-slash-commands',
     '--strict-mcp-config',
+    ...(attempt === 0 ? ['--no-chrome'] : []),
     '--system-prompt', SYSTEM_PROMPT,
     ...(attempt === 0 ? cliArgs('claude', choice) : []),
   ];
@@ -532,7 +551,7 @@ async function runClaude(bin: string, prompt: string, choice: AiChoice | undefin
 
   if (!res) {
     const detail = out.stderr || out.stdout;
-    if (attempt < 2 && /unknown option|unrecognized|invalid (?:value|choice|argument)|--effort|--model|partial/i.test(detail)) {
+    if (attempt < 2 && UNKNOWN_FLAG_RE.test(detail)) {
       return runClaude(bin, prompt, choice, ctx, attempt + 1);
     }
     if (AUTH_RE.test(detail)) throw notLoggedIn('Claude', detail);
@@ -663,10 +682,13 @@ class ModelRejected extends Error {
 /** El modelo que sí funcionó con tu cuenta después de un rechazo (dura lo que la app esté abierta). */
 let codexWorking: string | undefined;
 
-async function runCodex(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
+async function runCodex(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext, compat = false): Promise<AiRunResult> {
   const started = Date.now();
   const file = path.join(ctx.cwd, `answer-${randomUUID()}.txt`);
-  const args = ['exec', ...cliArgs('chatgpt', choice), '--json', '--output-last-message', file, '--skip-git-repo-check', '-s', 'read-only', '-C', ctx.cwd, '-'];
+  const fastFlags = compat
+    ? []
+    : ['--ephemeral', '--ignore-rules', ...(ctx.schemaFile ? ['--output-schema', ctx.schemaFile] : [])];
+  const args = ['exec', ...cliArgs('chatgpt', choice), ...fastFlags, '--json', '--output-last-message', file, '--skip-git-repo-check', '-s', 'read-only', '-C', ctx.cwd, '-'];
   const output = new CodexOutput(ctx.onDelta);
   let error = '';
   let used: string | undefined;
@@ -709,8 +731,11 @@ async function runCodex(bin: string, prompt: string, choice: AiChoice | undefine
   if (rejected !== null) throw new ModelRejected(rejected || choice?.model || codexModel() || '');
   if (/not logged in|codex login|unauthorized|\b401\b/i.test(detail)) throw notLoggedIn('ChatGPT', detail);
   if (LIMIT_RE.test(detail)) throw limitReached('ChatGPT', planLimits);
+  if (!compat && UNKNOWN_FLAG_RE.test(detail)) {
+    return runCodex(bin, prompt, choice, ctx, true);
+  }
   if (choice?.effort && /(?:reasoning[_ ]effort|effort).*(?:not supported|unsupported|invalid)|(?:unsupported|invalid).*effort/i.test(detail)) {
-    return runCodex(bin, prompt, { ...choice, effort: undefined }, ctx);
+    return runCodex(bin, prompt, { ...choice, effort: undefined }, ctx, compat);
   }
   throw upstream('ChatGPT', detail || 'Codex terminó sin entregar una respuesta. Revisa el modelo y la conexión en Ajustes.');
 }
@@ -751,15 +776,114 @@ function jsonIn(text: string): Record<string, unknown> | null {
   return start >= 0 && end > start ? tryJson(text.slice(start, end + 1)) : null;
 }
 
-async function runAgy(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext): Promise<AiRunResult> {
+/** Extrae texto nuevo de un evento `stream-json` de Antigravity CLI. */
+function agyStreamText(event: Record<string, unknown>): { delta?: string; snapshot?: string; model?: string; stats?: unknown; error?: unknown } {
+  const model = typeof event.model === 'string' ? event.model : undefined;
+  const stats = event.stats;
+  const error = event.error;
+  if (event.type === 'stream_event') {
+    const inner = event.event as { delta?: { text?: unknown }; text?: unknown } | undefined;
+    const d = typeof inner?.delta?.text === 'string' ? inner.delta.text : typeof inner?.text === 'string' ? inner.text : undefined;
+    return { delta: d, model, stats, error };
+  }
+  if (event.type === 'content_block_delta' || event.type === 'text_delta' || event.type === 'message.delta') {
+    const d = (event.delta as { text?: unknown } | undefined)?.text ?? event.delta ?? event.text;
+    if (typeof d === 'string') return { delta: d, model, stats, error };
+  }
+  if (typeof event.delta === 'string') return { delta: event.delta, model, stats, error };
+  if (typeof event.response === 'string') return { snapshot: event.response, model, stats, error };
+  if (typeof event.result === 'string') return { snapshot: event.result, model, stats, error };
+  const msg = event.message as { role?: string; content?: unknown } | undefined;
+  if (msg?.role === 'assistant' || event.type === 'assistant' || event.type === 'message') {
+    const content = msg?.content ?? event.content;
+    if (typeof content === 'string') return { snapshot: content, model, stats, error };
+    if (Array.isArray(content)) {
+      const joined = content.map((p) => (p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string' ? (p as { text: string }).text : '')).join('');
+      if (joined) return { snapshot: joined, model, stats, error };
+    }
+  }
+  return { model, stats, error };
+}
+
+const AGY_EFFORT_CLI = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+async function runAgy(bin: string, prompt: string, choice: AiChoice | undefined, ctx: RunContext, attempt = 0): Promise<AiRunResult> {
   const started = Date.now();
   const catalog = choice?.model ? (agyCatalog?.models.length ? agyCatalog.models : (await agyModels(bin)).models) : [];
   const slug = agyModelId(choice, catalog);
+  const effort = choice?.effort && AGY_EFFORT_CLI.has(choice.effort) && (!slug || !splitAgyModel(slug).effort) ? choice.effort : undefined;
+  const stream = attempt === 0;
   // El texto va en -p y la entrada se cierra enseguida: sin terminal, agy no debe esperar nada.
-  const args = ['-p', `${SYSTEM_PROMPT}\n\n${prompt}`, '--output-format', 'json', ...(slug ? ['--model', slug] : [])];
-  const out = await run(bin, args, { timeoutMs: RUN_TIMEOUT, cwd: ctx.cwd, key: ctx.key });
+  const args = [
+    '-p',
+    `${SYSTEM_PROMPT}\n\n${prompt}`,
+    '--output-format',
+    stream ? 'stream-json' : 'json',
+    ...(stream ? ['--disable-slash-commands'] : []),
+    ...(stream && ctx.schemaFile ? ['--json-schema', ctx.schemaFile] : []),
+    ...(stream && effort ? ['--effort', effort] : []),
+    ...(slug ? ['--model', slug] : []),
+  ];
+
+  let streamedText = '';
+  let used: string | undefined;
+  let stats: unknown;
+  let streamErr: unknown;
+  const reader = lineReader((line) => {
+    const event = tryJson(line);
+    if (!event) return;
+    const part = agyStreamText(event);
+    if (part.model) used ??= part.model;
+    if (part.stats) stats = part.stats;
+    if (part.error) streamErr = part.error;
+    if (part.delta) {
+      streamedText += part.delta;
+      ctx.onDelta(part.delta);
+    } else if (part.snapshot) {
+      if (part.snapshot.startsWith(streamedText)) {
+        const extra = part.snapshot.slice(streamedText.length);
+        streamedText = part.snapshot;
+        if (extra) ctx.onDelta(extra);
+      } else if (!streamedText) {
+        streamedText = part.snapshot;
+        ctx.onDelta(part.snapshot);
+      }
+    }
+  });
+
+  const out = await run(bin, args, {
+    timeoutMs: RUN_TIMEOUT,
+    cwd: ctx.cwd,
+    key: ctx.key,
+    onStdout: stream ? (c) => reader.push(c) : undefined,
+  });
+  reader.end();
+
+  if (stream) {
+    if (streamedText.trim()) {
+      agySession = true;
+      return {
+        text: streamedText,
+        model: used ?? slug ?? mainModel((stats as Record<string, unknown> | undefined)?.models),
+        usage: geminiCliUsage(stats),
+        ms: Date.now() - started,
+      };
+    }
+    const errText = typeof streamErr === 'string' ? streamErr : streamErr && typeof streamErr === 'object' ? JSON.stringify(streamErr) : '';
+    const detail = [errText, out.stderr, out.stdout].filter(Boolean).join(' ').trim();
+    if (AUTH_RE.test(detail)) {
+      agySession = false;
+      agyCatalog = null;
+      throw notLoggedIn('Gemini', detail);
+    }
+    if (LIMIT_RE.test(detail)) throw limitReached('tu cuenta de Google en Antigravity');
+    if (UNKNOWN_FLAG_RE.test(detail) || !out.timedOut) {
+      return runAgy(bin, prompt, choice, ctx, 1);
+    }
+  }
+
   const data = jsonIn(out.stdout);
-  const used = (data && typeof data.model === 'string' ? data.model : undefined) ?? slug ?? mainModel((data?.stats as Record<string, unknown> | undefined)?.models);
+  used = (data && typeof data.model === 'string' ? data.model : undefined) ?? slug ?? mainModel((data?.stats as Record<string, unknown> | undefined)?.models);
   const response = data && typeof data.response === 'string' ? data.response : '';
   if (response.trim()) {
     agySession = true;
@@ -783,12 +907,19 @@ async function runAgy(bin: string, prompt: string, choice: AiChoice | undefined,
 
 const ollamaAborts = new Map<string, AbortController>();
 
-export type OllamaRunner = (system: string, prompt: string, choice: AiChoice | undefined, signal: AbortSignal, onDelta: (t: string) => void) => Promise<AiRunResult>;
+export type OllamaRunner = (
+  system: string,
+  prompt: string,
+  choice: AiChoice | undefined,
+  signal: AbortSignal,
+  onDelta: (t: string) => void,
+  options?: { schema?: Record<string, unknown>; temperature?: number; task?: AiTaskId },
+) => Promise<AiRunResult>;
 
 /**
- * Ejecuta una tarea con la IA elegida. El texto llega por partes en `onDelta` (Claude y Ollama
- * token a token; Codex y Antigravity al terminar) y al final se devuelve completo, con el modelo
- * que respondió, los tokens y, si la herramienta los da, los límites de tu plan.
+ * Ejecuta una tarea con la IA elegida. El texto llega por partes en `onDelta` (token a token
+ * cuando la herramienta lo soporta) y al final se devuelve completo, con el modelo que
+ * respondió, los tokens y, si la herramienta los da, los límites de tu plan.
  */
 export async function aiRun(
   provider: AiProviderId,
@@ -800,12 +931,14 @@ export async function aiRun(
 ): Promise<AiRunResult> {
   const key = streamId && /^[\w-]{4,64}$/.test(streamId) ? streamId : `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const prompt = buildPrompt(job);
+  const schema = schemaFor(job);
+  const temperature = job.task === 'info' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65;
   if (provider === 'ollama') {
     const controller = new AbortController();
     ollamaAborts.set(key, controller);
     if (cancelRequested.has(key)) controller.abort();
     try {
-      return await ollama(SYSTEM_PROMPT, prompt, choice, controller.signal, onDelta);
+      return await ollama(SYSTEM_PROMPT, prompt, choice, controller.signal, onDelta, { schema, temperature, task: job.task });
     } catch (error) {
       if (controller.signal.aborted) throw new Error(encodeBridgeError('UNKNOWN', 'cancelado'));
       throw new Error(encodeBridgeError('UPSTREAM', `Ollama: ${error instanceof Error ? error.message : String(error)}`));
@@ -818,7 +951,9 @@ export async function aiRun(
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));
   try {
-    const ctx: RunContext = { key, cwd: await emptyDir(), onDelta };
+    const cwd = await emptyDir();
+    const schemaFile = provider === 'claude' ? undefined : await schemaFileFor(cwd, job).catch(() => undefined);
+    const ctx: RunContext = { key, cwd, onDelta, schemaFile };
     if (cancelRequested.has(key)) throw cancelledError();
     if (provider === 'claude') return await runClaude(bin, prompt, choice, ctx);
     if (provider === 'chatgpt') return await runCodexFallback(bin, prompt, choice, ctx);

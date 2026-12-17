@@ -6,7 +6,7 @@ import type { AiProviderId, PlayerCommand, PlayerState, Rect, ServiceId, Track }
 import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
-import { wikipediaSummary } from '@shared/wikipedia';
+import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikipedia';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { getServicesSession } from './session';
 import { YouTubeService } from './youtube';
@@ -125,7 +125,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
   const ollama = () => ollamaStatus(nodeFetch);
-  const ollamaRunner: OllamaRunner = (system, prompt, choice, signal, onDelta) => ollamaRun(nodeFetch, { system, prompt, choice, signal }, onDelta);
+  const ollamaRunner: OllamaRunner = (system, prompt, choice, signal, onDelta, options) =>
+    ollamaRun(nodeFetch, { system, prompt, choice, schema: options?.schema, temperature: options?.temperature, signal }, onDelta);
 
   /** El texto de la IA se manda a la interfaz agrupado (cada 40 ms), no token a token. */
   const pendingDeltas = new Map<string, string>();
@@ -194,8 +195,21 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'ai.cancel': (streamId: string) => aiCancel(String(streamId)),
     'ai.limits': (provider: AiProviderId) => aiLimits(provider),
 
-    'knowledge.summary': (topic: string, lang?: string) =>
-      wikipediaSummary((url, init) => net.fetch(url, init), topic, lang, userAgent).catch(() => null),
+    'knowledge.summary': (topic: string, rawOptions?: string | WikiOptions) => {
+      const cleanTopic = typeof topic === 'string' ? topic.slice(0, 160) : '';
+      let opts: WikiOptions = {};
+      if (typeof rawOptions === 'string') {
+        if (/^[a-z]{2,3}$/.test(rawOptions)) opts = { lang: rawOptions };
+      } else if (rawOptions && typeof rawOptions === 'object') {
+        const kinds = new Set<WikiKind>(['artist', 'country', 'music', 'instrument']);
+        opts = {
+          lang: typeof rawOptions.lang === 'string' && /^[a-z]{2,3}$/.test(rawOptions.lang) ? rawOptions.lang : undefined,
+          kind: kinds.has(rawOptions.kind as WikiKind) ? rawOptions.kind : undefined,
+          hint: typeof rawOptions.hint === 'string' ? rawOptions.hint.slice(0, 80) : undefined,
+        };
+      }
+      return wikipediaSummary((url, init) => net.fetch(url, init), cleanTopic, opts, userAgent).catch(() => null);
+    },
 
     'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
     'player.play': () => player.play(),

@@ -58,7 +58,7 @@ const bridge: AtlasBridge = {
     limits: (provider) => invoke('ai.limits', provider),
   },
   knowledge: {
-    summary: (topic, lang) => invoke('knowledge.summary', topic, lang),
+    summary: (topic, options) => invoke('knowledge.summary', topic, options),
   },
   player: {
     load: (videoId, options) => invoke('player.load', videoId, options),

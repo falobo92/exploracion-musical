@@ -10,7 +10,7 @@ import { yearLabel } from '@shared/searchIntent';
 import { IDENTIFY_BATCH, artistLookupKey } from '@shared/musicbrainz';
 import { decodeBridgeError } from '@shared/bridge';
 import { relevance, releaseFits } from './relevance';
-import { chooseIdentity, describeArtist, genresOf, identifyArtists, identityKey, resolveAreaCountries } from './identity';
+import { chooseIdentity, describeArtist, genresOf, identifyArtists, identityKey, knownIdentities, resolveAreaCountries } from './identity';
 
 /**
  * Motor de exploración sin claves.
@@ -162,24 +162,18 @@ function annotate(tracks: Track[], extra: Partial<Track>): Track[] {
 }
 
 /**
- * Busca en YouTube Music la canción exacta (artista + título). El artista tiene que coincidir:
- * un tema con el mismo nombre de otra persona no sirve.
+ * Busca en YouTube Music la canción exacta (artista + título) en una sola llamada paralela
+ * de canciones y vídeos. `bestRecording` prioriza siempre las canciones oficiales de catálogo.
  */
 export async function resolveOnYouTube(
   bridge: AtlasBridge,
   artist: string,
   title: string,
   exclude?: ReadonlySet<string>,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
 ): Promise<Track | null> {
-  const search = async (kind: 'song' | 'video') => {
-    const tracks = await bridge.ytm.search(`${artist} ${title}`, { limit: 8, kinds: [kind] });
-    return bestRecording(tracks.filter((t) => isSingleTrack(t) && !exclude?.has(t.videoId ?? '')), artist, title);
-  };
-  // Normalmente basta el catálogo. Los vídeos solo se consultan si falta la canción.
-  const song = await search('song').catch(() => null);
-  if (song || signal?.aborted) return song;
-  return search('video');
+  const tracks = await bridge.ytm.search(`${artist} ${title}`, { limit: 12, kinds: ['song', 'video'] });
+  return bestRecording(tracks.filter((t) => isSingleTrack(t) && !exclude?.has(t.videoId ?? '')), artist, title);
 }
 
 async function trackForArtist(bridge: AtlasBridge, artist: MusicBrainzArtist): Promise<Track | null> {
@@ -434,17 +428,9 @@ async function within(task: Promise<unknown>, ms: number, signal?: AbortSignal):
   }
 }
 
-/** Se cumple cuando `test` da verdadero (se mira cada 200 ms) o al cancelar. */
-function until(test: () => boolean, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const id = setInterval(tick, 200);
-    function tick() {
-      if (!signal.aborted && !test()) return;
-      clearInterval(id);
-      resolve();
-    }
-    tick();
-  });
+function describeAiPick(pick: AiPick): string | undefined {
+  const parts = [pick.genre, pick.city, pick.debut ? `desde ${pick.debut}` : ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
 }
 
 /** ¿Encaja una canción propuesta por la IA en la popularidad pedida? Solo se descarta con datos claros. */
@@ -518,8 +504,9 @@ export async function discover(
   const errors: unknown[] = [];
   const progress = (m: string) => { if (!signal.aborted) ctx.onProgress?.(m); };
   const perArtist = count <= 12 ? 1 : 2;
-  /** Mientras la IA escribe, solo se muestran sus canciones (lo demás completa al final). */
+  /** Mientras la IA escribe, solo se muestran sus canciones (salvo si tarda más de 3.5 s sin entregar ninguna). */
   let aiRunning = Boolean(ctx.ai);
+  let showFastWhileWaiting = false;
   const aiTier = (): Track[] => aiSlots.filter((t): t is Track => t !== null && t !== undefined);
 
   /** skip = no se sabe quién es y no hay cómo comprobarlo (canal, recopilación o vídeo subido por alguien). */
@@ -557,7 +544,8 @@ export async function discover(
     if (!chosen) return t;
     const about = (chosen.ambiguous ? undefined : describeArtist(chosen.identity)) ?? t.about;
     const countryCode = chosen.certain ? chosen.identity.countryCode ?? t.countryCode : t.countryCode;
-    return { ...t, about, countryCode };
+    const city = (!chosen.ambiguous ? chosen.identity.area : undefined) ?? t.city;
+    return { ...t, about, countryCode, city };
   };
   const allGroups = () => [aiTier(), ...front, ...groups];
   const relevant = (t: Track) => {
@@ -572,7 +560,7 @@ export async function discover(
     return rules.fitsArtist(known, Boolean(pick), pick?.debut);
   };
   /** La IA primero, en su orden; después lo que sugirió buscar; al final las búsquedas propias. */
-  const tiers = (): Track[][][] => (aiRunning && !rules.focused ? [[aiTier()]] : [[aiTier()], front, groups]);
+  const tiers = (): Track[][][] => (aiRunning && !rules.focused && (!showFastWhileWaiting || aiTier().length > 0) ? [[aiTier()]] : [[aiTier()], front, groups]);
   const merged = (keep: (t: Track) => boolean): Track[] =>
     mergeResults([tiers().flatMap((tier) => mergeResults(tier.map((g) => g.filter((t) => keep(t) && relevant(t))), count * 3, perArtist))], count * 3, perArtist);
 
@@ -625,6 +613,23 @@ export async function discover(
   const pendingNames: string[] = [];
   let identifying: Promise<unknown> = Promise.resolve();
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  const enoughWaiters = new Set<() => void>();
+  const notifyEnough = () => {
+    for (const checkReady of enoughWaiters) checkReady();
+  };
+  const waitUntilEnough = (test: () => boolean) => {
+    if (test() || signal.aborted) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const checkReady = () => {
+        if (!signal.aborted && !test()) return;
+        enoughWaiters.delete(checkReady);
+        signal.removeEventListener('abort', checkReady);
+        resolve();
+      };
+      enoughWaiters.add(checkReady);
+      signal.addEventListener('abort', checkReady, { once: true });
+    });
+  };
   // Como mucho dos lotes de esta búsqueda en la cola de MusicBrainz: si se cancela, el resto ni sale.
   let lanes = 2;
   const waiting: Array<() => void> = [];
@@ -645,6 +650,7 @@ export async function discover(
           onChunk: (found) => {
             if (signal.aborted) return;
             for (const [k, v] of found) if (!identities.has(k)) identities.set(k, v);
+            notifyEnough();
             emit();
           },
         });
@@ -655,6 +661,9 @@ export async function discover(
     identifying = Promise.all([identifying, batch]);
   };
   const requestIdentity = (tracks: Track[]) => {
+    // Prehidratar síncronamente desde la caché local de identidades: 0 ms para artistas conocidos.
+    const cached = knownIdentities(tracks.map((t) => t.artist));
+    for (const [k, v] of cached) if (!identities.has(k)) identities.set(k, v);
     for (const t of tracks) {
       if (t.origin === 'musicbrainz' || queued.size >= 80) continue;
       const key = identityKey(t.artist);
@@ -663,7 +672,7 @@ export async function discover(
       pendingNames.push(t.artist);
       if (pendingNames.length === IDENTIFY_BATCH) flushIdentities();
     }
-    if (pendingNames.length && !flushTimer) flushTimer = setTimeout(flushIdentities, 650);
+    if (pendingNames.length && !flushTimer) flushTimer = setTimeout(flushIdentities, 250);
   };
 
   const push = (incoming: Track[], priority = false) => {
@@ -852,23 +861,30 @@ export async function discover(
     return jobs;
   };
 
+  let fastFallbackTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     // ── 1) Búsquedas rápidas por reglas (y, sin IA, todas las fuentes) ──
     const fast: Array<Promise<void>> = targets.map((target) =>
       searchJob(target.query, { countryHint: target.countryCode, style: target.label, origin: 'ytm-search' }, perTarget + (wide ? 14 : 8)),
     );
     if (!ctx.ai || rules.focused) fast.push(...wideSources());
-    const fastDone = within(Promise.all(fast), 8500, signal);
+    const fastDone = within(Promise.all(fast), 6000, signal);
 
     // ── 2) Tu IA: cada canción se busca en YouTube Music en cuanto la escribe ──
     let aiJob: Promise<void> = Promise.resolve();
     if (ctx.ai) {
       progress('Tu IA está eligiendo las canciones…');
+      fastFallbackTimer = setTimeout(() => {
+        if (aiRunning && !aiTier().length && !signal.aborted) {
+          showFastWhileWaiting = true;
+          emit();
+        }
+      }, 3500);
       const resolving: Array<Promise<void>> = [];
       let active = 0;
       const waiting: Array<() => void> = [];
       const slot = async <T>(fn: () => Promise<T>): Promise<T> => {
-        if (active >= 6) await new Promise<void>((resolve) => waiting.push(resolve));
+        if (active >= 8) await new Promise<void>((resolve) => waiting.push(resolve));
         active++;
         try {
           return await fn();
@@ -901,8 +917,12 @@ export async function discover(
                   if (signal.aborted || !base) return;
                   const track: Track = {
                     ...base,
+                    album: base.album || pick.album,
                     countryCode: strict.length ? base.countryCode : base.countryCode ?? pick.countryCode,
                     countryHint: pick.countryCode ?? base.countryHint,
+                    city: pick.city ?? base.city,
+                    style: pick.genre ?? base.style,
+                    about: describeAiPick(pick) ?? base.about,
                     year: base.year || pick.year,
                     estimatedYear: !base.year && Boolean(pick.year),
                     note: pick.why,
@@ -927,15 +947,16 @@ export async function discover(
         } catch (error) {
           errors.push(error);
         }
-        await within(Promise.all(resolving), 10_000, signal);
+        await within(Promise.all(resolving), 6000, signal);
         aiRunning = false;
+        clearTimeout(fastFallbackTimer);
         check(signal);
         // ¿Faltan canciones (o la IA falló)? Ahora sí, el resto de fuentes.
         const need = count - finalize().length;
         if (need > 0) {
           progress('Completando la selección…');
           if (needsIdentity) requestIdentity(allGroups().flat());
-          await within(Promise.all([...aiQueries, ...(need > count / 3 || !log.aiVerified ? wideSources() : [])]), 6000, signal);
+          await within(Promise.all([...aiQueries, ...(need > count / 3 || !log.aiVerified ? wideSources() : [])]), 4500, signal);
         }
         emit();
       })();
@@ -947,7 +968,25 @@ export async function discover(
     check(signal);
     aiRunning = false;
 
-    // ── 2b) País: termina de comprobar los artistas pendientes (con tiempo máximo) ──
+    const collectFameDoubts = () => {
+      const missing = count - finalize(true).filter((t) => aiIds.has(t.id)).length;
+      if (criteria.popularity === 'any' || missing <= 0) return [] as string[];
+      const pool = candidates(true).pool.filter((t) => !avoids(t, avoid) && !aiIds.has(t.id) && !named(t));
+      const seen = new Map<string, number>();
+      for (const t of pool) if (t.views !== undefined) seen.set(artistKeyOf(t.artist), Math.max(seen.get(artistKeyOf(t.artist)) ?? 0, t.views));
+      const limit = artistLimit(criteria.popularity);
+      const doubts = new Map<string, string>();
+      for (const t of pool) {
+        const key = artistKeyOf(t.artist);
+        if (fame?.has(key)) continue;
+        const max = seen.get(key);
+        const doubt = criteria.popularity === 'known' ? max === undefined : max === undefined || max <= limit;
+        if (doubt && !doubts.has(key)) doubts.set(key, (t.artist.split(',')[0] ?? t.artist).trim());
+      }
+      return [...doubts.values()].slice(0, Math.min(36, missing * 2 + 4));
+    };
+
+    // ── 2b) País + popularidad inicial en paralelo (con tiempo máximo) ──
     if (needsIdentity) {
       flushIdentities();
       const pending = [...queued].filter((k) => !identities.has(k)).length;
@@ -955,7 +994,15 @@ export async function discover(
       // No esperar a comprobar a todos si ya hay de sobra comprobados (margen para la popularidad).
       const margin = criteria.popularity === 'any' ? count : count * 2;
       const enough = () => merged((t) => !strict.length || verdict(t) === 'ok').length >= margin;
-      await within(Promise.race([identifying, until(enough, signal)]), 5000, signal);
+      const initialDoubts = collectFameDoubts();
+      let fameParallel: Promise<void> = Promise.resolve();
+      if (initialDoubts.length) {
+        fame ??= new Map<string, number>();
+        fameParallel = within(probeArtistFame(bridge, initialDoubts, signal, fame), 2500, signal).then(() => {
+          log.fameChecked = fame!.size;
+        });
+      }
+      await Promise.all([within(Promise.race([identifying, waitUntilEnough(enough)]), 3500, signal), fameParallel]);
       check(signal);
       // Artistas que MusicBrainz ubica en una ciudad sin país («Santiago»): se averigua de qué país es.
       const cityOnly = new Map<string, ArtistIdentity[]>();
@@ -968,7 +1015,7 @@ export async function discover(
       }
       if (cityOnly.size) {
         progress('Ubicando las ciudades de origen…');
-        await within(resolveAreaCountries(bridge, [...cityOnly.values()], { signal, max: 2 }), 2400, signal);
+        await within(resolveAreaCountries(bridge, [...cityOnly.values()], { signal, max: 2 }), 1500, signal);
         emit();
         check(signal);
       }
@@ -981,96 +1028,71 @@ export async function discover(
     if (finalize(true).length < count && !signal.aborted) {
       progress('Faltan canciones: buscando en más fuentes…');
       for (const rest of leftovers.splice(0)) push(rest);
-      const jobs: Array<Promise<void>> = [];
-      const main = targets[0];
-      if (main) {
-        const extra: Partial<Track> = { countryHint: main.countryCode, style: main.label, origin: 'ytm-search' };
-        // Con poca fama pedida, listas de rarezas; si no, otra lista de lo mismo.
-        const variants = wide ? [`${main.query} underground`, `${main.query} joyas ocultas`] : [main.query, `${main.query} playlist`];
-        for (const q of variants) jobs.push(playlistJob(q, extra, perTarget));
-      }
-      // Las búsquedas de la interpretación que no se usaron.
-      const planned = new Set(log.queries.map(normalize));
-      for (const q of (interp?.queries ?? []).filter((q) => !planned.has(normalize(q))).slice(0, 2)) {
-        jobs.push(searchJob(q, { countryHint: main?.countryCode, style: main?.label, origin: 'ytm-search' }, perTarget + 10));
-      }
-      // Radios de lo que ya pasó los filtros: canciones parecidas, a menudo de la misma escena.
-      const seeds = finalize(true).filter((t) => t.videoId && (!strict.length || verdict(t) === 'ok')).slice(0, 3);
-      for (const seed of seeds) {
-        jobs.push(safely('radio', async () => {
-          const related = await bridge.ytm.radio(seed.videoId!, 40);
-          check(signal);
-          push(annotate(related.filter((t) => t.id !== seed.id), {
-            countryHint: seed.countryCode ?? seed.countryHint,
-            style: seed.style,
-            origin: 'ytm-radio',
-            note: `Parecida a «${seed.title}» de ${seed.artist}`,
+      if (finalize(true).length < count) {
+        const jobs: Array<Promise<void>> = [];
+        const main = targets[0];
+        if (main) {
+          const extra: Partial<Track> = { countryHint: main.countryCode, style: main.label, origin: 'ytm-search' };
+          // Con poca fama pedida, listas de rarezas; si no, otra lista de lo mismo.
+          const variants = wide ? [`${main.query} underground`, `${main.query} joyas ocultas`] : [main.query, `${main.query} playlist`];
+          for (const q of variants) jobs.push(playlistJob(q, extra, perTarget));
+        }
+        // Las búsquedas de la interpretación que no se usaron.
+        const planned = new Set(log.queries.map(normalize));
+        for (const q of (interp?.queries ?? []).filter((q) => !planned.has(normalize(q))).slice(0, 2)) {
+          jobs.push(searchJob(q, { countryHint: main?.countryCode, style: main?.label, origin: 'ytm-search' }, perTarget + 10));
+        }
+        // Radios de lo que ya pasó los filtros: canciones parecidas, a menudo de la misma escena.
+        const seeds = finalize(true).filter((t) => t.videoId && (!strict.length || verdict(t) === 'ok')).slice(0, 3);
+        for (const seed of seeds) {
+          jobs.push(safely('radio', async () => {
+            const related = await bridge.ytm.radio(seed.videoId!, 40);
+            check(signal);
+            push(annotate(related.filter((t) => t.id !== seed.id), {
+              countryHint: seed.countryCode ?? seed.countryHint,
+              style: seed.style,
+              origin: 'ytm-radio',
+              note: `Parecida a «${seed.title}» de ${seed.artist}`,
+            }));
           }));
-        }));
-      }
-      await within(Promise.all(jobs), 6000, signal);
-      check(signal);
-      if (needsIdentity) {
-        flushIdentities();
-        const margin = criteria.popularity === 'any' ? count : count * 2;
-        const enough = () => merged((t) => !strict.length || verdict(t) === 'ok').length >= margin;
-        await within(Promise.race([identifying, until(enough, signal)]), 4000, signal);
+        }
+        await within(Promise.all(jobs), 4000, signal);
         check(signal);
+        if (needsIdentity) {
+          flushIdentities();
+          const margin = criteria.popularity === 'any' ? count : count * 2;
+          const enough = () => merged((t) => !strict.length || verdict(t) === 'ok').length >= margin;
+          await within(Promise.race([identifying, waitUntilEnough(enough)]), 2500, signal);
+          check(signal);
+        }
       }
       emit();
     }
 
-    // ── 3) Popularidad: comprueba a los artistas de los que no hay reproducciones ──
-    // Solo hace falta para lo que no eligió tu IA (ella ya eligió por popularidad).
-    const missing = count - finalize(true).filter((t) => aiIds.has(t.id)).length;
-    if (criteria.popularity !== 'any' && missing > 0) {
-      const pool = candidates(true).pool.filter((t) => !avoids(t, avoid) && !aiIds.has(t.id) && !named(t));
-      const seen = new Map<string, number>();
-      for (const t of pool) if (t.views !== undefined) seen.set(artistKeyOf(t.artist), Math.max(seen.get(artistKeyOf(t.artist)) ?? 0, t.views));
-      const limit = artistLimit(criteria.popularity);
-      const doubts = new Map<string, string>();
-      for (const t of pool) {
-        const key = artistKeyOf(t.artist);
-        const max = seen.get(key);
-        // En «conocida» basta con saber de quién no hay datos; en los demás, de todos los que aún parecen pequeños.
-        const doubt = criteria.popularity === 'known' ? max === undefined : max === undefined || max <= limit;
-        if (doubt && !doubts.has(key)) doubts.set(key, (t.artist.split(',')[0] ?? t.artist).trim());
-      }
-      if (doubts.size) {
-        const names = [...doubts.values()].slice(0, Math.min(36, missing * 2 + 4));
-        progress(`Comprobando qué tan conocidos son ${names.length} artistas…`);
-        // Lo que llegue antes del plazo cuenta, aunque falten respuestas.
-        const probed = new Map<string, number>();
-        fame = probed;
-        await within(probeArtistFame(bridge, names, signal, probed), 3500, signal);
-        log.fameChecked = probed.size;
-      }
+    // ── 3) Popularidad: comprueba a los artistas restantes de los que no hay reproducciones ──
+    const remainingDoubts = collectFameDoubts();
+    if (remainingDoubts.length) {
+      progress(`Comprobando qué tan conocidos son ${remainingDoubts.length} artistas…`);
+      fame ??= new Map<string, number>();
+      await within(probeArtistFame(bridge, remainingDoubts, signal, fame), 2500, signal);
+      log.fameChecked = fame.size;
     }
   } catch (error) {
+    clearTimeout(fastFallbackTimer);
     clearTimeout(flushTimer);
     work.abort();
     if (error instanceof Cancelled) return { tracks: finalize(), log };
     throw error;
   }
 
-  // ── 4) Quién es cada artista: ciudad, estilo y época (y su país, si no se pidió uno) ──
+  // ── 4) Quién es cada artista: prehidrata caché local sin bloquear; el resto corre en segundo plano (enrich.ts) ──
   if (!signal.aborted && !needsIdentity) {
     const shown = finalize(true);
-    const unknownArtists = shown.filter((t) => t.origin !== 'musicbrainz' && !identities.has(identityKey(t.artist)));
-    if (unknownArtists.length) {
-      progress('Buscando quién es cada artista…');
-      await within(
-        identifyArtists(bridge, unknownArtists.map((t) => t.artist), {
-          signal,
-          onChunk: (found) => {
-            for (const [k, v] of found) identities.set(k, v);
-          },
-        }),
-        2500, signal,
-      );
-    }
+    const cached = knownIdentities(shown.map((t) => t.artist));
+    for (const [k, v] of cached) if (!identities.has(k)) identities.set(k, v);
   }
 
+  clearTimeout(fastFallbackTimer);
   clearTimeout(flushTimer);
   work.abort();
   let tracks = finalize(true);

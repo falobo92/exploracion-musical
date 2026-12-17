@@ -6,6 +6,7 @@ import { tokens } from '@shared/text';
 import { interpret } from '@/lib/interpret';
 import { relevance, releaseFits } from '@/lib/relevance';
 import { EMPTY_CRITERIA, scopeCriteria } from '@/lib/discovery';
+import { countryForCity } from '@shared/cityCountry';
 
 describe('interpretación: nombres, regiones y negaciones', () => {
   it('un nombre propio no es un país', () => {
@@ -134,5 +135,19 @@ describe('lector de la IA', () => {
   it('una llave en el texto no abre un objeto', () => {
     const stream = new JsonObjectStream();
     expect(stream.push('Aquí va la selección { en formato JSON:\n{"artist":"C","title":"D"}')).toEqual([{ artist: 'C', title: 'D' }]);
+  });
+});
+
+describe('diccionario rápido de ciudades a país', () => {
+  it('resuelve ciudades inequívocas y deja ambiguas sin adivinar', () => {
+    expect(countryForCity('Valparaíso')).toBe('CL');
+    expect(countryForCity('Santiago de Chile')).toBe('CL');
+    expect(countryForCity('Buenos Aires')).toBe('AR');
+    expect(countryForCity('Tokio')).toBe('JP');
+    expect(countryForCity('Glasgow')).toBe('GB');
+    expect(countryForCity('New York')).toBe('US');
+    for (const ambiguous of ['Santiago', 'Córdoba', 'Valencia', 'San José', 'La Paz', 'Cambridge', 'Portland']) {
+      expect(countryForCity(ambiguous), ambiguous).toBeUndefined();
+    }
   });
 });

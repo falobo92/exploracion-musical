@@ -36,7 +36,7 @@ function useCountrySummary(code: string) {
     let alive = true;
     setState({ code, summary: null, loading: true });
     void bridge.knowledge
-      .summary(`Música de ${country.name}`)
+      .summary(country.name, { kind: 'country' })
       .catch(() => null)
       .then((summary) => {
         summaries.set(code, summary);

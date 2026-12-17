@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, Earth, Ellipsis, ExternalLink, Heart, ListEnd, ListStart, Play, Radio, Search, Sparkles, ThumbsUp, Trash2 } from 'lucide-react';
 import type { Track } from '@shared/types';
-import { formatDuration } from '@shared/text';
+import { formatDuration, normalize } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
@@ -111,7 +111,12 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, favorit
   const resolvable = Boolean(track.videoId) || isDesktop;
   const placeName = countryByCode(country)?.name;
   const place = placeName && !countrySure ? `${placeName}?` : placeName;
-  const placeTitle = placeName && !countrySure ? 'País sin verificar: es el de la búsqueda, no se pudo comprobar el del artista' : undefined;
+  const cityLabel = track.city && (!placeName || !normalize(placeName).includes(normalize(track.city))) ? track.city : undefined;
+  const placeTitle = placeName && !countrySure
+    ? `País sin verificar${cityLabel ? ` (${cityLabel})` : ''}: es el de la búsqueda, no se pudo comprobar el del artista`
+    : cityLabel
+      ? `${placeName ? `${placeName} · ` : ''}${cityLabel}`
+      : undefined;
   const why = track.origin === 'ai' && track.note && !track.note.startsWith('Búsqueda') ? track.note : undefined;
 
   return (

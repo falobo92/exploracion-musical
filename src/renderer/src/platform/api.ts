@@ -83,3 +83,69 @@ export async function call<T>(path: string, options?: ApiOptions): Promise<T> {
     throw asBridgeError(error);
   }
 }
+
+/** Llama a un endpoint SSE (`data: {"delta":...}` y `data: {"result":...}`) devolviendo el resultado final. */
+export async function callStream<T>(path: string, options: ApiOptions, onDelta: (delta: string) => void): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api/${path}`, {
+      method: options.method ?? 'POST',
+      credentials: 'same-origin',
+      signal: options.signal,
+      headers: { 'Content-Type': 'application/json', 'x-atlas': '1' },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch (error) {
+    if ((error as Error)?.name === 'AbortError') throw error;
+    throw asBridgeError(new ApiError('Sin conexión. Revisa tu internet.', 0, 'NETWORK'));
+  }
+  const type = res.headers.get('content-type') ?? '';
+  if (!res.ok || !type.includes('text/event-stream') || !res.body) {
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok) {
+      const info = (data ?? {}) as Record<string, unknown>;
+      const code = String(info.code ?? (res.status >= 500 ? 'UPSTREAM' : 'UNKNOWN'));
+      if (res.status === 401 && code === 'NOT_LOGGED_IN' && !options.quiet) onUnauthorized?.();
+      throw asBridgeError(new ApiError(String(info.error ?? `El servidor respondió ${res.status}.`), res.status, code, info));
+    }
+    return data as T;
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let result: T | undefined;
+  const takeLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const raw = trimmed.slice(5).trim();
+    if (!raw || raw === '[DONE]') return;
+    let payload: { delta?: unknown; result?: T; error?: unknown; code?: unknown } | null = null;
+    try {
+      payload = JSON.parse(raw) as { delta?: unknown; result?: T; error?: unknown; code?: unknown };
+    } catch {
+      return;
+    }
+    if (typeof payload.delta === 'string' && payload.delta) onDelta(payload.delta);
+    if (payload.result !== undefined) result = payload.result;
+    if (typeof payload.error === 'string') {
+      throw asBridgeError(new ApiError(payload.error, 502, typeof payload.code === 'string' ? payload.code : 'UPSTREAM'));
+    }
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const l of lines) takeLine(l);
+  }
+  if (buf.trim()) takeLine(buf);
+  if (result !== undefined) return result;
+  throw asBridgeError(new ApiError('La respuesta del servidor terminó incompleta.', 502, 'UPSTREAM'));
+}

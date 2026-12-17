@@ -1,6 +1,6 @@
 import type { AiRunResult } from '../src/shared/types';
 import { DEFAULT_GATEWAY_MODEL, GATEWAY_MODELS } from '../src/shared/types';
-import { SYSTEM_PROMPT, buildPrompt, jobKey, type AiChoice, type AiJob } from '../src/shared/aiTasks';
+import { SYSTEM_PROMPT, buildPrompt, jobKey, schemaFor, type AiChoice, type AiJob } from '../src/shared/aiTasks';
 import { cached, cacheKey } from './cache';
 
 /**
@@ -46,16 +46,25 @@ interface GatewayAnswer {
   usage?: { input: number; output: number; cached?: number };
 }
 
-async function callGateway(token: string, model: string, prompt: string, effort: string | undefined): Promise<GatewayAnswer> {
+async function callGateway(
+  token: string,
+  model: string,
+  prompt: string,
+  effort: string | undefined,
+  options: { temperature: number; jsonMode: boolean; onDelta?: (delta: string) => void },
+): Promise<GatewayAnswer> {
   const body: Record<string, unknown> = {
     model,
     max_tokens: 4000,
+    temperature: options.temperature,
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: prompt },
     ],
   };
   if (effort) body.reasoning_effort = effort;
+  if (options.jsonMode) body.response_format = { type: 'json_object' };
+  if (options.onDelta) body.stream = true;
   let res: Response;
   try {
     res = await fetch(GATEWAY_URL, {
@@ -67,8 +76,8 @@ async function callGateway(token: string, model: string, prompt: string, effort:
   } catch (error) {
     throw new AiError(`No se pudo hablar con la IA de Vercel (${error instanceof Error ? error.message : String(error)}).`, 'NETWORK');
   }
-  const text = await res.text();
   if (!res.ok) {
+    const text = await res.text();
     const detail = gatewayMessage(text);
     if (res.status === 401 || res.status === 403) throw refusalError(res.status, detail);
     if (res.status === 402) throw new AiError('Se acabó el crédito de la AI Gateway de Vercel este mes.', 'UPSTREAM', 'billing');
@@ -76,6 +85,46 @@ async function callGateway(token: string, model: string, prompt: string, effort:
     (error as AiError & { status?: number }).status = res.status;
     throw error;
   }
+  if (options.onDelta && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let text = '';
+    let usage: GatewayAnswer['usage'];
+    const takeLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) return;
+      const raw = trimmed.slice(5).trim();
+      if (!raw || raw === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(raw) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+        };
+        if (chunk.usage) {
+          usage = { input: chunk.usage.prompt_tokens ?? 0, output: chunk.usage.completion_tokens ?? 0, cached: chunk.usage.prompt_tokens_details?.cached_tokens };
+        }
+        const delta = chunk.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          text += delta;
+          options.onDelta!(delta);
+        }
+      } catch {
+        // trozo SSE incompleto: se ignora
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const l of lines) takeLine(l);
+    }
+    if (buf.trim()) takeLine(buf);
+    return { text, usage };
+  }
+  const text = await res.text();
   const data = JSON.parse(text) as {
     choices?: Array<{ message?: { content?: string | Array<{ text?: string }> } }>;
     usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
@@ -133,27 +182,48 @@ async function withModelFallback<T>(first: string, run: (model: string) => Promi
   throw lastError;
 }
 
-/** Una tarea (canciones, nota, ficha o pregunta) con la AI Gateway de tu cuenta de Vercel. */
-export async function aiRun(job: AiJob, choice: AiChoice | undefined, ctx: AiContext, fresh = false): Promise<AiRunResult> {
+async function runGateway(job: AiJob, choice: AiChoice | undefined, ctx: AiContext, fresh = false, onDelta?: (delta: string) => void): Promise<AiRunResult> {
   const token = gatewayToken(ctx);
   if (!token) throw new AiError('La IA de Vercel solo está disponible cuando la app corre en Vercel.', 'UNSUPPORTED');
   const model = pickModel(choice?.model);
   const prompt = buildPrompt(job);
+  const jsonMode = Boolean(schemaFor(job));
+  const temperature = job.task === 'info' ? 0.35 : job.task === 'picks' ? 0.5 : 0.65;
   const run = () =>
     withModelFallback(model, async (current) => {
       const started = Date.now();
+      let emitted = false;
+      const forward = onDelta
+        ? (d: string) => {
+            emitted = true;
+            onDelta(d);
+          }
+        : undefined;
       let answer: GatewayAnswer;
       try {
-        answer = await callGateway(token, current, prompt, choice?.effort);
+        answer = await callGateway(token, current, prompt, choice?.effort, { temperature, jsonMode, onDelta: forward });
       } catch (error) {
-        // Algunos modelos no aceptan el nivel de razonamiento: se reintenta sin él.
-        if (!choice?.effort || !(error instanceof AiError) || error.code !== 'UPSTREAM') throw error;
-        answer = await callGateway(token, current, prompt, undefined);
+        // Algunos modelos no aceptan el nivel de razonamiento o `response_format`: se reintenta sin ellos.
+        if (emitted || (!choice?.effort && !jsonMode) || !(error instanceof AiError) || error.code !== 'UPSTREAM') throw error;
+        answer = await callGateway(token, current, prompt, undefined, { temperature, jsonMode: false, onDelta: forward });
       }
       if (!answer.text.trim()) throw new AiError('La IA de Vercel no devolvió texto.', 'UPSTREAM');
       return { text: answer.text, model: current, usage: answer.usage, ms: Date.now() - started } satisfies AiRunResult;
     });
   // Las canciones cambian a propósito en cada pedido; notas y fichas se guardan.
   if (job.task === 'picks') return run();
-  return cached(cacheKey('run', model, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, run, { fresh });
+  return cached(cacheKey('run', model, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, run, { fresh }).then((res) => {
+    if (onDelta && res.text) onDelta(res.text);
+    return res;
+  });
+}
+
+/** Una tarea (canciones, nota, ficha o pregunta) con la AI Gateway de tu cuenta de Vercel. */
+export function aiRun(job: AiJob, choice: AiChoice | undefined, ctx: AiContext, fresh = false): Promise<AiRunResult> {
+  return runGateway(job, choice, ctx, fresh);
+}
+
+/** Igual que `aiRun`, emitiendo cada fragmento en vivo por `onDelta`. */
+export function aiStream(job: AiJob, choice: AiChoice | undefined, ctx: AiContext, onDelta: (delta: string) => void, fresh = false): Promise<AiRunResult> {
+  return runGateway(job, choice, ctx, fresh, onDelta);
 }

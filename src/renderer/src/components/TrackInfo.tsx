@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUp, Play, RefreshCw, Sparkles } from 'lucide-react';
-import { parseInfo, parseSuggestion, type AiJob, type TrackRef } from '@shared/aiTasks';
-import type { KnowledgeSummary, Track } from '@shared/types';
+import { parseInfo, parseSuggestion, parseTrackInfo, type AiJob, type TrackRef } from '@shared/aiTasks';
+import type { KnowledgeSummary, Track, TrackInfoSimilar } from '@shared/types';
 import { trackKey } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { activeAi, authorLine, runAi } from '@/lib/ai';
 import { formatAgo } from '@/lib/format';
 import { bridge, errorMessage } from '@/platform/bridge';
 import { useActiveAi } from '@/stores/accounts';
-import { countryOfTrack, useLibrary } from '@/stores/library';
+import { artistKey, countryOfTrack, useLibrary } from '@/stores/library';
+import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { Cover, Spinner } from './ui';
@@ -25,6 +26,8 @@ function refOf(track: Track): TrackRef {
     album: track.album,
     year: track.year,
     place: code ? countryByCode(code)?.name : undefined,
+    city: track.city,
+    style: track.style,
   };
 }
 
@@ -129,22 +132,117 @@ function Suggestions({ body }: { body: string }) {
   );
 }
 
+function SimilarTracks({ items }: { items: TrackInfoSimilar[] }) {
+  const play = (item: TrackInfoSimilar) =>
+    usePlayer.getState().playTrack({
+      id: trackKey(item.artist, item.title),
+      artist: item.artist,
+      title: item.title,
+      countryCode: item.countryCode,
+      note: item.why ?? 'Sugerida por tu IA a partir de una canción que escuchabas',
+      origin: 'ai',
+    });
+  return (
+    <div className="mt-1.5 flex flex-col gap-1">
+      {items.map((s) => {
+        const country = s.countryCode ? countryByCode(s.countryCode)?.name : undefined;
+        return (
+          <button
+            key={`${s.artist}-${s.title}`}
+            type="button"
+            onClick={() => play(s)}
+            className="group flex items-start gap-2.5 rounded-md py-1.5 text-left hover:bg-sunken/60"
+          >
+            <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-ink-2 group-hover:bg-accent group-hover:text-accent-ink">
+              <Play size={12} className="translate-x-px fill-current" />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13.5px] text-ink">{s.title}</span>
+              <span className="block truncate text-[12px] text-ink-3">
+                {s.artist}
+                {country ? ` · ${country}` : ''}
+              </span>
+              {s.why && <span className="mt-0.5 block text-[12px] leading-snug text-ink-2">{s.why}</span>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Fiche({ track }: { track: Track }) {
   const ref = refOf(track);
   const fiche = useAiText({ task: 'info', input: ref }, INFO_TTL);
-  const sections = parseInfo(fiche.text);
+  const structured = parseTrackInfo(fiche.text);
+  const sections = structured ? [] : parseInfo(fiche.text);
+  const originCountry = structured?.origin?.countryCode;
+  const originCity = structured?.origin?.city;
+  useEffect(() => {
+    if (!originCountry && !originCity) return;
+    const lib = useLibrary.getState();
+    const key = artistKey(track.artist);
+    if (originCountry && !(key in lib.artistCountry)) lib.setArtistCountry(track.artist, originCountry);
+    const patch: Partial<Track> = {};
+    if (originCountry && !track.countryCode) patch.countryCode = originCountry;
+    if (originCity && !track.city) patch.city = originCity;
+    if (Object.keys(patch).length) useExplore.getState().patchTrack(track.id, patch);
+  }, [originCountry, originCity, track.id, track.artist, track.countryCode, track.city]);
+
   if (fiche.status === 'idle') return null;
+  const originPlace = [structured?.origin?.city, structured?.origin?.countryCode && countryByCode(structured.origin.countryCode)?.name].filter(Boolean).join(', ');
   return (
     <section>
-      {sections.map((sec, i) => (
-        <div key={`${sec.title}-${i}`} className={i ? 'mt-4' : ''}>
-          {sec.title && <div className="kicker">{sec.title}</div>}
-          {/^si te gusta/i.test(sec.title) ? <Suggestions body={sec.body} /> : <Paragraphs text={sec.body} />}
-        </div>
-      ))}
+      {structured ? (
+        <>
+          {structured.song && (
+            <div>
+              <div className="kicker">La canción</div>
+              <Paragraphs text={structured.song} />
+            </div>
+          )}
+          {structured.album && (
+            <div className="mt-4">
+              <div className="kicker">El álbum</div>
+              <Paragraphs text={structured.album} />
+            </div>
+          )}
+          {structured.artist && (
+            <div className="mt-4">
+              <div className="kicker">El artista{originPlace ? ` · ${originPlace}` : ''}</div>
+              <Paragraphs text={structured.artist} />
+            </div>
+          )}
+          {structured.facts.length > 0 && (
+            <div className="mt-4">
+              <div className="kicker">Curiosidades</div>
+              <ul className="mt-1.5 space-y-1.5">
+                {structured.facts.map((fact, i) => (
+                  <li key={i} className="relative pl-4 text-[13.5px] leading-relaxed text-ink-2 before:absolute before:left-0 before:top-[0.6em] before:size-1 before:rounded-full before:bg-ink-3">
+                    {fact}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {structured.similar.length > 0 && (
+            <div className="mt-4">
+              <div className="kicker">Si te gusta</div>
+              <SimilarTracks items={structured.similar} />
+            </div>
+          )}
+        </>
+      ) : (
+        sections.map((sec, i) => (
+          <div key={`${sec.title}-${i}`} className={i ? 'mt-4' : ''}>
+            {sec.title && <div className="kicker">{sec.title}</div>}
+            {/^si te gusta/i.test(sec.title) ? <Suggestions body={sec.body} /> : <Paragraphs text={sec.body} />}
+          </div>
+        ))
+      )}
       {fiche.status === 'loading' && (
         <div className="mt-3 flex items-center gap-2 text-[12.5px] text-ink-3">
-          <Spinner size={12} /> {fiche.text ? 'Escribiendo…' : 'Tu IA está buscando datos de esta canción…'}
+          <Spinner size={12} /> {fiche.text ? 'Escribiendo…' : 'Tu IA está investigando esta canción…'}
         </div>
       )}
       {fiche.status === 'error' && <p className="mt-2 text-[12.5px] text-[#b4532a]">{fiche.error}</p>}
@@ -227,16 +325,16 @@ function Ask({ track }: { track: Track }) {
 }
 
 /** Resumen de Wikipedia del artista (gratis y al instante; acompaña a la ficha de la IA). */
-function Wiki({ artist }: { artist: string }) {
+function Wiki({ artist, country }: { artist: string; country?: string }) {
   const [summary, setSummary] = useState<KnowledgeSummary | null>(null);
   useEffect(() => {
     let alive = true;
     setSummary(null);
-    void bridge.knowledge.summary(artist).then((s) => alive && setSummary(s)).catch(() => undefined);
+    void bridge.knowledge.summary(artist, { kind: 'artist', hint: country }).then((s) => alive && setSummary(s)).catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, [artist]);
+  }, [artist, country]);
   if (!summary) return null;
   return (
     <section className="border-t border-line pt-4">
@@ -271,7 +369,7 @@ export function TrackInfo() {
         <div className="min-w-0">
           <h3 className="font-display text-[24px] leading-[1.05] text-ink">{track.title}</h3>
           <div className="mt-1 truncate text-[13.5px] text-ink-2">{artist}</div>
-          <div className="truncate text-[12px] text-ink-3">{[country?.name, track.year, track.album].filter(Boolean).join(' · ')}</div>
+          <div className="truncate text-[12px] text-ink-3">{[track.city, country?.name, track.year, track.album].filter(Boolean).join(' · ')}</div>
         </div>
       </div>
       {infoTrack && current?.id !== infoTrack.id && (
@@ -290,7 +388,7 @@ export function TrackInfo() {
           </button>
         </p>
       )}
-      <Wiki artist={artist} />
+      <Wiki artist={artist} country={country?.name} />
       {ai && <Ask track={track} />}
     </div>
   );

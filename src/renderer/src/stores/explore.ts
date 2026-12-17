@@ -70,7 +70,7 @@ function aiSignature(): string {
   return `${ai.id}:${choice.model}:${choice.effort}`;
 }
 // Los resultados antiguos podían omitir el período. Cambiar de fuentes también invalida la selección.
-const cacheKeyOf = (c: Criteria) => `explore.v4:${aiSignature()}:${useAccounts.getState().accounts.spotify.connected}:${explorationKey(c)}`;
+const cacheKeyOf = (c: Criteria) => `explore.v5:${aiSignature()}:${useAccounts.getState().accounts.spotify.connected}:${explorationKey(c)}`;
 
 let controller: AbortController | null = null;
 /** Exploraciones preparándose en segundo plano, por clave. */

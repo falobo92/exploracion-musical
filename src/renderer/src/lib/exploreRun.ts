@@ -1,4 +1,5 @@
 import { PicksReader, randomAngle, type AiJob } from '@shared/aiTasks';
+import type { WikiKind } from '@shared/wikipedia';
 import type { Track } from '@shared/types';
 import { normalize } from '@shared/text';
 import { bridge, errorMessage } from '@/platform/bridge';
@@ -79,15 +80,34 @@ export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNot
   };
 }
 
-/** Tema que se busca en Wikipedia cuando no hay IA. */
-function wikiTopic(c: Criteria, interp: Interpretation | null): string {
-  const country = countryByCode(c.countryCode ?? interp?.countries[0]);
-  if (c.scene && country) return `${c.scene} ${country.name}`;
-  if (interp?.instruments.length) return interp.instruments[0];
-  if (interp?.tags.length && interp.tags[0] !== 'rock' && interp.tags[0] !== 'pop') return [interp.chips[0], country?.name].filter(Boolean).join(' ');
-  if (country) return `Música de ${country.name}`;
-  if (interp?.chips.length) return interp.chips[0];
-  return c.text.trim();
+/** Tema y tipo de artículo que se busca en Wikipedia cuando no hay IA (null si es frase abierta sin tema enciclopédico). */
+export function wikiTopic(c: Criteria, interp: Interpretation | null): { topic: string; kind: WikiKind; hint?: string } | null {
+  const country = countryByCode(c.countryCode || interp?.countries[0]);
+  if (c.scene && country) {
+    const sceneNorm = normalize(c.scene);
+    const countryNorm = normalize(country.name);
+    const stem = countryNorm.slice(0, Math.max(4, countryNorm.length - 1));
+    const hasCountry = sceneNorm.includes(countryNorm) || (stem.length >= 4 && sceneNorm.includes(stem));
+    return { topic: hasCountry ? c.scene : `${c.scene} ${country.name}`, kind: 'music', hint: country.name };
+  }
+  if (interp?.instruments.length) return { topic: interp.instruments[0], kind: 'instrument' };
+  const genres = interp?.genres ?? [];
+  if (genres.length) {
+    if (genres[0] !== 'rock' && genres[0] !== 'pop') {
+      const base = interp?.chips[0] || genres[0];
+      const topic = country && !normalize(base).includes(normalize(country.name)) ? `${base} ${country.name}` : base;
+      return { topic, kind: 'music', hint: country?.name };
+    }
+    if (country) {
+      return { topic: `${interp?.chips[0] || genres[0]} ${country.name}`, kind: 'music', hint: country.name };
+    }
+    return { topic: interp?.chips[0] || genres[0], kind: 'music' };
+  }
+  if (country) return { topic: country.name, kind: 'country' };
+  if (interp?.free && c.text.trim().split(/\s+/).length <= 4) {
+    return { topic: c.text.trim(), kind: 'artist' };
+  }
+  return null;
 }
 
 /** Clave estable de una exploración (para la caché y las predicciones). */
@@ -130,8 +150,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   hooks.onNote?.(note);
 
   const fromWikipedia = async (problem?: string) => {
-    const topic = wikiTopic(criteria, interp);
-    const summary = topic ? await bridge.knowledge.summary(topic).catch(() => null) : null;
+    const target = wikiTopic(criteria, interp);
+    const summary = target ? await bridge.knowledge.summary(target.topic, { kind: target.kind, hint: target.hint }).catch(() => null) : null;
     if (summary) patch({ story: summary.extract, storyStatus: 'done', aiProblem: problem, source: { kind: 'wikipedia', label: `Wikipedia · ${summary.title}`, url: summary.url } });
     else patch({ storyStatus: 'none', aiProblem: problem });
   };
@@ -169,11 +189,16 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
         let consumed = '';
         const newReader = () => new PicksReader(
           (meta) => {
+            const baseChips = surprise && meta.title ? [meta.title, ...note.chips] : note.chips;
+            const withRegions = [...baseChips];
+            for (const reg of meta.regions ?? []) {
+              if (!withRegions.some((c) => normalize(c) === normalize(reg))) withRegions.push(reg);
+            }
             patch({
               title: meta.title || note.title,
               interpretation: focused && note.interpretation ? note.interpretation : meta.interpretation || note.interpretation,
               countries: interp?.places.length || country ? note.countries : meta.countries,
-              chips: surprise && meta.title ? [meta.title, ...note.chips].slice(0, 4) : note.chips,
+              chips: withRegions.slice(0, 5),
             });
             onMeta(meta);
           },
