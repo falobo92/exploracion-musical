@@ -59,3 +59,20 @@ export function useEnter(depth: number): string {
   if (last.depth !== depth) setLast({ depth, back: depth < last.depth });
   return last.back ? 'animate-enter-back' : 'animate-enter-next';
 }
+
+/** Lo que la barra sigue a la vista al dejar de desplazar. */
+const SCROLL_REST = 700;
+
+/** Señala lo que se está desplazando, en toda la app: solo entonces se ve su barra. */
+export function markScrolling(): () => void {
+  const resting = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+  const mark = (e: Event) => {
+    const el = e.target;
+    if (!(el instanceof HTMLElement)) return;
+    clearTimeout(resting.get(el));
+    el.toggleAttribute('data-scrolling', true);
+    resting.set(el, setTimeout(() => el.removeAttribute('data-scrolling'), SCROLL_REST));
+  };
+  document.addEventListener('scroll', mark, { capture: true, passive: true });
+  return () => document.removeEventListener('scroll', mark, { capture: true });
+}

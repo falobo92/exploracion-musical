@@ -22,6 +22,7 @@ import { matchesGenre, releaseFits } from '@/lib/relevance';
 import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
 import { listeningInput } from '@/hooks/useAtlas';
 import { countryByAi, withOrigins } from '@/lib/origins';
+import { mergeLeftOut, type LeftOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
 import { SCENES } from '@/data/scenes';
 import { pickAi, useAccounts } from './accounts';
@@ -116,6 +117,8 @@ interface ExploreStore {
   patchTrack(id: string, patch: Partial<Track>): void;
   /** Lo mismo para varias a la vez, con un solo repintado. */
   patchTracks(patches: ReadonlyMap<string, Partial<Track>>): void;
+  /** Pasa a la lista una canción que había quedado fuera; con `false`, la devuelve. */
+  keep(id: string, wanted?: boolean): void;
   /** Aplica hallazgos tardíos y descarta pistas que contradicen los filtros estrictos de la exploración. */
   applyLateFilter(updates: Record<string, LateTrackUpdate>): { removed: number };
 }
@@ -432,8 +435,10 @@ export const useExplore = create<ExploreStore>()(
 
         // 2) En vivo.
         const known = options.novelty ? knownMusic(listeningInput()) : undefined;
+        /** Todo lo que se alcanzó a ver en la lista: lo que salga de ella no se pierde. */
+        const seen = new Map<string, Track>();
         try {
-          const { tracks, note } = await runExploration(criteria, {
+          const { tracks, note: found } = await runExploration(criteria, {
             signal: local.signal,
             fresh: options.fresh,
             variant: get().variant,
@@ -441,10 +446,16 @@ export const useExplore = create<ExploreStore>()(
             surprise: options.surprise,
             avoidArtists: options.avoidArtists,
             onProgress: (progress) => live() && set({ progress }),
-            onPartial: (partial) => live() && set({ results: partial }),
-            onNote: (n) => live() && set({ note: { ...n, novelty: options.novelty } }),
+            onPartial: (partial) => {
+              if (!live()) return;
+              for (const t of partial) seen.set(t.id, t);
+              const note = get().note;
+              set({ results: partial, note: note && { ...note, leftOut: mergeLeftOut(partial, seen.values()) } });
+            },
+            onNote: (n) => live() && set({ note: { ...n, novelty: options.novelty, leftOut: n.leftOut ?? get().note?.leftOut } }),
           });
           if (!live()) return;
+          const note = { ...found, leftOut: mergeLeftOut(tracks, seen.values(), found.leftOut) };
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
           counted(tracks.length);
           if (tracks.length === 0) set({
@@ -735,6 +746,18 @@ export const useExplore = create<ExploreStore>()(
 
         patchTracks: (patches) => set({ results: get().results.map((t) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t)) }),
 
+        keep: (id, wanted = true) => {
+          const { results, note } = get();
+          if (!note) return;
+          const track = wanted ? note.leftOut?.find((r) => r.track.id === id)?.track : results.find((t) => t.id === id && t.kept);
+          if (!track) return;
+          if (wanted) set({ results: [...results, { ...track, kept: true }], note: { ...note, leftOut: note.leftOut!.filter((r) => r.track.id !== id) }, error: null });
+          else set({ results: results.filter((t) => t.id !== id), note: { ...note, leftOut: [{ track: { ...track, kept: undefined } }, ...(note.leftOut ?? [])] } });
+          // La búsqueda guardada también lo recuerda.
+          if (shown && note.cachedAt) shown = { ...shown, save: true };
+          persistShownSoon(get);
+        },
+
         applyLateFilter: (updates) => {
           const current = get().results;
           const note = get().note;
@@ -749,11 +772,13 @@ export const useExplore = create<ExploreStore>()(
           let removedByYear = 0;
           let removedByGenre = 0;
           const nextResults: Track[] = [];
+          const gone: LeftOut[] = [];
           const knownDroppedNames = new Set((note?.droppedExamples ?? []).map((e) => normalize(e.split(' (')[0] ?? e)));
 
           for (const t of current) {
             const info = updates[t.id];
-            if (!info) {
+            // Lo que agregó la persona se queda, diga lo que diga la ficha.
+            if (!info || t.kept) {
               nextResults.push(t);
               continue;
             }
@@ -764,17 +789,20 @@ export const useExplore = create<ExploreStore>()(
               if (!knownDroppedNames.has(artistNorm) && !droppedCountryArtists.has(artistNorm)) {
                 droppedCountryArtists.set(artistNorm, `${artistName} (${(info.countryCode === region?.country ? info.city : undefined) ?? countryByCode(info.countryCode)?.name ?? info.countryCode ?? 'otro lugar'})`);
               }
+              gone.push({ track: { ...t, countryCode: info.countryCode ?? t.countryCode, countrySource: info.countrySource ?? t.countrySource, city: info.city ?? t.city, countryUnchecked: undefined }, why: 'country' });
               changed = true;
               continue;
             }
             if (info.year && !info.estimatedYear && strictPeriod && !inYears(info.year, strictPeriod)) {
               removedByYear++;
+              gone.push({ track: { ...t, year: info.year, estimatedYear: false }, why: 'year' });
               changed = true;
               continue;
             }
-            if (info.genreTags?.length && strictGenres && !note?.abroad && !t.titleSays && !matchesGenre(info.genreTags, strictGenres) &&
+            if (info.genreTags?.length && strictGenres && !note?.abroad && !t.titleSays && t.genreSource !== 'discogs' && !matchesGenre(info.genreTags, strictGenres) &&
               !(t.genreSource === 'wikipedia' && info.aboutSource === 'wikidata')) {
               removedByGenre++;
+              gone.push({ track: t, why: 'genre' });
               changed = true;
               continue;
             }
@@ -836,6 +864,7 @@ export const useExplore = create<ExploreStore>()(
             }
             nextNote = {
               ...note,
+              leftOut: gone.length ? mergeLeftOut(nextResults, [], gone, note.leftOut) : note.leftOut,
               selection: selection || undefined,
               droppedOtherCountry: droppedOtherCountry || undefined,
               droppedExamples: droppedExamples.length ? droppedExamples : undefined,

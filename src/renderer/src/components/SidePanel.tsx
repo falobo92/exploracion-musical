@@ -7,11 +7,13 @@ import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
+import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
+import { useExternal } from '@/stores/external';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { radioFollows, usePlayer } from '@/stores/player';
@@ -251,6 +253,7 @@ function NowPlaying({ video }: { video: boolean }) {
   const label = usePlayer((s) => s.label);
   const cache = useLibrary((s) => s.artistCountry);
   const yt = useAccounts((s) => s.accounts.youtube);
+  const liked = useExternal((s) => (current ? isLiked(s.liked, current) : false));
   const isMobile = useIsMobile();
   const country = current ? countryByCode(countryOfTrack(current, cache)) : undefined;
   const [name, rest] = current ? splitTitle(current.title) : ['', ''];
@@ -302,14 +305,10 @@ function NowPlaying({ video }: { video: boolean }) {
               <button
                 type="button"
                 className="link hover:text-ink"
-                onClick={() =>
-                  void bridge.ytm
-                    .rate(current.videoId!, 'like')
-                    .then(() => useUi.getState().toast('Marcada como «Me gusta» en YouTube Music', 'success'))
-                    .catch((e) => useUi.getState().toast(errorMessage(e), 'error'))
-                }
+                aria-pressed={liked}
+                onClick={() => void toggleLike(current)}
               >
-                Me gusta
+                {liked ? 'Te gusta' : 'Me gusta'}
               </button>
             )}
             <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>
@@ -419,7 +418,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
             <StageFoot current={current} video />
           </div>
         )}
-        <div data-scroll key={panel} id="side-content" role="tabpanel" aria-labelledby={`side-tab-${panel}`} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5 pt-3">
+        <div data-scroll key={panel} id="side-content" role="tabpanel" aria-labelledby={`side-tab-${panel}`} className="fade-y relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-5 pt-4">
           {panel === 'info' ? <TrackInfo /> : <NowPlaying video={video} />}
         </div>
       </aside>

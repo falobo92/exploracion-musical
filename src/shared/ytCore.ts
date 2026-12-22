@@ -71,7 +71,8 @@ const TYPE_WORD = /^(canci[oó]n|song|v[ií]deo|video|episodio|episode|single|se
 /** El artista de la segunda columna: ni la palabra de tipo, ni la duración, ni las visitas. */
 function artistFromColumn(text: string): string | undefined {
   const parts = text.split(' • ').map((p) => p.trim());
-  return parts.find((p, i) => p && !(i === 0 && TYPE_WORD.test(p)) && !/^\d{1,2}(:\d{2}){1,2}$/.test(p) && !VIEWS_HINT.test(p));
+  // En un disco, la fila no repite el artista: la columna llega vacía y la librería escribe «N/A».
+  return parts.find((p, i) => p && p !== 'N/A' && !(i === 0 && TYPE_WORD.test(p)) && !/^\d{1,2}(:\d{2}){1,2}$/.test(p) && !VIEWS_HINT.test(p));
 }
 
 export function fromListItem(item: ListItem, fallbackArtist?: string): Track | null {
@@ -499,7 +500,7 @@ export async function ytAlbum(yt: Innertube, id: string): Promise<Track[]> {
   if (!ALBUM_ID.test(id)) return [];
   const album = await yt.music.getAlbum(id);
   const title = album.header?.title?.toString?.()?.trim();
-  const by = (album.header as { strapline_text_one?: { toString(): string } } | undefined)?.strapline_text_one?.toString().trim();
+  const by = (album.header as { strapline_text_one?: { toString(): string } } | undefined)?.strapline_text_one?.toString().trim().replace(/^N\/A$/, '') || undefined;
   const year = yearOfAlbum(album);
   const thumbnail = bestThumbnail(thumbnailsOfAlbum(album));
   return (album.contents ?? []).flatMap((node) => {

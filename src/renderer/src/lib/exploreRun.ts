@@ -1,3 +1,4 @@
+import { mergeLeftOut, type LeftOut } from './leftOut';
 import { PicksReader, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
 import type { WikiKind } from '@shared/wikipedia';
 import type { Track } from '@shared/types';
@@ -48,6 +49,8 @@ export interface ExploreNote {
   droppedOtherCountry?: number;
   /** Ejemplos «Artista (País)» descartados por país. */
   droppedExamples?: string[];
+  /** Lo que se encontró y no quedó en la lista, con su motivo. */
+  leftOut?: LeftOut[];
   /** Fuentes que participaron en el flujo «escena primero», si se activó. */
   sceneSources?: string[];
   /** Si vino de la caché: cuándo se armó. */
@@ -366,6 +369,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   const useScene = Boolean(!known && !surprise && !mixed && scenePlan && !scenePlan.several && (bridge.knowledge.scene || aiWebEnabled));
 
   let sceneTracks: Track[] = [];
+  let sceneLeftOut: LeftOut[] | undefined;
   let sceneMethod = '';
   /** La búsqueda general, que completa lo que la escena no dio. */
   let extra: Awaited<ReturnType<typeof discover>> | null | undefined;
@@ -498,6 +502,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       },
     });
     sceneTracks = sceneResult.tracks;
+    sceneLeftOut = sceneResult.leftOut;
     sceneSources = sceneResult.meta.sources.length ? sceneResult.meta.sources : undefined;
     if (sceneResult.tracks.length || sceneSources) {
       const originNote = sceneSources?.length ? sceneSources.join(', ') : 'catálogos';
@@ -561,6 +566,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     strictRegion: interp?.regionId,
     droppedOtherCountry,
     droppedExamples,
+    leftOut: mergeLeftOut(tracks, [], sceneLeftOut, extra?.leftOut),
   });
   return { tracks, note };
 }

@@ -19,6 +19,8 @@ interface ExternalStore {
   status: 'idle' | 'loading' | 'error';
   error?: string;
   importLibrary(): Promise<void>;
+  /** Un «Me gusta» puesto o quitado desde aquí. */
+  setLiked(track: Track, on: boolean): void;
   /** Al desconectar un servicio se borra lo que venía de él. */
   forget(service: ServiceId): void;
 }
@@ -93,6 +95,10 @@ export const useExternal = create<ExternalStore>()(
         } catch (error) {
           set({ status: 'error', error: errorMessage(error) });
         }
+      },
+      setLiked: (track, on) => {
+        const others = get().liked.filter((t) => t.id !== track.id && (!track.videoId || t.videoId !== track.videoId));
+        set({ liked: on ? [slim(track), ...others] : others });
       },
       forget: (service) => {
         const liked = service === 'youtube' ? [] : get().liked;

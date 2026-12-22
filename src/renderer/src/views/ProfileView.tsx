@@ -235,8 +235,6 @@ export function ProfileView() {
       style={mobile ? { paddingTop: phoneGlobe(height, false) - 72 } : undefined}
     >
       <div data-scroll
-        onScroll={(e) => e.currentTarget.setAttribute('data-scrolling', '')}
-        onScrollEnd={(e) => e.currentTarget.removeAttribute('data-scrolling')}
         className={cx('fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto pb-12', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}>
         <h1 className="display text-[clamp(38px,4vw,64px)] text-ink">{cov.heard ? `Has escuchado ${plural(cov.heard, 'país', 'países')}` : 'Tu mapa musical'}</h1>
         <p className="mt-4 text-[15.5px] text-ink-2">

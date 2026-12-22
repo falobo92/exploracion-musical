@@ -4,6 +4,7 @@ import { isDesktop } from '@/platform/bridge';
 import { startSync } from '@/lib/syncEngine';
 import { locateArtists } from '@/lib/enrich';
 import { followQueue } from '@/lib/queuePlace';
+import { markScrolling } from '@/lib/motion';
 import { useExplore } from '@/stores/explore';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
@@ -75,11 +76,13 @@ export default function Shell() {
     const stopUpdates = useUpdates.getState().init();
     const stopPlayer = usePlayer.getState().init();
     const stopPlaces = followQueue();
+    const stopScrolling = markScrolling();
     return () => {
       if (window.cancelIdleCallback) window.cancelIdleCallback(preload);
       else window.clearTimeout(preload);
       stopUpdates();
       stopPlaces();
+      stopScrolling();
       stopPlayer();
     };
   }, []);

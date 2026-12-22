@@ -17,6 +17,7 @@ import { admitSceneArtist, attachCatalogIdentity, candidateKey, enforceUnchecked
 import { crateArtists } from './crates';
 import { bringsSong, indieArtists, indieSong } from './indie';
 import type { ScenePlan } from './sceneIntent';
+import type { LeftOut, WhyOut } from './leftOut';
 
 /**
  * Orquestación «escena primero»:
@@ -83,7 +84,15 @@ export interface ScenePipelineResult {
   tracks: Track[];
   meta: ScenePipelineProgress;
   candidates: SceneCandidate[];
+  /** Canciones de artistas que no pasaron la comprobación. */
+  leftOut?: LeftOut[];
 }
+
+/** Lo que la comprobación de un artista dice de por qué no entró; lo demás es de la época. */
+const OUT: Record<string, WhyOut> = {
+  'wrong-country': 'country', 'wrong-genre': 'genre', 'no-genre-evidence': 'genre',
+  'no-origin-evidence': 'unsure', 'ambiguous-homonym': 'unsure', 'not-a-group': 'unsure',
+};
 
 const isCancelled = (signal?: AbortSignal) => Boolean(signal?.aborted);
 
@@ -791,7 +800,17 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
   }
 
   const final = buildSnapshot();
+  const leftOut = [...candidates].flatMap(([key, candidate]): LeftOut[] => {
+    const admission = admitSceneArtist(candidate, plan);
+    if (admission.status !== 'rejected') return [];
+    const about = candidate.catalog;
+    return (tracksByArtist.get(key) ?? []).filter((t) => !avoids(t, avoid)).slice(0, maxPerArtist).map((t) => ({
+      track: { ...t, countryCode: t.countryCode ?? about?.countryCode, countrySource: t.countrySource ?? (about?.countryCode ? identitySource(about) : undefined) },
+      why: OUT[admission.reason ?? ''] ?? 'year',
+    }));
+  });
   return {
+    leftOut,
     tracks: final.tracks,
     meta: { ...final.meta, investigatingWeb: false },
     candidates: [...candidates.values()],

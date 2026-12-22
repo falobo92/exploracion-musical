@@ -8,6 +8,7 @@ import { countryByAi } from '@/lib/origins';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
+import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
@@ -15,10 +16,12 @@ import { byTrust, trackTrust, type Asked, type Trust, type TrustState } from '@/
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
+import { useExternal } from '@/stores/external';
 import { artistKey, countryOfTrack, useLibrary } from '@/stores/library';
 import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
+import { HeartButton, HeartIcon } from './HeartButton';
 import { Record } from './Record';
 import { IconButton, Menu, Spinner, type MenuItem } from './ui';
 
@@ -28,6 +31,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
   const library = useLibrary.getState();
   const yt = useAccounts.getState().accounts.youtube;
   const fav = library.isFavorite(track.id);
+  const liked = isLiked(useExternal.getState().liked, track);
   const country = countryOfTrack(track, library.artistCountry);
   const artist = track.artist.split(',')[0];
   return [
@@ -45,14 +49,10 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       divider: true,
     },
     {
-      label: 'Me gusta en YouTube Music',
-      icon: <ThumbsUp size={15} />,
+      label: liked ? 'Quitar «Me gusta» de YouTube Music' : 'Me gusta en YouTube Music',
+      icon: <ThumbsUp size={15} className={liked ? 'fill-current' : ''} />,
       disabled: !isDesktop || !yt.connected || !track.videoId,
-      onSelect: () =>
-        void bridge.ytm
-          .rate(track.videoId!, 'like')
-          .then(() => ui.toast('Marcada como «Me gusta» en tu YouTube Music', 'success'))
-          .catch((e) => ui.toast(errorMessage(e), 'error')),
+      onSelect: () => void toggleLike(track),
     },
     {
       label: 'Sobre la canción',
@@ -184,7 +184,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
     box.style.setProperty('--tx', String(Math.max(-1, Math.min(1, (e.clientX - x) / 120))));
     box.style.setProperty('--ty', String(Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1))));
   };
-  const doubt = Boolean(trust && trust.level !== 'checked');
+  const doubt = trust?.level === 'partial' || trust?.level === 'open';
   const [name, rest] = splitTitle(track.title);
   const home = countryByCode(country);
   // En una búsqueda por región el lugar es la región: «Rapa Nui», y con duda «Rapa Nui?», no «Chile?».
@@ -265,13 +265,11 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
         <div className="relative flex h-9 items-center justify-end">
           {/* En reposo, el año; al pasar por encima, qué hacer con la canción. */}
           <span className={cx('num absolute right-1.5 flex items-center gap-2 text-[14.5px] text-ink-3 transition-opacity group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:hidden @min-[640px]/list:[&>b]:hidden', menuOpen && 'opacity-0')} title={yearTitle}>
-            {favorite && <Heart size={14} className="fill-accent text-accent" aria-label="Favorita" />}
+            {favorite && <span role="img" aria-label="Favorita"><HeartIcon track={track} favorite size={14} /></span>}
             <b className="font-normal">{year}</b>
           </span>
           <span className={cx('flex transition-opacity', menuOpen ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100')}>
-            <IconButton size="md" label={favorite ? 'Quitar de favoritas' : 'Guardar en favoritas'} onClick={() => useLibrary.getState().toggleFavorite(track)}>
-              <Heart size={17} className={favorite ? 'fill-accent text-accent' : ''} />
-            </IconButton>
+            <HeartButton track={track} favorite={favorite} size={17} />
             <IconButton ref={moreRef} size="md" label="Más opciones" onClick={() => setMenuOpen((o) => !o)}>
               <Ellipsis size={18} />
             </IconButton>
@@ -335,7 +333,7 @@ export function TrackList({
         return (
           <Fragment key={group.title}>
             {title && (
-              <div role="row" className={cx('divider mt-6 mb-1.5 first:mt-0', group.title && 'divider-doubt')}>
+              <div role="row" className={cx('divider mt-6 mb-1.5 first:mt-0', group.doubt && 'divider-doubt')}>
                 <h3>{title}</h3>
                 {group.gap && <span className="min-w-0 truncate pb-1 text-[13.5px] text-ink-3">{group.gap}</span>}
               </div>

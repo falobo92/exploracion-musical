@@ -246,7 +246,7 @@ const discTrack = (disc: Pick<CrateDisc, 'title' | 'year'>, artist: string, song
 /** Las canciones de un disco, listas para sonar. */
 export async function discTracks(bridge: AtlasBridge, disc: Disc, artist: string, countryCode?: string): Promise<Track[]> {
   const whole = disc.albumId ? await bridge.ytm.album?.(disc.albumId).catch(() => []) : [];
-  if (whole?.length) return whole.map((t) => ({ ...t, countryCode: t.countryCode ?? countryCode }));
+  if (whole?.length) return whole.map((t) => ({ ...t, artist: t.artist === 'Desconocido' ? artist : t.artist, countryCode: t.countryCode ?? countryCode }));
   return (disc.songs ?? []).map((song) => discTrack({ title: disc.title, year: Number(disc.year) || undefined }, artist, song, countryCode));
 }
 

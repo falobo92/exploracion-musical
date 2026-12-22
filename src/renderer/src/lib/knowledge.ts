@@ -87,7 +87,7 @@ export const ttlFor = (tracks: Track[]) => (selectionIsCertain(tracks) ? CERTAIN
 
 /** La pista sin lo que solo vale para la búsqueda en que apareció. */
 function portable(t: Track): Track {
-  const { countryUnchecked: _c, popularityUnchecked: _p, countryHint: _h, note: _n, origin: _o, ...rest } = t;
+  const { countryUnchecked: _c, popularityUnchecked: _p, countryHint: _h, note: _n, origin: _o, kept: _k, ...rest } = t;
   return rest;
 }
 

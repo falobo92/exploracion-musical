@@ -123,6 +123,9 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
 - **Buscar los datos que faltan**: si una lista tiene canciones sin país, cruza Wikidata, MusicBrainz, Discogs y la ficha de
   YouTube Music (dos fuentes que coinciden distinguen a los que se llaman igual) y le pregunta a tu IA solo por el resto.
   Lo que dice la IA lleva «?» hasta que un catálogo lo confirme.
+- **Quedaron fuera**: lo que una búsqueda encontró y no entró sigue al final de la lista, con el motivo (la lista estaba llena,
+  no se pudo comprobar, otro estilo, otro año, otro país). Se puede escuchar y agregar.
+- **El corazón**: un clic la guarda en favoritas (naranja); doble clic le da además «Me gusta» en YouTube Music (rojo).
 - **Popularidad**: siempre empieza en «Cualquiera» y se cambia junto a los resultados (desconocida, de culto, conocida).
 - **Lo que escucho**: el mismo globo, iluminado por dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
   tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países

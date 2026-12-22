@@ -72,6 +72,8 @@ export interface Track {
   popularityUnchecked?: boolean;
   /** Entró sin poder confirmar el país del artista en el catálogo (búsqueda estricta por país). */
   countryUnchecked?: boolean;
+  /** La búsqueda la había dejado fuera y la persona la agregó: ninguna comprobación la vuelve a quitar. */
+  kept?: boolean;
   /** Tempo aproximado (pulsaciones por minuto), estimado por IA o verificado. */
   bpm?: number;
   bpmSource?: 'ai' | 'verified';

@@ -12,6 +12,7 @@ import { cleanStory, type ExploreNote } from '@/lib/exploreRun';
 import { formatAgo, plural } from '@/lib/format';
 import { openPlaceId } from '@/lib/go';
 import { interpret } from '@/lib/interpret';
+import { WHY_OUT, type LeftOut } from '@/lib/leftOut';
 import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks';
 import { trackTrust } from '@/lib/trust';
 import { bridge } from '@/platform/bridge';
@@ -25,7 +26,7 @@ import { MissingData } from './MissingData';
 import { placesOf, tracksIn, useCityOf, type ResultPlace } from '@/hooks/useSpots';
 import { listenToCity } from '@/lib/cityMusic';
 import { useLibrary } from '@/stores/library';
-import { TrackList, byTrust, type Asked } from '@/components/tracks';
+import { TrackList, byTrust, removeItem, type Asked } from '@/components/tracks';
 import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
 
 const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
@@ -132,6 +133,29 @@ function Method({ note }: { note: ExploreNote }) {
   );
 }
 
+/** Lo que la búsqueda encontró y no dejó en la lista: se puede escuchar, y agregar si interesa. */
+function LeftOutList({ rows, open, onToggle, label }: { rows: LeftOut[]; open: boolean; onToggle: (open: boolean) => void; label: string }) {
+  const groups = WHY_OUT.map((g) => ({ ...g, tracks: rows.filter((r) => r.why === g.why).map((r) => r.track) })).filter((g) => g.tracks.length);
+  return (
+    <details id="left-out" open={open} onToggle={(e) => onToggle(e.currentTarget.open)} className="group mt-9 scroll-mt-4 border-t border-line pt-4">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[16px] font-medium text-ink">
+        Quedaron fuera <span className="num font-normal text-ink-3">{rows.length}</span>
+        <ChevronDown size={16} className="ml-auto text-ink-3 transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      {open && groups.map((g) => (
+        <section key={g.label} className="mt-4">
+          <h3 className="mb-1 text-[14px] text-ink-3">{g.label}</h3>
+          <TrackList
+            tracks={g.tracks}
+            label={`${label}: quedaron fuera`}
+            meta={(t) => <button type="button" className="link text-[13.5px] text-ink-2 hover:text-ink" aria-label={`Agregar ${t.title} a la lista`} onClick={() => useExplore.getState().keep(t.id)}>Agregar a la lista</button>}
+          />
+        </section>
+      ))}
+    </details>
+  );
+}
+
 /** De dónde son las canciones: el mismo reparto que se ve en el globo, para quedarse con un lugar. */
 function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: number; chosen: string | null }) {
   const [more, setMore] = useState(false);
@@ -201,6 +225,12 @@ export function Results() {
   const [sort, setSort] = useState<TrackSort>('relevance');
   const [menu, setMenu] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
+  const leftOut = note?.leftOut ?? [];
+  const [showOut, setShowOut] = useState(false);
+  const openOut = () => {
+    setShowOut(true);
+    requestAnimationFrame(() => document.getElementById('left-out')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
   useEffect(() => setSort('relevance'), [note?.title]);
   const cityOf = useCityOf(results);
   const cache = useLibrary((s) => s.artistCountry);
@@ -241,6 +271,11 @@ export function Results() {
       <h1 className={cx('display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{running && !note ? capitalize(text) || 'Buscando' : title}</h1>
       <div className="mt-4">
         {results.length > 0 && <Standing tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
+        {leftOut.length > 0 && (
+          <p className="text-[14.5px] text-ink-3">
+            <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que ${running ? 'van quedando' : 'quedaron'} fuera`}</button>
+          </p>
+        )}
         {read && <p className="mt-1 text-[14.5px] text-ink-3">{read}</p>}
         {!running && results.length > 0 && (note?.cachedAt || note?.knowledge) && (
           <p className="mt-1 text-[14px] text-ink-3">
@@ -283,7 +318,8 @@ export function Results() {
           {story}
           <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
           {!running && <MissingData key={title} tracks={results} />}
-          <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" />
+          <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
+          {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
           {places.length > 0 && !region && (
             <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">
               <span className="text-[14.5px] text-ink-3">Seguir por</span>
@@ -317,6 +353,7 @@ export function Results() {
             ) : null}
             <Button onClick={() => document.getElementById('search-input')?.focus()}>Nueva búsqueda</Button>
           </div>
+          {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
         </div>
       )}
     </>

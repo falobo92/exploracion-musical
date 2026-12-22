@@ -52,8 +52,6 @@ export function AtlasView() {
         aria-label="Buscar y explorar"
         tabIndex={0}
         data-scroll
-        onScroll={(e) => e.currentTarget.setAttribute('data-scrolling', '')}
-        onScrollEnd={(e) => e.currentTarget.removeAttribute('data-scrolling')}
         className={cx('fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto scroll-pt-6 scroll-pb-10 pb-10 focus-visible:outline-offset-[-3px]', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}
       >
         {showing ? <Results /> : <><BackToResults /><Places /></>}

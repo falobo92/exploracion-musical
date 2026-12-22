@@ -4,7 +4,9 @@ import type { CrateDisc } from '@shared/crates';
 import type { ArtistPage, Track } from '@shared/types';
 
 vi.mock('@/lib/ai', () => ({ activeAi: () => null, runAi: vi.fn() }));
-const { discCountry, settleOrigin } = await import('@/lib/missing');
+const { settleOrigin } = await import('@/lib/missing');
+const { discCountry } = await import('@/lib/crateProof');
+const { styleProof } = await import('@/lib/crateProof');
 const { agrees, songContext } = await import('@/lib/songContext');
 
 const disc = (id: number, title: string, countryCode: string, songs: string[], extra: Partial<CrateDisc> = {}): CrateDisc => ({ id, artist: 'Rayuela', title, countryCode, tags: [], songs: songs.map((t) => ({ title: t, videoId: `${id}${t}`, seconds: 200 })), ...extra });
@@ -42,5 +44,23 @@ describe('dos bandas con el mismo nombre y un disco homónimo', () => {
     expect(agrees(text)).toBe(false);
     expect(agrees(text, 'EC')).toBe(true);
     expect(agrees('Fue un grupo de rock alternativo.')).toBe(true);
+  });
+});
+
+describe('los discos dicen el estilo que la ficha calla', () => {
+  const cumbia = [
+    disc(10, 'El Gran Cacique', 'PE', ['Mujer Hilandera'], { tags: ['Latin', 'Cumbia', 'Psychedelic'] }),
+    disc(11, 'El Sabor', 'PE', ['La Runa Mula'], { tags: ['Latin', 'Cumbia'] }),
+    disc(12, 'Boleros', 'PE', ['Mi Pena'], { tags: ['Bolero'] }),
+    disc(13, 'Rock', 'ES', ['Otra Cosa'], { tags: ['Cumbia'] }),
+  ];
+  const by = (title: string) => styleProof(cumbia, { ...song, title }, ['cumbia'], ['PE']);
+
+  it('la canción que sale en un disco de ese estilo lo es; el resto, por la costumbre del artista', () => {
+    expect(by('Mujer Hilandera')).toEqual({ song: true, artist: true, known: true });
+    expect(by('Mi Pena')).toEqual({ song: false, artist: true, known: true });
+    expect(styleProof(cumbia, song, ['jazz'], ['PE'])).toEqual({ song: false, artist: false, known: true });
+    // Un disco de otro país con ese nombre es de otra banda.
+    expect(by('Otra Cosa').song).toBe(false);
   });
 });

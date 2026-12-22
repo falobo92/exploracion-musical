@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileText, Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { FileText, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -13,6 +13,7 @@ import { countryOfTrack, useLibrary } from '@/stores/library';
 import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
+import { HeartButton } from './HeartButton';
 import { Record, Sleeve } from './Record';
 import { IconButton, Spinner } from './ui';
 
@@ -203,9 +204,7 @@ export function PlayerBar() {
                 <Status />
               </div>
             </div>
-            <IconButton label={favorite ? 'Quitar de favoritas (L)' : 'Guardar en favoritas (L)'} onClick={() => useLibrary.getState().toggleFavorite(current)}>
-              <Heart size={18} className={favorite ? 'fill-accent text-accent' : ''} />
-            </IconButton>
+            <HeartButton key={current.id} track={current} favorite={favorite} size={18} hint=" (L)" />
           </>
         ) : (
           <span className="pl-3 text-[15px] text-ink-3">Elige una canción</span>

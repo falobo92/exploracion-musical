@@ -199,6 +199,12 @@ describe('Lectura de visitas', () => {
     fixed_columns: [column('3:15')],
   } as never);
 
+  it('en un disco la fila no trae artista: usa el del disco y nunca «N/A»', () => {
+    const row = { id: 'x', title: 'Highway Rider', item_type: 'song', flex_columns: [column('Highway Rider'), column('N/A')] } as never;
+    expect(fromListItem(row, 'Cocoliche Trio')?.artist).toBe('Cocoliche Trio');
+    expect(fromListItem(row)?.artist).toBe('Desconocido');
+  });
+
   it('ignora títulos, artistas y álbumes, incluso si parecen visitas', () => {
     expect(listItem('Vista al mar 1980', 'Coldplay', '1980 views')?.views).toBeUndefined();
     expect(listItem('2M', '12 K plays', '1,5 M')?.views).toBeUndefined();

@@ -20,8 +20,8 @@ export interface TrustCheck {
 }
 
 export interface Trust {
-  /** `checked`: todo lo pedido consta en un catálogo. `partial`: algo lo dice solo tu IA. `open`: falta un dato pedido. */
-  level: 'checked' | 'partial' | 'open';
+  /** `checked`: todo lo pedido consta en un catálogo. `partial`: algo lo dice solo tu IA. `open`: falta un dato pedido. `yours`: la agregaste tú. */
+  level: 'checked' | 'partial' | 'open' | 'yours';
   checks: TrustCheck[];
   /** Lo que falta, en una línea («Falta confirmar el origen»). Vacío si no falta nada. */
   gap: string;
@@ -82,18 +82,31 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const names = { Origen: 'el origen', Género: asked.styleFrom ? `que el estilo sea de ${asked.styleFrom}` : 'el género', Año: 'el año', Popularidad: 'las reproducciones', Canción: 'la canción' } as const;
   const list = (items: TrustCheck[]) => new Intl.ListFormat('es').format(items.map((c) => names[c.what]));
   const said = relevant.filter((c) => c.state === 'said');
+  if (t.kept) return { level: 'yours', checks, gap: '' };
   const gap = missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';
   return { level, checks, gap };
 }
 
-/** Primero lo comprobado, luego lo que falta por confirmar; dentro de cada grupo manda el orden de la lista. */
-export function byTrust(tracks: Track[], asked: Asked | undefined, trusts = asked ? tracks.map((t) => trackTrust(t, asked)) : null) {
+export interface TrustGroup {
+  title: string;
+  gap: string;
+  items: number[];
+  doubt?: boolean;
+}
+
+/** Primero lo comprobado, luego lo que falta por confirmar y lo que agregaste tú; dentro de cada grupo manda el orden de la lista. */
+export function byTrust(tracks: Track[], asked: Asked | undefined, trusts = asked ? tracks.map((t) => trackTrust(t, asked)) : null): TrustGroup[] {
   const all = tracks.map((_, i) => i);
-  const open = trusts ? all.filter((i) => trusts[i].level !== 'checked') : [];
+  const yours = trusts ? all.filter((i) => trusts[i].level === 'yours') : [];
+  const open = trusts ? all.filter((i) => trusts[i].level === 'partial' || trusts[i].level === 'open') : [];
   const sure = trusts ? all.filter((i) => trusts[i].level === 'checked') : all;
   // Si a todas les falta lo mismo, se dice una vez en el encabezado y no fila por fila.
   const gaps = new Set(open.map((i) => trusts![i].gap));
   const doubtful = { title: 'Por confirmar', gap: gaps.size === 1 ? [...gaps][0] : '', items: open };
-  if (!open.length) return [{ title: '', gap: '', items: all }];
-  return sure.length ? [{ title: '', gap: '', items: sure }, doubtful] : [doubtful];
+  if (!open.length && !yours.length) return [{ title: '', gap: '', items: all }];
+  return [
+    ...(sure.length ? [{ title: '', gap: '', items: sure }] : []),
+    ...(open.length ? [{ ...doubtful, doubt: true }] : []),
+    ...(yours.length ? [{ title: 'Agregadas por ti', gap: '', items: yours }] : []),
+  ];
 }

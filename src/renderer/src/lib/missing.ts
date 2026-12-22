@@ -4,10 +4,10 @@ import { countryForCity } from '@shared/cityCountry';
 import type { CrateDisc } from '@shared/crates';
 import { IDENTIFY_BATCH } from '@shared/musicbrainz';
 import { normalize } from '@shared/text';
-import { songKey } from '@shared/trackMatch';
 import type { ArtistIdentity, ArtistPage, Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { activeAi, runAi } from './ai';
+import { discCountry } from './crateProof';
 import { artistReferences, chooseTrackIdentity, describeArtist, identifyArtists, identityKey, identitySource, identityUrl, resolveAreaCountries } from './identity';
 import { countriesNamed } from './interpret';
 import { originKey, type Origin } from './origins';
@@ -52,27 +52,10 @@ const AI_MS = 150_000;
 const MB_TRIES = 4;
 const MB_WAIT_MS = 12_000;
 
-const discName = (title: string) => normalize(title).replace(/\s*[([].*$/, '').trim() || normalize(title);
 const only = <T>(list: T[]): T | undefined => (new Set(list).size === 1 ? list[0] : undefined);
 
 /** Lo primero que dice una ficha suele ser qué es y de dónde: más allá hay giras, influencias y colaboraciones. */
 export const introOf = (page: ArtistPage | null): string => opening(page?.description ?? '', 200).slice(0, 320);
-
-/**
- * El país que señalan los discos que traen esa canción; si ninguno la trae, los que se llaman como su álbum.
- * Dos bandas llamadas Rayuela tienen un disco «Rayuela»: la canción las distingue y el título no.
- * `sure`: Discogs no lo deduce de una reedición, ni sale de un sencillo suelto cuando otro disco dice otra cosa.
- */
-export function discCountry(discs: CrateDisc[], tracks: Track[]): { code: string; sure: boolean } | undefined {
-  const placed = discs.filter((d) => d.countryCode);
-  const songs = new Set(tracks.map((t) => songKey(t.title)));
-  const albums = new Set(tracks.flatMap((t) => (t.album ? [discName(t.album)] : [])));
-  const bySong = placed.filter((d) => songs.has(songKey(d.title)) || d.songs.some((s) => songs.has(songKey(s.title))));
-  const own = bySong.length ? bySong : placed.filter((d) => albums.has(discName(d.title)));
-  const code = only(own.map((d) => d.countryCode!));
-  const disputed = placed.some((d) => d.countryCode !== code);
-  return code ? { code, sure: own.some((d) => !d.countryGuessed && (!disputed || (bySong.length > 0 && d.songs.length > 1))) } : undefined;
-}
 
 /** Junta lo que dice cada fuente. Si dos se contradicen, no se afirma nada. */
 export function settleOrigin(tracks: Track[], list: ArtistIdentity[] | null | undefined, page: ArtistPage | null, discs: CrateDisc[]): Origin | undefined {
