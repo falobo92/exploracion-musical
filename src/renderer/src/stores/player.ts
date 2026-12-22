@@ -32,6 +32,8 @@ interface PlayerStore {
   playList(tracks: Track[], start?: number, label?: string): void;
   playTrack(track: Track, context?: Track[], label?: string): void;
   enqueue(tracks: Track[], position?: 'next' | 'end'): void;
+  /** Completa datos de las canciones de la cola sin tocar lo que suena. */
+  patchTracks(patches: ReadonlyMap<string, Partial<Track>>): void;
   removeAt(index: number): void;
   move(from: number, to: number): void;
   clearUpcoming(): void;
@@ -475,6 +477,8 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       }
       void loadCurrent(true, { manual: true });
     },
+
+    patchTracks: (patches) => set({ queue: get().queue.map((t) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t)) }),
 
     enqueue: (tracks, position = 'end') => {
       const { queue, index, mine } = get();

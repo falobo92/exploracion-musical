@@ -2,6 +2,7 @@ import { inYears } from '@shared/searchIntent';
 import { plausibleTags } from '@shared/genreEra';
 import { normalize } from '@shared/text';
 import type { ArtistIdentity, Track } from '@shared/types';
+import { bringsSong } from './indie';
 import { chooseIdentity, genresOf, identityKey, identitySource } from './identity';
 import { matchesGenre } from './relevance';
 import type { ScenePlan } from './sceneIntent';
@@ -21,6 +22,8 @@ export interface SceneCandidate {
   formed?: number;
   /** Primera publicación documentada (útil para solistas o cuando falta formación). */
   debut?: number;
+  /** Discogs conoce a otra banda antigua con ese nombre y ninguna canción aclara si es la misma. */
+  nameInDoubt?: boolean;
   city?: string;
   /** Fuentes independientes que respaldan el origen/pertenencia (sin duplicar citas a Wikipedia). */
   originSources: Set<string>;
@@ -29,6 +32,8 @@ export interface SceneCandidate {
   /** URLs públicas HTTPS asociadas. */
   evidenceUrls: Set<string>;
   catalog?: ArtistIdentity;
+  /** Ficha hecha con sus discos (Bandcamp o Discogs): dice qué canción buscar. */
+  indie?: ArtistIdentity;
   /** Todas las fichas del catálogo, para detectar homónimos. */
   catalogCandidates?: ArtistIdentity[];
   catalogChecked: boolean;
@@ -48,7 +53,7 @@ export interface RawSceneCandidate {
   formed?: number | null;
   debut?: number | null;
   city?: string | null;
-  source: 'wikipedia' | 'musicbrainz' | 'wikidata' | 'ai-web' | 'cache';
+  source: 'wikipedia' | 'musicbrainz' | 'wikidata' | 'bandcamp' | 'discogs' | 'ai-web' | 'cache';
   /** Identificador de proveedor/modelo cuando viene de IA web (si no hay URLs distintas). */
   provider?: string;
   urls?: string[];
@@ -91,6 +96,7 @@ export function independentBuckets(raw: RawSceneCandidate): string[] {
   if (raw.source === 'wikipedia') out.add('wikipedia');
   else if (raw.source === 'musicbrainz') out.add('musicbrainz');
   else if (raw.source === 'wikidata') out.add('wikidata');
+  else if (raw.source === 'bandcamp' || raw.source === 'discogs') out.add(raw.source);
   else if (raw.source === 'ai-web') {
     const buckets = (raw.urls ?? []).map(sourceBucketFromUrl).filter((b): b is string => Boolean(b));
     if (buckets.length) {
@@ -167,8 +173,18 @@ export function attachCatalogIdentity(entry: SceneCandidate, list: ArtistIdentit
     entry.catalogAmbiguous = true;
     return;
   }
-  const previous = entry.catalog;
   const identity = chosen.identity;
+  const source = identitySource(identity);
+  let previous = entry.catalog;
+  // El país de Discogs es una deducción: ante cualquier otro catálogo, cede sin discutir.
+  if (previous?.countryCode && identity.countryCode && previous.countryCode !== identity.countryCode) {
+    if (source === 'discogs') return;
+    if (previous.source === 'discogs') {
+      previous = entry.catalog = entry.indie = undefined;
+      entry.originSources.delete('discogs');
+      entry.sources.delete('discogs');
+    }
+  }
   if (previous && (
     (previous.countryCode && identity.countryCode && previous.countryCode !== identity.countryCode) ||
     (previous.musicBrainzId && identity.musicBrainzId && previous.musicBrainzId !== identity.musicBrainzId) ||
@@ -177,12 +193,14 @@ export function attachCatalogIdentity(entry: SceneCandidate, list: ArtistIdentit
     entry.catalogAmbiguous = true;
     return;
   }
-  const source = identitySource(identity);
   entry.sources.add(source);
+  if (source === 'bandcamp' || (source === 'discogs' && !entry.indie)) entry.indie = identity;
   if (identity.wikidataId) entry.wikidataId ??= identity.wikidataId;
   // Conserva la ficha con país documentado y etiquetas más específicas si ya había una.
+  // Lo que declara el artista no reemplaza a un catálogo, y un catálogo sí a lo que declara.
   if (!previous || (!previous.countryCode && identity.countryCode) ||
-    (Boolean(previous.countryCode) === Boolean(identity.countryCode) && identity.tags.length > previous.tags.length)) {
+    (bringsSong(previous.source) && !bringsSong(source) && (identity.countryCode || !previous.countryCode)) ||
+    (!bringsSong(source) && Boolean(previous.countryCode) === Boolean(identity.countryCode) && identity.tags.length > previous.tags.length)) {
     entry.catalog = identity;
     entry.catalogCandidates = list;
   }
@@ -317,6 +335,8 @@ export function summarizeOrigins(candidates: Iterable<SceneCandidate>): string[]
       if (s === 'wikipedia') used.add('Wikipedia');
       else if (s === 'musicbrainz') used.add('MusicBrainz');
       else if (s === 'wikidata') used.add('Wikidata');
+      else if (s === 'bandcamp') used.add('Bandcamp');
+      else if (s === 'discogs') used.add('Discogs');
       else if (s.startsWith('web:') || s.startsWith('ai:')) used.add('investigación web');
     }
   }

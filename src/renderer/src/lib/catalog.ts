@@ -144,7 +144,8 @@ export class LocalCatalog {
     const families = terms.flatMap((tag) => genreId(tag) ?? []).map((id) => new Set(genreFamily(id)));
     // Un estilo que el árbol no conoce no se puede comprobar aquí.
     if ((terms.length && !families.length) || (!code && !families.length)) return [];
-    const ranges = code ? [[code, this.#countries.get(code)] as const] : [...this.#countries];
+    const among = code ? undefined : query.countries && new Set(query.countries);
+    const ranges = code ? [[code, this.#countries.get(code)] as const] : [...this.#countries].filter(([where]) => !among || among.has(where));
     const found: Array<{ row: Row; tier: number }> = [];
     for (const [where, range] of ranges) {
       if (!range) continue;
@@ -168,7 +169,18 @@ export class LocalCatalog {
     }
     const root = terms[0]?.toLowerCase();
     const asked = root && genreId(root);
-    return shuffled(found, this.random).sort((a, b) => a.tier - b.tier).slice(0, Math.max(1, query.limit ?? 50)).map(({ row }) => {
+    const ordered = shuffled(found, this.random).sort((a, b) => a.tier - b.tier);
+    // Entre varios países, por turnos: si no, los que más músicos tienen se quedan con todo.
+    if (among) {
+      const turn = new Map<string, number>();
+      const place = new Map(ordered.map((f) => {
+        const n = turn.get(f.row.code) ?? 0;
+        turn.set(f.row.code, n + 1);
+        return [f, n + f.tier * 2] as const;
+      }));
+      ordered.sort((a, b) => place.get(a)! - place.get(b)!);
+    }
+    return ordered.slice(0, Math.max(1, query.limit ?? 50)).map(({ row }) => {
       const artist = row.identity();
       // «Mangue bit» y «manguebeat» son lo mismo: se dice como se pidió, no de las dos formas.
       if (asked) artist.tags = artist.tags.map((tag) => (genreId(tag) === asked ? root! : tag));

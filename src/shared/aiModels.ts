@@ -44,6 +44,7 @@ const EFFORTS: Partial<Record<AiProviderId, string[]>> = {
   claude: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
   chatgpt: ['', 'minimal', 'low', 'medium', 'high'],
   geminiKey: ['', 'low', 'high'],
+  groq: ['', 'low', 'medium', 'high'],
   gateway: ['', 'low', 'medium', 'high'],
 };
 
@@ -54,6 +55,10 @@ export const DEFAULT_CHOICES: Record<AiProviderId, Required<AiChoice>> = {
   gemini: { model: '', effort: 'low' },
   ollama: { model: '', effort: 'off' },
   geminiKey: { model: '', effort: 'low' },
+  groq: { model: '', effort: '' },
+  openrouter: { model: '', effort: '' },
+  mistral: { model: '', effort: '' },
+  deepseek: { model: '', effort: '' },
   gateway: { model: DEFAULT_GATEWAY_MODEL, effort: '' },
 };
 
@@ -88,11 +93,19 @@ export function modelChoices(provider: ProviderModels): Choice[] {
       ];
     case 'geminiKey':
       return [
-        { id: '', label: 'Automático', hint: 'El mejor Flash de tu clave' },
+        { id: '', label: 'Automático', hint: 'El Flash-Lite de tu clave: el que más cuota gratis tiene' },
         ...models.slice(0, 12).map((m) => ({ id: m, label: modelLabel(m) ?? m, hint: geminiHint(m) })),
       ];
     case 'gateway':
       return GATEWAY_MODELS.map((m) => ({ id: m.id as string, label: m.label, hint: m.hint }));
+    case 'groq':
+    case 'openrouter':
+    case 'mistral':
+    case 'deepseek':
+      return [
+        { id: '', label: 'Automático', hint: 'El recomendado de tu clave' },
+        ...models.map((m) => ({ id: m, label: m.replace(/^[^/]+\//, ''), hint: `Usa «${m}» con tu clave` })),
+      ];
   }
 }
 
@@ -101,22 +114,24 @@ function geminiHint(id: string): string {
   return family === 'fast' ? 'El más rápido y el que más cuota gratis tiene' : family === 'balanced' ? 'Rápido y preciso (recomendado)' : family === 'best' ? 'El más avanzado: menos cuota gratis' : `Usa «${id}»`;
 }
 
+/** Solo los niveles que sabemos nombrar: uno desconocido no puede dejar un hueco en la lista. */
+const known = (levels: string[]): Choice[] => levels.flatMap((e) => EFFORT_INFO[e] ?? []);
+
 /** Niveles de razonamiento para ese modelo. */
 export function effortChoices(provider: ProviderModels, model: string): Choice[] {
   if (provider.id === 'gemini') {
-    const levels = [...new Set((provider.models ?? []).map(splitAgyModel).filter((m) => !model || m.base === model).map((m) => m.effort))]
-      .filter((e) => e && EFFORT_INFO[e]);
+    const levels = [...new Set((provider.models ?? []).map(splitAgyModel).filter((m) => !model || m.base === model).map((m) => m.effort))].filter(Boolean);
     if (!model) {
-      const autoLevels = levels.length ? (levels.includes('low') ? levels : ['low', ...levels]) : ['none', 'low', 'medium', 'high'];
-      return [EFFORT_INFO[''], ...autoLevels.map((e) => EFFORT_INFO[e])];
+      // Mientras inicias sesión todavía no hay lista de modelos.
+      return known(['', ...(levels.length ? (levels.includes('low') ? levels : ['low', ...levels]) : ['low', 'medium', 'high'])]);
     }
-    return [EFFORT_INFO[''], ...levels.map((e) => EFFORT_INFO[e])];
+    return known(['', ...levels]);
   }
   if (provider.id === 'ollama') {
     const name = model || provider.models?.[0] || '';
-    return (/gpt-oss/i.test(name) ? ['', 'off', 'low', 'medium', 'high'] : ['', 'off', 'on']).map((e) => EFFORT_INFO[e]);
+    return (/gpt-oss/i.test(name) ? ['', 'off', 'low', 'medium', 'high'] : ['', 'off', 'on']).map(effortInfo);
   }
-  return (EFFORTS[provider.id] ?? ['']).map((e) => EFFORT_INFO[e]);
+  return known(EFFORTS[provider.id] ?? ['']);
 }
 
 /** El modelo y el nivel guardados, corregidos si ya no existen en las listas. */

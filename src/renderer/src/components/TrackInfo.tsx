@@ -2,14 +2,19 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { create } from 'zustand';
 import { ArrowUp, Play, RefreshCw } from 'lucide-react';
 import { cityName } from '@shared/cities';
-import { jobKey, parseInfo, parseSuggestion, parseTrackInfo, type AiJob, type TrackRef } from '@shared/aiTasks';
-import type { KnowledgeSummary, Track, TrackInfoSimilar } from '@shared/types';
-import { trackKey } from '@shared/text';
+import { jobKey, parseTrackInfo, type AiJob, type TrackRef } from '@shared/aiTasks';
+import { songKey } from '@shared/trackMatch';
+import { normalize } from '@shared/text';
+import type { ArtistPage, KnowledgeSummary, Track, TrackInfoFact } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { activeAi, authorLine, cachedAi, runAi, type AiRun } from '@/lib/ai';
+import { cacheGet, cacheSet } from '@/lib/cache';
+import { cx } from '@/lib/cx';
 import { isInfoRequest } from '@/lib/ficheRequest';
 import { formatAgo } from '@/lib/format';
 import { phaseOf } from '@/lib/playback';
+import { leadName } from '@/lib/past';
+import { agrees, discLines, discTracks, instrumentsText, nearbyMusic, opening, questionsFor, songContext, type Disc, type Nearby, type SongContext } from '@/lib/songContext';
 import { splitTitle } from '@/lib/title';
 import { bridge, errorMessage } from '@/platform/bridge';
 import { useActiveAi } from '@/stores/accounts';
@@ -18,7 +23,7 @@ import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { Record } from './Record';
-import { Button, Spinner } from './ui';
+import { Artwork, Button, Spinner } from './ui';
 
 /** Las fichas no cambian: se guardan 60 días. Las respuestas a preguntas, 14. */
 const INFO_TTL = 60 * 24 * 3600_000;
@@ -35,7 +40,7 @@ useUi.subscribe((next, prev) => {
   if (isInfoRequest(next, prev)) useRequest.setState({ id: (next.infoTrack ?? currentTrack())?.id ?? null });
 });
 
-function refOf(track: Track, wiki?: KnowledgeSummary | null): TrackRef {
+function refOf(track: Track, wiki?: KnowledgeSummary | null, context?: SongContext | null): TrackRef {
   const code = useLibrary.getState().artistCountry[artistKey(track.artist)] || (!track.countryUnchecked ? track.countryCode : undefined);
   return {
     artist: track.artist.split(',')[0].trim(),
@@ -46,7 +51,8 @@ function refOf(track: Track, wiki?: KnowledgeSummary | null): TrackRef {
     place: code ? countryByCode(code)?.name : undefined,
     city: track.aboutSource === 'ai' ? undefined : track.city,
     style: track.genreSource && track.genreSource !== 'ai' ? track.style : undefined,
-    reference: wiki?.extract.slice(0, 1200),
+    reference: (wiki?.extract ?? context?.description)?.slice(0, 1200),
+    discs: context?.discs.length ? discLines(context.discs) : undefined,
   };
 }
 
@@ -143,80 +149,6 @@ function Paragraphs({ text }: { text: string }) {
   );
 }
 
-/** «Si te gusta»: cada sugerencia se puede escuchar (se busca en YouTube Music al pulsar). */
-function Suggestions({ body }: { body: string }) {
-  const items = body
-    .split('\n')
-    .map(parseSuggestion)
-    .filter((x): x is NonNullable<typeof x> => x !== null);
-  if (!items.length) return <Paragraphs text={body} />;
-  const play = (artist: string, title: string) =>
-    usePlayer.getState().playTrack({ id: trackKey(artist, title), artist, title, note: 'Sugerida por tu IA a partir de una canción que escuchabas', origin: 'ai' });
-  return (
-    <div className="mt-1.5 flex flex-col">
-      {items.map((s) => (
-        <button
-          key={`${s.artist}-${s.title}`}
-          type="button"
-          onClick={() => play(s.artist, s.title)}
-          className="group flex items-center gap-2.5 rounded-lg py-1.5 text-left hover:bg-sunken"
-        >
-          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line-2 text-ink-2 group-hover:border-ink group-hover:bg-ink group-hover:text-paper">
-            <Play size={12} className="translate-x-px fill-current" />
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-[14px] text-ink">{s.title}</span>
-            <span className="block truncate text-[13px] text-ink-3">{s.artist}</span>
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function SimilarTracks({ items }: { items: TrackInfoSimilar[] }) {
-  const play = (item: TrackInfoSimilar) =>
-    usePlayer.getState().playTrack({
-      id: trackKey(item.artist, item.title),
-      artist: item.artist,
-      title: item.title,
-      countryCode: item.countryCode,
-      note: item.why ?? 'Sugerida por tu IA a partir de una canción que escuchabas',
-      origin: 'ai',
-    });
-  return (
-    <div className="mt-1.5 flex flex-col gap-1">
-      {items.map((s) => {
-        const country = s.countryCode ? countryByCode(s.countryCode) : undefined;
-        return (
-          <button
-            key={`${s.artist}-${s.title}`}
-            type="button"
-            onClick={() => play(s)}
-            className="group flex items-start gap-2.5 rounded-lg py-1.5 text-left hover:bg-sunken"
-          >
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full border border-line-2 text-ink-2 group-hover:border-ink group-hover:bg-ink group-hover:text-paper">
-              <Play size={12} className="translate-x-px fill-current" />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-[14px] text-ink">{s.title}</span>
-              <span className="flex min-w-0 items-center gap-2.5 text-[13px] text-ink-3">
-                <span className="truncate">{s.artist}</span>
-                {country && (
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    {country.name}
-                  </span>
-                )}
-              </span>
-              {s.why && <span className="mt-0.5 block text-[13px] leading-snug text-ink-2">{s.why}</span>}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 /** Lo que Wikipedia dice del artista. `undefined` mientras se busca; `null` si no tiene artículo. */
 function useWiki(artist: string, country?: string): KnowledgeSummary | null | undefined {
   const [found, setFound] = useState<{ key: string; summary: KnowledgeSummary | null }>();
@@ -236,108 +168,177 @@ function useWiki(artist: string, country?: string): KnowledgeSummary | null | un
   return found?.key === key ? found.summary : undefined;
 }
 
-function Fiche({ track, wiki }: { track: Track; wiki: KnowledgeSummary | null | undefined }) {
-  const requested = useRequest((s) => s.id === track.id);
-  // Un pedido vale para la canción que se miraba: si la pista cambió sola, caduca.
+interface Known {
+  context: SongContext;
+  page: ArtistPage | null;
+}
+
+/** Lo que dicen los catálogos. `undefined` mientras se busca; `null` si tardan demasiado para esperarlos. */
+function useContext(track: Track, country?: string): Known | null | undefined {
+  const [state, setState] = useState<{ key: string; known: Known | null }>();
+  const key = `${track.id}|${country ?? ''}`;
   useEffect(() => {
-    if (useRequest.getState().id !== track.id) useRequest.setState({ id: null });
-  }, [track.id]);
-  const fiche = useAiText({ task: 'info', input: refOf(track, wiki) }, INFO_TTL, requested && wiki !== undefined);
-  const structured = parseTrackInfo(fiche.text);
-  const sections = structured ? [] : parseInfo(fiche.text);
-  // El origen sugerido se muestra en la ficha. La caché del mapa solo acepta países comprobados.
-  if (fiche.status === 'idle') return null;
-  if (fiche.status === 'none' && requested) {
-    return (
-      <div className="flex items-center gap-2 text-[13px] text-ink-3">
-        <Spinner size={12} /> Reuniendo lo que se sabe del artista…
-      </div>
-    );
-  }
-  if (fiche.status === 'none') {
-    return (
-      <Button size="sm" variant="primary" className="self-start" onClick={() => useRequest.setState({ id: track.id })}>
-        Contar la historia de esta canción
-      </Button>
-    );
-  }
+    let alive = true;
+    const done = (known: Known | null) => alive && setState((now) => (now?.key === key && now.known ? now : { key, known }));
+    void songContext(bridge, track, country).then(done, () => done(null));
+    const late = setTimeout(() => done(null), 5000);
+    return () => {
+      alive = false;
+      clearTimeout(late);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return state?.key === key ? state.known : undefined;
+}
+
+function Loading({ children }: { children: string }) {
+  return (
+    <div role="status" className="flex items-center gap-2 text-[13px] text-ink-3">
+      <Spinner size={12} /> {children}
+    </div>
+  );
+}
+
+/** Lo que cuenta la IA de la canción, en pocas líneas y apoyada en los catálogos. */
+function Story({ track, fiche, requested, fallback }: { track: Track; fiche: Written; requested: boolean; fallback?: string }) {
+  const told = parseTrackInfo(fiche.text);
+  const lead = [told?.song, told?.artist].filter(Boolean).join(' ') || (fiche.status === 'loading' ? '' : fallback);
+  return (
+    <>
+      {lead && <p className="prose-note">{lead}</p>}
+      {fiche.status === 'none' && (requested ? (
+        <Loading>Reuniendo lo que se sabe…</Loading>
+      ) : (
+        <Button size="sm" variant="primary" className="self-start" onClick={() => useRequest.setState({ id: track.id })}>
+          Contar la historia de esta canción
+        </Button>
+      ))}
+      {told?.era && (
+        <section>
+          <h4 className="kicker">Su época</h4>
+          <p className="prose-note mt-1.5">{told.era}</p>
+        </section>
+      )}
+      {fiche.status === 'loading' && <Loading>{told ? 'Escribiendo…' : 'Tu IA está leyendo sobre esta canción…'}</Loading>}
+      {fiche.status === 'error' && <p role="alert" className="text-[13px] text-danger">{fiche.error}</p>}
+    </>
+  );
+}
+
+function Facts({ catalog, told }: { catalog: string[]; told: TrackInfoFact[] }) {
+  if (!catalog.length && !told.length) return null;
   return (
     <section>
-      {structured ? (
-        <>
-          {structured.known && structured.known !== 'bien' && (
-            <p className="mb-3 text-[14px] leading-relaxed text-ink-3">
-              {structured.known === 'nada' ? 'Tu IA no conoce esta canción. Esto es lo que sabe de su artista.' : 'Tu IA conoce poco esta canción.'}
-            </p>
-          )}
-          {structured.song && (
-            <div>
-              <div className="kicker">La canción</div>
-              <Paragraphs text={structured.song} />
-            </div>
-          )}
-          {structured.album && (
-            <div className="mt-4">
-              <div className="kicker">El álbum</div>
-              <Paragraphs text={structured.album} />
-            </div>
-          )}
-          {structured.artist && (
-            <div className="mt-4">
-              <div className="kicker">El artista</div>
-              <Paragraphs text={structured.artist} />
-            </div>
-          )}
-          {structured.facts.length > 0 && (
-            <div className="mt-4">
-              <div className="kicker">Curiosidades</div>
-              <ul className="mt-1.5 space-y-1.5">
-                {structured.facts.map((fact, i) => (
-                  <li key={i} className="prose-note relative pl-4 before:absolute before:left-0 before:top-[0.65em] before:size-1 before:rounded-full before:bg-ink-3">
-                    {fact.text}
-                    {!fact.sure && <span className="text-ink-3"> (sin confirmar)</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {structured.similar.length > 0 && (
-            <div className="mt-4">
-              <div className="kicker">Si te gusta</div>
-              <SimilarTracks items={structured.similar} />
-            </div>
-          )}
-        </>
-      ) : (
-        sections.map((sec, i) => (
-          <div key={`${sec.title}-${i}`} className={i ? 'mt-4' : ''}>
-            {sec.title && <div className="kicker">{sec.title}</div>}
-            {/^si te gusta/i.test(sec.title) ? <Suggestions body={sec.body} /> : <Paragraphs text={sec.body} />}
-          </div>
-        ))
-      )}
-      {fiche.status === 'loading' && (
-        <div className="mt-3 flex items-center gap-2 text-[13px] text-ink-3">
-          <Spinner size={12} /> {fiche.text ? 'Escribiendo…' : 'Tu IA está investigando esta canción…'}
-        </div>
-      )}
-      {fiche.status === 'error' && <p className="mt-2 text-[13px] text-danger">{fiche.error}</p>}
-      {fiche.status === 'done' && (
-        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3">
-          <span>{fiche.author}</span>
-          {fiche.at && <span>guardada {formatAgo(fiche.at)}</span>}
-          {fiche.truncated && <span>quedó incompleta</span>}
-          <button type="button" onClick={fiche.regenerate} className="inline-flex min-h-8 items-center gap-1.5 hover:text-ink">
-            <RefreshCw size={12} /> Escribir de nuevo
-          </button>
-        </div>
-      )}
+      <h4 className="kicker">Datos</h4>
+      <ul className="mt-1.5 space-y-1.5">
+        {[...catalog.map((text) => ({ text, sure: true })), ...told].map((fact) => (
+          <li key={fact.text} className="prose-note relative pl-4 before:absolute before:left-0 before:top-[0.65em] before:size-1 before:rounded-full before:bg-ink-3">
+            {fact.text}
+            {!fact.sure && <span className="text-ink-3"> (sin confirmar)</span>}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
 
-function Answer({ track, question, wiki }: { track: Track; question: string; wiki: KnowledgeSummary | null | undefined }) {
-  const answer = useAiText({ task: 'ask', input: { ...refOf(track, wiki), question } }, ASK_TTL, wiki !== undefined);
+const SHOWN = 3;
+
+/** Los discos del artista, con el de esta canción a la vista. Al pulsar uno, suena entero. */
+function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country?: string }) {
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  if (!discs.length) return null;
+  const at = Math.max(0, discs.findIndex((d) => d.here));
+  const from = Math.max(0, Math.min(at - 1, discs.length - SHOWN));
+  const shown = all ? discs : discs.slice(from, from + SHOWN);
+  const play = async (disc: Disc) => {
+    setBusy(disc.key);
+    const tracks = await discTracks(bridge, disc, leadName(track), country).catch(() => []);
+    setBusy(undefined);
+    if (!tracks.length) return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
+    const start = disc.here ? tracks.findIndex((t) => songKey(t.title) === songKey(track.title)) : 0;
+    usePlayer.getState().playList(tracks, Math.max(0, start), disc.title);
+  };
+  return (
+    <section>
+      <div className="flex items-baseline justify-between gap-3">
+        <h4 className="kicker">Discos</h4>
+        {discs.length > SHOWN && (
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="link min-h-8 text-[13px] text-ink-2 hover:text-ink">
+            {all ? 'Ver menos' : `Ver los ${discs.length}`}
+          </button>
+        )}
+      </div>
+      <ul className="mt-2 grid grid-cols-3 gap-x-3 gap-y-4">
+        {shown.map((disc) => (
+          <li key={disc.key} className="min-w-0">
+            <button type="button" onClick={() => void play(disc)} disabled={Boolean(busy)} aria-label={`Escuchar «${disc.title}»${disc.year ? `, de ${disc.year}` : ''}`} className="group block w-full text-left">
+              <span className={cx('relative block aspect-square overflow-hidden rounded-md bg-sunken', disc.here && 'ring-2 ring-accent ring-offset-2 ring-offset-paper')}>
+                <Artwork src={disc.thumbnail} videoId={disc.songs?.[0]?.videoId} className="size-full object-cover" />
+                <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === disc.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
+                  {busy === disc.key ? <Spinner size={16} /> : <Play size={18} className="translate-x-px fill-current" />}
+                </span>
+              </span>
+              <span className="mt-2 line-clamp-2 text-[13px] leading-snug text-ink" title={disc.title}>{disc.title}</span>
+              <span className="block truncate text-[12.5px] text-ink-3" title={disc.label}>{[disc.year, disc.label].filter(Boolean).join(', ')}</span>
+              {disc.here && <span className="block text-[12.5px] text-accent-text">Está aquí</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Para seguir escuchando: artistas afines y canciones del mismo lugar y época, sacados de los catálogos. */
+function Next({ track, known, country }: { track: Track; known: Known; country?: string }) {
+  const [items, setItems] = useState<Nearby[]>();
+  const [busy, setBusy] = useState<string>();
+  useEffect(() => {
+    let alive = true;
+    void nearbyMusic(bridge, track, known.page, known.context, country).then((list) => alive && setItems(list), () => alive && setItems([]));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track.id, known, country]);
+  if (!items?.length) return null;
+  const play = async (item: Nearby) => {
+    if (item.track) return usePlayer.getState().playTrack(item.track);
+    setBusy(item.key);
+    const songs = await bridge.ytm.artistSongs(item.artist!.name, 20, item.artist!.id).catch(() => []);
+    setBusy(undefined);
+    if (songs.length) usePlayer.getState().playList(songs, 0, item.title);
+    else useUi.getState().toast(`No encontré canciones de ${item.title}.`, 'error');
+  };
+  return (
+    <section>
+      <h4 className="kicker">Sigue por aquí</h4>
+      <div className="mt-1.5 flex flex-col">
+        {items.map((item) => (
+          <button key={item.key} type="button" disabled={Boolean(busy)} onClick={() => void play(item)} className="group -mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-sunken">
+            <span className={cx('relative size-11 shrink-0 overflow-hidden bg-sunken', item.artist ? 'rounded-full' : 'rounded-md')}>
+              <Artwork src={item.thumbnail} videoId={item.track?.videoId} className="size-full object-cover" />
+              <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === item.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
+                {busy === item.key ? <Spinner size={14} /> : <Play size={14} className="translate-x-px fill-current" />}
+              </span>
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[14px] text-ink">{item.title}</span>
+              <span className="block truncate text-[13px] text-ink-3">{item.subtitle}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** `saved`: ya se preguntó antes; se muestra lo guardado y no se consulta otra vez. */
+function Answer({ track, question, wiki, context, saved }: { track: Track; question: string; wiki: KnowledgeSummary | null | undefined; context?: SongContext; saved: boolean }) {
+  const answer = useAiText({ task: 'ask', input: { ...refOf(track, wiki, context), question } }, ASK_TTL, !saved && wiki !== undefined);
+  if (answer.status === 'none') return null;
   return (
     <div className="mt-3 border-l-2 border-line pl-3">
       <div className="text-[14px] font-semibold text-ink">{question}</div>
@@ -352,17 +353,29 @@ function Answer({ track, question, wiki }: { track: Track; question: string; wik
   );
 }
 
-const QUESTIONS = ['¿Dónde se ha escuchado esta canción?', '¿Quién la compuso y cómo se grabó?', '¿Tiene versiones o samples famosos?'];
-
-function Ask({ track, wiki }: { track: Track; wiki: KnowledgeSummary | null | undefined }) {
-  const [asked, setAsked] = useState<string[]>([]);
+function Ask({ track, wiki, context, country }: { track: Track; wiki: KnowledgeSummary | null | undefined; context?: SongContext; country?: string }) {
+  const [asked, setAsked] = useState<Array<{ text: string; saved: boolean }>>([]);
   const [value, setValue] = useState('');
+  const store = JSON.stringify(['ficha.preguntas', normalize(leadName(track)), normalize(track.title)]);
+  // Lo que ya preguntaste de esta canción vuelve con su respuesta, sin gastar otra consulta.
+  useEffect(() => {
+    let alive = true;
+    void cacheGet<string[]>(store).then((hit) => {
+      if (alive && hit) setAsked((now) => [...hit.v.filter((q) => !now.some((a) => a.text === q)).map((text) => ({ text, saved: true })), ...now]);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [store]);
   const ask = (question: string) => {
     const q = question.trim().slice(0, 300);
-    if (!q || asked.includes(q)) return;
-    setAsked((list) => [...list, q].slice(-4));
+    if (!q || asked.some((a) => a.text === q)) return;
+    const next = [...asked, { text: q, saved: false }].slice(-6);
+    setAsked(next);
+    void cacheSet(store, next.map((a) => a.text), ASK_TTL);
     setValue('');
   };
+  const options = questionsFor(track, context?.discs ?? [], country, context?.tags).filter((q) => !asked.some((a) => a.text === q));
   const submit = (event: FormEvent) => {
     event.preventDefault();
     ask(value);
@@ -374,7 +387,7 @@ function Ask({ track, wiki }: { track: Track; wiki: KnowledgeSummary | null | un
         <input
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="¿En qué película sonó? ¿Qué significa la letra?"
+          placeholder="Lo que quieras saber de ella"
           className="h-8 min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
           maxLength={300}
         />
@@ -382,9 +395,9 @@ function Ask({ track, wiki }: { track: Track; wiki: KnowledgeSummary | null | un
           <ArrowUp size={14} />
         </button>
       </form>
-      {!asked.length && (
+      {options.length > 0 && (
         <div className="mt-2 flex flex-col items-start">
-          {QUESTIONS.map((q) => (
+          {options.map((q) => (
             <button key={q} type="button" onClick={() => ask(q)} className="link min-h-8 text-left text-[13.5px] text-ink-2 hover:text-ink">
               {q}
             </button>
@@ -392,31 +405,72 @@ function Ask({ track, wiki }: { track: Track; wiki: KnowledgeSummary | null | un
         </div>
       )}
       {asked.map((q) => (
-        <Answer key={`${track.id}-${q}`} track={track} question={q} wiki={wiki} />
+        <Answer key={q.text} track={track} question={q.text} saved={q.saved} wiki={wiki} context={context} />
       ))}
     </section>
   );
 }
 
-/** Resumen de Wikipedia del artista (gratis y al instante; acompaña a la ficha de la IA). */
-function Wiki({ summary }: { summary: KnowledgeSummary | null | undefined }) {
-  if (!summary) return null;
+/** Todo lo que cuelga de una canción. Con otra canción se monta de nuevo: nada de la anterior se queda. */
+function Sheet({ track, ai, country, source }: { track: Track; ai: boolean; country?: { code: string; name: string }; source?: string }) {
+  const artist = leadName(track);
+  const article = useWiki(artist, country?.name);
+  // Un artículo que lo sitúa en otro país es de otro que se llama igual.
+  const wiki = article && !agrees(article.extract, country?.code) ? null : article;
+  const known = useContext(track, country?.code);
+  const requested = useRequest((s) => s.id === track.id);
+  // Un pedido vale para la canción que se miraba: si la pista cambió sola, caduca.
+  useEffect(() => {
+    if (useRequest.getState().id !== track.id) useRequest.setState({ id: null });
+  }, [track.id]);
+  const context = known?.context;
+  const fiche = useAiText({ task: 'info', input: refOf(track, wiki, context) }, INFO_TTL, requested && wiki !== undefined && known !== undefined);
+  const told = parseTrackInfo(fiche.text);
+  const about = wiki?.extract ?? context?.description;
+  const links = [
+    wiki?.url && { label: 'Wikipedia', url: wiki.url },
+    source && track.aboutUrl && { label: source, url: track.aboutUrl },
+  ].filter((l): l is { label: string; url: string } => Boolean(l));
   return (
-    <section className="border-t border-line pt-4">
-      <div className="kicker">{summary.title} en Wikipedia</div>
-      <p className="prose-note mt-1.5 line-clamp-6">{summary.extract}</p>
-      {summary.url && (
-        <button type="button" onClick={() => void bridge.system.openExternal(summary.url!)} className="link mt-1 min-h-8 text-[13px] text-ink">
-          Leer en Wikipedia
-        </button>
+    <>
+      <Story track={track} fiche={fiche} requested={requested} fallback={about ? opening(about) : track.aboutSource !== 'ai' ? track.about : undefined} />
+      {!ai && (
+        <p className="text-[14px] leading-relaxed text-ink-3">
+          Con una IA conectada verás también su historia y su época, y podrás preguntar.{' '}
+          <button type="button" className="link text-ink" onClick={() => useUi.getState().showSettings('ai')}>
+            Ir a Ajustes
+          </button>
+        </p>
       )}
-    </section>
+      <Discs track={track} discs={context?.discs ?? []} country={country?.code} />
+      <Facts
+        catalog={[...(context?.facts ?? []), ...(track.instrumentsSource === 'verified' && track.instruments?.length ? [`Se oye: ${instrumentsText(track.instruments)}.`] : [])]}
+        told={told?.facts ?? []}
+      />
+      {known && <Next track={track} known={known} country={country?.code} />}
+      {ai && <Ask track={track} wiki={wiki} context={context} country={country?.name} />}
+      {(links.length > 0 || fiche.status === 'done') && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-[13px] text-ink-3">
+          {links.map((l) => (
+            <button key={l.label} type="button" onClick={() => void bridge.system.openExternal(l.url)} className="link min-h-8 hover:text-ink">{l.label}</button>
+          ))}
+          {fiche.status === 'done' && (
+            <>
+              <span>{[fiche.author, fiche.at && `guardada ${formatAgo(fiche.at)}`, fiche.truncated && 'quedó incompleta'].filter(Boolean).join(', ')}</span>
+              <button type="button" onClick={fiche.regenerate} className="inline-flex min-h-8 items-center gap-1.5 hover:text-ink">
+                <RefreshCw size={12} /> Escribir de nuevo
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
 /**
- * Ficha de una canción: qué es, su álbum, el artista, curiosidades (series, comerciales, samples)
- * y parecidas para escuchar, escrita por tu IA. Debajo, Wikipedia y preguntas libres.
+ * Ficha de una canción: qué es y su época, sus discos, unos datos, qué escuchar después y preguntas.
+ * Los discos, los datos y las sugerencias salen de los catálogos; la IA solo escribe lo que falta.
  */
 export function TrackInfo() {
   const infoTrack = useUi((s) => s.infoTrack);
@@ -429,12 +483,11 @@ export function TrackInfo() {
   const ai = useActiveAi();
   const cache = useLibrary((s) => s.artistCountry);
   const country = countryByCode(track ? countryOfTrack(track, cache) : undefined);
-  const artist = track?.artist.split(',')[0].trim() ?? '';
-  const wiki = useWiki(artist, country?.name);
+  const artist = track ? leadName(track) : '';
   const phase = usePlayer(phaseOf);
-  if (!track || !selected) return <p className="text-[14px] leading-relaxed text-ink-2">Cuando suene algo (o elijas «Sobre la canción» en el menú de una pista), aquí verás su historia y curiosidades.</p>;
+  if (!track || !selected) return <p className="text-[14px] leading-relaxed text-ink-2">Cuando suene algo (o elijas «Sobre la canción» en el menú de una pista), aquí verás su historia, sus discos y qué escuchar después.</p>;
   const place = country && `${country.name}${track.countryUnchecked || (!track.countryCode && !cache[artistKey(track.artist)]) ? '?' : ''}`;
-  const catalog = track.aboutSource === 'wikidata' ? 'Wikidata' : track.aboutSource === 'musicbrainz' ? 'MusicBrainz' : undefined;
+  const catalog = track.aboutSource === 'wikidata' ? 'Wikidata' : track.aboutSource === 'musicbrainz' ? 'MusicBrainz' : track.aboutSource === 'bandcamp' ? 'Bandcamp' : track.aboutSource === 'discogs' ? 'Discogs' : undefined;
   const other = infoTrack && current && current.id !== infoTrack.id;
   const [name, rest] = splitTitle(track.title);
   return (
@@ -455,36 +508,11 @@ export function TrackInfo() {
           {rest && <div className="mt-1 line-clamp-2 text-[13px] text-ink-3">{rest}</div>}
           <div className="mt-1 truncate text-[14px] text-ink-2">{artist}</div>
           <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-3">
-            <span className="truncate">{[cityName(track.city), place, track.year, track.album].filter(Boolean).join(', ')}</span>
+            <span className="truncate">{[cityName(track.city), place, track.year, track.album !== track.artist && track.album].filter(Boolean).join(', ')}</span>
           </div>
         </div>
       </div>
-      {catalog && (
-        <section className="border-y border-line py-3 text-[14px] leading-relaxed text-ink-2">
-          <h4 className="kicker mb-1">{catalog}</h4>
-          {track.about && <p>{track.about}</p>}
-          {track.aboutUrl && <button type="button" onClick={() => void bridge.system.openExternal(track.aboutUrl!)} className="link mt-1 min-h-8 text-[13px] text-ink">Ver artista en {catalog}</button>}
-        </section>
-      )}
-      {track.instrumentsSource === 'verified' && !!track.instruments?.length && (
-        <section className="border-y border-line py-3 text-[14px] leading-relaxed text-ink-2">
-          <h4 className="kicker mb-1">Créditos de MusicBrainz</h4>
-          <p>Instrumentos: {track.instruments.join(', ')}</p>
-        </section>
-      )}
-      {ai ? (
-        <Fiche key={selected.id} track={track} wiki={wiki} />
-      ) : (
-        <p className="text-[14px] leading-relaxed text-ink-2">
-          Conecta una IA en Ajustes para ver la historia de cada canción, su álbum y dónde se ha escuchado.{' '}
-          <button type="button" className="link text-ink" onClick={() => useUi.getState().showSettings('ai')}>
-            Ir a Ajustes
-          </button>
-        </p>
-      )}
-      <Wiki summary={wiki} />
-      {/* Con clave, las preguntas de la canción anterior no se repiten solas sobre la nueva. */}
-      {ai && <Ask key={selected.id} track={track} wiki={wiki} />}
+      <Sheet key={selected.id} track={track} ai={Boolean(ai)} country={country} source={catalog} />
     </div>
   );
 }

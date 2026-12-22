@@ -1,6 +1,7 @@
 import { Innertube } from 'youtubei.js';
-import type { PlaylistSummary, Track } from '../src/shared/types';
-import { ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions, type SearchOptions } from '../src/shared/ytCore';
+import type { Years } from '../src/shared/searchIntent';
+import type { ArtistListing, ArtistPage, PlaylistSummary, Track } from '../src/shared/types';
+import { ytAlbum, ytArtistPage, ytArtists, ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions, type SearchOptions } from '../src/shared/ytCore';
 import { cached, cacheKey } from './cache';
 
 /**
@@ -77,11 +78,28 @@ export function radio(videoId: string, limit = 25): Promise<Track[]> {
   return cached(cacheKey('radio', videoId, limit), DAY, async () => ytRadio(await youtube(), videoId, limit).catch(explain), { keep: nonEmpty });
 }
 
-export function artistSongs(artistName: string, limit = 20, artistId?: string): Promise<Track[]> {
+export function artistSongs(artistName: string, limit = 20, artistId?: string, years?: Years): Promise<Track[]> {
   const artist = artistName.trim();
   if (!artist) return Promise.resolve([]);
   const capped = Math.min(Math.max(limit, 1), 50);
-  return cached(cacheKey('artist-songs', artist.toLowerCase(), capped, ...(artistId ? [artistId] : [])), DAY, async () => ytArtistSongs(await youtube(), artist, { limit: capped, artistId }).catch(explain), { keep: nonEmpty });
+  return cached(cacheKey('artist-songs', artist.toLowerCase(), capped, artistId ?? '', years ? `${years.from}-${years.to}` : ''), DAY, async () => ytArtistSongs(await youtube(), artist, { limit: capped, artistId, years }).catch(explain), { keep: nonEmpty });
+}
+
+/** El público cambia despacio: una semana. */
+export function artists(name: string): Promise<ArtistListing[]> {
+  const wanted = name.trim();
+  if (!wanted) return Promise.resolve([]);
+  return cached(cacheKey('artists', wanted.toLowerCase()), 7 * DAY, async () => ytArtists(await youtube(), wanted).catch(explain), { keep: nonEmpty });
+}
+
+export function artistPage(name: string, artistId?: string): Promise<ArtistPage | null> {
+  const wanted = name.trim();
+  if (!wanted && !artistId) return Promise.resolve(null);
+  return cached(cacheKey('artist-page', wanted.toLowerCase(), artistId ?? ''), 7 * DAY, async () => ytArtistPage(await youtube(), wanted, artistId).catch(explain), { keep: (page) => page !== null });
+}
+
+export function album(id: string): Promise<Track[]> {
+  return cached(cacheKey('album', id), 7 * DAY, async () => ytAlbum(await youtube(), id).catch(explain), { keep: nonEmpty });
 }
 
 export function suggestions(input: string): Promise<string[]> {

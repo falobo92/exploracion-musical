@@ -127,16 +127,17 @@ export function TitleBar() {
             type="button"
             onClick={() => useUi.getState().setView(item.id)}
             title={`${item.label} (${item.key})`}
+            aria-label={item.label}
             aria-current={view === item.id ? 'page' : undefined}
             className={cx('relative flex h-10 items-center gap-2 text-[14.5px] font-medium whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent after:transition-transform', view === item.id ? 'text-ink' : 'text-ink-3 after:scale-x-0 hover:text-ink')}
           >
-            <item.icon size={16} aria-hidden className={cx('hidden xl:block', view === item.id && 'text-accent-text')} />
-            {item.label}
+            <item.icon size={16} aria-hidden className={cx('hidden xl:block', isDesktop && !home && 'md:max-[900px]:block', view === item.id && 'text-accent-text')} />
+            <span className={isDesktop && !home ? 'md:max-[900px]:hidden' : undefined}>{item.label}</span>
           </button>
         ))}
       </nav>
       <TrailButtons />
-      <div className="min-w-3 flex-1" />
+      <div className={cx('min-w-3 flex-1', isDesktop && !home && 'max-[480px]:hidden')} />
       {!home && <div className="no-drag w-full max-w-[380px] min-w-0 shrink animate-fade md:mr-2"><SearchBox /></div>}
       <AiBadge />
       {!mobile && <ThemeToggle />}

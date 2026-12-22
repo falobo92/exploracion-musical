@@ -18,7 +18,7 @@ describe('Antigravity de escritorio con un proceso simulado', () => {
   const choice = { model: 'gemini-helium', effort: 'xhigh' };
   const text = '{"picks":[{"artist":"Keivan Saket","title":"Flight of Imagination"}]}';
 
-  function simulate(events: unknown[]) {
+  function simulate(events: unknown[], signedIn = true) {
     const prompts: string[][] = [];
     const chunks: string[] = [];
     let beforeClose = '';
@@ -26,13 +26,15 @@ describe('Antigravity de escritorio con un proceso simulado', () => {
       const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
       queueMicrotask(() => {
         if (args[0] === 'models') child.stdout.write('gemini-helium-xhigh\ngemini-4-carbon-low\n');
-        else {
+        else if (args[0] === 'login') {
+          if (!signedIn) child.stderr.write("Error: not signed in; run 'agy login' to sign in\n");
+        } else {
           prompts.push(args);
           const output = events.map((e) => JSON.stringify(e)).join('\n') + '\n';
           for (let i = 0; i < output.length; i += 13) child.stdout.write(output.slice(i, i + 13));
           beforeClose = chunks.join('');
         }
-        child.emit('close', 0);
+        child.emit('close', args[0] === 'login' && !signedIn ? 1 : 0);
       });
       return child;
     });
@@ -45,6 +47,14 @@ describe('Antigravity de escritorio con un proceso simulado', () => {
       },
     };
   }
+
+  // Primero, antes de que otra prueba deje la sesión como vista.
+  it('sin sesión no lanza ninguna tarea: abriría otro acceso de Google mientras estás entrando', async () => {
+    const cli = simulate([], false);
+    await expect(cli.run(true)).rejects.toThrow(/Gemini/);
+    expect(cli.prompts).toHaveLength(0);
+    expect(spawn.mock.calls.map(([, args]) => args)).toEqual([['login', '--status']]);
+  });
 
   it('pide solo ocho propuestas con apoyo de catálogos y entrega el resultado único antes del cierre', async () => {
     const cli = simulate([{ event: 'result', result: { status: 'SUCCESS', response: text } }]);

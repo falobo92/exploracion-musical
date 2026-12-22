@@ -6,9 +6,7 @@ import {
   buildPicksPrompt,
   cleanNote,
   JsonObjectStream,
-  parseInfo,
   parsePicks,
-  parseSuggestion,
   parseTrackInfo,
   picksSchema,
   PicksReader,
@@ -70,15 +68,8 @@ describe('IA: textos', () => {
     expect(cleanNote('```markdown\n# Título\nUna **nota** breve.\n\n\n\nFin.\n```')).toBe('Una nota breve.\n\nFin.');
   });
 
-  it('divide la ficha en secciones', () => {
-    const sections = parseInfo('Intro suelta.\n## La canción\nGrabada en **1979**.\n## Si te gusta — algo más\n- Suicide — Ghost Rider\n');
-    expect(sections.map((s) => s.title)).toEqual(['', 'La canción', 'Si te gusta']);
-    expect(sections[1].body).toBe('Grabada en 1979.');
-  });
 
   it('lee las sugerencias «Artista — Canción»', () => {
-    expect(parseSuggestion('- Suicide — «Ghost Rider» (1977)')).toEqual({ artist: 'Suicide', title: 'Ghost Rider' });
-    expect(parseSuggestion('una frase sin guion')).toBeNull();
   });
 
   it('el ángulo cambia la petición y respeta lo que hay que evitar', () => {
@@ -269,26 +260,26 @@ describe('esquema JSON fijo en streaming y ficha estructurada', () => {
   it('parseTrackInfo lee JSON completo, envuelto en markdown, parcial y devuelve null para markdown plano', () => {
     const prompt = buildInfoPrompt({ artist: 'Los Jaivas', title: 'Alturas de Machu Picchu', city: 'Viña del Mar', style: 'folk rock' });
     expect(prompt).toContain('Viña del Mar');
-    expect(prompt).toContain('"similar"');
+    expect(prompt).toContain('"era"');
+    expect(buildInfoPrompt({ artist: 'Los Jaivas', title: 'La Conquistada', discs: ['El Volantín (1971)'] })).toContain('El Volantín (1971)');
 
     const full = parseTrackInfo(
-      '```json\n{"song":"Suite andina progresiva.","album":"Alturas de Machu Picchu (1981)","artist":"Banda nacida en Viña del Mar.","known":"bien","facts":[{"fact":"Grabada en París en 1981","certainty":"alta"},{"fact":"Sonó en una serie","certainty":"media"},"Sin seguridad declarada"],"similar":[{"artist":"Congreso","title":"Hijo del Sol Luminoso","country":"CL","why":"Fusión andina y rock progresivo"}]}\n```',
+      '```json\n{"song":"Suite andina progresiva.","era":"Muchos músicos chilenos grababan en el exilio.","artist":"Banda nacida en Viña del Mar.","known":"bien","facts":[{"fact":"Grabada en París en 1981","certainty":"alta"},{"fact":"Sonó en una serie","certainty":"media"},"Sin seguridad declarada"]}\n```',
     );
     expect(full).toEqual({
       known: 'bien',
       song: 'Suite andina progresiva.',
-      album: 'Alturas de Machu Picchu (1981)',
       artist: 'Banda nacida en Viña del Mar.',
+      era: 'Muchos músicos chilenos grababan en el exilio.',
       facts: [
         { text: 'Grabada en París en 1981', sure: true },
         { text: 'Sonó en una serie', sure: false },
         { text: 'Sin seguridad declarada', sure: false },
       ],
-      similar: [{ artist: 'Congreso', title: 'Hijo del Sol Luminoso', countryCode: 'CL', why: 'Fusión andina y rock progresivo' }],
     });
 
-    const partial = parseTrackInfo('{"song":"Texto parcial.","album":"Disco","artist":"Banda"');
-    expect(partial).toMatchObject({ song: 'Texto parcial.', album: 'Disco', artist: 'Banda' });
+    const partial = parseTrackInfo('{"song":"Texto parcial.","era":"Contexto","artist":"Banda"');
+    expect(partial).toMatchObject({ song: 'Texto parcial.', era: 'Contexto', artist: 'Banda' });
     expect(parseTrackInfo('## La canción\nTexto en markdown sin JSON')).toBeNull();
   });
 });

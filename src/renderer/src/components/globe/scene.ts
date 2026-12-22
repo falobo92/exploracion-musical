@@ -5,6 +5,7 @@ import { SHAPES, placeById, toLatLng, turn, type Vec } from '@/lib/worldGeometry
 import { bakeLand, bakeSea, bakeTerrain, type Land, type Photo, type Rgb, type Tones } from './bake';
 import { CITIES } from './cities';
 import { coastDistance, heightAt, heightsFrom, type Grid } from './field';
+import { SOUND_CASE, SOUND_LINE, worthTracing } from './flat';
 import { SCREEN, createOutlines, type Outline, type Outlines } from './outlines';
 import { rasterLand } from './raster';
 import * as glsl from './shaders';
@@ -74,7 +75,14 @@ async function build(): Promise<Earth> {
   // La distancia a la costa solo tiñe el mar, que es suave: con un cuarto de la foto sobra.
   const [across, down] = [wide / 4, tall / 4];
   const solid = new Uint8Array(across * down);
-  for (let j = 0; j < down; j++) for (let i = 0; i < across; i++) solid[j * across + i] = land[j * 4 * wide + i * 4] > 110 ? 1 : 0;
+  for (let j = 0; j < down; j++) {
+    for (let i = 0; i < across; i++) {
+      let cover = 0;
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) cover += land[(j * 4 + y) * wide + i * 4 + x];
+      solid[j * across + i] = cover > 110 * 16 ? 1 : 0;
+    }
+    if (j % 64 === 63) await pause();
+  }
   const coast = await run(coastDistance(solid, across, down));
   const terrain = await run(bakeTerrain(grid));
   return { grid, coast, photo, terrain };
@@ -111,6 +119,8 @@ export interface Countries {
   found: Set<string>;
   heat: Map<string, number>;
   hover: string | null;
+  /** El país de lo que suena: su borde lleva color propio. */
+  playing: string | null;
   /** En «Lo que escucho» las ciudades de lo no escuchado se apagan. */
   quiet: boolean;
 }
@@ -293,7 +303,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     }
     look = {
       uNight: next.seaDeep.map((v, i) => Math.min(1, v / Math.max(0.01, next.seaLit[i]))),
-      uFill: light ? [0.82, 0.83, 0.87] : [0.4, 0.47, 0.6],
+      uFill: light ? [0.86, 0.87, 0.9] : [0.46, 0.52, 0.64],
       uKey: light ? [1.1, 1.08, 1.04] : [1.12, 1.06, 0.98],
       uGraticule: hex(css, '--globe-graticule'),
       uSheen: hex(css, '--globe-sheen'),
@@ -301,6 +311,8 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       uAtmos: hex(css, '--globe-atmos'),
       uAtmosWarm: hex(css, '--globe-atmos-warm'),
       uOutline: hex(css, '--globe-outline'),
+      uPlaying: hex(css, '--globe-playing'),
+      uShade: hex(css, '--globe-shade'),
       uHeat: hex(css, '--accent'),
       uBorder: hex(css, '--globe-border'),
       uBorderAlpha: light ? 0.55 : 0.3,
@@ -319,7 +331,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     return found && !found.region ? shapeIndex.get(found.country) : undefined;
   };
 
-  function countries({ lit, found, heat, hover, quiet: hush }: Countries, instant: boolean) {
+  function countries({ lit, found, heat, hover, playing, quiet: hush }: Countries, instant: boolean) {
     goals.fill(0);
     for (const [code, value] of heat) {
       const i = shapeIndex.get(code);
@@ -327,6 +339,8 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     }
     const over = ownerOf(hover);
     if (over !== undefined) goals[over * 4 + 2] = 1;
+    const heard = playing ? shapeIndex.get(playing) : undefined;
+    if (heard !== undefined) goals[heard * 4 + 3] = 1;
     spot = [0, 0, 0, 2];
     focused = lit.size + found.size > 0;
     for (const id of found) {
@@ -401,12 +415,22 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.MAX);
     outlines.stroke([borders], Math.max(0.8, Math.min(1.1, radius / 900)) * dpr, [1, 0, 0, 1]);
-    const marked = seen.filter((o) => stateData[(o.shape + 1) * 4] > 0.01);
+    const marked = seen.filter((o) => stateData[(o.shape + 1) * 4] > 0.01 && stateData[(o.shape + 1) * 4 + 3] < 0.5);
+    const soundOf = (o: Outline) => stateData[(o.shape + 1) * 4 + 3];
     const isChosen = (o: Outline) => stateData[(o.shape + 1) * 4] > FOUND + 0.02;
     const others = marked.filter((o) => !isChosen(o)).map((o) => o.line);
     const chosen = marked.filter(isChosen).map((o) => o.line);
     if (others.length) outlines.stroke(others, 1.1 * dpr, [0, focus * 0.5, 0, 1]);
     if (chosen.length) outlines.stroke(chosen, 1.6 * dpr, [0, focus, 0, 1]);
+    // El país que suena. Por debajo de 0.4 el azul es la sombra; por encima, la línea (así lo lee el sombreador).
+    // Al cambiar de canción, un borde se apaga mientras el otro se enciende.
+    for (const shape of new Set(seen.filter((o) => soundOf(o) > 0.01).map((o) => o.shape))) {
+      const parts = seen.filter((o) => o.shape === shape);
+      const power = soundOf(parts[0]);
+      const spans = worthTracing(parts, (o) => o.trace.radius, radius).map((o) => o.line);
+      outlines.stroke(spans, SOUND_CASE * dpr, [0, 0, 0.4 * power, 1]);
+      outlines.stroke(spans, SOUND_LINE * dpr, [0, 0, power, 1]);
+    }
     gl.blendEquation(gl.FUNC_ADD);
     lines.close(w, h);
   }

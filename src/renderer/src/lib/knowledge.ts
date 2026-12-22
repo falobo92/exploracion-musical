@@ -1,4 +1,4 @@
-import type { ArtistCatalog, Popularity, Track } from '@shared/types';
+import type { Popularity, Track } from '@shared/types';
 import { inYears, type Years } from '@shared/searchIntent';
 import { normalize, shuffle } from '@shared/text';
 import { applyPopularity, artistKeyOf, mergeResults, type Criteria } from './discovery';
@@ -32,6 +32,10 @@ export const VIEWS_FRESH_MS = 30 * DAY;
 /** Canciones conocidas que se conservan (las vistas hace más tiempo se descartan primero). */
 export const MAX_KNOWN_TRACKS = 20_000;
 
+/** Súbelo cuando cambie qué canciones valen en una búsqueda por fechas: lo guardado con otras reglas no se reutiliza. */
+const DATE_RULES = 2;
+const usesDates = (query: SearchQuery) => Boolean(query.released || query.formed || query.emerging);
+
 export interface SearchRecord {
   /** `searchKey(query)`. */
   key: string;
@@ -48,6 +52,8 @@ export interface SearchRecord {
   scene?: string;
   /** Todas las canciones con país y popularidad comprobados. */
   certain: boolean;
+  /** `DATE_RULES` con que se eligieron las canciones. */
+  dateRules?: number;
   savedAt: number;
   expiresAt: number;
 }
@@ -59,7 +65,7 @@ export interface KnownTrack {
   track: Track;
   artistKey: string;
   countryCode: string;
-  countrySource: ArtistCatalog;
+  countrySource: NonNullable<Track['countrySource']>;
   /** Estilos con evidencia: etiquetas del artista en el catálogo o la categoría de Wikipedia de su escena. */
   genres: string[];
   /** Año de publicación de catálogo (nunca el que estima la IA). */
@@ -350,18 +356,20 @@ export function findSearch(query: SearchQuery, options: { count: number; aiActiv
     if (!record || record.expiresAt <= (options.now ?? Date.now())) return null;
     if (record.count < options.count || !record.tracks.length) return null;
     if (options.aiActive && !record.ai) return null;
+    if (usesDates(query) && record.dateRules !== DATE_RULES) return null;
     return { ...record, tracks: record.tracks.slice(0, options.count) };
   }, null);
 }
 
 /** `maxAge` acorta la vida de una selección incompleta, aunque lo que trae esté comprobado. */
-export function saveSearch(input: Omit<SearchRecord, 'key' | 'certain' | 'savedAt' | 'expiresAt'>, now = Date.now(), maxAge = Infinity): Promise<void> {
+export function saveSearch(input: Omit<SearchRecord, 'key' | 'certain' | 'dateRules' | 'savedAt' | 'expiresAt'>, now = Date.now(), maxAge = Infinity): Promise<void> {
   return safe(async () => {
     const certain = selectionIsCertain(input.tracks);
     const record: SearchRecord = {
       ...input,
       key: searchKey(input.query),
       certain,
+      dateRules: DATE_RULES,
       savedAt: now,
       expiresAt: now + Math.min(maxAge, certain ? CERTAIN_TTL_MS : UNCERTAIN_TTL_MS),
     };

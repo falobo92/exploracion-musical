@@ -147,7 +147,11 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       // Tus «Me gusta» cambian a menudo: esos no se guardan.
       playlistTracks: (id, limit) => (id === 'LM' ? ytm.playlistTracks(id, limit) : cached(k('ytm.playlist', id, limit), 6 * HOUR, () => ytm.playlistTracks(id, limit), notEmpty)),
       radio: (v, limit) => cached(k('ytm.radio', v, limit), DAY, () => ytm.radio(v, limit), notEmpty),
-      artistSongs: (name, limit, artistId) => cached(k('ytm.artistSongs', name.trim().toLowerCase(), limit ?? 20, ...(artistId ? [artistId] : [])), DAY, () => ytm.artistSongs(name, limit, artistId), notEmpty),
+      artistSongs: (name, limit, artistId, years) => cached(k('ytm.artistSongs', name.trim().toLowerCase(), limit ?? 20, artistId ?? '', years ? `${years.from}-${years.to}` : ''), DAY, () => ytm.artistSongs(name, limit, artistId, years), notEmpty),
+      artistPage: ytm.artistPage
+        ? (name, artistId) => cached(k('ytm.artistPage', name.trim().toLowerCase(), artistId ?? ''), 14 * DAY, () => ytm.artistPage!(name, artistId), (page) => page !== null)
+        : undefined,
+      album: ytm.album ? (id) => cached(k('ytm.album', id), 30 * DAY, () => ytm.album!(id), notEmpty) : undefined,
       suggestions: (q) => cached(k('ytm.suggest', q.trim().toLowerCase()), 7 * DAY, () => ytm.suggestions(q), notEmpty),
     },
     spotify: {

@@ -151,7 +151,10 @@ function* split(rgba: Uint8Array, solid: Uint8Array, width: number, height: numb
     const before = sum.slice();
     for (let i = 0; i < across * down; i++) {
       if (before[i * 4 + 3]) continue;
-      for (const o of [i - 1, i + 1, i - across, i + across]) {
+      const x = i % across;
+      const left = x ? i - 1 : i + across - 1;
+      const right = x < across - 1 ? i + 1 : i - across + 1;
+      for (const o of [left, right, i - across, i + across]) {
         if (before[o * 4 + 3] > 0) for (let k = 0; k < 4; k++) sum[i * 4 + k] += before[o * 4 + k];
       }
     }
@@ -165,7 +168,8 @@ function* split(rgba: Uint8Array, solid: Uint8Array, width: number, height: numb
   return { tone, tint };
 }
 
-/** Color del mar de día: el fondo del satélite y la plataforma de las costas. Del tamaño de la distancia a la costa. */
+/** Color del mar de día. La foto contiene batimetría: conserva sus bancos y
+ * dorsales, con un refuerzo discreto en la orilla. Alfa guarda la proximidad a tierra. */
 export function* bakeSea({ data: albedo, cover, width }: Photo, coast: Grid, tones: Tones): Generator<void, Uint8Array<ArrayBuffer>> {
   const { width: w, height: h } = coast;
   const scale = width / w;
@@ -174,22 +178,31 @@ export function* bakeSea({ data: albedo, cover, width }: Photo, coast: Grid, ton
   const shelf = linear(tones.shelf);
   for (let j = 0, i = 0; j < h; j++) {
     for (let x = 0; x < w; x++, i++) {
-      const from = j * scale * width + x * scale;
-      const wet = cover[from] < 160;
-      const raw = [0, 1, 2].map((k) => (wet ? LINEAR[albedo[from * 4 + k]] : shelf[k] * 0.5));
-      const bathy = raw[0] * 0.16 + raw[1] * 0.52 + raw[2] * 0.32;
-      const grey = raw[0] * 0.2126 + raw[1] * 0.7152 + raw[2] * 0.0722;
-      const far = coast.data[i];
-      const near = Math.exp(-far / 0.022) * 0.42 + Math.exp(-far / 0.07) * 0.16;
-      for (let k = 0; k < 3; k++) {
-        let v: number;
-        if (tones.light) {
-          const tint = mix(lit[k] * 0.92, mix(lit[k], mix(grey, raw[k], 0.44) * 1.22 + lit[k] * 0.5, 0.36), Math.min(1, bathy ** 0.74 * 1.75));
-          v = mix(lit[k], tint, 0.76);
-        } else v = mix(lit[k], lit[k] * 0.62 + mix(grey, raw[k], 0.88) * 1.18, 0.6 * (0.25 + 0.75 * step(0, 0.16, bathy)));
-        sea[i * 4 + k] = out(mix(v, shelf[k], near) * 1.05);
+      // Promedia la superficie de la casilla sin arrastrar los colores de tierra.
+      let bathy = 0;
+      let wet = 0;
+      for (let sy = 0; sy < scale; sy++) {
+        for (let sx = 0; sx < scale; sx++) {
+          const from = (j * scale + sy) * width + x * scale + sx;
+          if (cover[from] >= 160) continue;
+          const o = from * 4;
+          bathy += LINEAR[albedo[o]] * 0.16 + LINEAR[albedo[o + 1]] * 0.52 + LINEAR[albedo[o + 2]] * 0.32;
+          wet++;
+        }
       }
-      sea[i * 4 + 3] = 255;
+      bathy = wet ? bathy / wet : 0.075;
+      const far = coast.data[i];
+      const basin = step(0.002, 0.05, bathy);
+      const bank = step(0.035, 0.17, bathy);
+      const coastLight = Math.exp(-far / 0.012);
+      const shallow = Math.min(0.85, bank * 0.62 + coastLight * (0.16 + 0.18 * bank));
+      // La paleta se conserva en sRGB, mezclando sus tonos en luz lineal.
+      const exposure = tones.light ? mix(0.68, 1.06, basin) : mix(0.68, 1.5, basin);
+      for (let k = 0; k < 3; k++) {
+        const v = mix(lit[k] * exposure, shelf[k], shallow);
+        sea[i * 4 + k] = Math.round(Math.min(1, v) ** (1 / 2.2) * 255);
+      }
+      sea[i * 4 + 3] = Math.round(Math.exp(-far / 0.006) * 255);
     }
     if (j % 48 === 47) yield;
   }

@@ -10,6 +10,7 @@ import { bridge } from '@/platform/bridge';
 /** El oyente de fragmentos que registra lib/ai (una sola vez por módulo). */
 const delta = vi.hoisted(() => ({ emit: (_: { id: string; text: string }) => {} }));
 
+vi.mock('@/platform/device', () => ({ device: 'desktop' }));
 vi.mock('@/platform/bridge', () => ({
   bridge: {
     platform: 'desktop',
@@ -264,7 +265,7 @@ it('no inicia una petición si ya se canceló', async () => {
 it('Irán mantiene el objetivo de 50 canciones al permitir que los catálogos completen las propuestas de Gemini', async () => {
   useGemini();
   vi.mocked(bridge.ai.run).mockRejectedValueOnce(new Error('Gemini no respondió'));
-  const { note } = await runExploration({ ...EMPTY_CRITERIA, countryCode: 'IR', count: 50 });
+  const { note } = await runExploration({ ...EMPTY_CRITERIA, popularity: 'hidden', countryCode: 'IR', count: 50 });
   expect(vi.mocked(bridge.ai.run).mock.calls[0][0]).toMatchObject({
     task: 'picks', input: { country: 'IR', popularity: 'hidden', count: 50, catalogCompletion: true },
   });

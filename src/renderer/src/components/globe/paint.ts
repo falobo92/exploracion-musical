@@ -20,6 +20,8 @@ export interface Palette {
   ink: string;
   soft: string;
   shade: string;
+  /** El borde del país que suena. */
+  playing: string;
 }
 
 export function readPalette(el: Element): Palette {
@@ -28,7 +30,7 @@ export function readPalette(el: Element): Palette {
   return {
     accent: v('--accent'), paper: v('--paper'),
     sea: v('--globe-flat-sea'), land: v('--globe-flat-land'), coast: v('--globe-flat-coast'), border: v('--globe-flat-border'), grid: v('--globe-flat-grid'), rim: v('--globe-flat-rim'),
-    light: v('--globe-light'), halo: v('--globe-halo'), ink: v('--ink'), soft: v('--ink-2'), shade: v('--globe-shade'),
+    light: v('--globe-light'), halo: v('--globe-halo'), ink: v('--ink'), soft: v('--ink-2'), shade: v('--globe-shade'), playing: v('--globe-playing'),
   };
 }
 
@@ -67,6 +69,7 @@ export interface Picture {
   lit: Set<string>;
   found: Set<string>;
   hover: string | null;
+  playing?: string | null;
   /** En «Lo que escucho» solo brillan los lugares escuchados. */
   quiet?: boolean;
   labels: Array<{ placed: Placed; alpha: number }>;
@@ -83,12 +86,12 @@ export interface Picture {
 }
 
 export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
-  const { camera, width, height, palette, heat, lit, found, hover, quiet, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
+  const { camera, width, height, palette, heat, lit, found, hover, playing, quiet, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
   const { radius } = camera;
   const axes = axesOf(camera);
   const whole = Math.PI * 2;
   ctx.clearRect(0, 0, width, height);
-  if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, found, hover });
+  if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, found, hover, playing });
 
   // Un punto por lugar. En el relieve las ciudades ya brillan solas: solo quedan regiones e islas sin ciudad.
   const glow = Math.min(1, 0.45 + radius / 900);

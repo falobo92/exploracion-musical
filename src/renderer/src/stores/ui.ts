@@ -36,6 +36,9 @@ interface UiState {
   /** Qué muestra la columna del atlas: el inicio y los lugares, o los resultados. */
   pane: 'places' | 'results';
   setPane(pane: 'places' | 'results'): void;
+  /** Cambia al pedir una lista, aunque tenga el mismo título que la anterior. */
+  resultRevision: number;
+  beginResults(): void;
   /** Dónde estás: mundo (todo null) → continente → país → región. */
   mapContinent: ContinentCode | null;
   mapCountry: string | null;
@@ -54,6 +57,9 @@ interface UiState {
   showSounding(): void;
   /** Lugar señalado desde una lista, para resaltarlo en el mapa. */
   hoverPlace: string | null;
+  /** Países de los que podrá ser la música, mientras se eligen: el globo los enciende. */
+  picking: string[] | null;
+  setPicking(codes: string[] | null): void;
   setHoverPlace(id: string | null): void;
   /** Lleva al atlas y abre un país (o una de sus regiones). */
   openPlace(code: string, region?: string | null): void;
@@ -93,6 +99,8 @@ export const useUi = create<UiState>((set, get) => ({
   setLibraryTab: (libraryTab) => set({ libraryTab }),
   pane: 'places',
   setPane: (pane) => set({ pane }),
+  resultRevision: 0,
+  beginResults: () => set((s) => ({ pane: 'results', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
@@ -108,6 +116,8 @@ export const useUi = create<UiState>((set, get) => ({
   locate: 0,
   showSounding: () => set({ locate: get().locate + 1, view: get().view === 'profile' ? 'profile' : 'explore' }),
   hoverPlace: null,
+  picking: null,
+  setPicking: (picking) => set({ picking }),
   setHoverPlace: (hoverPlace) => get().hoverPlace !== hoverPlace && set({ hoverPlace }),
   openPlace: (code, region = null) => {
     get().setMapCountry(code);

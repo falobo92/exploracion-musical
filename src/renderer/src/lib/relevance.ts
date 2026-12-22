@@ -1,6 +1,6 @@
 import type { ArtistIdentity, Track } from '@shared/types';
 import { emergingYears, inYears, searchIntent, type Years } from '@shared/searchIntent';
-import { normalize } from '@shared/text';
+import { isCollection, isRemaster, normalize } from '@shared/text';
 import { sameArtist } from '@shared/trackMatch';
 import { plausibleTags } from '@shared/genreEra';
 import type { Interpretation } from './interpret';
@@ -86,14 +86,23 @@ export function relevance(text: string, decade: string, interp: Interpretation |
   return { ...intent, released, formed, focused, needsIdentity, undatedOk, fitsDate, fitsArtist, activeIn };
 }
 
+/** «イッサイガッサイ ～2019 Ver.～» o «(Live at…, 2024)» en una búsqueda de los 90. Una remasterización no cuenta. */
+function titleContradicts(title: string, period: Years): boolean {
+  if (/remaster|reissue|reedici[oó]n/i.test(title)) return false;
+  const [, ...marked] = title.split(/[([～~]|\s[-–—]\s/);
+  const years = marked.flatMap((part) => part.match(/(?<!\d)(?:19|20)\d\d(?!\d)/g) ?? []);
+  return years.length > 0 && !years.some((y) => inYears(y, period));
+}
+
 /**
  * En una búsqueda de lanzamientos, no atribuir a un estreno el año de un álbum recopilatorio.
  * Con `undatedOk` (una década), una pista sin año pasa este filtro: se juzga después por su artista.
  */
 export function releaseFits(track: Track, period?: Years, undatedOk = false): boolean {
   if (!period) return true;
+  if (titleContradicts(track.title, period)) return false;
   if (!track.year?.match(/^\d{4}/)) return undatedOk;
-  return inYears(track.year, period) && !/\b(remaster(?:ed|izado)?|greatest hits|grandes exitos)\b/.test(normalize([track.title, track.album].join(' ')));
+  return inYears(track.year, period) && !isRemaster(track.title) && !isCollection(track.album ?? '');
 }
 
 /**

@@ -2,6 +2,8 @@ import { AI_PROMPT_VERSION, PicksReader, SceneReader, cacheableAnswer, jobKey, t
 import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { picksBudget, reportsLimits, sceneBudget, type AiFailureKind } from '@shared/aiUsage';
 import type { AiProviderStatus, AiRunResult } from '@shared/types';
+import { COMPAT_PROVIDERS, isCompatId } from '@shared/aiApi';
+import { isCli } from '@shared/aiDevices';
 import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
@@ -41,6 +43,7 @@ export function authorLine(provider: AiProviderStatus, model?: string): string {
   const name = modelLabel(model);
   if (provider.id === 'gateway') return `Escrito por ${name ?? 'la IA'} de tu cuenta de Vercel`;
   if (provider.id === 'geminiKey') return `Escrito por ${name ?? 'Gemini'} con tu clave de Google`;
+  if (isCompatId(provider.id)) return `Escrito por ${model ?? provider.label} con tu clave de ${provider.label}`;
   if (provider.id === 'ollama') return `Escrito por ${name ?? model ?? 'Ollama'} en tu equipo`;
   return `Escrito por ${name ?? provider.label} con tu cuenta`;
 }
@@ -112,10 +115,43 @@ export async function cachedAi(job: AiJob): Promise<AiRun | null> {
   return hit ? { ...hit.v, provider, cached: true, at: hit.at } : null;
 }
 
+/** Las IA que entran solas como respaldo: con clave y con uso gratis, para que no cueste dinero. */
+const BACKUPS = ['geminiKey', 'groq', 'openrouter'] as const;
+
+/** La IA elegida y, con el respaldo activado, las gratuitas que tengas conectadas. Un modelo local no sale de tu equipo. */
+export function aiChain(first: AiProviderStatus): AiProviderStatus[] {
+  if (first.id === 'ollama' || !useSettings.getState().aiBackup) return [first];
+  const { providers } = useAccounts.getState().ai;
+  const backups = BACKUPS.filter((id) => id !== first.id && (!isCompatId(id) || COMPAT_PROVIDERS[id].free))
+    .map((id) => providers.find((p) => p.id === id && p.installed && p.signedIn === true && !p.error))
+    .filter((p): p is AiProviderStatus => Boolean(p));
+  return [first, ...backups];
+}
+
 export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun> {
   options.signal?.throwIfAborted();
-  const provider = activeAi();
-  if (!provider) throw new NoAiError();
+  const first = activeAi();
+  if (!first) throw new NoAiError();
+  // Investigar escenas en la web solo lo hacen las herramientas con cuenta: no hay respaldo con clave.
+  const chain = job.task === 'scene' ? [first] : aiChain(first);
+  for (let i = 0; ; i++) {
+    let written = false;
+    try {
+      return await runWith(chain[i], job, {
+        ...options,
+        onText: (text) => {
+          written ||= Boolean(options.onText && text.trim());
+          options.onText?.(text);
+        },
+      });
+    } catch (error) {
+      // Con texto ya en pantalla no se mezclan dos respuestas; cancelar es cancelar.
+      if (written || options.signal?.aborted || i + 1 >= chain.length) throw error;
+    }
+  }
+}
+
+async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptions): Promise<AiRun> {
   if (job.task === 'scene' && !SCENE_CLIS.has(provider.id)) {
     throw new AiRunError('error', `${provider.label} no admite investigación web de escenas.`);
   }
@@ -203,7 +239,7 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
     if (!options.signal?.aborted) {
       record(provider, job, { text: '', model: choice.model || undefined, ms: Date.now() - started }, false, { firstMs, failure: failureKind(error) });
       // Sesión caducada: se vuelve a mirar el estado de la IA para que Ajustes lo muestre.
-      if (isLoginError(error) && provider.id !== 'gateway' && provider.id !== 'geminiKey') void useAccounts.getState().refreshAi();
+      if (isLoginError(error) && isCli(provider.id)) void useAccounts.getState().refreshAi();
     }
     throw error;
   } finally {

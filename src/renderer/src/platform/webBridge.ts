@@ -1,5 +1,7 @@
 import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
-import type { AccountsState, AiProviderStatus, AiRunResult, PlaylistSummary, Track } from '@shared/types';
+import type { AccountsState, AiProviderStatus, AiRunResult, ArtistListing, ArtistPage, CompatAiId, PlaylistSummary, Track } from '@shared/types';
+import type { IndieRelease } from '@shared/bandcamp';
+import { COMPAT_IDS, isKeyId, keyProvider, type KeyProviderId, type KeyStatus } from '@shared/aiApi';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
@@ -7,6 +9,7 @@ import { SYSTEM_PROMPT, buildPrompt, schemaFor } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { wikiScene } from '@shared/wikiScene';
 import { call, callStream } from './api';
+import { device } from './device';
 import { IframePlayer } from './iframePlayer';
 
 /**
@@ -20,21 +23,13 @@ const desktopOnly = (what: string) => () =>
 
 const DISCONNECTED: AccountsState = { youtube: { connected: false }, spotify: { connected: false } };
 
-/** Lo que el servidor cuenta de Gemini con tu clave (sin la clave). */
-export interface GeminiKeyStatus {
-  configured: boolean;
-  source: 'settings' | 'env' | null;
-  hint?: string;
-  savedAt?: number;
-  models: Array<{ id: string; label: string; hint?: string }>;
-  canSave: boolean;
-  error?: string;
-}
+const keyPath = (id: KeyProviderId) => (id === 'geminiKey' ? 'ai/gemini' : `ai/keys/${id}`);
 
 interface WebAiStatus {
   available: boolean;
   gatewayBlocked?: string;
-  gemini?: GeminiKeyStatus;
+  gemini?: KeyStatus;
+  keys?: Partial<Record<CompatAiId, KeyStatus>>;
 }
 
 export function createWebBridge(): AtlasBridge {
@@ -54,17 +49,9 @@ export function createWebBridge(): AtlasBridge {
     } catch {
       status = null;
     }
-    const gemini = status?.gemini;
     return [
-      {
-        id: 'geminiKey',
-        label: 'Gemini',
-        installed: true,
-        signedIn: Boolean(gemini?.configured),
-        account: gemini?.configured && gemini.hint ? `clave …${gemini.hint}` : undefined,
-        models: gemini?.models.map((m) => m.id),
-        error: gemini?.error,
-      },
+      keyProvider('geminiKey', status?.gemini),
+      ...COMPAT_IDS.map((id) => keyProvider(id, status?.keys?.[id])),
       {
         id: 'gateway',
         label: 'IA de Vercel',
@@ -90,7 +77,10 @@ export function createWebBridge(): AtlasBridge {
       searchPlaylists: (q, limit) => call<PlaylistSummary[]>('yt/playlists', { query: { q, limit } }),
       playlistTracks: (id, limit) => call<Track[]>('yt/playlist', { query: { id, limit } }),
       radio: (v, limit) => call<Track[]>('yt/radio', { query: { v, limit } }),
-      artistSongs: (artist, limit, artistId) => call<Track[]>('yt/artist-songs', { query: { artist, limit, artistId } }),
+      artistSongs: (artist, limit, artistId, years) => call<Track[]>('yt/artist-songs', { query: { artist, limit, artistId, from: years?.from, to: years?.to } }),
+      artists: (name) => call<ArtistListing[]>('yt/artists', { query: { name } }),
+      artistPage: (name, artistId) => call<ArtistPage | null>('yt/artist-page', { query: { name, artistId } }),
+      album: (id) => call<Track[]>('yt/album', { query: { id } }),
       suggestions: (q) => (q.trim() ? call<string[]>('yt/suggest', { query: { q } }).catch(() => []) : Promise.resolve([])),
       myPlaylists: desktopOnly('Tus listas de YouTube Music'),
       likedSongs: desktopOnly('Tus Me gusta de YouTube Music'),
@@ -122,14 +112,17 @@ export function createWebBridge(): AtlasBridge {
       artists: (query) => wikidata.artists(query),
       identify: (artists) => wikidata.identify(artists),
     },
+    indie: {
+      releases: ({ countryCode, tag, order }) => call<IndieRelease[]>('indie', { query: { country: countryCode, tag, order } }),
+    },
     ai: {
       status: async () => {
-        const [server, ollama] = await Promise.all([serverAi(), ollamaStatus((url, init) => fetch(url, init))]);
-        return { providers: [...server, ollama] };
+        const [server, ollama] = await Promise.all([serverAi(), device === 'phone' ? null : ollamaStatus((url, init) => fetch(url, init))]);
+        return { providers: ollama ? [...server, ollama] : server };
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
       run: async (job, provider, choice, streamId) => {
-        if (provider === 'geminiKey' || provider === 'gateway' || provider === 'ollama') {
+        if (provider === 'gateway' || provider === 'ollama' || isKeyId(provider)) {
           const controller = new AbortController();
           if (streamId) running.set(streamId, controller);
           try {
@@ -138,7 +131,7 @@ export function createWebBridge(): AtlasBridge {
               return await callStream<AiRunResult>(
                 'ai/run',
                 {
-                  body: { job, provider: provider === 'geminiKey' ? 'gemini' : 'gateway', choice, stream: true },
+                  body: { job, provider: provider === 'geminiKey' ? 'gemini' : provider, choice, stream: true },
                   signal: controller.signal,
                 },
                 emit,
@@ -151,7 +144,7 @@ export function createWebBridge(): AtlasBridge {
                 prompt: buildPrompt(job),
                 choice,
                 schema: schemaFor(job),
-                temperature: job.task === 'info' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65,
+                temperature: job.task === 'info' || job.task === 'places' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65,
                 signal: controller.signal,
               },
               (text) => streamId && deltaListeners.forEach((l) => l({ id: streamId, text })),
@@ -168,6 +161,9 @@ export function createWebBridge(): AtlasBridge {
         return () => deltaListeners.delete(listener);
       },
       limits: async () => null,
+      keyStatus: (id) => call<KeyStatus>(keyPath(id)),
+      saveKey: (id, key) => call<KeyStatus>(keyPath(id), { body: { action: 'save', key } }),
+      removeKey: (id) => call<KeyStatus>(keyPath(id), { body: { action: 'remove' } }),
     },
     knowledge: {
       summary: (topic, options) => wikipediaSummary((url, init) => fetch(url, init), topic, options).catch(() => null),

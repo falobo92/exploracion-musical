@@ -5,7 +5,7 @@
  */
 
 import { SHAPES } from '@/lib/worldGeometry';
-import { markOf } from './flat';
+import { SOUND_CASE, SOUND_LINE, markOf, worthTracing } from './flat';
 import { SCREEN, createOutlines } from './outlines';
 import { readPalette, type Palette } from './paint';
 import type { Countries, Frame, GlobeScene } from './scene';
@@ -66,6 +66,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
   let found = new Set<string>();
   let heat = new Map<string, number>();
   let hover: string | null = null;
+  let playing: string | null = null;
   let size = { width: 1, height: 1, dpr: 1 };
   let scaled = 1;
   let dead = false;
@@ -104,7 +105,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       onDirty();
     },
     countries(next: Countries) {
-      ({ lit, found, heat, hover } = next);
+      ({ lit, found, heat, hover, playing } = next);
     },
     settle: () => false,
     set reveal(_: number) {},
@@ -152,7 +153,13 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       }
       outlines.stroke(visible.map((o) => o.line), 0.9 * dpr, [...rgb(palette.coast), 1]);
       outlines.stroke([borders], 0.9 * dpr, [...rgb(palette.border), 1]);
-      for (const { own, on, some } of marked) if (on || some) outlines.stroke(own.map((o) => o.line), (on ? 1.7 : 1) * dpr, [...rgb(palette.ink), on ? 1 : 0.55]);
+      for (const { i, own, on, some } of marked) if ((on || some) && SHAPES[i].code !== playing) outlines.stroke(own.map((o) => o.line), (on ? 1.7 : 1) * dpr, [...rgb(palette.ink), on ? 1 : 0.55]);
+      const heard = playing ? visible.filter((o) => SHAPES[o.shape]?.code === playing) : [];
+      if (heard.length) {
+        const lines = worthTracing(heard, (o) => o.trace.radius, camera.radius).map((o) => o.line);
+        outlines.stroke(lines, SOUND_CASE * dpr, [...rgb(palette.shade), 0.55]);
+        outlines.stroke(lines, SOUND_LINE * dpr, [...rgb(palette.playing), 1]);
+      }
     },
     dispose() {
       dead = true;

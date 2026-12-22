@@ -20,6 +20,7 @@
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
     "data:artists": "node scripts/build-catalog.mjs",
+    "data:discogs": "node scripts/build-discogs.mjs",
     "data:countries": "node scripts/build-countries.mjs",
     "data:genres": "node scripts/build-genres.mjs",
     "build:vercel": "node scripts/build-vercel.mjs"

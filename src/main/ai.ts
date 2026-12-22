@@ -7,7 +7,9 @@ import path from 'node:path';
 import { shell } from 'electron';
 import { encodeBridgeError } from '@shared/bridge';
 import { SCENE_SYSTEM_PROMPT, SYSTEM_PROMPT, buildPicksPrompt, buildPrompt, schemaFor, type AiChoice, type AiJob, type AiResult, type AiTaskId } from '@shared/aiTasks';
-import type { AiLimits, AiProviderId, AiProviderStatus, AiRunResult, AiStatus, AiUsage } from '@shared/types';
+import type { AiLimits, AiProviderId, AiProviderStatus, AiRunResult, AiStatus, AiUsage, CompatAiId } from '@shared/types';
+import { isKeyId } from '@shared/aiApi';
+import { keyProviders, runWithKey } from './aiKeys';
 import { agyModelId, cliArgs, modelLabel, parseAgyModels, readableDetail, rejectedModel } from '@shared/aiModels';
 import { RUN_TIMEOUT_MS, SCENE_TIMEOUT_MS, agyLimitsFromText, claudeLimits, claudeUsage, codexLimits, codexLimitsFromLog, codexUsage, geminiCliUsage } from '@shared/aiUsage';
 
@@ -25,7 +27,7 @@ import { RUN_TIMEOUT_MS, SCENE_TIMEOUT_MS, agyLimitsFromText, claudeLimits, clau
  * Solo se les pide texto: sin herramientas, sin permisos de edición, en una carpeta temporal vacía.
  */
 
-type CliId = Exclude<AiProviderId, 'ollama' | 'gateway' | 'geminiKey'>;
+type CliId = Exclude<AiProviderId, 'ollama' | 'gateway' | 'geminiKey' | CompatAiId>;
 
 interface CliSpec {
   bin: string;
@@ -265,11 +267,27 @@ function agyHome(): string {
 
 /** Lo último que se supo de la sesión al explorar (true: respondió; false: pidió iniciar sesión). */
 let agySession: boolean | null = null;
-/** Mientras inicias sesión en la terminal no se le pregunta nada, para no abrir otra ventana de Google. */
-let agyLoginAt = 0;
 let agyCatalog: { at: number; models: string[]; authError: boolean } | null = null;
 
 const AUTH_RE = /\blog ?in\b|\/login|sign ?in|not logged|not authenticated|unauthenticated|unauthori[sz]ed|credential|oauth|\b401\b/i;
+
+/**
+ * ¿Hay sesión de Google? Es la única consulta que no abre nada: cualquier otra orden sin sesión inicia
+ * su propio acceso en el navegador, y si ya estabas entrando el código de una página no vale en la otra.
+ * `null`: una versión antigua que no sabe contestar.
+ */
+async function agySignedIn(bin: string): Promise<boolean | null> {
+  // La sesión no caduca de un minuto a otro; que falte se vuelve a mirar siempre.
+  if (agySeenAt && Date.now() - agySeenAt < 10 * 60_000) return true;
+  const out = await run(bin, ['login', '--status'], { timeoutMs: 8000 }).catch(() => null);
+  if (!out) return null;
+  const text = `${out.stdout}\n${out.stderr}`;
+  if (/not signed in|not logged in/i.test(text)) return false;
+  if (out.code !== 0 || UNKNOWN_FLAG_RE.test(text)) return null;
+  agySeenAt = Date.now();
+  return true;
+}
+let agySeenAt = 0;
 
 /** Modelos de tu cuenta según `agy models`; si responde, también confirma que hay sesión. */
 async function agyModels(bin: string): Promise<{ models: string[]; authError: boolean }> {
@@ -317,14 +335,10 @@ async function cliStatus(id: CliId): Promise<AiProviderStatus> {
         status.signedIn = false;
       }
       status.models = codexCatalog();
-    } else if (agySession === false) {
+    } else if (!existsSync(agyHome()) || (await agySignedIn(bin)) === false) {
       status.signedIn = false;
-    } else if (!existsSync(agyHome())) {
-      // Nunca se abrió: falta el primer inicio de sesión con Google.
+    } else if (agySession === false && !agySeenAt) {
       status.signedIn = false;
-    } else if (Date.now() - agyLoginAt < 3 * 60_000) {
-      status.signedIn = null;
-      status.account = 'Cuenta de Google';
     } else {
       const { models, authError } = await agyModels(bin);
       status.models = models;
@@ -340,10 +354,13 @@ async function cliStatus(id: CliId): Promise<AiProviderStatus> {
 let cache: { at: number; value: AiStatus } | null = null;
 
 export async function aiStatus(ollama: () => Promise<AiProviderStatus>, fresh = false): Promise<AiStatus> {
-  if (!fresh && cache && Date.now() - cache.at < 20_000) return cache.value;
-  const providers = await Promise.all([cliStatus('claude'), cliStatus('chatgpt'), cliStatus('gemini'), ollama()]);
-  cache = { at: Date.now(), value: { providers } };
-  return cache.value;
+  // Las claves no se guardan aquí: al pegar o quitar una, se ve al momento.
+  const keys = keyProviders();
+  const local = !fresh && cache && Date.now() - cache.at < 20_000
+    ? cache.value.providers
+    : await Promise.all([cliStatus('claude'), cliStatus('chatgpt'), cliStatus('gemini'), ollama()]);
+  if (local !== cache?.value.providers) cache = { at: Date.now(), value: { providers: local } };
+  return { providers: [...local, ...(await keys)] };
 }
 
 /* ───────────────────────── Inicio de sesión ───────────────────────── */
@@ -392,7 +409,8 @@ export async function aiLogin(provider: AiProviderId, ollama: () => Promise<AiPr
     await shell.openExternal('https://ollama.com/download');
     return aiStatus(ollama, true);
   }
-  if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
+  if (isKeyId(provider)) throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se conecta pegando su clave.'));
+  if (provider === 'gateway') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `Primero instala ${spec.label}: ${spec.install}`));
@@ -431,12 +449,13 @@ export async function aiLogin(provider: AiProviderId, ollama: () => Promise<AiPr
     openTerminal(bin, ['auth', 'login']);
     await waitFor(async () => (await cliStatus('claude')).signedIn === true);
   } else {
-    // Antigravity abre tu navegador para entrar con Google la primera vez; la sesión queda en el llavero.
     agySession = null;
     agyCatalog = null;
-    agyLoginAt = Date.now();
-    openTerminal(bin, []);
-    await waitFor(async () => existsSync(agyHome()), 60_000, 2000);
+    agySeenAt = 0;
+    // `agy login` recoge solo la respuesta del navegador. Las versiones viejas no lo tienen: se abre la CLI entera.
+    const modern = (await agySignedIn(bin)) !== null;
+    openTerminal(bin, modern ? ['login'] : []);
+    await waitFor(async () => (modern ? (await agySignedIn(bin)) === true : existsSync(agyHome())), modern ? 4 * 60_000 : 60_000, 2000);
   }
   return aiStatus(ollama, true);
 }
@@ -1096,6 +1115,7 @@ async function runAgy(
     const detail = errText || out.stderr.trim() || diagnostic;
     if (AUTH_RE.test(detail)) {
       agySession = false;
+      agySeenAt = 0;
       agyCatalog = null;
       throw notLoggedIn('Gemini', detail);
     }
@@ -1135,6 +1155,7 @@ async function runAgy(
   const detail = [errText, out.stderr, data ? '' : out.stdout].filter(Boolean).join(' ').trim();
   if (AUTH_RE.test(detail)) {
     agySession = false;
+    agySeenAt = 0;
     agyCatalog = null;
     throw notLoggedIn('Gemini', detail);
   }
@@ -1145,7 +1166,7 @@ async function runAgy(
 
 /* ── Entrada ── */
 
-const ollamaAborts = new Map<string, AbortController>();
+const aborts = new Map<string, AbortController>();
 
 export type OllamaRunner = (
   system: string,
@@ -1176,12 +1197,12 @@ export async function aiRun(
     ? buildPicksPrompt(job.input, 8)
     : buildPrompt(job);
   const schema = schemaFor(job);
-  const temperature = job.task === 'info' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65;
+  const temperature = job.task === 'info' || job.task === 'places' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65;
   const isScene = job.task === 'scene';
   if (provider === 'ollama') {
     if (isScene) throw new Error(encodeBridgeError('UNSUPPORTED', 'Ollama no admite investigación web de escenas.'));
     const controller = new AbortController();
-    ollamaAborts.set(key, controller);
+    aborts.set(key, controller);
     if (cancelRequested.has(key)) controller.abort();
     try {
       return await ollama(SYSTEM_PROMPT, prompt, choice, controller.signal, onDelta, { schema, temperature, task: job.task });
@@ -1189,10 +1210,21 @@ export async function aiRun(
       if (controller.signal.aborted) throw new Error(encodeBridgeError('UNKNOWN', 'cancelado'));
       throw new Error(encodeBridgeError('UPSTREAM', `Ollama: ${error instanceof Error ? error.message : String(error)}`));
     } finally {
-      ollamaAborts.delete(key);
+      aborts.delete(key);
     }
   }
-  if (provider === 'gateway' || provider === 'geminiKey') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
+  if (isKeyId(provider)) {
+    if (isScene) throw new Error(encodeBridgeError('UNSUPPORTED', 'Investigar escenas en la web necesita Claude, ChatGPT o Gemini con tu cuenta.'));
+    const controller = new AbortController();
+    aborts.set(key, controller);
+    if (cancelRequested.has(key)) controller.abort();
+    try {
+      return await runWithKey(provider, job, choice, controller.signal, onDelta);
+    } finally {
+      aborts.delete(key);
+    }
+  }
+  if (provider === 'gateway') throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA se usa en la versión web.'));
   const spec = CLIS[provider];
   const bin = findBinary(spec.bin);
   if (!bin) throw new Error(encodeBridgeError('NOT_FOUND', `${spec.label} no está instalado en este equipo.`));
@@ -1210,6 +1242,8 @@ export async function aiRun(
     if (cancelRequested.has(key)) throw cancelledError();
     if (provider === 'claude') return await runClaude(bin, prompt, choice, ctx);
     if (provider === 'chatgpt') return await runCodexFallback(bin, prompt, choice, ctx);
+    // Sin sesión, `agy -p` abriría otra página de Google por su cuenta.
+    if ((await agySignedIn(bin)) === false) throw notLoggedIn('Gemini');
     return await runAgy(bin, prompt, choice, ctx);
   } finally {
     cancelRequested.delete(key);
@@ -1227,7 +1261,7 @@ export function aiCancel(streamId: string): void {
     cancelled.add(streamId);
     child.kill();
   }
-  ollamaAborts.get(streamId)?.abort();
+  aborts.get(streamId)?.abort();
 }
 
 let agyLimitsCache: { at: number; value: AiLimits | null } | null = null;
@@ -1239,6 +1273,7 @@ export async function aiLimits(provider: AiProviderId): Promise<AiLimits | null>
     if (agyLimitsCache && Date.now() - agyLimitsCache.at < 60_000) return agyLimitsCache.value;
     const bin = findBinary(CLIS.gemini.bin);
     if (!bin) return lastLimits.get('gemini') ?? null;
+    if ((await agySignedIn(bin)) === false) return null;
     const out = await run(bin, ['usage'], { timeoutMs: 15_000 }).catch(() => null);
     const parsed = out ? agyLimitsFromText(`${out.stdout}\n${out.stderr}`) : null;
     if (parsed) lastLimits.set('gemini', parsed);
@@ -1254,5 +1289,5 @@ export function stopAi(): void {
     child.kill();
   }
   running.clear();
-  for (const controller of ollamaAborts.values()) controller.abort();
+  for (const controller of aborts.values()) controller.abort();
 }

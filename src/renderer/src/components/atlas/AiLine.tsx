@@ -26,7 +26,7 @@ export function AiLine() {
   if (!checked && isDesktop) return null;
   return (
     <p className="mt-10 border-t border-line pt-4 text-[13.5px] leading-relaxed text-ink-3">
-      {ai ? `${name} propone canciones y los catálogos las comprueban.${usage ? ` ${usage}.` : ''} ` : 'Buscas sin IA: las canciones salen de los catálogos y las notas, de Wikipedia. '}
+      {ai ? `${name} propone canciones y los catálogos las comprueban.${usage ? ` ${usage}.` : ''} ` : 'Las canciones vienen de los catálogos y las notas de Wikipedia. '}
       <button type="button" onClick={() => useUi.getState().showSettings('ai')} className="link text-ink-2 hover:text-ink">
         {ai ? 'Cambiar modelo' : isDesktop ? 'Conectar tu IA' : 'Activar Gemini'}
       </button>

@@ -71,7 +71,7 @@ describe('Evidencia de popularidad', () => {
       }
       return opts?.kinds ? picks.filter((t) => q === `${t.artist} ${t.title}`) : [catalog];
     });
-    const result = discover({ ...EMPTY_CRITERIA, text: 'shoegaze', count: 5 }, {
+    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'shoegaze', count: 5 }, {
       bridge: bridgeWith(search), accounts,
       ai: { async run({ onPick }) { for (const t of picks) onPick({ artist: t.artist, title: t.title }); } },
     });
@@ -94,7 +94,7 @@ describe('Evidencia de popularidad', () => {
       { ...song(cached), year: '2025' },
     ]);
     bridge.musicbrainz.identify = async () => { throw new Error('503'); };
-    const result = discover({ ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', count: 10 }, {
+    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'bandas chilenas de rock emergente entre 2024 y 2026', count: 10 }, {
       bridge, accounts, ai: { async run({ onPick }) {
         for (const artist of ['Rescate Sin Ficha', 'Rescate Raro', 'Rescate Famoso', cached]) {
           onPick({ artist, title: 'Tema', countryCode: 'CL', genre: 'rock', debut: '2023' });
@@ -143,18 +143,18 @@ describe('Caché de fama', () => {
     const fresh = 'Sondeo nuevo famoso';
     const pool = [...cached, fresh].map((name) => song(name));
     const search = vi.fn<AtlasBridge['ytm']['search']>(async (q, opts) => opts?.kinds?.[0] === 'video' ? [fameVideo(q, 50_000_000)] : pool);
-    const result = discover({ ...EMPTY_CRITERIA, text: 'shoegaze', count: 5 }, { bridge: bridgeWith(search), accounts });
+    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'shoegaze', count: 5 }, { bridge: bridgeWith(search), accounts });
     await vi.runAllTimersAsync();
     const { tracks } = await result;
     expect(search.mock.calls.filter(([, opts]) => opts?.kinds?.[0] === 'video').map(([q]) => q)).toEqual([fresh]);
     expect(tracks.every((t) => t.artist !== fresh && t.popularityUnchecked)).toBe(true);
   });
 
-  it('migra positivos antiguos y conserva las entradas usadas al podar la caché', async () => {
+  it('descarta lo que se midió con vídeos ajenos y conserva las entradas usadas al podar la caché', async () => {
     vi.useFakeTimers();
-    const entries: Array<[string, number]> = Array.from({ length: 3000 }, (_, i) => [`artista ${i}`, 100]);
-    const storage = new Map([['atlas.fame.v1', JSON.stringify(entries)]]);
-    vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) });
+    const entries = Array.from({ length: 3000 }, (_, i) => [`artista ${i}`, { views: 100, checkedAt: Date.now() }]);
+    const storage = new Map([['atlas.fame.v1', JSON.stringify([['artista viejo', 9]])], ['atlas.fame.v2', JSON.stringify(entries)]]);
+    vi.stubGlobal('localStorage', { removeItem: (k: string) => storage.delete(k), getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) });
     vi.resetModules();
     const { probeArtistFame: probe } = await import('@/lib/discovery');
     const search = vi.fn<AtlasBridge['ytm']['search']>(async (artist) => [fameVideo(artist, 200)]);
@@ -162,16 +162,17 @@ describe('Caché de fama', () => {
     expect((await probe(bridge, ['Artista 0'])).get('artista 0')).toBe(100);
     await probe(bridge, ['Artista nuevo']);
     await vi.runAllTimersAsync();
-    const saved = new Map<string, { views: number; checkedAt: number }>(JSON.parse(storage.get('atlas.fame.v1')!));
+    const saved = new Map<string, { views: number; checkedAt: number }>(JSON.parse(storage.get('atlas.fame.v2')!));
+    expect(storage.has('atlas.fame.v1')).toBe(false);
     expect(saved.size).toBe(3000);
     expect(saved.has('artista 0')).toBe(true);
     expect(saved.has('artista 1')).toBe(false);
     expect(saved.get('artista nuevo')).toEqual({ views: 200, checkedAt: expect.any(Number) });
   });
 
-  it('reconsulta las entradas antiguas sin fecha de cero y -1', async () => {
+  it('reconsulta las entradas antiguas sin fecha', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'atlas.fame.v1' ? JSON.stringify([['viejo cero', 0], ['viejo negativo', -1]]) : null, setItem: vi.fn() });
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'atlas.fame.v2' ? JSON.stringify([['viejo cero', 0], ['viejo negativo', -1]]) : null, setItem: vi.fn(), removeItem: vi.fn() });
     vi.resetModules();
     const { probeArtistFame: probe } = await import('@/lib/discovery');
     const search = vi.fn<AtlasBridge['ytm']['search']>(async (artist) => [fameVideo(artist, 200)]);

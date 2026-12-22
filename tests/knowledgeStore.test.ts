@@ -3,7 +3,7 @@ import type { Track } from '@shared/types';
 import { EMPTY_CRITERIA } from '@/lib/discovery';
 
 // Exploración simulada y base de conocimiento en memoria: nada de red ni de IA.
-vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn() }));
+vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn(), measureAudience: vi.fn() }));
 vi.mock('@/hooks/useAtlas', () => ({ listeningInput: () => ({}) }));
 vi.mock('@/lib/listening', () => ({
   knownMusic: () => ({ ids: new Set<string>(), artists: new Set<string>(), names: [] }),
@@ -88,7 +88,7 @@ describe('búsquedas guardadas con su consulta canónica', () => {
 
   it('expone la consulta de lo que se muestra (para exportar)', async () => {
     await useExplore.getState().run({ text: 'rock chileno' });
-    expect(shownQuery()).toEqual(canonicalQuery({ ...EMPTY_CRITERIA, text: 'rock chileno' }, interpret('rock chileno')));
+    expect(shownQuery()).toEqual(canonicalQuery({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'rock chileno' }, interpret('rock chileno')));
   });
 });
 

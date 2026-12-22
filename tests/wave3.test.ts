@@ -40,7 +40,7 @@ describe('W3-1: popularidad mixta por defecto', () => {
     expect(inferredPopularity('bandas de culto de los 80')).toBe('cult');
     expect(inferredPopularity('clásicos del rock chileno')).toBe('known');
     expect(inferredPopularity('grandes éxitos del pop')).toBe('known');
-    expect(inferredPopularity('')).toBe('hidden');
+    expect(inferredPopularity('')).toBe('any');
   });
 });
 
@@ -120,7 +120,7 @@ describe('W3-3: playlist «Para mí» local por defecto', () => {
       },
       spotify: { search: unused, myPlaylists: unused, playlistTracks: unused, createPlaylist: unused, open: unused },
       musicbrainz: { artists: async () => [], recordings: async () => [], locate: async () => null, identify: async () => ({}), areaCountries: async () => ({}) },
-      ai: { status: async () => ({ providers: [] }), login: unused, run: unused, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null },
+      ai: { status: async () => ({ providers: [] }), login: unused, run: unused, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null, keyStatus: vi.fn(), saveKey: vi.fn(), removeKey: vi.fn() },
       knowledge: { summary: async () => null },
       player: {} as AtlasBridge['player'],
       system: { openExternal: async () => undefined, version: async () => 'test', reset: async () => undefined, updates: { state: unused, check: unused, install: unused, onChange: () => () => undefined } },

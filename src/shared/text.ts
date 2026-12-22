@@ -105,3 +105,10 @@ export function parseViewCount(raw: string | undefined | null): number | undefin
   const views = Math.round(value * mult);
   return Number.isFinite(views) ? views : undefined;
 }
+
+const REMASTER = /\b(?:re-?master\w*|remasteriza\w*|re-?issue|reedicion|\d+\w* (?:anniversary|aniversario)|\d+ anos|(?:anniversary|aniversario|deluxe) (?:edition|version|edicion)|edicion aniversario)\b/;
+const COLLECTION = /\b(?:greatest|(?:very )?best of|hits|essentials?|collection|coleccion|anthology|antologia|exitos|lo mejor|lo esencial|recopila\w*|compila\w*|historia del? (?:la |el )?(?:rock|punk|metal|pop|rap|hip hop|jazz|blues|reggae|musica|cancion|folk\w*|cumbia|cueca)|discografia|obras? completas?|parhaat|various artists|varios artistas)\b|ベスト/;
+/** Una edición nueva de una grabación que ya existía. */
+export const isRemaster = (title: string): boolean => REMASTER.test(normalize(title));
+/** Un disco que junta canciones ya publicadas: su año no es el de ellas. */
+export const isCollection = (album: string): boolean => isRemaster(album) || COLLECTION.test(normalize(album));

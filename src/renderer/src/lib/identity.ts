@@ -63,6 +63,7 @@ const MB_GRACE_MS = 1200;
 
 export const identitySource = (artist: ArtistIdentity): ArtistCatalog => artist.source ?? 'musicbrainz';
 export const identityUrl = (artist: ArtistIdentity): string | undefined =>
+  artist.source === 'bandcamp' || artist.source === 'discogs' ? artist.url :
   artist.source === 'wikidata' && /^Q[1-9]\d*$/.test(artist.wikidataId ?? '') ? 'https://www.wikidata.org/wiki/' + artist.wikidataId
     : /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(artist.musicBrainzId ?? '') ? 'https://musicbrainz.org/artist/' + artist.musicBrainzId : undefined;
 

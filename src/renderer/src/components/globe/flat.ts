@@ -8,6 +8,15 @@ import { axesOf, type Axes, type Camera } from '@/lib/globe';
 import { SHAPES, detailFor, toVec, type Trace, type Vec } from '@/lib/worldGeometry';
 import type { Palette } from './paint';
 
+/** El borde del país que suena, en píxeles: la línea y la sombra que la despega del desierto o de la nieve. */
+export const SOUND_LINE = 1.6;
+export const SOUND_CASE = 4;
+/** De lejos, los islotes y fiordos son una maraña: se trazan los que ocupan algo en pantalla (y siempre el mayor). */
+export function worthTracing<T>(parts: T[], radiusOf: (part: T) => number, cameraRadius: number): T[] {
+  const most = Math.max(...parts.map(radiusOf));
+  return parts.filter((part) => radiusOf(part) === most || radiusOf(part) * cameraRadius > 24);
+}
+
 export interface FlatPicture {
   camera: Camera;
   width: number;
@@ -17,6 +26,7 @@ export interface FlatPicture {
   lit: Set<string>;
   found: Set<string>;
   hover: string | null;
+  playing?: string | null;
 }
 
 /** Meridianos y paralelos cada 30°. */
@@ -121,7 +131,7 @@ export function markOf(palette: Palette, on: boolean, warm: number, over: boolea
   return [palette.ink, 0.08];
 }
 
-export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height, palette, heat, lit, found, hover }: FlatPicture) {
+export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height, palette, heat, lit, found, hover, playing }: FlatPicture) {
   const view = lens(camera, axesOf(camera));
   // Con dos píxeles de error basta para un mapa esquemático, y son la mitad de puntos.
   const detail = detailFor(camera.radius * 0.5);
@@ -185,10 +195,18 @@ export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height
   for (const t of detail.borders) if (seen(t)) line(ctx, t.points, view);
   stroke(palette.border, 0.9);
   for (const { i, on, some } of marked) {
-    if (!on && !some) continue;
+    if ((!on && !some) || SHAPES[i].code === playing) continue;
     ctx.beginPath();
     for (const t of visible[i]) outline(ctx, t, view);
     stroke(palette.ink, on ? 1.7 : 1, on ? 1 : 0.55);
+  }
+
+  const heard = playing ? SHAPES.findIndex((shape) => shape.code === playing) : -1;
+  if (heard >= 0) {
+    ctx.beginPath();
+    for (const t of worthTracing(visible[heard], (part) => part.radius, camera.radius)) outline(ctx, t, view);
+    stroke(palette.shade, SOUND_CASE, 0.55);
+    stroke(palette.playing, SOUND_LINE);
   }
 
   view.disc(ctx);

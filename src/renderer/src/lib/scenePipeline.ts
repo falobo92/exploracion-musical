@@ -8,23 +8,30 @@ import type { AccountsState, ArtistIdentity, Popularity, Track } from '@shared/t
 import { applyPopularity, mergeResults, probeArtistFame } from './discovery';
 import { avoids, isSingleTrack, looksLikeChannel } from './quality';
 import { rankTracks } from './ranking';
+import { distinctiveName } from './catalog';
 import { describeArtist, identifyArtists, identityKey, identitySource, identityUrl } from './identity';
+import { ageOf, alreadyOut, pastOf, type Past } from './past';
 import { activeDuring, genreFit, matchesGenre, releaseFits } from './relevance';
 import { readSceneCache, sceneCacheKey, writeSceneCache, type CachedSceneArtist } from './sceneCache';
 import { admitSceneArtist, attachCatalogIdentity, candidateKey, enforceUncheckedCap, mergeSceneCandidate, summarizeOrigins, type RawSceneCandidate, type SceneCandidate } from './sceneEvidence';
+import { crateArtists } from './crates';
+import { bringsSong, indieArtists, indieSong } from './indie';
 import type { ScenePlan } from './sceneIntent';
 
 /**
  * Orquestación «escena primero»:
- *  1) Caché, Wikipedia, MusicBrainz y Wikidata en paralelo.
+ *  1) Caché, Wikipedia, MusicBrainz, Wikidata y Bandcamp en paralelo.
  *  2) Verificación de artistas por lotes (máx. 2 lotes pendientes).
- *  3) Canciones de cada artista admitido con 4 trabajadores (`artistSongs` → `resolveSong` → Spotify).
+ *  3) Canciones de cada artista admitido con 8 trabajadores (`artistSongs` → `resolveSong` → Spotify).
  *  4) Admisión única, publicación incremental (~250 ms) y reconciliación por ID.
- *  5) Si aún faltan canciones y está activada, investigación web con tu IA.
+ *  5) Si aún faltan canciones, quien llama completa con su propia búsqueda (`beforeWeb`); la investigación
+ *     web con tu IA, que tarda minutos, solo sale si ni así alcanza, y con lo encontrado ya en pantalla.
  */
 
 const MAX_INITIAL_CANDIDATES = 60;
-const SONG_WORKERS = 4;
+const SONG_WORKERS = 8;
+/** La investigación web no retiene la exploración más que esto; lo que alcanzó a encontrar se guarda. */
+const WEB_WAIT_MS = Math.min(SCENE_TIMEOUT_MS, 150_000);
 const EMIT_MS = 250;
 
 export interface SceneAiSource {
@@ -50,6 +57,8 @@ export interface ScenePipelineOptions {
   /** Canciones por artista en búsqueda de canciones (p. ej. 20). */
   artistSongs?: AtlasBridge['ytm']['artistSongs'];
   aiWeb?: SceneAiSource;
+  /** Antes de investigar en la web: recibe lo que hay y dice cuántas canciones siguen faltando (0 = no hace falta). */
+  beforeWeb?: (tracks: Track[]) => Promise<number>;
   exclude?: (track: Track) => boolean;
   fame?: Map<string, number>;
   onProgress?: (message: string) => void;
@@ -100,7 +109,7 @@ async function runWithAbort<T>(promise: Promise<T>, ms: number, signal?: AbortSi
 }
 
 function toCached(raw: RawSceneCandidate): CachedSceneArtist | null {
-  if (raw.source === 'cache') return null;
+  if (raw.source === 'cache' || bringsSong(raw.source)) return null;
   return {
     name: raw.name,
     countryCode: raw.countryCode,
@@ -135,6 +144,9 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
   const queuedIdentify = new Set<string>();
   /** Claves cuyas canciones deben consultarse ahora. */
   const songQueue: string[] = [];
+  /** Artistas de Bandcamp: se alternan con los de los catálogos, para que convivan conocidos y rarezas. */
+  const indieQueue: string[] = [];
+  let indieTurn = false;
   const identifyQueue: string[] = [];
 
   let wikiFailed = false;
@@ -145,6 +157,10 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
   let investigatingWeb = false;
   let emitTimer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
+  /** Cuántas canciones comprobadas bastan para dejar de buscar. */
+  let goal = count;
+  let gotEnough: () => void = () => undefined;
+  const enough = new Promise<void>((resolve) => { gotEnough = resolve; });
   const discardedIds = new Set<string>();
   const lastTracks = new Map<string, Track>();
 
@@ -161,6 +177,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
     if (looksLikeChannel(t.artist, plan.countryCode ? [plan.countryCode] : [])) return false;
     if (plan.countryCode && t.countryCode && !t.countryUnchecked && t.countryCode !== plan.countryCode) return false;
     if (exclude?.(t)) return false;
+    if (plan.emerging && (t.views ?? 0) > 1_000_000) return false;
     // Un año fuera del período descarta; la falta de año se resuelve después (`datedFor`).
     return releaseFits(t, plan.released, true);
   };
@@ -200,7 +217,8 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
       const enrichTrack = (t: Track): Track => {
         const prev = lastTracks.get(t.id);
         // «Juice», «Alpha»: hay varios con ese nombre y la ficha no dice cuál es su canal. Puede ser de otro.
-        const other = Boolean(t.nameShared && !channels.length);
+        // De una banda nueva hay pocas pistas: con un nombre corriente («Kolumbia») tampoco se da por hecho.
+        const other = !channels.length && (Boolean(t.nameShared) || Boolean(candidate.nameInDoubt) || (plan.emerging && !bringsSong(t.origin) && !distinctiveName(candidate.name)));
         const unsure = other || admission.countryUnchecked;
         const enriched: Track = {
           ...prev,
@@ -270,22 +288,65 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
 
   const verifiedCount = () => buildSnapshot().meta.verifiedCount;
 
+  /** De una banda nueva sin fecha de formación, el año de su primer disco se sabrá al pedir sus canciones. */
+  const worthSongs = (cand: SceneCandidate): boolean => {
+    const { status, reason } = admitSceneArtist(cand, plan);
+    return status !== 'rejected' || (reason === 'missing-origin-year' && !fetchedSongs.has(cand.key));
+  };
+
   const enqueueSongs = (key: string) => {
     if (fetchedSongs.has(key)) return;
     const cand = candidates.get(key);
     if (!cand) return;
-    if (admitSceneArtist(cand, plan).status === 'rejected') return;
+    if (!worthSongs(cand)) return;
     fetchedSongs.add(key);
-    songQueue.push(key);
+    (bringsSong(cand.catalog?.source) ? indieQueue : songQueue).push(key);
     pumpSongs();
   };
 
+  const firstRelease = (cand: SceneCandidate, year: number | undefined) => {
+    if (year && cand.formed === undefined) cand.debut = Math.min(cand.debut ?? year, year);
+  };
+
+  /** Con las canciones del artista delante, lo que Discogs dice de su antigüedad. */
+  const judgeAge = (cand: SceneCandidate, past: Past | undefined, songs: Track[]) => {
+    if (!plan.emerging || !plan.formed) return;
+    const age = ageOf(past, songs, plan.formed, plan.countryCode);
+    if (age === 'old') cand.debut = Math.min(cand.debut ?? Infinity, past!.discs[0].year);
+    if (age === 'doubt') cand.nameInDoubt = true;
+  };
+
   const fetchSongsFor = async (cand: SceneCandidate): Promise<Track[]> => {
+    const past = plan.released || plan.emerging ? (await pastOf(bridge, [cand.name])).get(cand.name) : undefined;
+    return (await findSongs(cand, past)).filter((t) => !alreadyOut(past, t, plan.released));
+  };
+
+  const findSongs = async (cand: SceneCandidate, past: Past | undefined): Promise<Track[]> => {
     const out: Track[] = [];
+    // 0) Artista de Bandcamp o Discogs: se busca la canción de su disco, no su nombre (que puede llevar otro).
+    if (cand.indie && !cand.catalog?.youtubeIds?.length) {
+      const song = await indieSong(bridge, cand.indie, (t) => !discardedIds.has(t.id) && isSingleTrack(t));
+      if (song && isTrackAllowed(song)) out.push(song);
+      if (bringsSong(cand.catalog?.source)) {
+        if (!song) return [];
+        const unknownStart = plan.emerging && cand.formed === undefined;
+        // Su página dice desde cuándo publica, y da más canciones.
+        const more = song.artistId && song.kind === 'song' && (unknownStart || !out.length)
+          ? await artistSongsFn(cand.name, 20, song.artistId, plan.released).catch(() => []) : [];
+        firstRelease(cand, more.find((t) => t.artistSince)?.artistSince ?? (Number(cand.indie.releases?.map((r) => r.year).sort()[0]) || undefined));
+        judgeAge(cand, past, [song, ...more]);
+        for (const t of more) if (!out.some((o) => o.id === t.id) && leadArtist(cand.name, t.artist) && isTrackAllowed(t)) out.push({ ...t, origin: song.origin });
+        if (out[0] && more[0]?.audience) out[0] = { ...out[0], audience: more[0].audience, artistSince: more[0].artistSince };
+        return out;
+      }
+    }
     // 1) Canciones del artista en YouTube Music (`artistSongs`).
     if (artistSongsFn) {
       const channel = cand.catalog?.youtubeIds?.[0];
-      const list = await (channel ? artistSongsFn(cand.name, 20, channel) : artistSongsFn(cand.name, 20)).catch(() => []);
+      // Sin época ni rareza que buscar, bastan las primeras: abrir más discos solo gasta tiempo.
+      const list = await artistSongsFn(cand.name, plan.released || popularity === 'hidden' ? 20 : 5, channel, plan.released).catch(() => []);
+      if (!list[0]?.nameShared || channel) firstRelease(cand, list.find((t) => t.artistSince)?.artistSince);
+      judgeAge(cand, past, list);
       for (const t of list) {
         if (leadArtist(cand.name, t.artist) && isTrackAllowed(t)) out.push({ ...t, origin: t.origin ?? 'ytm-search' });
       }
@@ -358,14 +419,16 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
 
   let activeSongWorkers = 0;
   const songDoneWaiters: Array<() => void> = [];
+  const songsIdle = () => activeSongWorkers === 0 && !songQueue.length && !indieQueue.length;
   const checkSongIdle = () => {
-    if (activeSongWorkers === 0 && !songQueue.length) {
+    if (songsIdle()) {
       for (const r of songDoneWaiters.splice(0)) r();
     }
   };
   const pumpSongs = () => {
-    while (activeSongWorkers < SONG_WORKERS && songQueue.length && !isCancelled(signal)) {
-      const key = songQueue.shift()!;
+    while (activeSongWorkers < SONG_WORKERS && (songQueue.length || indieQueue.length) && !isCancelled(signal)) {
+      indieTurn = !indieTurn;
+      const key = (indieTurn ? indieQueue.shift() ?? songQueue.shift() : songQueue.shift() ?? indieQueue.shift())!;
       const cand = candidates.get(key);
       if (!cand) continue;
       activeSongWorkers++;
@@ -374,8 +437,15 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
           if (list.length && !isCancelled(signal)) {
             tracksByArtist.set(key, list);
             scheduleEmit();
-            // Ya hay suficientes: se corta la investigación web para no seguir gastando.
-            if (investigatingWeb && verifiedCount() >= count) aiCtl.abort();
+            // Ya hay suficientes: no se piden más canciones y se corta la investigación web.
+            if (verifiedCount() >= goal) {
+              songQueue.length = 0;
+              // Con una época pedida, los discos de Discogs traen el año: mejor uno más que rellenar con canciones sin fecha.
+              if (plan.released && indieQueue.length && buildSnapshot().tracks.filter((t) => t.year && !t.countryUnchecked).length < goal) return;
+              indieQueue.length = 0;
+              gotEnough();
+              if (investigatingWeb) aiCtl.abort();
+            }
           }
         })
         .catch(() => undefined)
@@ -389,7 +459,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
   };
 
   const waitSongsIdle = () =>
-    activeSongWorkers === 0 && !songQueue.length
+    songsIdle()
       ? Promise.resolve()
       : new Promise<void>((resolve) => {
           songDoneWaiters.push(resolve);
@@ -426,8 +496,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
             } else if (list !== undefined) {
               attachCatalogIdentity(cand, list, plan.countryCode ? [plan.countryCode] : []);
             }
-            const adm = admitSceneArtist(cand, plan);
-            if (adm.status === 'rejected') {
+            if (!worthSongs(cand)) {
               for (const t of tracksByArtist.get(key) ?? []) discardedIds.add(t.id);
               scheduleEmit();
             } else {
@@ -476,7 +545,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
       identifyQueue.push(entry.key);
       scheduleIdentify();
     } else if (entry.catalogChecked) {
-      if (admitSceneArtist(entry, plan).status !== 'rejected') enqueueSongs(entry.key);
+      if (worthSongs(entry)) enqueueSongs(entry.key);
       else {
         for (const t of tracksByArtist.get(entry.key) ?? []) discardedIds.add(t.id);
       }
@@ -518,7 +587,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
             const cached = toCached(raw);
             if (cached) collected.push(cached);
             addCandidate(raw, true);
-            opts.onProgress?.(`Investigando más artistas (${verifiedCount()} de ${count} verificadas)…`);
+            opts.onProgress?.(`Tu IA investiga en la web: encontró a ${artist.name}…`);
           },
         });
         await keep(collected.length ? 'ok' : 'partial');
@@ -617,34 +686,68 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
 
     const wdTask = (async () => {
       if (!opts.artistQuery || (!bridge.wikidata && !bridge.catalog)) return;
-      let list = (await bridge.catalog?.artists({ ...opts.artistQuery, limit: MAX_INITIAL_CANDIDATES }).catch(() => [])) ?? [];
+      const add = (list: ArtistIdentity[]) => {
+        for (const a of list) {
+          addCandidate({
+            name: a.name,
+            countryCode: a.countryCode ?? a.countryHint,
+            genre: plan.genre,
+            formed: a.type === 'Group' ? Number(a.begin?.slice(0, 4)) || null : null,
+            city: a.area,
+            source: 'wikidata',
+            wikidataId: a.wikidataId,
+            urls: identityUrl(a) ? [identityUrl(a)!] : [],
+            catalogCandidates: [a],
+          }, true);
+        }
+      };
+      const list = (await bridge.catalog?.artists({ ...opts.artistQuery, limit: MAX_INITIAL_CANDIDATES }).catch(() => [])) ?? [];
+      // El catálogo de la app contesta al instante: sus canciones se piden ya, sin esperar a la red.
+      add(list);
       if (list.length < MAX_INITIAL_CANDIDATES / 3 && bridge.wikidata) {
-        const live = await runWithAbort(bridge.wikidata.artists(opts.artistQuery), 8000, signal);
+        const live = await runWithAbort(bridge.wikidata.artists(opts.artistQuery), list.length >= 8 ? 4500 : 7000, signal);
         if (!live && !list.length) {
           wikidataFailed = true;
           return;
         }
         const known = new Set(list.map((a) => a.wikidataId));
-        list = [...list, ...(live ?? []).filter((a) => !known.has(a.wikidataId))];
+        add((live ?? []).filter((a) => !known.has(a.wikidataId)).slice(0, MAX_INITIAL_CANDIDATES - list.length));
       }
-      for (const a of list.slice(0, MAX_INITIAL_CANDIDATES)) {
-        addCandidate({
-          name: a.name,
-          countryCode: a.countryCode ?? a.countryHint,
-          genre: plan.genre,
-          formed: a.type === 'Group' ? Number(a.begin?.slice(0, 4)) || null : null,
-          city: a.area,
-          source: 'wikidata',
-          wikidataId: a.wikidataId,
-          urls: identityUrl(a) ? [identityUrl(a)!] : [],
-          catalogCandidates: [a],
-        }, true);
-      }
+    })();
+
+    // Lo que publican los propios artistas: ahí están las bandas nuevas que ningún catálogo ha fichado.
+    const indieTask = (async () => {
+      if (!plan.genres.length && !plan.countryCode) return;
+      const request = {
+        countryCode: plan.countryCode,
+        tags: plan.genres,
+        popularity,
+        released: plan.released ?? (plan.formed ? { from: plan.formed.from, to: new Date().getFullYear() } : undefined),
+        fresh: plan.emerging || Boolean(plan.formed && plan.formed.from >= 2015),
+      };
+      const add = (list: ArtistIdentity[], source: 'bandcamp' | 'discogs') => {
+        if (isCancelled(signal)) return;
+        for (const a of list) {
+          addCandidate({
+            name: a.name,
+            countryCode: a.countryCode ?? a.countryHint,
+            genre: plan.genre,
+            city: a.area,
+            source,
+            urls: a.url ? [a.url] : [],
+            catalogCandidates: [a],
+          }, true);
+        }
+      };
+      await Promise.all([
+        crateArtists(bridge, request).then((list) => add(list, 'discogs')),
+        indieArtists(bridge, request).then((list) => add(list, 'bandcamp')),
+      ]);
     })();
 
     // MusicBrainz falla a menudo, pero en estilos raros es quien más artistas trae: no retiene a los demás
     // y, si llega durante la verificación, todavía entra.
-    await Promise.all([wikiTask, wdTask, runWithAbort(mbTask, 3000, signal)]);
+    await Promise.race([enough, Promise.all([wikiTask, wdTask, indieTask, runWithAbort(mbTask, 3000, signal)])]);
     emitNow();
 
     // Fase 2 (0–8 s): esperar verificación y primeras canciones antes de decidir si esperamos a la web.
@@ -655,21 +758,25 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
       await mbTask;
       await settle();
     };
-    await runWithAbort(lateArtists(), 8000, signal);
+    await runWithAbort(Promise.race([enough, lateArtists()]), 8000, signal);
     emitNow();
 
     // Con período, el catálogo sabe el año de muchas grabaciones que YouTube Music no fecha.
-    if (plan.released && !isCancelled(signal)) {
-      await runWithAbort(dateWithCatalog(), 6000, signal);
+    if (plan.released && !isCancelled(signal) && verifiedCount() < count) {
+      await runWithAbort(dateWithCatalog(), 4000, signal);
       emitNow();
     }
 
-    // Fase 3 (hasta 300 s): la web, solo si aún faltan canciones verificadas.
+    // Fase 3: la web, solo si aún faltan canciones después de la búsqueda general.
     if (opts.aiWeb && plan.canUseAiWeb && !cachedAi && !isCancelled(signal) && verifiedCount() < count) {
-      opts.onProgress?.(`Encontré ${verifiedCount()} de ${count}. Busco más artistas…`);
-      await runWithAbort(investigate(opts.aiWeb), SCENE_TIMEOUT_MS, signal);
-      await runWithAbort(waitIdentifyIdle().then(() => waitSongsIdle()), 8000, signal);
-      emitNow();
+      const missing = opts.beforeWeb ? await opts.beforeWeb(buildSnapshot().tracks) : count - verifiedCount();
+      if (missing > 0 && !isCancelled(signal)) {
+        goal = Math.min(count, verifiedCount() + missing);
+        opts.onProgress?.(`Tu IA investiga en la web: faltan ${missing} de ${count}. Ya puedes escuchar lo encontrado.`);
+        await runWithAbort(investigate(opts.aiWeb), WEB_WAIT_MS, signal);
+        await runWithAbort(waitIdentifyIdle().then(() => waitSongsIdle()), 8000, signal);
+        emitNow();
+      }
     }
   } finally {
     if (emitTimer) clearTimeout(emitTimer);
@@ -677,6 +784,7 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
     aiCtl.abort();
     identifyQueue.length = 0;
     songQueue.length = 0;
+    indieQueue.length = 0;
     for (const done of identifyWaiters.splice(0)) done();
     for (const done of songDoneWaiters.splice(0)) done();
     signal?.removeEventListener('abort', forwardAbort);

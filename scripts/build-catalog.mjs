@@ -2,7 +2,8 @@
 // la app sepa de dónde son aunque MusicBrainz y Wikidata no respondan. Uso: npm run data:artists
 //
 // Se consulta QLever, un espejo público de Wikidata que devuelve las tablas enteras en segundos.
-// Con una carpeta como argumento guarda allí las respuestas y las reutiliza la próxima vez.
+// Tiene un cupo por hora: si hace esperar, lo que falta se pide por lotes al servicio oficial de Wikidata
+// (también con `--wikidata`). Con una carpeta como argumento guarda allí las respuestas y las reutiliza la próxima vez.
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -73,19 +74,91 @@ const QUERIES = {
   link: `SELECT ?a ?k ?v WHERE { ${MUSICIANS} { ?a wdt:P2397 ?v . BIND("youtube" AS ?k) } UNION { ?a wdt:P1902 ?v . BIND("spotify" AS ?k) } }`,
   year: `SELECT ?a ?k ?y WHERE { ${MUSICIANS} { ?a wdt:P569 ?v . BIND("born" AS ?k) } UNION { ?a wdt:P571 ?v . BIND("formed" AS ?k) } UNION { ?a wdt:P570 ?v . BIND("died" AS ?k) } UNION { ?a wdt:P576 ?v . BIND("ended" AS ?k) } BIND(YEAR(?v) AS ?y) }`,
   // «Siglo XX» se guarda como 1901 o 2000: solo valen las fechas con año.
-  vague: `SELECT ?a ?k ?y WHERE { ${MUSICIANS} { ?a p:P569/psv:P569 ?n . BIND("born" AS ?k) } UNION { ?a p:P571/psv:P571 ?n . BIND("formed" AS ?k) } UNION { ?a p:P570/psv:P570 ?n . BIND("died" AS ?k) } UNION { ?a p:P576/psv:P576 ?n . BIND("ended" AS ?k) } ?n wikibase:timePrecision ?s . FILTER(?s < 9) ?n wikibase:timeValue ?v . BIND(YEAR(?v) AS ?y) }`,
+  // La fecha se lee dentro de cada rama: fuera, el servicio oficial recorre todas las fechas de Wikidata.
+  vague: `SELECT ?a ?k ?y WHERE { ${MUSICIANS} ${[['P569', 'born'], ['P571', 'formed'], ['P570', 'died'], ['P576', 'ended']].map(([prop, kind]) => `{ ?a p:${prop} ?x . ?x psv:${prop} ?n . ?n wikibase:timePrecision ?s . ?n wikibase:timeValue ?v . BIND("${kind}" AS ?k) }`).join(' UNION ')} FILTER(?s < 9) BIND(YEAR(?v) AS ?y) }`,
   label: `SELECT ?a ?l WHERE { ${MUSICIANS} ?a rdfs:label ?l . FILTER(LANG(?l) IN (${LANGS.map((l) => `"${l}"`).join(', ')})) }`,
   names: `SELECT DISTINCT ?a (STR(?l) AS ?n) WHERE { ${MUSICIANS} { ?a rdfs:label ?l } UNION { ?a skos:altLabel ?l } }`,
 };
 
-const kept = process.argv[2] && resolve(process.argv[2]);
+/** El servicio oficial empieza por las regiones y no termina: hay que decirle que suba desde cada lugar. */
+const OFFICIAL = {
+  within: `SELECT DISTINCT ?p ?t WHERE { ${PLACES} ?p wdt:P131* ?t . <http://www.bigdata.com/queryHints#Prior> <http://www.bigdata.com/queryHints#gearing> "forward" . FILTER(?t IN (${[...territoryOf.keys(), ...regionOf.keys()].map((q) => `wd:${q}`).join(', ')})) }`,
+};
+
+/** Con `--wikidata`, o si el espejo hace esperar, lo que falta se pide por lotes al servicio oficial de Wikidata. */
+let official = process.argv.includes('--wikidata');
+const folder = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
+const kept = folder && resolve(folder);
 const dir = kept ?? mkdtempSync(join(tmpdir(), 'atlas-artistas-'));
 mkdirSync(dir, { recursive: true });
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function idsOf(name, column, wanted = () => true) {
+  const ids = new Set();
+  let first = true;
+  for await (const line of createInterface({ input: createReadStream(await table(name)), crlfDelay: Infinity })) {
+    if (first) first = false;
+    else {
+      const row = line.split('\t');
+      if (wanted(row)) ids.add(row[column]?.match(/\/(Q\d+)>$/)?.[1]);
+    }
+  }
+  ids.delete(undefined);
+  return [...ids];
+}
+
+/** Las filas de un lote. El servicio corta a los 60 s, a veces a mitad de la respuesta: entonces se parte en dos. */
+async function batch(query, ids, columns) {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch('https://query.wikidata.org/sparql', {
+      method: 'POST',
+      headers: { 'User-Agent': 'atlas-catalog-builder/1.0', Accept: 'text/tab-separated-values', 'Content-Type': 'application/sparql-query' },
+      body: `${PREFIX} ${query(ids)}`,
+      signal: AbortSignal.timeout(75_000),
+    }).catch((error) => ({ ok: false, status: error.message }));
+    const body = res.ok ? await res.text().catch(() => '') : '';
+    const lines = body.split(/\r?\n/).slice(1);
+    if (res.ok && body.endsWith('\n') && lines.pop() === '' && lines.every((line) => line.startsWith('<') && line.split('\t').length === columns)) return lines;
+    const wait = Number(res.headers?.get('retry-after')) || 0;
+    if (res.status !== 429 && ids.length > 50) {
+      console.log(`  Wikidata no pudo con ${ids.length} de una vez (${res.status}): lo parto en dos`);
+      const half = ids.length >> 1;
+      await pause(2000);
+      return [...await batch(query, ids.slice(0, half), columns), ...await batch(query, ids.slice(half), columns)];
+    }
+    if (attempt > 6) throw new Error(`Wikidata respondió ${res.status}`);
+    await pause(Math.max(wait, 5 * attempt) * 1000);
+  }
+}
+
+/** La misma tabla, por lotes: los artistas salen de «fame» y los lugares, de «origin». */
+async function inBatches(name, file) {
+  const places = QUERIES[name].includes(PLACES);
+  const ids = places ? await idsOf('origin', 2, ([, kind]) => /born|formed/.test(kind)) : await idsOf('fame', 0);
+  const query = (some) => (OFFICIAL[name] ?? QUERIES[name]).replace(places ? PLACES : MUSICIANS, `VALUES ?${places ? 'p' : 'a'} { ${values(some)} }`);
+  const columns = QUERIES[name].match(/^SELECT (?:DISTINCT )?(.*?) WHERE/)[1].replace(/\(.*\)/, '?x').split(' ').length;
+  const size = places ? 1000 : 4000;
+  const rows = ['?'];
+  const started = Date.now();
+  for (let i = 0; i < ids.length; i += size) {
+    rows.push(...await batch(query, ids.slice(i, i + size), columns));
+    if ((i / size) % 10 === 9) console.log(`  ${name}: ${Math.round(((i + size) / ids.length) * 100)} % en ${Math.round((Date.now() - started) / 1000)} s`);
+    await pause(250);
+  }
+  writeFileSync(`${file}.parcial`, `${rows.join('\n')}\n`);
+  renameSync(`${file}.parcial`, file);
+}
 
 async function table(name) {
   const file = join(dir, `${name}.tsv`);
   if (existsSync(file)) return file;
-  for (let attempt = 0; ; attempt++) {
+  if (official && name !== 'fame' && (QUERIES[name].includes(PLACES) || QUERIES[name].includes(MUSICIANS))) {
+    await inBatches(name, file);
+    console.log(`  ${name}: ${(statSync(file).size / 1e6).toFixed(1)} MB`);
+    return file;
+  }
+  for (let attempt = 0, waits = 0; ; ) {
     const res = await fetch('https://qlever.dev/api/wikidata', {
       method: 'POST',
       headers: { 'User-Agent': 'atlas-catalog-builder/1.0', Accept: 'text/tab-separated-values', 'Content-Type': 'application/sparql-query' },
@@ -97,14 +170,20 @@ async function table(name) {
       renameSync(`${file}.parcial`, file);
       break;
     }
-    if (attempt === 5) throw new Error(`QLever respondió ${res.status} al pedir «${name}»`);
-    // El espejo da un cupo de tiempo por hora y dice cuánto falta para el siguiente.
-    const wait = Number(res.headers?.get('retry-after')) || 4 * (attempt + 1);
+    // El espejo da un cupo de tiempo por hora y dice cuánto falta para el siguiente: esperar lo que pide no es un fallo.
+    const quota = res.status === 429;
+    if (quota ? ++waits > 20 : ++attempt > 5) throw new Error(`QLever respondió ${res.status} al pedir «${name}»`);
+    const wait = Math.max(Number(res.headers?.get('retry-after')) || 0, quota ? 30 * waits : 4 * attempt);
+    if (wait > 60 && name !== 'fame' && QUERIES[name].includes(MUSICIANS)) {
+      console.log('  QLever hace esperar: sigo con el servicio oficial de Wikidata');
+      official = true;
+      return table(name);
+    }
     if (wait > 60) console.log(`  QLever pide esperar ${Math.ceil(wait / 60)} min`);
-    await new Promise((r) => setTimeout(r, wait * 1000 + 1000));
+    await pause(wait * 1000 + 1000);
   }
   console.log(`  ${name}: ${(statSync(file).size / 1e6).toFixed(1)} MB`);
-  await new Promise((r) => setTimeout(r, 1200));
+  await pause(1200);
   return file;
 }
 
@@ -123,7 +202,7 @@ async function each(name, row) {
 
 /* ───────────── Lectura ───────────── */
 
-console.log('Descargando de QLever…');
+console.log(official ? 'Descargando de Wikidata…' : 'Descargando de QLever…');
 const people = new Map();
 await each('fame', ([a, n]) => people.set(id(a), { fame: Number(n) || 0, types: [], trades: 0, music: 0, genres: new Set(), born: [], codes: new Set(), citizen: new Set(), youtube: new Set(), years: {}, labels: {} }));
 const of = (cell) => people.get(id(cell));

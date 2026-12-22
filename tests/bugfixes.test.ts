@@ -9,7 +9,7 @@ const spotify = { myPlaylists: vi.fn(), playlistTracks: vi.fn() };
 const logout = new Set<(s: 'youtube' | 'spotify') => void>();
 
 vi.mock('@/platform/bridge', () => ({ bridge: { ytm, spotify }, errorMessage: String, isDesktop: true }));
-vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn() }));
+vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn(), measureAudience: vi.fn() }));
 vi.mock('@/stores/accounts', () => ({ useAccounts: { getState: () => ({ accounts }) }, onLogout: logout }));
 
 const song = (id: string): Track => ({ id, title: id, artist: 'X' });

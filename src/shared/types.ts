@@ -11,6 +11,8 @@ export type DiscoveryOrigin =
   | 'ytm-library'
   | 'musicbrainz'
   | 'wikidata'
+  | 'bandcamp'
+  | 'discogs'
   | 'spotify'
   | 'ai'
   | 'manual';
@@ -38,7 +40,8 @@ export interface Track {
   /** País de origen del artista (ISO-3166 alfa-2), si se conoce con certeza. */
   countryCode?: string;
   /** Catálogo que documenta el lugar de nacimiento o formación. */
-  countrySource?: ArtistCatalog;
+  /** «youtube»: lo dice la presentación del artista en YouTube Music. */
+  countrySource?: ArtistCatalog | 'youtube';
   /** Ciudad o región de origen del artista, cuando se conoce. */
   city?: string;
   /** País del contexto en que se encontró (la búsqueda o la escena); se usa si no se sabe el real. */
@@ -47,6 +50,8 @@ export interface Track {
   style?: string;
   /** Procedencia de la evidencia de pertenencia a la escena. */
   genreSource?: ArtistCatalog | 'wikipedia' | 'ai';
+  /** El título o el disco nombran el estilo pedido («Cueca larga»), o también de dónde es («Cueca chilena»). */
+  titleSays?: 'style' | 'origin';
   /** Por qué aparece (texto corto). */
   note?: string;
   /** Tipo, estilo, ciudad o época del artista. */
@@ -59,6 +64,10 @@ export interface Track {
   certainty?: 'alta' | 'media';
   /** Reproducciones/visitas que informa YouTube (aprox.), para medir qué tan conocida es. */
   views?: number;
+  /** Público del artista en YouTube Music (del artista, no de esta canción). */
+  audience?: Audience;
+  /** Año del primer lanzamiento que YouTube Music muestra de este artista. */
+  artistSince?: number;
   /** Entró para completar una selección con filtro de popularidad, sin datos para comprobarlo. */
   popularityUnchecked?: boolean;
   /** Entró sin poder confirmar el país del artista en el catálogo (búsqueda estricta por país). */
@@ -133,6 +142,8 @@ export interface PlayerState {
   verifying?: boolean;
   /** Si lo que suena trae imagen. Sin definir: aún no se sabe (o el reproductor web, que no puede saberlo). */
   hasVideo?: boolean;
+  /** Kilobits por segundo del sonido que está llegando de verdad. Solo en el escritorio. */
+  kbps?: number;
 }
 
 /** Comandos que llegan "desde fuera" (teclas multimedia, fin de pista, bandeja). */
@@ -160,7 +171,59 @@ export interface MusicBrainzArtist {
   score: number;
 }
 
-export type ArtistCatalog = 'musicbrainz' | 'wikidata';
+/**
+ * `bandcamp`: lo que el propio artista declara en su página (dónde está, qué hace).
+ * `discogs`: sus discos en el catálogo local; el país es donde empezó a publicar.
+ */
+export type ArtistCatalog = 'musicbrainz' | 'wikidata' | 'bandcamp' | 'discogs';
+
+/** Público de un artista en YouTube Music: oyentes al mes o, si no los da, suscriptores. */
+export interface Audience {
+  count: number;
+  kind: 'monthly' | 'subscribers';
+}
+
+/** Un artista de YouTube Music, tal como sale al buscar su nombre. */
+export interface ArtistListing {
+  id: string;
+  name: string;
+  audience?: Audience;
+  thumbnail?: string;
+}
+
+/** Un disco en la página de un artista de YouTube Music. */
+export interface PageRelease {
+  id: string;
+  title: string;
+  year?: string;
+  kind: 'album' | 'ep' | 'single';
+  thumbnail?: string;
+}
+
+/** La página de un artista: sus discos, lo que se dice de él y a quién se parece según lo que oye su público. */
+export interface ArtistPage {
+  id: string;
+  name: string;
+  /** Hay varios artistas con ese nombre y no se sabe si es este. */
+  shared?: boolean;
+  description?: string;
+  audience?: Audience;
+  /** Sus canciones más oídas. */
+  songs: string[];
+  releases: PageRelease[];
+  related: ArtistListing[];
+}
+
+/** Un disco publicado por el propio artista: sirve para dar con él en YouTube Music y fechar la canción. */
+export interface OwnRelease {
+  title: string;
+  track?: string;
+  year?: string;
+  url: string;
+  label?: string;
+  /** El vídeo de esa canción que figura en la ficha del disco. */
+  video?: { id: string; seconds: number };
+}
 
 /** Perfil de un artista en un catálogo musical o de conocimiento abierto. */
 export interface ArtistIdentity {
@@ -186,6 +249,9 @@ export interface ArtistIdentity {
   tags: string[];
   disambiguation?: string;
   score: number;
+  /** Página del artista o del disco, cuando la ficha viene de Bandcamp. */
+  url?: string;
+  releases?: OwnRelease[];
 }
 
 /** Los identificadores exactos evitan resolver a un homónimo solo por nombre. */
@@ -212,7 +278,10 @@ export type Popularity = 'hidden' | 'cult' | 'any' | 'known';
  * En la versión web: Gemini con tu clave gratis de Google AI Studio (`geminiKey`) o la AI Gateway
  * de tu cuenta de Vercel (`gateway`).
  */
-export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama' | 'gateway' | 'geminiKey';
+/** Servicios con clave propia que hablan el formato de OpenAI (src/shared/aiApi.ts). */
+export type CompatAiId = 'groq' | 'openrouter' | 'mistral' | 'deepseek';
+
+export type AiProviderId = 'claude' | 'gemini' | 'chatgpt' | 'ollama' | 'gateway' | 'geminiKey' | CompatAiId;
 
 export interface AiProviderStatus {
   id: AiProviderId;
@@ -296,29 +365,21 @@ export interface AiPlan {
   model?: string;
 }
 
-/** Canción parecida sugerida dentro de la ficha «Sobre la canción». */
-export interface TrackInfoSimilar {
-  artist: string;
-  title: string;
-  countryCode?: string;
-  why?: string;
-}
-
-/** Ficha estructurada de una canción («Sobre la canción»). */
 /** Un dato de la ficha. `sure` es lo que declara la IA: no equivale a una comprobación. */
 export interface TrackInfoFact {
   text: string;
   sure: boolean;
 }
 
+/** Lo que escribe la IA en «Sobre la canción». */
 export interface TrackInfoData {
   song: string;
-  album?: string;
   artist: string;
+  /** Qué pasaba en la música de ese lugar cuando salió. */
+  era?: string;
   /** Cuánto dice conocer esta canción la propia IA. */
   known?: 'bien' | 'poco' | 'nada';
   facts: TrackInfoFact[];
-  similar: TrackInfoSimilar[];
 }
 
 /** Tokens que gastó una llamada a la IA (lo que informe cada herramienta). */

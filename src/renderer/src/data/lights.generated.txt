@@ -6,7 +6,7 @@ Montevideo|UY|-3491|-5619|415
 Chicago|US|4188|-8763|411
 Tokyo|JP|3569|13969|406
 Moscow|RU|5575|3762|398
-Seoul|KR|3756|12699|397
+Seoul|KR|3756|12699|398
 Buenos Aires|AR|-3460|-5838|389
 Yerevan|AM|4018|4451|378
 Tehran|IR|3569|5139|373
@@ -16,8 +16,8 @@ Belgrade|RS|4482|2046|353
 Athens|GR|3798|2373|349
 Brooklyn|US|4065|-7395|341
 Lima|PE|-1206|-7704|338
-Rio de Janeiro|BR|-2291|-4321|320
 Havana|CU|2314|-8236|319
+Rio de Janeiro|BR|-2291|-4321|319
 Baku|AZ|4037|4984|311
 Kingston|JM|1797|-7679|307
 Barcelona|ES|4138|218|297
@@ -44,10 +44,10 @@ Seattle|US|4761|-12233|218
 Lisbon|PT|3871|-914|216
 Helsinki|FI|6017|2494|210
 Tbilisi|GE|4172|4479|209
-Sydney|AU|-3387|15121|208
+Sydney|AU|-3387|15121|207
 Saint Petersburg|RU|5995|3032|205
 Kyiv|UA|5045|3052|202
-Melbourne|AU|-3781|14496|201
+Melbourne|AU|-3781|14496|202
 São Paulo|BR|-2355|-4663|198
 Zagreb|HR|4581|1598|197
 Boston|US|4236|-7106|193
@@ -60,13 +60,13 @@ Reykjavík|IS|6415|-2193|175
 Tel Aviv|IL|3208|3478|170
 Bratislava|SK|4815|1711|169
 Cairo|EG|3004|3124|166
+Minsk|BY|5390|2756|164
 Madrid|ES|4042|-370|163
-Minsk|BY|5390|2756|163
 Warsaw|PL|5223|2101|163
 Manila|PH|1460|12098|158
-Amsterdam|BE|5237|488|149
 Naples|IT|4084|1425|147
 Houston|US|2976|-9538|146
+Amsterdam|NL|5237|488|145
 Nashville|US|3616|-8677|141
 Vilnius|LT|5469|2528|141
 Sarajevo|BA|4386|1841|139
@@ -97,12 +97,12 @@ Miami|US|2577|-8019|100
 Taipei|TW|2504|12156|100
 Cape Town|ZA|-3393|1842|97
 Bandung|ID|-692|10761|96
-Skopje|MK|4200|2143|96
+Skopje|MK|4200|2143|95
 Vancouver|CA|4926|-12311|94
 Birmingham|GB|5248|-190|93
+Ankara|TR|3994|3284|89
 Cleveland|US|4150|-8169|88
 Dallas|US|3278|-9681|88
-Ankara|TR|3994|3284|87
 Gothenburg|SE|5771|1197|87
 Tokyo|JP|3568|13977|87
 Bergen|NO|6039|532|86
@@ -150,7 +150,6 @@ Beijing|CN|3990|11641|62
 Guadalajara|MX|2068|-10334|61
 Ulaanbaatar|MN|4792|10691|61
 Port-au-Prince|HT|1855|-7234|59
-The Hague|NL|5208|431|59
 Brighton|GB|5082|-14|58
 Sacramento|US|3858|-12149|58
 Aarhus|DK|5616|1021|57
@@ -160,18 +159,18 @@ Munich|DE|4814|1158|57
 Orange County|US|3367|-11778|57
 Paramaribo|SR|587|-5517|57
 Lahore|PK|3155|7434|56
-Netherlands|NL|5232|555|56
 Brisbane|AU|-2747|15303|55
-Cologne|DE|5094|696|55
 Douala|CM|405|970|55
 Harlem|US|4081|-7395|55
 Almaty|KZ|4324|7692|54
 Bristol|GB|5145|-260|54
+Cologne|DE|5094|696|54
 Basel|CH|4756|759|53
 Cali|CO|344|-7652|53
 Kharkiv|UA|4999|3623|53
 Novi Sad|RS|4526|1983|53
 Salvador|BR|-1298|-3849|53
+The Hague|NL|5208|431|53
 Leeds|GB|5380|-154|52
 Seville|ES|3739|-599|52
 Alexandria|EG|3120|2989|51
@@ -189,14 +188,14 @@ Nagoya|JP|3518|13691|49
 Perth|AU|-3196|11586|49
 Phoenix|US|3345|-11207|49
 Geneva|CH|4620|615|48
+Ghent|BE|5105|373|48
 Luanda|AO|-881|1323|48
 Maracaibo|VE|1063|-7163|48
 Asunción|PY|-2528|-5763|47
-Ghent|BE|5105|373|47
 Kraków|PL|5006|1994|47
+Orlando|US|2853|-8139|47
 Quebec City|CA|4682|-7122|47
 Brno|CZ|4920|1661|46
-Orlando|US|2853|-8139|46
 San Antonio|US|2943|-9849|46
 Algiers|DZ|3678|306|45
 Honolulu|US|2130|-15786|45
@@ -211,7 +210,6 @@ Brussels|BE|5085|435|44
 Buffalo|US|4289|-7888|44
 Monterrey|MX|2568|-10032|44
 Odesa|UA|4648|3073|44
-Rotterdam|BA|5192|448|44
 Sapporo|JP|4306|14135|44
 Aleppo|SY|3620|3716|43
 Durban|ZA|-2986|3103|43
@@ -252,6 +250,7 @@ Ibadan|NG|738|391|36
 Kyoto|JP|3501|13577|36
 Milwaukee|US|4305|-8795|36
 Plovdiv|BG|4214|2474|36
+Rotterdam|NL|5192|448|36
 Damascus|SY|3351|3629|35
 Düsseldorf|DE|5123|678|35
 Newcastle upon Tyne|GB|5498|-161|35
@@ -269,6 +268,7 @@ Yekaterinburg|RU|5684|6061|34
 Isfahan|IR|3265|5167|33
 Kaohsiung|TW|2262|12030|33
 San Jose|US|3730|-12187|33
+Utrecht|NL|5209|512|33
 Benin City|NG|632|561|32
 Berkeley|US|3787|-12227|32
 Brussels metropolitan area|BE|5085|435|32
@@ -331,8 +331,8 @@ Niš|RS|4332|2190|28
 Port Harcourt|NG|477|702|28
 Poznań|PL|5241|1693|28
 Rochester|US|4317|-7761|28
-Utrecht|NL|5209|512|28
 Addis Ababa|ET|904|3875|27
+Cluj-Napoca|RO|4677|2359|27
 Concepción|CL|-3683|-7305|27
 Espoo|FI|6021|2466|27
 Fukuoka Prefecture|JP|3361|13042|27
@@ -345,7 +345,6 @@ Novosibirsk|RU|5503|8292|27
 Providence|US|4182|-7141|27
 Łódź|PL|5175|1947|27
 Calgary|CA|5105|-11406|26
-Cluj-Napoca|RO|4677|2359|26
 Compton|US|3390|-11822|26
 Hiroshima|JP|3439|13246|26
 New Haven|US|4131|-7292|26
@@ -369,7 +368,6 @@ Hamilton|CA|4326|-7987|24
 Indianapolis|US|3977|-8616|24
 Inglewood|US|3396|-11835|24
 Kobe|JP|3469|13520|24
-Lausanne|CH|4653|663|24
 New Delhi|IN|2861|7721|24
 Port of Spain|TT|1067|-6152|24
 Porto Alegre|BR|-3003|-5123|24
@@ -382,6 +380,7 @@ Amman|JO|3193|3593|23
 Bordeaux|FR|4484|-58|23
 Dnipro|UA|4847|3504|23
 Hyōgo Prefecture|JP|3469|13518|23
+Lausanne|CH|4653|663|23
 Lucerne|CH|4705|831|23
 Lusaka|ZM|-1542|2828|23
 Oklahoma City|US|3548|-9754|23
@@ -400,6 +399,7 @@ Saitama Prefecture|JP|3586|13965|22
 Tabriz|IR|3807|4630|22
 Adana|TR|3699|3533|21
 Aichi Prefecture|JP|3518|13691|21
+Amsterdam|NL|5237|488|21
 Florence|IT|4377|1125|21
 Jelgava|LV|5665|2372|21
 Koper|SI|4555|1373|21
@@ -407,6 +407,7 @@ Leicester|GB|5264|-113|21
 Nantes|FR|4722|-155|21
 North Carolina|US|3550|-8000|21
 Pula|HR|4487|1385|21
+Ramat Gan|IL|3207|3482|21
 Savannah|US|3205|-8110|21
 Setagaya|JP|3565|13965|21
 Shiraz|IR|2961|5253|21
@@ -423,7 +424,6 @@ Nizhny Novgorod|RU|5633|4401|20
 Novo Mesto|SI|4580|1516|20
 Nuremberg|DE|4945|1108|20
 Oulu|FI|6501|2547|20
-Ramat Gan|IL|3207|3482|20
 Recife|BR|-805|-3488|20
 Rostov-on-Don|RU|4722|3971|20
 Río Piedras|PR|1840|-6605|20
@@ -440,6 +440,7 @@ Camagüey|CU|2138|-7792|19
 Cádiz|ES|3653|-630|19
 Daegu|KR|3587|12860|19
 Donetsk|UA|4802|3780|19
+Eindhoven|NL|5143|548|19
 Fort Lauderdale|US|2614|-8014|19
 Fort-de-France|MQ|1460|-6107|19
 Gainesville|US|2967|-8234|19
@@ -467,7 +468,6 @@ Bobo-Dioulasso|BF|1118|-428|18
 Cotonou|BJ|637|242|18
 Coventry|GB|5242|-152|18
 Edo State|NG|650|600|18
-Eindhoven|NL|5143|548|18
 Esch-sur-Alzette|LU|4950|598|18
 Georgia|US|3300|-8350|18
 Goiânia|BR|-1668|-4926|18
@@ -500,8 +500,8 @@ Florida|US|2813|-8163|17
 Girona|ES|4198|282|17
 Jyväskylä|FI|6224|2574|17
 Lafayette|US|3024|-9201|17
-Leiden|NL|5216|449|17
 Montego Bay|JM|1847|-7792|17
+Nijmegen|NL|5185|586|17
 Osijek|HR|4556|1867|17
 Penang|MY|540|10037|17
 Raleigh|US|3578|-7864|17
@@ -517,7 +517,6 @@ Yogyakarta|ID|-780|11039|17
 Zaragoza|ES|4165|-88|17
 Zenica|BA|4420|1790|17
 18th arrondissement of Paris|FR|4889|234|16
-Amsterdam|NL|5237|488|16
 Arequipa|PE|-1640|-7154|16
 Baton Rouge|US|3045|-9118|16
 Bradford|GB|5379|-175|16
@@ -535,7 +534,6 @@ Dresden|DE|5105|1374|16
 Eugene|US|4405|-12309|16
 Flint|US|4302|-8369|16
 Guangzhou|CN|2313|11326|16
-Haarlem|NL|5238|464|16
 Haiphong|VN|2080|10667|16
 Karlsruhe|DE|4902|840|16
 Kfar Saba|IL|3219|3491|16
@@ -566,7 +564,6 @@ Wolverhampton|GB|5258|-213|16
 9th arrondissement of Paris|FR|4888|234|15
 Bat Yam|IL|3202|3475|15
 Batumi|GE|4165|4164|15
-Breda|NL|5159|478|15
 Dortmund|DE|5151|747|15
 Enugu|NG|644|749|15
 Grand Rapids|US|4296|-8567|15
@@ -621,7 +618,6 @@ Limerick|IE|5267|-862|14
 Lleida|ES|4162|63|14
 Montpellier|FR|4361|388|14
 Münster|DE|5196|763|14
-Nijmegen|NL|5185|586|14
 Niterói|BR|-2288|-4310|14
 Panevėžys|LT|5573|2436|14
 Pori|FI|6149|2180|14
@@ -630,10 +626,12 @@ Tallahassee|US|3044|-8428|14
 Tianjin|CN|3915|11721|14
 Tijuana|MX|3254|-11704|14
 Toledo|US|4165|-8354|14
+Volendam|NL|5250|507|14
 Watford|GB|5166|-40|14
 Worcester|US|4227|-7180|14
 Zaporizhzhia|UA|4785|3512|14
 Šibenik|HR|4373|1590|14
+'s-Hertogenbosch|NL|5170|532|13
 Antananarivo|MG|-1891|4753|13
 Avignon|FR|4395|481|13
 Bamenda|CM|596|1015|13
@@ -647,14 +645,15 @@ Dundalk|IE|5400|-640|13
 El Paso|US|3176|-10649|13
 Evanston|US|4205|-8768|13
 Frederiksberg|DK|5568|1253|13
+Haarlem|NL|5238|464|13
 Harbin|CN|4575|12663|13
 Haskovo|BG|4193|2556|13
-Hilversum|NL|5223|518|13
 Holguin|CU|2089|-7626|13
 Irun|ES|4334|-179|13
 Kaduna|NG|1051|742|13
 Kouvola|FI|6087|2670|13
 Kutaisi|GE|4227|4271|13
+Leiden|NL|5216|449|13
 Les Abymes|GP|1627|-6150|13
 Maracay|VE|1025|-6760|13
 Mayagüez|PR|1820|-6714|13
@@ -688,7 +687,7 @@ Bath|GB|5138|-236|12
 Białystok|PL|5313|2317|12
 Boise|US|4361|-11624|12
 Brussels-Capital Region|BE|5085|435|12
-Bukavu|CD|-250|2887|12
+Bukavu|CD|-249|2884|12
 Bydgoszcz|PL|5312|1800|12
 Cagliari|IT|3921|911|12
 Cebu City|PH|1029|12390|12
@@ -736,6 +735,7 @@ Shusha|AZ|3976|4675|12
 Sliven|BG|4268|2633|12
 Spartanburg|US|3495|-8193|12
 Tangier|MA|3577|-580|12
+Tilburg|NL|5156|509|12
 Trieste|IT|4565|1377|12
 Turnhout|BE|5132|493|12
 Valledupar|CO|1046|-7326|12
@@ -748,11 +748,13 @@ Arecibo|PR|1847|-6672|11
 Bakersfield|US|3537|-11902|11
 Belém|BR|-146|-4850|11
 Bengaluru|IN|1298|7759|11
+Breda|NL|5159|478|11
 Brittany|FR|4800|-300|11
 Charlottesville|US|3803|-7848|11
 Chiclayo|PE|-677|-7984|11
 Duisburg|DE|5143|676|11
 Fortaleza|BR|-373|-3853|11
+Groningen|NL|5322|657|11
 Guantánamo|CU|2014|-7521|11
 Hartford|US|4176|-7268|11
 Hrodna|BY|5367|2382|11
@@ -796,8 +798,8 @@ Volgograd|RU|4871|4451|11
 Volos|GR|3936|2294|11
 Wisconsin|US|4450|-8950|11
 York|GB|5395|-108|11
+Youngstown|US|4110|-8065|11
 České Budějovice|CZ|4897|1447|11
-'s-Hertogenbosch|NL|5170|532|10
 12th arrondissement of Paris|FR|4884|239|10
 17th arrondissement of Paris|FR|4888|231|10
 Abilene|US|3245|-9975|10
@@ -813,7 +815,7 @@ Bedford–Stuyvesant|US|4068|-7394|10
 Bridgeport|US|4118|-7320|10
 Brunswick|DE|5227|1052|10
 Caguas|PR|1823|-6603|10
-Campo Grande|BR|-2047|-5462|10
+Campo Grande|BR|-2044|-5465|10
 Canberra|AU|-3529|14913|10
 Cayenne|GF|494|-5233|10
 Cheltenham|GB|5190|-208|10
@@ -851,6 +853,7 @@ Ohrid|MK|4112|2080|10
 Orléans|FR|4790|190|10
 Oxnard|US|3419|-11918|10
 Paisley|GB|5585|-442|10
+Pasadena|US|3415|-11814|10
 Perpignan|FR|4270|289|10
 Petaling Jaya|MY|311|10161|10
 Postojna|SI|4577|1422|10
@@ -882,6 +885,7 @@ Aix-en-Provence|FR|4353|545|9
 Almería|ES|3684|-246|9
 Arica|CL|-1848|-7032|9
 Arlington|US|3271|-9712|9
+Arnhem|NL|5198|592|9
 Astoria|US|4077|-7392|9
 Augusta|US|3347|-8197|9
 Babruysk|BY|5315|2923|9
@@ -940,7 +944,6 @@ Nishinomiya|JP|3474|13534|9
 Olsztyn|PL|5378|2049|9
 Ota|JP|3556|13972|9
 Padang|ID|-96|10036|9
-Pasadena|US|3415|-11814|9
 Peoria|US|4069|-8959|9
 Petrozavodsk|RU|6178|3435|9
 Piura|PE|-520|-8063|9
@@ -981,7 +984,6 @@ Zhytomyr|UA|5025|2866|9
 Alor Setar|MY|612|10037|8
 Antalya|TR|3691|3070|8
 Arad|RO|4617|2132|8
-Arnhem|CN|5198|592|8
 Ashgabat|TM|3795|5838|8
 Asmara|ER|1533|3892|8
 Bangor|GB|5466|-567|8
@@ -1038,14 +1040,12 @@ La Romana|DO|1843|-6897|8
 Lancaster|US|4004|-7630|8
 Lansing|US|4273|-8455|8
 Lebrija|ES|3692|-608|8
-Leeuwarden|NL|5320|578|8
 Lincoln|US|4081|-9668|8
 Little Rock|US|3474|-9229|8
 Lucknow|IN|2685|8095|8
 Lugano|CH|4601|896|8
 Lund|SE|5571|1320|8
 Lutsk|UA|5075|2532|8
-Maastricht|NL|5087|568|8
 Mansoura|EG|3105|3138|8
 Marietta|US|3395|-8454|8
 Matadi|CD|-582|1348|8
@@ -1090,7 +1090,7 @@ Saarbrücken|DE|4923|700|8
 Safed|IL|3297|3550|8
 Safi|MA|3228|-923|8
 Saint Catherine Parish|JM|1800|-7700|8
-Saint Thomas|VI|1833|-6492|8
+Saint Thomas|VI|1835|-6494|8
 Saint Thomas Parish|JM|1790|-7643|8
 Saint-Malo|FR|4865|-203|8
 Saint-Pierre|RE|-2134|5548|8
@@ -1125,7 +1125,6 @@ Wigan|GB|5354|-263|8
 Wilrijk|BE|5117|438|8
 Yambol|BG|4248|2650|8
 Yokosuka|JP|3528|13967|8
-Zwolle|NL|5252|610|8
 Čakovec|HR|4638|1643|8
 15th arrondissement of Paris|FR|4884|230|7
 16th arrondissement of Paris|FR|4886|228|7
@@ -1138,7 +1137,6 @@ Ajegunle|NG|644|335|7
 Albany|US|4265|-7377|7
 Alexandria|US|3880|-7705|7
 Amiens|FR|4989|230|7
-Amstelveen|NL|5230|486|7
 Aomori Prefecture|JP|4082|14074|7
 Arlington County|US|3888|-7711|7
 Ashdod|IL|3180|3465|7
@@ -1183,6 +1181,7 @@ East Orange|US|4077|-7421|7
 Edirne|TR|4167|2657|7
 Elbasan|AL|4111|2008|7
 Elva|EE|5823|2642|7
+Enschede|NL|5222|689|7
 Esbjerg|DK|5547|845|7
 Fairfax|US|3885|-7730|7
 Fergana|UZ|4039|7179|7
@@ -1196,7 +1195,6 @@ Gijón|ES|4353|-568|7
 Giza|EG|2999|3121|7
 Gornji Milanovac|RS|4402|2046|7
 Greenville|US|3484|-8239|7
-Groningen|NL|5322|657|7
 Grosseto|IT|4277|1111|7
 Guanabacoa|CU|2313|-8230|7
 Hakodate|JP|4177|14073|7
@@ -1204,7 +1202,7 @@ Halifax|GB|5373|-186|7
 Hamamatsu|JP|3471|13773|7
 Hamilton|US|3940|-8456|7
 Hangzhou|CN|3025|12017|7
-Helmond|NL|5148|566|7
+Hilversum|NL|5223|518|7
 Huelva|ES|3725|-695|7
 Huế|VN|1646|10759|7
 Ioannina|GR|3966|2085|7
@@ -1295,7 +1293,7 @@ Sint-Niklaas|BE|5116|414|7
 Skellefteå|SE|6475|2095|7
 Sligo|IE|5427|-848|7
 Solothurn|CH|4721|754|7
-Sosnowiec|PL|5027|1919|7
+Sosnowiec|PL|5030|1917|7
 South London|GB|5145|-10|7
 Spokane|US|4766|-11742|7
 St. John's|CA|4756|-5271|7
@@ -1318,7 +1316,6 @@ Valladolid|ES|4165|-473|7
 Van Nuys|US|3418|-11843|7
 Vicenza|IT|4555|1155|7
 Vlorë|AL|4045|1948|7
-Volendam|NL|5250|507|7
 Waterford|IE|5226|-712|7
 Westmoreland Parish|JM|1823|-7815|7
 Willemstad|CW|1211|-6893|7
@@ -1327,6 +1324,7 @@ Wolfsburg|DE|5242|1079|7
 Yonkers|US|4094|-7386|7
 Zlín|CZ|4923|1767|7
 Zug|CH|4717|852|7
+Zwolle|NL|5252|610|7
 Ålesund Municipality|NO|6247|615|7
 Đà Lạt|VN|1194|10844|7
 Aarau|CH|4739|804|6
@@ -1336,7 +1334,6 @@ Akwa Ibom State|NG|500|783|6
 Alabama|US|3270|-8670|6
 Alexandroupolis|GR|4085|2587|6
 Algeciras|ES|3613|-545|6
-Alkmaar|NL|5263|475|6
 Amarillo|US|3520|-10185|6
 Ambato|EC|-124|-7863|6
 Amritsar|IN|3163|7488|6
@@ -1385,11 +1382,10 @@ Dartford|GB|5144|22|6
 Davao City|PH|707|12561|6
 Decatur|US|3377|-8430|6
 Dimona|IL|3107|3503|6
-Diyarbakır|TR|3791|4024|6
+Diyarbakır|TR|3792|4022|6
 Drummondville|CA|4588|-7248|6
 Edogawa|JP|3571|13987|6
 Elsene/Ixelles|BE|5083|437|6
-Enschede|NL|5222|689|6
 Erlangen|DE|4959|1101|6
 Erzurum|TR|3991|4128|6
 Eskilstuna|SE|5938|1651|6
@@ -1409,6 +1405,7 @@ Gävle|SE|6067|1714|6
 Hadera|IL|3245|3492|6
 Harrisonburg|US|3845|-7887|6
 Hastings|GB|5086|58|6
+Helmond|NL|5148|566|6
 Higashiōsaka-shi|JP|3468|13560|6
 Hirosaki|JP|4060|14046|6
 Hiroshima Prefecture|JP|3440|13246|6
@@ -1447,6 +1444,7 @@ Kyustendil|BG|4228|2269|6
 Kōriyama|JP|3740|14036|6
 La Garriga|ES|4168|228|6
 Lawrence|US|3897|-9524|6
+Leeuwarden|NL|5320|578|6
 Leiria|PT|3974|-881|6
 Leoben|AT|4738|1510|6
 León|NI|1243|-8688|6
@@ -1457,6 +1455,7 @@ Longview|US|3251|-9475|6
 Los Angeles County|US|3405|-11825|6
 Loznica|RS|4453|1923|6
 Léogâne|HT|1851|-7263|6
+Maastricht|NL|5087|568|6
 Macon|US|3284|-8363|6
 Mandalay|MM|2197|9608|6
 Mandeville|JM|1803|-7750|6
@@ -1604,6 +1603,8 @@ Allentown|US|4060|-7548|5
 Almada|PT|3868|-916|5
 Amagasaki|JP|3473|13541|5
 Amager|DK|5562|1262|5
+Amstelveen|NL|5230|486|5
+Anderlecht|BE|5084|433|5
 Andorra la Vella|AD|4251|152|5
 Antelias|LB|3391|3559|5
 Anykščiai|LT|5553|2511|5
@@ -1683,6 +1684,7 @@ Faro|PT|3702|-793|5
 Fatih|TR|4101|2895|5
 Flushing|US|4077|-7383|5
 Fontainebleau|FR|4841|270|5
+Freetown|SL|849|-1324|5
 Fujisawa|JP|3534|13949|5
 Fulda|DE|5055|968|5
 Funabashi|JP|3569|13998|5
@@ -1707,7 +1709,7 @@ Hackensack|US|4089|-7405|5
 Hagen|DE|5136|748|5
 Hall in Tirol|AT|4728|1150|5
 Harlow|GB|5178|12|5
-Harmanli|BG|4192|2592|5
+Harmanli|BG|4193|2590|5
 Hato Rey|PR|1842|-6608|5
 Hillerød|DK|5593|1230|5
 Hobart|AU|-4288|14732|5
@@ -1767,7 +1769,6 @@ La Victoria|PE|-1207|-7702|5
 Ladysmith|ZA|-2855|2978|5
 Lagos Island|NG|645|340|5
 Las Tunas|CU|2097|-7695|5
-León|MX|2112|-10168|5
 Lier|BE|5113|457|5
 Limburg|BE|5098|538|5
 Linares|ES|3810|-363|5
@@ -1828,6 +1829,7 @@ Norwalk|US|4109|-7342|5
 Notodden Municipality|NO|5956|926|5
 Nukus|UZ|4246|5960|5
 Nuoro|IT|4032|933|5
+Oaxaca City|MX|1706|-9673|5
 Olomouc|CZ|4959|1725|5
 Olten|CH|4735|791|5
 Opatija|HR|4533|1431|5
@@ -1875,6 +1877,7 @@ Rauma|FI|6112|2150|5
 Red Bank|US|4035|-7407|5
 Richmond|US|3794|-12235|5
 Rize|TR|4102|4052|5
+Rotterdam|NL|5195|442|5
 Rybnik|PL|5008|1850|5
 Saint James Parish|JM|1838|-7788|5
 Saint-Cloud|FR|4885|222|5
@@ -1920,7 +1923,6 @@ Tenerife|ES|2827|-1661|5
 Thionville|FR|4936|617|5
 Thousand Oaks|US|3419|-11887|5
 Thun|CH|4676|763|5
-Tilburg|NL|5156|509|5
 Travnik|BA|4423|1767|5
 Treinta y Tres Department|UY|-3323|-5438|5
 Tukums|LV|5697|2315|5
@@ -1983,10 +1985,10 @@ Al Hoceima|MA|3524|-393|4
 Al-Darb al-Ahmar|EG|3004|3126|4
 Alcoy|ES|3870|-47|4
 Alkmaar|NL|5263|474|4
+Alkmaar|NL|5263|475|4
 Almere|NL|5238|523|4
 Alytus|LT|5440|2405|4
 Amersfoort|NL|5215|538|4
-Anderlecht|BE|5084|433|4
 Andijan|UZ|4078|7235|4
 Andoain|ES|4322|-202|4
 Angoulême|FR|4565|16|4
@@ -2045,7 +2047,6 @@ Bridgetown|BB|1310|-5962|4
 British Columbia|CA|5450|-12450|4
 Buenos Aires Province|AR|-3700|-6000|4
 Burton upon Trent|GB|5280|-164|4
-Bussum|NL|5227|516|4
 Buôn Ma Thuột|VN|1267|10805|4
 Bytom|PL|5035|1892|4
 Bârlad|RO|4622|2767|4
@@ -2093,6 +2094,7 @@ Cwmaman|GB|5169|-344|4
 Czechowice-Dziedzice|PL|4991|1900|4
 Cúa|VE|1017|-6688|4
 Cần Thơ|VN|1015|10550|4
+Damietta|EG|3142|3182|4
 Dansoman|GH|555|-27|4
 Davie|US|2608|-8028|4
 Depok|ID|-641|10682|4
@@ -2126,7 +2128,6 @@ Florianópolis|BR|-2759|-4855|4
 Fontenay-sous-Bois|FR|4885|248|4
 Forssa|FI|6081|2362|4
 Franklin|US|3593|-8686|4
-Freetown|SL|849|-1324|4
 Fremont|US|3755|-12199|4
 Fukuyama|JP|3449|13336|4
 Fullerton|US|3388|-11793|4
@@ -2137,8 +2138,10 @@ Gatineau|CA|4548|-7565|4
 Gaziantep|TR|3706|3738|4
 Giessen|DE|5058|867|4
 Gjirokastër|AL|4008|2014|4
+Goes|NL|5150|388|4
 Gondar|ET|1260|3747|4
 Gorna Oryahovitsa|BG|4313|2570|4
+Gouda|NL|5202|471|4
 Granada|NI|1193|-8595|4
 Greenwich Village|US|4073|-7400|4
 Greenwood|US|3352|-9018|4
@@ -2246,6 +2249,7 @@ Laventille|TT|1065|-6148|4
 Leamington Spa|GB|5229|-154|4
 Lemvig|DK|5655|830|4
 Les Lilas|FR|4888|242|4
+León|MX|2112|-10168|4
 Lillehammer|NO|6111|1047|4
 Lilongwe|MW|-1399|3377|4
 Lima|PE|-1205|-7704|4
@@ -2327,7 +2331,6 @@ Nova Iguaçu|BR|-2276|-4345|4
 Nové Zámky|SK|4799|1816|4
 Nyack|US|4109|-7392|4
 Nørrebro|DK|5569|1256|4
-Oaxaca City|MX|1706|-9673|4
 Oceanside|US|3321|-11733|4
 Olinda|BR|-801|-3485|4
 Ondo State|NG|717|508|4
@@ -2336,6 +2339,7 @@ Oranjestad|AW|1252|-7004|4
 Ordu|TR|4098|3788|4
 Orenburg|RU|5177|5510|4
 Orhei|MD|4738|2882|4
+Oss|NL|5177|552|4
 Owerri|NG|548|703|4
 Ozurgeti|GE|4192|4201|4
 Paarl|ZA|-3372|1896|4
@@ -2379,6 +2383,7 @@ Rawang, Selangor|MY|332|10158|4
 Rayne|US|3024|-9227|4
 Razgrad|BG|4354|2653|4
 Redwood City|US|3748|-12224|4
+Reuver|NL|5129|608|4
 Reșița|RO|4530|2189|4
 Richmond|US|3983|-8489|4
 Ridgewood|US|4098|-7411|4
@@ -2388,7 +2393,6 @@ Rocha Department|UY|-3393|-5400|4
 Roi Et|TH|1605|10365|4
 Romford|GB|5158|18|4
 Rostock|DE|5408|1213|4
-Rotterdam|NL|5195|442|4
 Roubaix|FR|5069|318|4
 Roxbury|US|4233|-7110|4
 Rožňava|SK|4866|2053|4
@@ -2463,7 +2467,7 @@ Svendborg|DK|5506|1061|4
 Swindon|GB|5156|-178|4
 Syracuse|IT|3707|1529|4
 Sète|FR|4340|370|4
-Ségou|ML|1343|-622|4
+Ségou|ML|1345|-627|4
 Sétif|DZ|3619|541|4
 Södertälje|SE|5919|1760|4
 Tagbilaran|PH|965|12385|4
@@ -2497,6 +2501,7 @@ Uherské Hradiště|CZ|4907|1746|4
 Uijeongbu|KR|3775|12704|4
 Urayasu|JP|3565|13990|4
 Utena|LT|5550|2560|4
+Utrecht|NL|5209|512|4
 Valentín Alsina|AR|-3467|-5842|4
 Valls|ES|4129|125|4
 Vannes|FR|4766|-276|4
@@ -2509,9 +2514,7 @@ Villanueva|CO|1061|-7298|4
 Villena|ES|3864|-87|4
 Vinje|NO|5980|778|4
 Vitória|BR|-2031|-4030|4
-Voorburg|NL|5207|436|4
 Vác|HU|4778|1913|4
-Wageningen|NL|5196|566|4
 Waregem|BE|5088|340|4
 Warrington|GB|5339|-260|4
 Washington|US|4750|-12050|4
@@ -2535,13 +2538,14 @@ Zaandam|NL|5244|484|4
 Zabrze|PL|5030|1878|4
 Zamboanga|PH|690|12208|4
 Zhongli District|TW|2496|12122|4
+Zwolle|NL|5251|609|4
 Ängelholm|SE|5624|1286|4
 Évora|PT|3857|-791|4
 Ísafjörður|IS|6607|-2314|4
 Ústí nad Labem|CZ|5066|1404|4
 Šentjur|SI|4622|1540|4
 Županja|HR|4507|1870|4
-10ᵗʰ arrondissement of Paris|FR|4888|236|3
+10th arrondissement of Paris|FR|4888|236|3
 3rd arrondissement of Lyon|FR|4576|486|3
 4th arrondissement of Lyon|FR|4578|483|3
 5th arrondissement of Paris|FR|4885|234|3
@@ -2564,6 +2568,7 @@ Alba Iulia|RO|4608|2357|3
 Albany|AU|-3502|11788|3
 Alcobaça|PT|3955|-897|3
 Aligudarz|IR|3340|4969|3
+Almelo|NL|5236|667|3
 Amadora|PT|3875|-923|3
 Ammanford|GB|5180|-399|3
 Anderson|US|4010|-8568|3
@@ -2584,7 +2589,6 @@ Arusha|TZ|-337|3668|3
 Asaba|NG|618|673|3
 Ascot|GB|5141|-67|3
 Asker|NO|5983|1044|3
-Assen|NL|5300|656|3
 Astana|KZ|5113|7143|3
 Astrakhan|RU|4635|4804|3
 Athens|US|3479|-8697|3
@@ -2597,7 +2601,7 @@ Auray|FR|4767|-298|3
 Aveiro|PT|4064|-866|3
 Avesta|SE|6014|1618|3
 Aydın|TR|3785|2785|3
-Baalbek|LB|3401|3621|3
+Baalbek|LB|3402|3620|3
 Bacolod|PH|1067|12295|3
 Bad Ischl|AT|4771|1362|3
 Baden|AT|4801|1623|3
@@ -2641,7 +2645,6 @@ Benalla|AU|-3655|14598|3
 Benevento|IT|4113|1478|3
 Benguela|AO|-1255|1342|3
 Berazategui|AR|-3477|-5821|3
-Bergen|NL|5267|471|3
 Bergerac|FR|4485|49|3
 Bhubaneswar|IN|2030|8583|3
 Bielsko-Biała|PL|4982|1904|3
@@ -2651,7 +2654,7 @@ Birgu|MT|3589|1452|3
 Birkirkara|MT|3590|1447|3
 Bishopbriggs|GB|5590|-422|3
 Bistrița|RO|4713|2448|3
-Bizerte|TN|3727|987|3
+Bizerte|TN|3728|987|3
 Biên Hòa|VN|1095|10682|3
 Bjelovar|HR|4590|1684|3
 Blagoevgrad|BG|4201|2309|3
@@ -2675,6 +2678,7 @@ Bristol|US|3657|-8220|3
 Bromley|GB|5141|2|3
 Brown's Town|JM|1839|-7737|3
 Brugg|CH|4749|821|3
+Brunssum|NL|5095|597|3
 Brzeg|PL|5087|1747|3
 Brčko|BA|4488|1881|3
 Bukan|IR|3652|4621|3
@@ -2683,6 +2687,7 @@ Bukittinggi|ID|-31|10038|3
 Burgos|ES|4234|-370|3
 Burnaby|CA|4925|-12295|3
 Bushehr|IR|2897|5084|3
+Bussum|NL|5227|516|3
 Butuan|PH|895|12554|3
 Cabimas|VE|1040|-7143|3
 Caerphilly|GB|5158|-322|3
@@ -2695,6 +2700,7 @@ Cancún|MX|2116|-8682|3
 Cannock|GB|5269|-203|3
 Capinota|BO|-1771|-6626|3
 Caravaca de la Cruz|ES|3811|-186|3
+Carbondale|US|3773|-8922|3
 Carencro|US|3031|-9204|3
 Caripito|VE|1011|-6310|3
 Carmelo|UY|-3400|-5828|3
@@ -2741,13 +2747,13 @@ Câmpina|RO|4513|2574|3
 Dagenham|GB|5154|14|3
 Daloa|CI|687|-645|3
 Damanhur|EG|3105|3047|3
-Damietta|EG|3142|3182|3
 Dandong|CN|4012|12438|3
 Danghara District|TJ|3810|6935|3
 Danville|US|3659|-7940|3
 Darjeeling|IN|2704|8826|3
 Daveyton|ZA|-2614|2843|3
 Deir Al-Ahmar|LB|3412|3613|3
+Den Helder|NL|5296|476|3
 Dendermonde|BE|5103|410|3
 Deptford|GB|5148|-3|3
 Derb sultan|MA|3357|-761|3
@@ -2758,6 +2764,7 @@ Dijon|FR|4732|504|3
 Dire Dawa|ET|958|4187|3
 Doboj|BA|4473|1813|3
 Doetinchem|NL|5197|628|3
+Dokkum|NL|5333|600|3
 Domžale|SI|4613|1460|3
 Doncaster|GB|5352|-113|3
 Donegal|IE|5465|-812|3
@@ -2772,6 +2779,7 @@ Dunaújváros|HU|4698|1892|3
 Dupnitsa|BG|4226|2312|3
 Duque de Caxias|BR|-2279|-4331|3
 Durango|MX|2493|-10491|3
+Dusit|TH|1378|10052|3
 Dvůr Králové nad Labem|CZ|5043|1581|3
 Ealing|GB|5151|-31|3
 East Ham|GB|5153|6|3
@@ -2837,7 +2845,6 @@ Glendora|US|3413|-11785|3
 Glostrup|DK|5566|1240|3
 Gonaïves|HT|1945|-7269|3
 Goražde|BA|4367|1898|3
-Gorinchem|GR|5183|497|3
 Goychay|AZ|4065|4773|3
 Grand Prairie|US|3272|-9702|3
 Greenville|US|3560|-7737|3
@@ -2884,9 +2891,11 @@ High Point|US|3597|-8000|3
 Hildesheim|DE|5215|995|3
 Himeji|JP|3482|13469|3
 Hirakata|JP|3481|13565|3
+Holland|NL|5225|467|3
 Hopa|TR|4141|4144|3
 Hornsey|GB|5159|-12|3
 Horsens|DK|5586|985|3
+Horst|NL|5145|605|3
 Horten Municipality|NO|5942|1043|3
 Hrazdan|AM|4050|4477|3
 Hronský Beňadik|SK|4834|1856|3
@@ -3036,7 +3045,6 @@ Lecce|IT|4035|1817|3
 Leek|GB|5311|-202|3
 Lefkada|GR|3872|2064|3
 Leicestershire|GB|5272|-118|3
-Leiderdorp|NL|5216|453|3
 Leland|US|3341|-9090|3
 Lentini|IT|3728|1500|3
 Leppävirta|FI|6249|2779|3
@@ -3336,6 +3344,7 @@ Santo Amaro|BR|-1255|-3871|3
 Sarandë|AL|3988|2001|3
 Sarnia|CA|4297|-8241|3
 Savona|IT|4431|848|3
+Schiedam|NL|5192|440|3
 Schoten|BE|5125|450|3
 Scunthorpe|GB|5358|-65|3
 Seinäjoki|FI|6279|2284|3
@@ -3503,6 +3512,7 @@ Vitry-sur-Seine|FR|4879|239|3
 Vlaardingen|NL|5192|435|3
 Vodnjan|HR|4497|1385|3
 Voitsberg|AT|4705|1515|3
+Voorburg|NL|5207|436|3
 Vrbas|RS|4557|1964|3
 Vršac|RS|4512|2130|3
 Växjö|SE|5689|1480|3
@@ -3530,7 +3540,6 @@ Wilkes-Barre|US|4124|-7588|3
 Williamsburg|US|3727|-7671|3
 Wimborne Minster|GB|5080|-198|3
 Witten|DE|5143|733|3
-Woerden|NL|5209|488|3
 Wonju|KR|3732|12792|3
 Woodbridge|US|3864|-7726|3
 Worthing|GB|5081|-37|3
@@ -3555,7 +3564,6 @@ Yverdon-les-Bains|CH|4678|664|3
 Zahedan|IR|2949|6085|3
 Zalaegerszeg|HU|4684|1685|3
 Zama|JP|3549|13941|3
-Zandvoort|NL|5237|453|3
 Zanzibar Islands|TZ|-590|3930|3
 Zaprešić|HR|4585|1580|3
 Zestaponi|GE|4211|4304|3
@@ -3632,9 +3640,7 @@ Alken|BE|5088|531|2
 Alma|CA|4855|-7165|2
 Almaty Region|KZ|4500|7800|2
 Almeirim|BR|-152|-5258|2
-Almelo|NL|5236|667|2
 Alpharetta|US|3407|-8428|2
-Alphen aan den Rijn|NL|5213|465|2
 Alphington|AU|-3778|14503|2
 Alta|NO|6997|2327|2
 Alton|US|3890|-9016|2
@@ -3645,6 +3651,7 @@ Amalou|DZ|3648|463|2
 Amarante|PT|4127|-808|2
 Amasya|TR|4065|3583|2
 Ambon|ID|-370|12818|2
+Amersfoort|NL|5216|539|2
 Ames|US|4203|-9363|2
 Amfilochia|GR|3886|2117|2
 Amherst|US|4237|-7252|2
@@ -3673,6 +3680,7 @@ Anyue County|CN|3010|10533|2
 Aného|TG|623|159|2
 Aoi-ku|JP|3498|13838|2
 Aoyama|JP|3567|13972|2
+Apeldoorn|NL|5221|597|2
 Araihazar Upazila|BD|2379|9065|2
 Arakawa|JP|3574|13978|2
 Archway|GB|5157|-13|2
@@ -3694,6 +3702,7 @@ Ashtarak|AM|4030|4440|2
 Asnières-sur-Seine|FR|4891|229|2
 Asphodel-Norwood|CA|4435|-7802|2
 Assam|IN|2600|9300|2
+Assen|NL|5300|656|2
 Assens|DK|5527|990|2
 Astara|AZ|3844|4888|2
 Atakpamé|TG|753|113|2
@@ -3794,6 +3803,7 @@ Bentonia|US|3264|-9037|2
 Beqaa Governorate|LB|3383|3590|2
 Berbera|SO|1044|4501|2
 Berga|ES|4210|185|2
+Bergen|NL|5267|471|2
 Bergen County|US|4096|-7407|2
 Bergenfield|US|4092|-7400|2
 Bergsjön parish|SE|5776|1207|2
@@ -3805,7 +3815,6 @@ Besançon|FR|4724|602|2
 Bessemer|US|3340|-8695|2
 Bethlehem|PS|3170|3521|2
 Bethlehem|ZA|-2823|2830|2
-Beverwijk|NL|5249|466|2
 Bewdley|GB|5238|-232|2
 Bexhill-on-Sea|GB|5084|47|2
 Bexleyheath|GB|5146|14|2
@@ -3829,7 +3838,6 @@ Black Oak|US|3584|-9037|2
 Blagoveshchensk|RU|5026|12754|2
 Blaina|GB|5177|-316|2
 Blainville|CA|4567|-7388|2
-Blaricum|NL|5227|524|2
 Blateshnitsa|BG|4245|2278|2
 Blato, Korčula|HR|4294|1679|2
 Bled|SI|4637|1411|2
@@ -3891,6 +3899,7 @@ Bulaq|EG|3005|3123|2
 Bundaberg|AU|-2485|15235|2
 Bunkyō-ku|JP|3571|13975|2
 Bupyeong District|KR|3751|12672|2
+Burgdorf|CH|4706|763|2
 Burrel|AL|4160|2000|2
 Bury|GB|5359|-230|2
 Bushwick|US|4069|-7392|2
@@ -3940,7 +3949,6 @@ Cap-Chat|CA|4910|-6668|2
 Cape Cod|US|4170|-7003|2
 Cape Girardeau|US|3731|-8955|2
 Capelle aan den IJssel|NL|5194|458|2
-Carbondale|US|3773|-8922|2
 Carcassonne|FR|4322|235|2
 Cardigan|GB|5208|-466|2
 Carenage|TT|1068|-6160|2
@@ -4018,7 +4026,7 @@ Chorley|GB|5365|-263|2
 Chortkiv|UA|4902|2580|2
 Christianshavn|DK|5567|1259|2
 Chula Vista|US|3263|-11705|2
-Chungju|KR|3697|12793|2
+Chungju|KR|3702|12788|2
 Church Point|US|3040|-9222|2
 Châlons-en-Champagne|FR|4896|436|2
 Châteauroux|FR|4681|169|2
@@ -4110,7 +4118,6 @@ Delicias|MX|2819|-10547|2
 Delmas|HT|1855|-7230|2
 Delta|CA|4912|-12299|2
 Delémont|CH|4737|735|2
-Den Helder|NL|5296|476|2
 Denizli|TR|3778|2910|2
 Denville|US|4089|-7449|2
 Derbyshire|GB|5318|-161|2
@@ -4156,7 +4163,6 @@ Durango|MX|2402|-10465|2
 Durazno|UY|-3338|-5653|2
 Durgapur|IN|2355|8732|2
 Durham|GB|5478|-157|2
-Dusit|TH|1378|10052|2
 Dzerzhinsk|RU|5623|4345|2
 Dédougou|BF|1247|-347|2
 Earle|US|3527|-9046|2
@@ -4247,7 +4253,7 @@ Flensburg|DE|5478|944|2
 Floriana|MT|3589|1451|2
 Flushing|US|4306|-8385|2
 Foggia|IT|4146|1555|2
-Fojnica|BA|4396|1790|2
+Fojnica|BA|4397|1790|2
 Follonica|IT|4292|1076|2
 Fongshan District|TW|2263|12035|2
 Fontana|US|3410|-11747|2
@@ -4325,19 +4331,18 @@ Glynneath|GB|5175|-362|2
 Gmunden|AT|4792|1380|2
 Gnas|AT|4687|1583|2
 Goa|IN|1540|7404|2
-Goes|NL|5150|388|2
 Goldsboro|US|3538|-7799|2
 Goleta|US|3444|-11981|2
 Gopeng|MY|447|10117|2
 Gorakhpur|IN|2676|8337|2
 Gorgan|IR|3685|5443|2
 Gorica pri Slivnici|SI|4619|1543|2
+Gorinchem|NL|5183|497|2
 Gorlice|PL|4966|2116|2
 Gosford|AU|-3342|15134|2
 Goslar|DE|5191|1043|2
 Gostivar|MK|4180|2092|2
 Gotse Delchev|BG|4157|2373|2
-Gouda|NL|5202|471|2
 Gouveia|PT|4050|-760|2
 Gozo|MT|3605|1426|2
 Granite Falls|US|3580|-8143|2
@@ -4354,7 +4359,6 @@ Grevena|GR|4009|2143|2
 Grey Lynn|NZ|-3686|17474|2
 Grimsby|GB|5357|-8|2
 Grimstad|NO|5835|854|2
-Groenlo|NL|5205|662|2
 Guamúchil|MX|2546|-10808|2
 Guanajuato|MX|2102|-10126|2
 Guangdong|CN|2340|11350|2
@@ -4410,6 +4414,7 @@ Hanover|US|4370|-7228|2
 Hanover Parish|JM|1842|-7813|2
 Happy Valley-Goose Bay|CA|5330|-6042|2
 Harar|ET|931|4213|2
+Harderwijk|NL|5235|562|2
 Hargeisa|SO|957|4406|2
 Harlan|US|3685|-8332|2
 Harlesden|GB|5154|-25|2
@@ -4428,14 +4433,12 @@ Hedvig Eleonora parish|SE|5934|1808|2
 Hefei|CN|3186|11728|2
 Heidenheim an der Brenz|DE|4868|1015|2
 Heilbronn|DE|4914|922|2
-Heiloo|NL|5260|470|2
 Helena|US|3453|-9059|2
 Hellerup|DK|5573|1257|2
 Helwan|EG|2985|3133|2
 Henderson|US|3633|-7842|2
 Hendon|GB|5158|-23|2
 Hengchun Township|TW|2200|12075|2
-Hengelo|NL|5227|679|2
 Hennepin County|US|4498|-9327|2
 Herford|DE|5211|867|2
 Herk-de-Stad|BE|5094|517|2
@@ -4456,11 +4459,9 @@ Hilo|US|1971|-15509|2
 Hino|JP|3567|13940|2
 Hitchin|GB|5195|-28|2
 Hlohovec|SK|4843|1780|2
-Holland|BE|5225|467|2
 Hollola|FI|6099|2551|2
 Holly Springs|US|3477|-8945|2
 Hollywood|US|2602|-8017|2
-Hoogeveen|NL|5272|647|2
 Hoogeveen|NL|5272|647|2
 Hoogstraten|BE|5140|476|2
 Hoorn|NL|5264|506|2
@@ -4494,7 +4495,7 @@ Húsavík|IS|6604|-1734|2
 Hạ Long|VN|2095|10709|2
 Hội An|VN|1588|10833|2
 Ibagué|CO|444|-7520|2
-Ibaraki|JP|3482|13557|2
+Ibaraki|JP|3486|13555|2
 Igarapava|BR|-2004|-4775|2
 Iguatu|BR|-636|-3930|2
 Ijebu Igbo|NG|697|400|2
@@ -4662,7 +4663,6 @@ Kings County Hospital Center|US|4066|-7394|2
 Kingsport|US|3655|-8256|2
 Kingstown|VC|1316|-6123|2
 Kingsville|US|2752|-9787|2
-Kinston|US|3527|-7758|2
 Kirkcaldy|GB|5611|-317|2
 Kirkkonummi|FI|6012|2444|2
 Kirkland|US|4769|-12219|2
@@ -4690,7 +4690,7 @@ Koléa|DZ|3664|277|2
 Kom El-Dikka|EG|3119|2990|2
 Komotini|GR|4112|2540|2
 Kompoti|GR|3910|2108|2
-Korday District|KZ|4333|7507|2
+Korday District|KZ|4333|7500|2
 Korea under Japanese rule|KP|3758|12698|2
 Korneuburg|AT|4835|1633|2
 Korolyov|RU|5592|3782|2
@@ -4749,7 +4749,7 @@ La Ràpita|ES|4062|59|2
 La Vega|DO|1922|-7053|2
 LaSalle|CA|4543|-7366|2
 Lachine|CA|4543|-7368|2
-Lahij Governorate|YE|1317|4458|2
+Lahij Governorate|YE|1305|4488|2
 Lahr/Schwarzwald|DE|4834|787|2
 Lajas|CU|2242|-8029|2
 Lake City|US|3018|-8263|2
@@ -4781,6 +4781,7 @@ Lecco|IT|4585|939|2
 Leesburg|US|2881|-8188|2
 Legnano|IT|4560|891|2
 Legnica|PL|5121|1616|2
+Leiderdorp|NL|5216|453|2
 Leigh|GB|5350|-251|2
 Leighton Buzzard|GB|5192|-66|2
 Leixlip|IE|5336|-649|2
@@ -4864,7 +4865,6 @@ Līhuʻe|US|2197|-15937|2
 Ma'alot-Tarshiha|IL|3302|3527|2
 Ma'arrat Nu'man|SY|3564|3667|2
 Maasmechelen|BE|5100|570|2
-Maassluis|NL|5192|426|2
 Mableton|US|3382|-8458|2
 Macapá|BR|3|-5107|2
 Macomb|US|4047|-9068|2
@@ -4992,7 +4992,6 @@ Montbrison|FR|4561|407|2
 Monte Grande|AR|-3482|-5847|2
 Montebello|US|3402|-11811|2
 Montesano|US|4699|-12360|2
-Montfort|NL|5113|595|2
 Montgat|ES|4147|228|2
 Monticello|US|3684|-8485|2
 Mooi River|ZA|-2920|2998|2
@@ -5026,7 +5025,7 @@ Musayyib|IQ|3278|4428|2
 Mushin|NG|653|335|2
 Mushtisht|XK|4230|2089|2
 Muswell Hill|GB|5159|-14|2
-Muğla|TR|3722|2837|2
+Muğla|TR|3722|2836|2
 Mwanza|TZ|-252|3290|2
 Myitkyina|MM|2539|9739|2
 Mymensingh District|BD|2463|9027|2
@@ -5034,7 +5033,6 @@ Mysen|NO|5955|1133|2
 Mzimba District|MW|-1150|3350|2
 Mġarr|MT|3592|1437|2
 Mława|PL|5312|2037|2
-Naarden|NL|5230|516|2
 Naas|IE|5322|-667|2
 Nabatieh|LB|3338|3548|2
 Naberezhnye Chelny|RU|5571|5237|2
@@ -5173,7 +5171,6 @@ Osasco|BR|-2353|-4679|2
 Osh|KG|4053|7278|2
 Oskaloosa|US|4129|-9264|2
 Oskemen|KZ|4995|8262|2
-Oss|NL|5177|552|2
 Ossining|US|4117|-7386|2
 Ostrowiec Świętokrzyski|PL|5093|2140|2
 Ouahigouya|BF|1358|-242|2
@@ -5319,7 +5316,7 @@ Rajbari District|BD|2370|8950|2
 Rambouillet|FR|4864|183|2
 Rancho Cucamonga|US|3412|-11758|2
 Ranfurly|NZ|-4513|17010|2
-Rangpur|BD|2575|8925|2
+Rangpur|BD|2575|8924|2
 Recklinghausen|DE|5162|720|2
 Red Lion|US|3990|-7661|2
 Redmond|US|4767|-12212|2
@@ -5336,7 +5333,6 @@ Resistencia|AR|-2745|-5899|2
 Reston|US|3896|-7736|2
 Reus|ES|4115|111|2
 Reutlingen|DE|4848|922|2
-Reuver|NL|5129|608|2
 Revere|US|4241|-7101|2
 Rhinebeck|US|4193|-7391|2
 Rhyl|GB|5332|-348|2
@@ -5483,8 +5479,6 @@ Savanna-la-Mar|JM|1822|-7813|2
 Savonlinna|FI|6187|2889|2
 Sawang Daen Din|TH|1748|10346|2
 Scafati|IT|4075|1453|2
-Schiedam|NL|5192|440|2
-Schijndel|NL|5162|544|2
 Schwanenstadt|AT|4806|1378|2
 Schöneberg|DE|5248|1335|2
 Schœlcher|MQ|1462|-6110|2
@@ -5510,7 +5504,7 @@ Shahrud|IR|3642|5498|2
 Shan State|MM|2150|9800|2
 Shangrao|CN|2844|11796|2
 Shanwei|CN|2277|11533|2
-Sharon|US|4188|-7348|2
+Sharon|US|4187|-7345|2
 Shelby|US|3395|-9077|2
 Shenandoah|US|4076|-9537|2
 Shibin Al Kawm|EG|3055|3100|2
@@ -5537,7 +5531,6 @@ Sindi|EE|5840|2465|2
 Siniscola|IT|4057|970|2
 Sintra|PT|3880|-939|2
 Sissach|CH|4746|781|2
-Sittard|NL|5100|587|2
 Siuntio|FI|6014|2423|2
 Skerries|IE|5358|-611|2
 Ski Municipality|NO|5974|1089|2
@@ -5552,7 +5545,6 @@ Smalavičy|BY|5403|2809|2
 Smederevska Palanka|RS|4437|2096|2
 Smolyan|BG|4158|2471|2
 Smyrna|GR|3842|2714|2
-Soest|NL|5218|528|2
 Sokndal|NO|5837|631|2
 Sokoto|NG|1306|523|2
 Soledad|CO|1091|-7479|2
@@ -5701,7 +5693,6 @@ Tenggarong|ID|40|11697|2
 Tepelena|AL|4030|2002|2
 Tepic|MX|2150|-10490|2
 Terengganu|MY|475|10300|2
-Terneuzen|NL|5133|383|2
 Terre Haute|US|3947|-8739|2
 Tessalit|ML|2020|101|2
 Texarkana|US|3343|-9402|2
@@ -5721,7 +5712,7 @@ Tienen|BE|5081|494|2
 Tigre|AR|-3442|-5858|2
 Tijuca|BR|-2293|-4325|2
 Timbiqui|CO|277|-7767|2
-Timbuktu|ML|1677|-300|2
+Timbuktu|ML|1677|-301|2
 Timmins|CA|4847|-8133|2
 Tingo María|PE|-930|-7600|2
 Tipperary|IE|5247|-816|2
@@ -5824,7 +5815,6 @@ Urbino|IT|4373|1264|2
 Uruzgan Province|AF|3280|6600|2
 Uster|CH|4735|872|2
 Uta|IT|3929|896|2
-Utrecht|NL|5209|512|2
 Utsjoki|FI|6991|2703|2
 Uvira|CD|-340|2914|2
 Uyuni|BO|-2046|-6682|2
@@ -5849,7 +5839,6 @@ Varėna|LT|5422|2457|2
 Vaslui|RO|4664|2773|2
 Vataša|MK|4142|2202|2
 Vela Luka|HR|4296|1672|2
-Velsen|NL|5247|462|2
 Venado Tuerto|AR|-3375|-6197|2
 Venlo|NL|5137|617|2
 Venosa|IT|4097|1582|2
@@ -5901,6 +5890,8 @@ Västerås domkyrkoförsamling|SE|5961|1654|2
 Västra Skrävlinge församling|SE|5558|1305|2
 Vårgårda|SE|5803|1281|2
 Vörå|FI|6313|2225|2
+Waddinxveen|NL|5203|463|2
+Wageningen|NL|5196|566|2
 Wagna|AT|4677|1556|2
 Waimate|NZ|-4473|17105|2
 Waipukurau|NZ|-3999|17656|2
@@ -5954,6 +5945,7 @@ Winfield|US|4188|-8815|2
 Winneba|GH|535|-62|2
 Wittlich|DE|4999|689|2
 Wodzisław Śląski|PL|5000|1845|2
+Woerden|NL|5209|488|2
 Wohlen|CH|4735|828|2
 Wokingham|GB|5141|-84|2
 Wolfsberg|AT|4684|1484|2
@@ -5997,7 +5989,7 @@ Zagazig|EG|3057|3150|2
 Zaire|CD|-440|1540|2
 Zakho|IQ|3714|4268|2
 Zakopane|PL|4930|1995|2
-Zakynthos|GR|3778|2090|2
+Zakynthos|GR|3780|2075|2
 Zalău|RO|4719|2306|2
 Zarasai|LT|5573|2625|2
 Zaraza|VE|934|-6532|2
@@ -6023,7 +6015,6 @@ Zonguldak|TR|4145|3178|2
 Zulia|VE|983|-7225|2
 Zvimba District|ZW|-1770|3020|2
 Zvolen|SK|4858|1912|2
-Zwolle|NL|5251|609|2
 Złocieniec|PL|5353|1601|2
 Zəngişalı|AZ|4005|4706|2
 Águeda|PT|4058|-844|2
@@ -6084,7 +6075,6 @@ A Baña|ES|4297|-877|1
 A Castañeda|ES|4292|-810|1
 A Coruña|ES|4337|-842|1
 Aalen|DE|4884|1009|1
-Aalten|NL|5192|658|1
 Aarburg|CH|4732|790|1
 Aarup|DK|5538|1005|1
 Aarwangen|CH|4724|777|1
@@ -6125,6 +6115,7 @@ Achham District|NP|2911|8130|1
 Achill Island|IE|5396|-1004|1
 Achim|DE|5301|903|1
 Achinsk|RU|5628|9050|1
+Achterhook|NL|5200|640|1
 Aclare|IE|5403|-890|1
 Acolla District|PE|-1173|-7555|1
 Acomayo|PE|-1392|-7168|1
@@ -6323,7 +6314,7 @@ Aligarh|IN|2788|7808|1
 Alijó|PT|4128|-747|1
 Aliman|RO|4419|2781|1
 Aliwal North|ZA|-3070|2670|1
-Allada|BJ|667|215|1
+Allada|BJ|668|213|1
 Allahé|BJ|717|227|1
 Allatoona|US|3411|-8471|1
 Allaži Parish|LV|5705|2479|1
@@ -6348,6 +6339,7 @@ Alnön|SE|6240|1747|1
 Aloja Municipality|LV|5778|2483|1
 Alonei Abba|IL|3273|3517|1
 Alosno|ES|3755|-712|1
+Alphen aan den Rijn|NL|5213|465|1
 Alpignano|IT|4510|753|1
 Alpine|US|3283|-11677|1
 Alquízar|CU|2281|-8258|1
@@ -6494,7 +6486,6 @@ Aparri|PH|1836|12164|1
 Apartadó|CO|788|-7664|1
 Apaseo el Alto|MX|2046|-10062|1
 Apatity|RU|6757|3339|1
-Apeldoorn|NL|5221|597|1
 Apley Hall|GB|5258|-243|1
 Apodaca|MX|2578|-10019|1
 Apolda|DE|5102|1151|1
@@ -6556,7 +6547,6 @@ Ario de Rosales|MX|1921|-10171|1
 Ariquemes|BR|-992|-6304|1
 Arjona|ES|3794|-406|1
 Arkansas City|US|3707|-9704|1
-Arkel|NL|5186|499|1
 Arklow|IE|5279|-616|1
 Arleta|US|3424|-11843|1
 Arlington Heights|US|4210|-8798|1
@@ -6630,7 +6620,6 @@ Aspern|AT|4822|1648|1
 Asprokampos|GR|3789|2256|1
 Aspropyrgos|GR|3807|2358|1
 Assela|ET|795|3913|1
-Assen|NL|5300|656|1
 Assenede|BE|5123|375|1
 Assin Foso|GH|570|-165|1
 Assomada|CV|1509|-2367|1
@@ -6700,7 +6689,6 @@ Avram Iancu|RO|4667|2152|1
 Avrankou|BJ|655|267|1
 Avshar|AM|3985|4468|1
 Awka|NG|622|708|1
-Axel|NL|5127|391|1
 Axim|GH|487|-224|1
 Ayabe|JP|3530|13526|1
 Ayagoz|KZ|4796|8043|1
@@ -6784,6 +6772,7 @@ Baeza|ES|3798|-347|1
 Bafia|CM|474|1122|1
 Bafoussam|CM|547|1042|1
 Bagabag|PH|1660|12125|1
+Bagamoyo|TZ|-643|3890|1
 Bagan Serai|MY|501|10053|1
 Bagata|CD|-373|1795|1
 Baghdad Governorate|IQ|3333|4443|1
@@ -6984,7 +6973,6 @@ Bastogne|BE|5000|572|1
 Bastrop|US|3278|-9191|1
 Basyoun|EG|3094|3081|1
 Bataan|PH|1468|12045|1
-Batavia|NL|-613|10681|1
 Batavia|US|3908|-8418|1
 Batesville|US|3432|-8994|1
 Batesville|US|3577|-9164|1
@@ -6995,6 +6983,7 @@ Batignolles-Monceau|FR|4889|232|1
 Batken Region|KG|3983|7150|1
 Batley|GB|5372|-164|1
 Batnorov|MN|4795|11150|1
+Bato|PH|1360|12430|1
 Battle Ground|US|4578|-12254|1
 Batu Gajah|MY|448|10104|1
 Batu Kikir|MY|283|10232|1
@@ -7161,7 +7150,6 @@ Berus|DE|4926|669|1
 Berwyn|US|4184|-8779|1
 Beryozovsky|RU|5690|6080|1
 Berzocana|ES|3944|-546|1
-Best|NL|5151|539|1
 Betanzos|ES|4328|-821|1
 Bethel Acres|US|3531|-9703|1
 Bethesda|GB|5318|-406|1
@@ -7172,6 +7160,8 @@ Betws-y-coed|GB|5309|-379|1
 Bevardiškiai|LT|5447|2349|1
 Beveren|BE|5120|425|1
 Beverly|US|4256|-7088|1
+Beverwijk|NL|5249|466|1
+Beverwijk|NL|5248|466|1
 Beverīna Municipality|LV|5750|2545|1
 Bexley|GB|5144|15|1
 Beyoğlu|TR|4103|2898|1
@@ -7179,7 +7169,7 @@ Bezhetsk|RU|5778|3670|1
 Bezmer|BG|4248|2639|1
 Beşiktaş|TR|4108|2903|1
 Bhadaur|IN|3048|7533|1
-Bhadrak district|IN|2100|8660|1
+Bhadrak district|IN|2107|8650|1
 Bhadravathi|IN|1384|7570|1
 Bhaini|IN|3154|7532|1
 Bhairab Upazila|BD|2405|9098|1
@@ -7274,6 +7264,7 @@ Blairgowrie and Rattray|GB|5659|-334|1
 Blanchardstown|IE|5339|-638|1
 Blankenberge|BE|5131|313|1
 Blantyre District|MW|-1550|3500|1
+Blaricum|NL|5227|524|1
 Blaricum|NL|5227|524|1
 Blarney|IE|5193|-857|1
 Blatets|BG|4263|2654|1
@@ -7397,6 +7388,7 @@ Borrisokane|IE|5300|-813|1
 Borup|DK|5550|1198|1
 Bosanski Petrovac|BA|4455|1637|1
 Boscombe|GB|5073|-184|1
+Boskoop|NL|5207|463|1
 Bossembélé|CF|527|1764|1
 Botafogo|BR|-2295|-4319|1
 Bothell|US|4777|-12220|1
@@ -7515,7 +7507,6 @@ Brummana|LB|3388|3563|1
 Bruneck|IT|4680|1194|1
 Brunn am Gebirge|AT|4811|1628|1
 Brunnen|CH|4700|860|1
-Brunssum|NL|5095|597|1
 Brunswick|US|4391|-6996|1
 Brunswick County|US|3404|-7822|1
 Bruntál|CZ|4999|1746|1
@@ -7529,7 +7520,7 @@ Brynamman|GB|5182|-387|1
 Bryne|NO|5810|670|1
 Brynmawr|GB|5180|-318|1
 Bryson City|US|3543|-8345|1
-Brzeg Dolny|PL|5127|1671|1
+Brzeg Dolny|PL|5127|1672|1
 Brzesko|PL|4997|2061|1
 Brácana|ES|3723|-394|1
 Brás de Pina|BR|-2283|-4330|1
@@ -7545,7 +7536,7 @@ Brătușeni|MD|4808|2740|1
 Bsalim|LB|3390|3560|1
 Buch|DE|5263|1350|1
 Buch-Sankt Magdalena|AT|4723|1602|1
-Buchanan|LR|588|-1004|1
+Buchanan|LR|588|-1005|1
 Buchholz in der Nordheide|DE|5333|986|1
 Buckrose|GB|5405|-77|1
 Bucovăț|RO|4576|2138|1
@@ -7557,7 +7548,6 @@ Budanje|SI|4587|1395|1
 Budapest District III|HU|4757|1903|1
 Budapest District VIII|HU|4749|1907|1
 Budapest District X|HU|4748|1913|1
-Budel|NL|5127|557|1
 Budești|RO|4423|2645|1
 Budgewoi|AU|-3323|15157|1
 Budinarci|MK|4176|2278|1
@@ -7596,7 +7586,6 @@ Burastan|AM|3998|4450|1
 Burayda|SA|2633|4397|1
 Burdine|US|3719|-8260|1
 Burdur Province|TR|3742|3008|1
-Burgdorf|CH|4706|763|1
 Burgersdorp|ZA|-3099|2632|1
 Burglengenfeld|DE|4921|1204|1
 Buri Ram|TH|1499|10310|1
@@ -8006,20 +7995,19 @@ Chehalis|US|4666|-12296|1
 Cheikh Taba|LB|3453|3608|1
 Chekhov|RU|5515|3748|1
 Chelghoum Laïd|DZ|3616|617|1
-Chelința|RO|4745|2332|1
 Chelles|FR|4935|303|1
 Chelsea|US|4239|-7103|1
 Chembur|IN|1906|7290|1
 Chengde|CN|4097|11793|1
 Cheonan|KR|3681|12715|1
 Chepstow|GB|5164|-267|1
-Chepén Province|PE|-714|-7946|1
+Chepén Province|PE|-723|-7943|1
 Cherepovets|RU|5913|3792|1
 Chernihiv Oblast|UA|5134|3206|1
 Chernogorsk|RU|5382|9128|1
 Chernyshyov|RU|4505|4004|1
 Chertsey|GB|5139|-51|1
-Cherven bryag|BG|4327|2410|1
+Cherven bryag|BG|4328|2408|1
 Chervone|UA|4892|2902|1
 Cherykaw|BY|5357|3138|1
 Chesapeake|US|3677|-7629|1
@@ -8102,7 +8090,7 @@ Chunrih Township|TW|2238|12070|1
 Chupuro District|PE|-1216|-7525|1
 Churachandpur district|IN|2433|9368|1
 Churchill|CA|5877|-9417|1
-Chust District|UZ|4097|7124|1
+Chust District|UZ|4100|7123|1
 Chuy Region|KG|4250|7450|1
 Chyhyryn|UA|4908|3267|1
 Châtelaudren|FR|4854|-297|1
@@ -8425,7 +8413,6 @@ Dalang|SD|1205|2965|1
 Dalarna|SE|6087|1473|1
 Dalbok izvor|BG|4203|2511|1
 Dalci|RO|4542|2232|1
-Dalfsen|NL|5250|626|1
 Dalidavičy|BY|5385|2670|1
 Dalj|HR|4548|1899|1
 Dalkeith|GB|5589|-307|1
@@ -8483,7 +8470,6 @@ Dayton|US|3550|-8502|1
 Dazhou|CN|3122|10749|1
 Dašice|CZ|5003|1591|1
 Daŭhaliessie|BY|5227|3072|1
-De Falom|NL|5327|601|1
 De Queen|US|3404|-9434|1
 De Wallen|NL|5237|490|1
 DeKalb|US|4193|-8875|1
@@ -8515,9 +8501,8 @@ Delson|CA|4537|-7355|1
 Delvinaki|GR|3993|2047|1
 Democratic Autonomous Administration of North and East Syria|SY|3705|4125|1
 Demorest|US|3457|-8354|1
-Demoso|MM|1946|9728|1
+Demoso|MM|1954|9716|1
 Den Den|TN|3680|1011|1
-Den Ham|NL|5247|649|1
 Den Helder|NL|5296|476|1
 Denbigh|GB|5319|-342|1
 Denderleeuw|BE|5088|408|1
@@ -8636,13 +8621,12 @@ Doha|QA|2529|5153|1
 Doi Lo|TH|1847|9878|1
 Dois Irmãos|BR|-2958|-5108|1
 Dokki|EG|3004|3121|1
-Dokkum|NL|5333|600|1
 Dole|FR|4709|549|1
 Dolgoprudny|RU|5593|3750|1
 Doljevac|RS|4319|2182|1
 Dolneni|MK|4143|2145|1
 Dolní Jiřetín|CZ|5056|1358|1
-Dolores|UY|-3353|-5822|1
+Dolores|UY|-3353|-5821|1
 Dolores Hidalgo|MX|2116|-10093|1
 Dolyna|UA|4897|2401|1
 Dom Silvério|BR|-2016|-4297|1
@@ -9038,10 +9022,11 @@ Estevan|CA|4914|-10299|1
 Estonian Soviet Socialist Republic|UA|5944|2474|1
 Estoril|PT|3871|-940|1
 Etawah district|IN|2679|7902|1
-Etne|NO|5967|594|1
+Etne|NO|5967|593|1
 Etne Municipality|NO|5968|605|1
 Etobicoke|CA|4362|-7951|1
 Eton|GB|5149|-61|1
+Etten-Leur|NL|5157|464|1
 Etwatwa|ZA|-2611|2846|1
 Etxebarri|ES|4325|-289|1
 Etzelsreith|AT|4874|1560|1
@@ -9135,6 +9120,7 @@ Ffynnongroyw|GB|5333|-330|1
 Fgura|MT|3587|1452|1
 Fianarantsoa|MG|-2143|4708|1
 Figline Vegliaturo|IT|3922|1632|1
+Fijnaart|NL|5164|447|1
 Filadelfia|CO|530|-7556|1
 Filiatra|GR|3716|2159|1
 Finiq municipality|AL|3990|2005|1
@@ -9370,6 +9356,7 @@ Geisweid|DE|5093|800|1
 Gela|BG|4164|2457|1
 Gela|IT|3707|1425|1
 Gelang Patah|MY|145|10359|1
+Geleen|NL|5097|583|1
 Gelon|UZ|3907|6745|1
 Gelsted|DK|5540|997|1
 Gelterkinden|CH|4747|785|1
@@ -9476,7 +9463,7 @@ Goianápolis|BR|-1651|-4902|1
 Goirle|NL|5152|507|1
 Goiás|BR|-1588|-4983|1
 Gojra|PK|3115|7268|1
-Golaghat|IN|2651|9397|1
+Golaghat|IN|2652|9396|1
 Golconda|US|3736|-8849|1
 Goldach|CH|4748|947|1
 Golemantsi|BG|4178|2548|1
@@ -9610,9 +9597,8 @@ Grigiškė|LT|5533|2635|1
 Grimbergen|BE|5093|438|1
 Grinăuți|MD|4787|2777|1
 Griškabūdis|LT|5485|2317|1
-Grodzisk Mazowiecki|PL|5210|2063|1
+Grodzisk Mazowiecki|PL|5211|2063|1
 Gronau|DE|5221|704|1
-Groningen|NL|5326|674|1
 Grosse Pointe|US|4238|-8292|1
 Grosswangen|CH|4713|805|1
 Grottaglie|IT|4053|1743|1
@@ -9636,7 +9622,7 @@ Guajará-Mirim|BR|-1078|-6534|1
 Guamal|CO|914|-7422|1
 Guamo|CO|403|-7497|1
 Guamote Canton|EC|-193|-7872|1
-Guanacaste Province|CR|1053|-8574|1
+Guanacaste Province|CR|1043|-8540|1
 Guanajay|CU|2293|-8269|1
 Guangxi|CN|2360|10830|1
 Guanshan Township|TW|2302|12119|1
@@ -9693,7 +9679,7 @@ Gura Humorului|RO|4755|2589|1
 Gura Motrului|RO|4456|2344|1
 Gurb|ES|4196|223|1
 Gurgaon|IN|2847|7703|1
-Gurudaspur Upazila|BD|2437|8925|1
+Gurudaspur Upazila|BD|2438|8921|1
 Guruve|ZW|-1665|3070|1
 Gusev|RU|5459|2220|1
 Gushan District|TW|2265|12027|1
@@ -9708,7 +9694,7 @@ Guárico|VE|870|-6660|1
 Guédiawaye|SN|1477|-1739|1
 Guérande|FR|4733|-243|1
 Guča|RS|4378|2023|1
-Gwagwalada|NG|908|699|1
+Gwagwalada|NG|894|708|1
 Gwinnett County|US|3396|-8403|1
 Gwynedd|GB|5283|-392|1
 Gyzi|GR|3799|2375|1
@@ -9787,7 +9773,7 @@ Ham-sur-Sambre|BE|5044|467|1
 Hamadoni District|TJ|3766|6963|1
 Hamatonbetsu|JP|4512|14236|1
 Hamburg|US|4274|-7886|1
-Hamdan District|YE|1551|4406|1
+Hamdan District|YE|1550|4408|1
 Hamilton|US|4262|-7085|1
 Hamilton Township|US|4021|-7467|1
 Hamiltonhill|GB|5588|-426|1
@@ -9827,7 +9813,6 @@ Harajuku|JP|3567|13970|1
 Haramachi|JP|3764|14096|1
 Harari Region|ET|931|4212|1
 Harbor City|US|3379|-11830|1
-Harderwijk|NL|5235|562|1
 Harderwijk|NL|5234|562|1
 Harehills|GB|5381|-151|1
 Harelbeke|BE|5086|331|1
@@ -9912,6 +9897,7 @@ Heerlen|NL|5088|598|1
 Heeswijk-Dinther|NL|5165|548|1
 Heidelberg|ZA|-2650|2836|1
 Heilongjiang|CN|4800|12900|1
+Heinkenszand|NL|5147|381|1
 Heinsberg|DE|5106|610|1
 Heist-op-den-Berg|BE|5108|473|1
 Hejnsvig|DK|5569|899|1
@@ -9922,6 +9908,7 @@ Helensburgh|GB|5601|-473|1
 Hell's Kitchen|US|4076|-7399|1
 Hella|IS|6383|-2040|1
 Hellamaa|EE|5861|2330|1
+Hellevoetsluis|NL|5183|413|1
 Hellín|ES|3851|-170|1
 Helmstedt|DE|5223|1101|1
 Helong|CN|4254|12900|1
@@ -9936,6 +9923,7 @@ Henan|CN|3390|11350|1
 Hendaye|FR|4336|-177|1
 Henderson|US|3544|-8864|1
 Hendungen|DE|5040|1035|1
+Hengelo|NL|5227|679|1
 Hengzhou|CN|2269|10927|1
 Hennebont|FR|4780|-328|1
 Henniker|US|4318|-7182|1
@@ -9970,7 +9958,6 @@ Hesse|DE|5061|903|1
 Heston|GB|5149|-38|1
 Hetton-le-Hole|GB|5482|-145|1
 Heusden|BE|5103|380|1
-Heusden|NL|5173|514|1
 Hickory|US|3232|-8902|1
 Hidalgo del Parral|MX|2693|-10567|1
 Hienheim|DE|4886|1177|1
@@ -9996,7 +9983,6 @@ Hillingdon|GB|5153|-45|1
 Hillsboro|US|3921|-8361|1
 Hillsborough|GB|5341|-150|1
 Hillside|US|4070|-7423|1
-Hilvarenbeek|NL|5149|514|1
 Himachal Pradesh|IN|3110|7717|1
 Himarë municipality|AL|4012|1973|1
 Hinganghat|IN|2057|7883|1
@@ -10054,6 +10040,8 @@ Honfleur|FR|4942|23|1
 Hongseong-eup|KR|3659|12666|1
 Hoo St Werburgh|GB|5142|56|1
 Hood River|US|4571|-12152|1
+Hoofddorp|NL|5230|467|1
+Hoogeveen|NL|5272|647|1
 Hoora|BH|2623|5059|1
 Hope|GB|5312|-304|1
 Hope|US|3367|-9359|1
@@ -10079,7 +10067,6 @@ Horní Roveň|CZ|5002|1599|1
 Horodiște|MD|4761|2895|1
 Horqin Left Middle Banner|CN|4412|12331|1
 Horqin Right Middle Banner|CN|4506|12147|1
-Horst|NL|5145|605|1
 Hortlax|SE|6528|2141|1
 Hospital Joan XXIII|ES|4112|124|1
 Hospital da Senhora da Oliveira|PT|4144|-829|1
@@ -10139,7 +10126,6 @@ Hughes Springs|US|3300|-9463|1
 Hugo|US|3401|-9551|1
 Huittinen|FI|6118|2270|1
 Huixian|CN|3546|11380|1
-Huizen|NL|5230|525|1
 Huizhou|CN|2311|11442|1
 Hukou Township|TW|2490|12105|1
 Hukvaldy|CZ|4962|1822|1
@@ -10234,7 +10220,7 @@ Ihtiman|BG|4244|2382|1
 Iizuka|JP|3361|13066|1
 Ijok|MY|332|10141|1
 Ikegami|JP|3557|13970|1
-Ikenne|NG|692|368|1
+Ikenne|NG|687|372|1
 Ikot Ekpene|NG|518|771|1
 Ikoyi|NG|645|344|1
 Iksan|KR|3594|12695|1
@@ -10255,7 +10241,6 @@ Ilmajoki|FI|6273|2258|1
 Iloca|CL|-3492|-7218|1
 Iloilo|PH|1100|12267|1
 Ilorin|NG|850|455|1
-Ilpendam|NL|5247|495|1
 Ilsan|KR|3767|12675|1
 Ilulissat|GL|6922|-5110|1
 Imabari|JP|3407|13300|1
@@ -10400,7 +10385,7 @@ Jamestown|US|4210|-7924|1
 Jammu and Kashmir|IN|3400|7650|1
 Jamnagar|IN|2247|7007|1
 Jamshedpur|IN|2280|8618|1
-Janaarqa|KZ|4868|7165|1
+Janaarqa|KZ|4869|7164|1
 Janakpurdham|NP|2671|8592|1
 Janja|BA|4467|1925|1
 Jansen|CA|5178|-10472|1
@@ -10447,7 +10432,7 @@ Jesús María|PE|-1208|-7705|1
 Jesús de Otoro|HN|1448|-8798|1
 Jetpur|IN|2173|7062|1
 Jevnaker|NO|6024|1039|1
-Jeypore|IN|1885|8258|1
+Jeypore|IN|1886|8257|1
 Jezdina|RS|4387|2032|1
 Jhang|PK|3127|7232|1
 Jharkhand|IN|2300|8500|1
@@ -10496,11 +10481,9 @@ Jondal Municipality|NO|6027|633|1
 Jonesville|US|3163|-9183|1
 Joplin|US|3708|-9451|1
 Jordankal|SI|4587|1504|1
-Jorwert|NL|5315|571|1
 José Batlle y Ordóñez|UY|-3347|-5514|1
 José C. Paz|AR|-3452|-5877|1
 José Pedro Varela|UY|-3345|-5453|1
-Joure|NL|5297|580|1
 Jrashen|AM|4005|4451|1
 Juan Díaz|PA|903|-7945|1
 Juan José Ríos|MX|2576|-10882|1
@@ -10557,7 +10540,7 @@ Kadavu Island|FJ|-1905|17825|1
 Kadaň|CZ|5038|1327|1
 Kadena|JP|2636|12776|1
 Kadiogo|BF|1233|-150|1
-Kadoma|JP|3473|13560|1
+Kadoma|JP|3474|13559|1
 Kadoma|ZW|-1835|2992|1
 Kadugannawa|LK|726|8052|1
 Kafarakab|LB|3395|3574|1
@@ -10680,7 +10663,7 @@ Kapsochori|GR|4061|2243|1
 Kapurthala|IN|3138|7538|1
 Kapuskasing|CA|4851|-8293|1
 Kapčiamiestis|LT|5400|2366|1
-Kara-Suu District|KG|4037|7308|1
+Kara-Suu District|KG|4070|7288|1
 Karaburma|RS|4482|2050|1
 Karabük|TR|4120|3263|1
 Karacabey|TR|4022|2836|1
@@ -10734,7 +10717,7 @@ Kasal Popular de Flora|ES|3948|-37|1
 Kasama|JP|3635|14030|1
 Kasang|ID|-78|10033|1
 Kasaoka|JP|3451|13351|1
-Kasba Upazila|BD|2377|9112|1
+Kasba Upazila|BD|2373|9117|1
 Kaset Sombun|TH|1628|10195|1
 Kaset Wisai|TH|1566|10358|1
 Kasidol|RS|4463|2132|1
@@ -10818,6 +10801,7 @@ Kerepestarcsa|HU|4755|1927|1
 Keresley|GB|5243|-153|1
 Kerikeri|NZ|-3522|17395|1
 Kerki|TM|3784|6521|1
+Kerkrade|NL|5086|606|1
 Kerman Province|IR|2921|5707|1
 Kernersville|US|3612|-8008|1
 Kesang|MY|212|10250|1
@@ -10863,7 +10847,7 @@ Khowai|IN|2410|9163|1
 Khoy|IR|3855|4496|1
 Khueang Nai|TH|1539|10455|1
 Khukhan|TH|1471|10420|1
-Khushaat|MN|4968|10583|1
+Khushaat|MN|4988|10566|1
 Khuzestan Province|IR|3133|4869|1
 Khvansar|IR|3322|5032|1
 Kiato|GR|3801|2275|1
@@ -10903,7 +10887,7 @@ Kimswert|NL|5314|544|1
 Kinard|US|3028|-8526|1
 Kincardine|GB|5607|-372|1
 Kinder|US|3049|-9285|1
-Kindia|GN|1005|-1285|1
+Kindia|GN|1006|-1287|1
 King of Prussia|US|4009|-7538|1
 King's Cliffe|GB|5257|-52|1
 King's Lynn|GB|5275|40|1
@@ -10925,6 +10909,7 @@ Kinna|SE|5750|1268|1
 Kinsale|IE|5171|-853|1
 Kinshasa|CD|-433|1531|1
 Kinsley|US|3792|-9941|1
+Kinston|US|3527|-7758|1
 Kirbyville|US|3066|-9390|1
 Kirchhellen|DE|5160|692|1
 Kirchseeon|DE|4807|1189|1
@@ -10977,14 +10962,14 @@ Kjellerup|DK|5628|943|1
 Klara Church Parish|SE|5933|1806|1
 Klaukkala|FI|6038|2475|1
 Klauseikiai|LT|5629|2172|1
+Klazienaveen|NL|5273|698|1
 Kleinbettingen|LU|4965|592|1
 Kleitos|GR|4043|2186|1
 Klenčí pod Čerchovem|CZ|4943|1281|1
 Klerksdorp|ZA|-2687|2667|1
 Kliniškės|LT|5477|2365|1
-Ključ|BA|4453|1678|1
+Ključ|BA|4453|1677|1
 Klooga|EE|5932|2422|1
-Kloosterzande|NL|5137|402|1
 Kloster Oesede|DE|5220|811|1
 Kluang|MY|203|10332|1
 Klupci|RS|4453|1925|1
@@ -11005,7 +10990,7 @@ Kobeliaky|UA|4915|3420|1
 Kobryn|BY|5221|2435|1
 Kobuleti|GE|4181|4178|1
 Kocaeli Province|TR|4076|2995|1
-Kochenёvo|RU|5502|8222|1
+Kochenёvo|RU|5502|8220|1
 Kocs|HU|4761|1822|1
 Koersel|BE|5106|527|1
 Koeru|EE|5896|2603|1
@@ -11402,7 +11387,6 @@ Lara|VE|1007|-6986|1
 Larache|MA|3520|-615|1
 Laramie|US|4131|-10559|1
 Larbaâ Nath Irathen|DZ|3664|421|1
-Laren|NL|5225|523|1
 Larga|MD|4837|2684|1
 Largo|US|3888|-7683|1
 Largo|US|2791|-8279|1
@@ -11483,7 +11467,6 @@ Lehigh Valley|US|4070|-7550|1
 Lehrte|DE|5237|998|1
 Lehtse|EE|5925|2583|1
 Leideag|GB|5695|-748|1
-Leidschendam-Voorburg|ID|5209|439|1
 Leigh-on-Sea|GB|5155|65|1
 Leighton|US|3470|-8753|1
 Leisi|EE|5848|2321|1
@@ -11572,6 +11555,7 @@ Lima|PY|-2390|-5633|1
 Lima Department|PE|-1185|-7645|1
 Limbaži District|LV|5752|2472|1
 Limbaži Municipality|LV|5752|2472|1
+Limburg|NL|5122|593|1
 Limbé|HT|1971|-7241|1
 Limestone County|US|3481|-8698|1
 Limestone Creek|US|2694|-8014|1
@@ -11722,7 +11706,6 @@ Los Ríos Province|EC|-130|-7950|1
 Lospalos|TL|-852|12703|1
 Lostwithiel|GB|5041|-467|1
 Losynivka|UA|5083|3192|1
-Lottum|NL|5146|616|1
 Louannec|FR|4879|-341|1
 Loudéac|FR|4818|-275|1
 Loughborough|GB|5277|-120|1
@@ -11840,6 +11823,7 @@ Ma'abarot|IL|3236|3490|1
 Ma'anshan|CN|3169|11851|1
 Ma'ayan Baruch|IL|3324|3561|1
 Maaritsa|EE|5815|2670|1
+Maarssen|NL|5214|504|1
 Maaseik|BE|5110|579|1
 Mabou|CA|4607|-6139|1
 Macanre|ID|-433|11998|1
@@ -11868,6 +11852,7 @@ Madaripur District|BD|2317|9010|1
 Madawaska|US|4736|-6832|1
 Madeira|PT|3275|-1700|1
 Madeira Island|PT|3275|-1698|1
+Madina|GH|567|-16|1
 Madina-Oula|GN|988|-1245|1
 Madison|US|3875|-8540|1
 Madison|US|3047|-8342|1
@@ -12090,6 +12075,7 @@ Marshalltown|US|4204|-9291|1
 Marshfield|US|4209|-7071|1
 Marshville|US|3499|-8037|1
 Marston Green|GB|5247|-174|1
+Marsum|NL|5321|573|1
 Martigny|CH|4610|707|1
 Martina Franca|IT|4070|1733|1
 Martinborough|NZ|-4122|17546|1
@@ -12215,7 +12201,7 @@ Mediaș|RO|4616|2435|1
 Medina of Tunis|TN|3680|1017|1
 Medindie|AU|-3490|13860|1
 Medlešice|CZ|4998|1577|1
-Medlow Bath|AU|-3368|15029|1
+Medlow Bath|AU|-3367|15028|1
 Medon|US|3546|-8887|1
 Medzibrod|SK|4879|1936|1
 Meerkerk|NL|5192|499|1
@@ -12261,7 +12247,7 @@ Mercedes|AR|-3465|-5943|1
 Mercer County|US|4028|-7470|1
 Merchtem|BE|5097|423|1
 Merenschwand|CH|4726|838|1
-Mereșeni|MD|4680|2854|1
+Mereșeni|MD|4680|2853|1
 Merhavia|IL|3261|3531|1
 Meriden|US|4154|-7279|1
 Merișani|RO|4497|2473|1
@@ -12282,7 +12268,6 @@ Meta|IT|4064|1442|1
 Metairie|US|3000|-9018|1
 Metamorfosi|GR|3681|2292|1
 Metepenagiag Mi'kmaq Nation|CA|4693|-6582|1
-Meterik|NL|5146|602|1
 Methana|GR|3758|2339|1
 Methuen|US|4273|-7119|1
 Methven|NZ|-4363|17165|1
@@ -12368,7 +12353,7 @@ Mingo Junction|US|4032|-8061|1
 Mingora|PK|3477|7236|1
 Minhla Township|MM|1798|9571|1
 Minna|NG|961|656|1
-Mino|JP|3554|13691|1
+Mino|JP|3558|13690|1
 Minot|US|4823|-10130|1
 Minta|CM|456|1283|1
 Minusinsk|RU|5370|9168|1
@@ -12412,7 +12397,7 @@ Mjölby|SE|5833|1513|1
 Mjölby|SE|5833|1513|1
 Mjøndalen|NO|5975|1002|1
 Mladenovac|RS|4443|2068|1
-Mladenovac City Municipality|RS|4445|2070|1
+Mladenovac City Municipality|RS|4443|2070|1
 Mladá Boleslav|CZ|5041|1491|1
 Mmabatho|ZA|-2585|2563|1
 Mo i Rana|NO|6632|1417|1
@@ -12518,6 +12503,7 @@ Montérégie|CA|4538|-7310|1
 Mookgophong|ZA|-2452|2872|1
 Mooloolaba|AU|-2668|15312|1
 Moorabbin|AU|-3794|14506|1
+Moordrecht|NL|5199|467|1
 Mooringsport|US|3269|-9396|1
 Mooroopna|AU|-3638|14535|1
 Moorpark|US|3428|-11889|1
@@ -12679,7 +12665,7 @@ Mutoko|ZW|-1738|3222|1
 Mutriku|ES|4331|-238|1
 Muxika|ES|4329|-269|1
 Muyinga Province|BI|-282|3032|1
-Muyuka|CM|430|937|1
+Muyuka|CM|429|941|1
 Muzaffarpur|IN|2612|8538|1
 Muğla Province|TR|3703|2851|1
 Muş|TR|3873|4149|1
@@ -12738,6 +12724,7 @@ Məlhəm|AZ|4069|4863|1
 Məmmədbəyli|AZ|3916|4681|1
 Na Pho|TH|1565|10295|1
 Naantali|FI|6047|2203|1
+Naarden|NL|5230|516|1
 Nabarangpur district|IN|1923|8255|1
 Nabeul|TN|3630|877|1
 Nabha|IN|3037|7615|1
@@ -12879,7 +12866,7 @@ Nerva|ES|3770|-655|1
 Nesher|IL|3277|3504|1
 Nesna Municipality|NO|6626|1304|1
 Ness Ziona|IL|3193|3480|1
-Nesseby Municipality|NO|7013|2860|1
+Nesseby Municipality|NO|7016|2857|1
 Netrokona|BD|2488|9073|1
 Neuberg im Burgenland|AT|4717|1626|1
 Neuburg an der Donau|DE|4873|1118|1
@@ -12955,7 +12942,7 @@ Ngounié Province|GA|-160|1100|1
 Ngozi Province|BI|-291|2983|1
 Nguer Malal|SN|1562|-1622|1
 Nho Quan|VN|2032|10575|1
-Nhị Long|VN|1000|10626|1
+Nhị Long|VN|1001|10625|1
 Niagara|US|3772|-8749|1
 Niagara Falls|US|4309|-7902|1
 Niamina Dankunku|GM|1358|-1533|1
@@ -12969,7 +12956,6 @@ Nidzica|PL|5336|2043|1
 Niederkorn|LU|4954|589|1
 Niederndorf|AT|4765|1222|1
 Nieppe|FR|5070|284|1
-Nieuwerkerk aan den IJssel|NL|5197|461|1
 Nieuwkoop|NL|5215|478|1
 Nieuwpoort|BE|5113|275|1
 Nigel|ZA|-2642|2847|1
@@ -12979,8 +12965,8 @@ Nigrán|ES|4214|-881|1
 Nihonbashi-ku|JP|3568|13978|1
 Nihonmatsu|JP|3758|14043|1
 Niihama|JP|3396|13328|1
+Nijkerk|NL|5222|548|1
 Nijmegen|NL|5184|585|1
-Nijverdal|NL|5236|646|1
 Nikolinci|RS|4505|2107|1
 Nikopol|BG|4370|2489|1
 Niles|US|4183|-8625|1
@@ -13216,7 +13202,7 @@ Oevel|BE|5114|491|1
 Ofakim|IL|3128|3462|1
 Offa|NG|815|468|1
 Offanengo|IT|4538|973|1
-Ofoase|GH|617|-115|1
+Ofoase|GH|616|-114|1
 Oftringen|CH|4732|792|1
 Ofunato|JP|3908|14171|1
 Ogbomosho|NG|813|425|1
@@ -13227,9 +13213,8 @@ Ogulin|HR|4527|1522|1
 Ohafia|NG|562|783|1
 Ohinemutu|NZ|-3813|17625|1
 Ohrdruf|DE|5083|1073|1
-Oijen|NL|5182|550|1
 Oirschot|NL|5151|531|1
-Ojo|NG|646|316|1
+Ojo|NG|647|315|1
 Ojuelegba, Lagos|NG|651|337|1
 Okahandja|NA|-2198|1692|1
 Okara|PK|3081|7346|1
@@ -13289,8 +13274,6 @@ Onzaga|CO|634|-7282|1
 Onzain|FR|4750|117|1
 Oonurme|EE|5912|2693|1
 Oosterbeek|NL|5198|584|1
-Oosterhout|NL|5164|486|1
-Oosterhout|NL|5188|583|1
 Oostham|BE|5110|518|1
 Opa-locka|US|2590|-8025|1
 Opalewo|PL|5222|1571|1
@@ -13389,7 +13372,7 @@ Ouled Yaïch|DZ|3650|286|1
 Oulmes|MA|3342|-602|1
 Oulunsalo|FI|6493|2542|1
 Ourém|PT|3965|-858|1
-Outapi|NA|-1750|1498|1
+Outapi|NA|-1750|1499|1
 Outokumpu|FI|6273|2902|1
 Ouélessébougou|ML|1275|-836|1
 Ovacık|TR|3936|3922|1
@@ -13434,7 +13417,7 @@ Padang Pariaman|ID|-60|10028|1
 Paddington|AU|-3388|15123|1
 Padiham|GB|5380|-231|1
 Padise|EE|5923|2414|1
-Padre Las Casas|CL|-3877|-7260|1
+Padre Las Casas|CL|-3879|-7258|1
 Padvarionys|LT|5452|2564|1
 Paeroa|NZ|-3738|17567|1
 Pagadian|PH|783|12344|1
@@ -13907,7 +13890,7 @@ Poslon|RS|4365|2154|1
 Poteet|US|2903|-9857|1
 Potenza|IT|4063|1580|1
 Poto-Poto|CG|-428|1527|1
-Potomac River|US|3800|-7633|1
+Potomac River|US|3953|-7859|1
 Potosí Department|BO|-2067|-6667|1
 Potters Bar|GB|5170|-18|1
 Pottstown|US|4025|-7564|1
@@ -14032,7 +14015,9 @@ Pushkin|RU|5972|3042|1
 Pusté Úľany|SK|4823|1757|1
 Putatan|MY|588|11605|1
 Putney|GB|5146|-22|1
+Putten|NL|5226|561|1
 Puyallup|US|4718|-12229|1
+Puyango Canton|EC|-402|-8002|1
 Puzi City|TW|2346|12024|1
 Pušćine|HR|4635|1637|1
 Pwani Region|TZ|-700|3900|1
@@ -14267,6 +14252,7 @@ Richmond Hill|US|4070|-7383|1
 Richterswil|CH|4721|871|1
 Rickmansworth|GB|5164|-47|1
 Ricote|ES|3815|-137|1
+Ridderkerk|NL|5187|460|1
 Ridgecrest|US|3562|-11767|1
 Ridgeland|US|3242|-9012|1
 Ried im Innkreis|AT|4821|1349|1
@@ -14275,7 +14261,6 @@ Riesa|DE|5131|1329|1
 Rietavas|LT|5573|2193|1
 Riisipere|EE|5912|2431|1
 Rijkevorsel|BE|5135|476|1
-Rijssen-Holten|NL|5230|652|1
 Rikuzentakata|JP|3902|14163|1
 Rila|BG|4213|2313|1
 Rimhala|LB|3374|3556|1
@@ -14345,7 +14330,6 @@ Rodica|SI|4615|1459|1
 Rodrigues|MU|-1972|6342|1
 Rodriguez|PH|1472|12112|1
 Roela|EE|5917|2660|1
-Roermond|NL|5119|599|1
 Rogaland|NO|5897|571|1
 Rogatica|BA|4380|1900|1
 Rogaška Slatina|SI|4623|1564|1
@@ -14397,7 +14381,6 @@ Roseville|US|3875|-12129|1
 Rosh HaNikra|IL|3309|3511|1
 Rosica|RS|4344|2155|1
 Rosières-en-Santerre|FR|4981|270|1
-Rosmalen|NL|5172|537|1
 Rosmaninhal|PT|3973|-709|1
 Rosolini|IT|3682|1495|1
 Rossville|US|3498|-8529|1
@@ -14617,7 +14600,7 @@ Sala|SE|5992|1659|1
 Sala Municipality|LV|5650|2576|1
 Salaberry-de-Valleyfield|CA|4525|-7413|1
 Salahieh|EG|3074|3201|1
-Salamis Island|GR|3793|2350|1
+Salamis Island|GR|3794|2349|1
 Saldutiškis|LT|5535|2581|1
 Sale|GB|5342|-232|1
 Salem|US|3863|-8895|1
@@ -14782,6 +14765,7 @@ Sanjō-shi|JP|3764|13896|1
 Sankaraguptham|IN|1639|8186|1
 Sankt Aegyd am Neuwalde|AT|4785|1555|1
 Sankt Ingbert|DE|4928|712|1
+Sankt Lars församling|SE|5841|1562|1
 Sankt Vith|BE|5028|613|1
 Sankt Wendel|DE|4947|717|1
 Sannois|FR|4897|226|1
@@ -14917,7 +14901,7 @@ Schellerhau|DE|5077|1369|1
 Schenectady|US|4280|-7393|1
 Scherpenheuvel-Zichem|BE|5098|497|1
 Schifflange|LU|4951|601|1
-Schimmert|NL|5091|582|1
+Schijndel|NL|5162|544|1
 Schio|IT|4571|1136|1
 Schlatt-Haslen|CH|4736|940|1
 Schleiz|DE|5058|1182|1
@@ -15115,12 +15099,12 @@ Short Gap|US|3954|-7881|1
 Shostka|UA|5187|3348|1
 Shotts|GB|5582|-380|1
 Shoval|IL|3141|3474|1
-Shovot District|UZ|4166|6029|1
+Shovot District|UZ|4167|6025|1
 Shropshire|GB|5262|-272|1
 Shu|KZ|4360|7376|1
 Shunde District|CN|2280|11328|1
 Shuri|JP|2622|12772|1
-Shurugwi|ZW|-1967|3000|1
+Shurugwi|ZW|-1967|3001|1
 Shushtar|IR|3205|4885|1
 Shuzenji|JP|3498|13895|1
 Shōdoshima-chō|JP|3448|13431|1
@@ -15198,6 +15182,7 @@ Sisseton|US|4566|-9705|1
 Sitajara|PE|-1738|-7013|1
 Sitakunda|BD|2262|9165|1
 Sitiawan|MY|422|10070|1
+Sittard|NL|5100|587|1
 Sittwe|MM|2014|9290|1
 Sivaganga|IN|985|7848|1
 Siverek district|TR|3775|3932|1
@@ -15249,7 +15234,7 @@ Smilkov|CZ|4960|1462|1
 Smiltene|LV|5742|2591|1
 Smithdale|US|3134|-9068|1
 Smithers|CA|5478|-12717|1
-Smithtown|US|4086|-7322|1
+Smithtown|US|4086|-7320|1
 Smithville|US|3001|-9715|1
 Smolenice|SK|4851|1743|1
 Smolnik|BG|4253|2693|1
@@ -15271,6 +15256,7 @@ Socorro|BR|-2259|-4653|1
 Socorro|CO|647|-7326|1
 Sodražica|SI|4576|1464|1
 Soest|DE|5157|811|1
+Soest|NL|5218|528|1
 Sofades|GR|3934|2209|1
 Sofia church parish|SE|5931|1808|1
 Soho|GB|5151|-13|1
@@ -15293,7 +15279,6 @@ Soltau|DE|5298|983|1
 Solva|GB|5187|-519|1
 Solís de Mataojo|UY|-3460|-5547|1
 Somb|SN|1442|-1621|1
-Someren|NL|5139|571|1
 Somers Point|US|3932|-7461|1
 Somerset West|ZA|-3410|1886|1
 Somerville|US|4057|-7461|1
@@ -15344,6 +15329,7 @@ South Funen|DK|5505|1058|1
 South Hamgyong Province|KP|4024|12753|1
 South Holland|NL|5200|467|1
 South Holland|US|4160|-8760|1
+South Limburg|NL|5091|588|1
 South Lyon|US|4246|-8365|1
 South Melbourne|AU|-3783|14496|1
 South Ostrobothnia|FI|6275|2250|1
@@ -15437,7 +15423,7 @@ Stari trg ob Kolpi|SI|4549|1508|1
 Starogard Gdański|PL|5397|1853|1
 Stary Olsztyn|PL|5372|2053|1
 Starý Poddvorov|CZ|4887|1699|1
-Starše|SI|4647|1577|1
+Starše|SI|4647|1576|1
 State College|US|4079|-7786|1
 Statesboro|US|3245|-8178|1
 Statesville|US|3579|-8088|1
@@ -15765,7 +15751,7 @@ Tamboríl|DO|1948|-7060|1
 Tammistu|EE|5845|2694|1
 Tampin|MY|247|10222|1
 Tampoi|MY|149|10371|1
-Tamri|MA|3070|-982|1
+Tamri|MA|3070|-983|1
 Tamulté de las Barrancas|MX|1797|-9296|1
 Tamworth|AU|-3109|15093|1
 Tamworth|GB|5263|-169|1
@@ -15889,6 +15875,7 @@ Teresin|PL|5220|2042|1
 Tergnier|FR|4966|329|1
 Teriang|MY|323|10242|1
 Terjärv|FI|6355|2351|1
+Terneuzen|NL|5133|383|1
 Terni|IT|4256|1265|1
 Ternitz|AT|4772|1603|1
 Teror|ES|2806|-1555|1
@@ -15979,7 +15966,7 @@ Tinker Air Force Base|US|3541|-9739|1
 Tinley Park|US|4157|-8780|1
 Tinn|NO|6001|856|1
 Tinos|GR|3754|2516|1
-Tinos|GR|3760|2513|1
+Tinos|GR|3753|2517|1
 Tioga|US|3347|-9692|1
 Tipaza|DZ|3659|244|1
 Tiptonville|US|3638|-8948|1
@@ -16090,7 +16077,7 @@ Toyosaka|JP|3792|13922|1
 Toyota|JP|3508|13716|1
 Toyoyama|JP|3525|13691|1
 Točná|CZ|4997|1443|1
-Trabzon|TR|4087|3982|1
+Trabzon|TR|4101|3972|1
 Tracy|US|3774|-12143|1
 Traiguén|CL|-3825|-7268|1
 Trakovice|SK|4844|1771|1
@@ -16124,7 +16111,7 @@ Triangle|ZW|-2108|3167|1
 Tribschen Manor|CH|4704|833|1
 Trilofos|GR|4046|2087|1
 Tripoli|GR|3751|2238|1
-Tripunithura|IN|995|7634|1
+Tripunithura|IN|995|7635|1
 Tritenii de Jos|RO|4659|2400|1
 Trivoditsi|BG|4214|2447|1
 Trogir|HR|4352|1625|1
@@ -16215,12 +16202,12 @@ Tučapy|CZ|4929|1480|1
 Twante|MM|1671|9593|1
 Tweed Heads|AU|-2818|15355|1
 Twello|NL|5223|610|1
+Twente|NL|5232|677|1
 Twin Rocks|US|4050|-7887|1
 Twist|US|3538|-9051|1
 Tworków|PL|5000|1824|1
 Tycroes|GB|5178|-403|1
 Tymoshivka|UA|4897|3207|1
-Tynaarlo|NL|5308|662|1
 Tyre|LB|3327|3520|1
 Tyresö|SE|5924|1823|1
 Tyresö Municipality|SE|5923|1822|1
@@ -16277,6 +16264,7 @@ Ugwueke|NG|573|760|1
 Uig|GB|5758|-636|1
 Uiraúna|BR|-652|-3841|1
 Uithoorn|NL|5224|483|1
+Uitwellingerga|NL|5300|571|1
 Uji|JP|3488|13580|1
 Ujung Pandang|ID|-514|11941|1
 Ukiah|US|3915|-12321|1
@@ -16467,6 +16455,7 @@ Veliky Novgorod|RU|5852|3128|1
 Velistsikhe|GE|4181|4575|1
 Vellinge|SE|5547|1303|1
 Vellore|IN|1293|7913|1
+Velsen|NL|5247|462|1
 Velsk|RU|6107|4210|1
 Velykyi Zhytyn|UA|5066|2635|1
 Vendas Novas|PT|3868|-846|1
@@ -16605,7 +16594,7 @@ Vinica|MK|4188|2251|1
 Vinica|SI|4546|1525|1
 Vinita|US|3664|-9516|1
 Vinkel|NL|5170|546|1
-Vinska Gora|SI|4635|1517|1
+Vinska Gora|SI|4634|1517|1
 Vinterbro|NO|5974|1079|1
 Vinton|US|3019|-9358|1
 Violet Town|AU|-3663|14573|1
@@ -16639,7 +16628,7 @@ Vlašim|CZ|4971|1490|1
 Vleuten|NL|5211|501|1
 Vnukovo|RU|5560|3728|1
 Voat Kor|KH|1306|10318|1
-Vodruž|SI|4618|1538|1
+Vodruž|SI|4619|1537|1
 Voerså|DK|5721|1049|1
 Vohemar|MG|-1337|5001|1
 Voinești|RO|4507|2525|1
@@ -16657,7 +16646,6 @@ Volta Region|GH|640|50|1
 Volterra|IT|4340|1086|1
 Volzhsk|RU|5587|4835|1
 Voorburg|SR|588|-5509|1
-Voorschoten|NL|5213|445|1
 Vorarlberg|AT|4730|990|1
 Vorsha|BY|5451|3043|1
 Vorsma|RU|5598|4327|1
@@ -16731,7 +16719,6 @@ Vỹ Dạ|VN|1648|10760|1
 Wa|GH|1007|-250|1
 Waalre|NL|5139|545|1
 Waalwijk|NL|5168|507|1
-Waddinxveen|NL|5203|463|1
 Wadduwa|LK|667|7993|1
 Wadgassen|DE|4927|678|1
 Wadi al-Nasara|SY|3475|3632|1
@@ -16781,7 +16768,7 @@ Wanamingo|US|4430|-9279|1
 Wandlitz|DE|5275|1345|1
 Wangenies|BE|5047|452|1
 Wanhua District|TW|2503|12148|1
-Wanli District|TW|2517|12164|1
+Wanli District|TW|2518|12163|1
 Wanon Niwat|TH|1763|10375|1
 Wanze|BE|5054|521|1
 Wanzhou|CN|3090|10847|1
@@ -16843,8 +16830,6 @@ Wedel|DE|5358|970|1
 Wednesbury|GB|5255|-202|1
 Wedza|ZW|-1875|3157|1
 Weerselo|NL|5235|686|1
-Weert|NL|5125|570|1
-Weert|NL|5125|571|1
 Wees|DE|5481|952|1
 Wegberg|DE|5113|627|1
 Weggis|CH|4703|844|1
@@ -17014,7 +16999,6 @@ Worcester Park|GB|5138|-24|1
 Wordsley|GB|5248|-215|1
 Workington|GB|5464|-355|1
 Wormeldange-Haut|LU|4961|640|1
-Wormerveer|NL|5248|478|1
 Wrentham|US|4207|-7133|1
 Września|PL|5233|1757|1
 Wukari|NG|785|978|1
@@ -17095,7 +17079,6 @@ Yellicə|AZ|4010|4595|1
 Yenibosna Merkez|TR|4101|2881|1
 Yeongi County|KR|3659|12729|1
 Yeongju|KR|3682|12863|1
-Yerseke|NL|5149|405|1
 Yeruham|IL|3099|3493|1
 Yesan County|KR|3668|12685|1
 Yevlakh|AZ|4062|4715|1
@@ -17173,6 +17156,7 @@ Zambrów|PL|5299|2224|1
 Zamość|PL|5072|2326|1
 Zamość County|PL|5072|2326|1
 Zamošša|BY|5439|2762|1
+Zandvoort|NL|5237|453|1
 Zangilan District|AZ|3907|4670|1
 Zanjan|IR|3667|4848|1
 Zaozyorsk|RU|6940|3245|1
@@ -17197,6 +17181,7 @@ Zealand|DK|5557|1189|1
 Zeanuri|ES|4310|-275|1
 Zebilla|GH|1094|-48|1
 Zeebrugge|BE|5133|321|1
+Zeeland|NL|5157|375|1
 Zeeland|NL|5170|567|1
 Zehlendorf|DE|5243|1326|1
 Zeillern|AT|4813|1481|1
@@ -17257,11 +17242,9 @@ Zuchwil|CH|4721|756|1
 Zugdidi|GE|4251|4187|1
 Zululand District Municipality|ZA|-2832|3142|1
 Zuoying District|TW|2268|12029|1
-Zutphen|NL|5214|620|1
 Zuunmod|MN|4771|10695|1
 Zvenigorod|RU|5573|3685|1
 Zvolenská Slatina|SK|4856|1926|1
-Zwartsluis|NL|5264|607|1
 Zwijndrecht|NL|5182|461|1
 Zwischenbrücken|AT|4823|1639|1
 Zábřeh|CZ|4988|1687|1
@@ -17337,7 +17320,7 @@ uMgungundlovu District Municipality|ZA|-2958|3037|1
 Ćuprija|RS|4392|2137|1
 Čadraže|SI|4587|1530|1
 Čajetina|RS|4375|1972|1
-Čajniče|BA|4356|1907|1
+Čajniče|BA|4355|1917|1
 Čapljina|BA|4311|1770|1
 Čarapy|BY|5410|3056|1
 Častá|SK|4840|1736|1
@@ -17360,7 +17343,7 @@ uMgungundlovu District Municipality|ZA|-2958|3037|1
 Đại Lộc|VN|1589|10812|1
 Định Quán|VN|1120|10736|1
 Đồ Sơn|VN|2071|10679|1
-Đồng Nai|VN|1179|10735|1
+Đồng Nai|VN|1179|10734|1
 Đức Linh|VN|1118|10753|1
 Ēvele Parish|LV|5772|2558|1
 İmamqulubəyli (village), Agdam|AZ|4019|4720|1

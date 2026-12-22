@@ -401,7 +401,7 @@ describe('PlayerController', () => {
   it('en pausa deja la canción puesta sin reproducirla, y al darle no la recarga', async () => {
     const { controller, v, now, ran } = await page();
     await controller.load('vid-aaa', { autoplay: false });
-    expect(ran("p['cueVideoById']")).toBe(1);
+    expect(ran("const how = 'cue'")).toBe(1);
     await now({ state: 5 });
     await vi.advanceTimersByTimeAsync(60_000);
     v.webContents.loadURL.mockClear();
@@ -409,6 +409,36 @@ describe('PlayerController', () => {
     await now({ state: -1 });
     expect(v.webContents.loadURL).not.toHaveBeenCalled();
     expect(controller.state.status).not.toBe('error');
+    controller.destroy();
+  });
+
+  it('pide el mejor sonido al cargar y al preparar, y dice a cuántos kb/s llega', async () => {
+    const { controller, now, calls } = await page();
+    await controller.load('vid-aaa');
+    await controller.prepare('vid-bbb');
+    await now({ state: 1, itag: 141 });
+    for (const how of ['const how =', 'preloadVideoByPlayerVars']) expect(calls.find((c) => c.includes(how))).toContain("aac_high: Boolean(window.ytcfg?.get?.('IS_SUBSCRIBER'))");
+    expect(controller.state.kbps).toBe(256);
+    await now({ itag: 251 });
+    expect(controller.state.kbps).toBe(160);
+    await controller.load('vid-bbb');
+    expect(controller.state.kbps).toBeUndefined();
+    controller.destroy();
+  });
+
+  it('pide la mejor imagen solo con el vídeo a la vista', async () => {
+    const { controller, now, ran } = await page();
+    await controller.load('vid-aaa');
+    await now({ state: 1, picture: true });
+    await now({});
+    expect(ran('setPlaybackQualityRange')).toBe(0);
+    controller.setVideoRect({ x: 0, y: 0, width: 400, height: 300 });
+    await now({});
+    await now({});
+    expect(ran('getAvailableQualityLevels')).toBe(1);
+    controller.setVideoRect(null);
+    await now({});
+    expect(ran("const best = false ?")).toBe(1);
     controller.destroy();
   });
 

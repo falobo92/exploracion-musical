@@ -15,7 +15,7 @@ const PARTS: Array<{ id: Part; label: string; hint: string; desktopOnly?: boolea
   { id: 'explore', label: 'Exploración actual y búsquedas recientes', hint: 'el Atlas vuelve a empezar, con la cola vacía' },
   { id: 'usage', label: 'Historial de uso de la IA', hint: 'tokens, consultas y límites registrados' },
   { id: 'library', label: 'Tu biblioteca', hint: 'favoritas, historial de escucha y listas guardadas en la app', risky: true },
-  { id: 'sessions', label: 'Sesiones de YouTube Music y Spotify', hint: 'cierra tu sesión en la app (no en tu navegador)', desktopOnly: true, risky: true },
+  { id: 'sessions', label: 'Sesiones y claves', hint: 'cierra YouTube Music y Spotify en la app (no en tu navegador) y quita las claves de IA de este equipo', desktopOnly: true, risky: true },
 ];
 
 /** Qué claves de este equipo borra cada parte. */

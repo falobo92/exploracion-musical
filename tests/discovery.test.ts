@@ -94,7 +94,7 @@ function fakeBridge(
       identify: async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), overrides.artists?.[n] ?? []])),
       areaCountries: async (ids: string[]) => Object.fromEntries(ids.map((id) => [id, overrides.areas?.[id] ?? null])),
     },
-    ai: { status: async () => ({ providers: [] }), login: reject, run: reject, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null },
+    ai: { status: async () => ({ providers: [] }), login: reject, run: reject, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null, keyStatus: vi.fn(), saveKey: vi.fn(), removeKey: vi.fn() },
     knowledge: { summary: async () => null },
     player: {} as AtlasBridge['player'],
     system: {
@@ -443,7 +443,7 @@ describe('búsquedas que antes fallaban', () => {
       const identify = vi.fn(async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), [who(n, 'IR')]])));
       bridge.musicbrainz.identify = identify;
       const partials: Track[][] = [];
-      const run = discover({ ...EMPTY_CRITERIA, countryCode: 'IR', count: 50 }, {
+      const run = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', countryCode: 'IR', count: 50 }, {
         bridge, accounts, onPartial: (p) => partials.push(p),
         ai: { async run({ onPick }) {
           await new Promise((r) => setTimeout(r, 15_000));
@@ -477,7 +477,7 @@ describe('búsquedas que antes fallaban', () => {
     bridge.ytm.searchPlaylists = async (q) => q.endsWith(' underground') ? [{ id: 'raras', service: 'youtube', title: 'Raras' }] : [];
     bridge.ytm.playlistTracks = vi.fn(async () => [...hits.slice(0, 12), ...hidden]);
     bridge.musicbrainz.identify = async () => { throw new Error('503'); };
-    const { tracks } = await discover({ ...EMPTY_CRITERIA, countryCode: 'IR', count: 10 }, { bridge, accounts }, () => 0.999);
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, popularity: 'hidden', countryCode: 'IR', count: 10 }, { bridge, accounts }, () => 0.999);
     expect(bridge.ytm.playlistTracks).toHaveBeenCalledTimes(1);
     expect(tracks.map((t) => t.id)).toEqual(hidden.map((t) => t.id));
     expect(tracks.every((t) => t.countryUnchecked)).toBe(true);

@@ -1,15 +1,20 @@
 import { join } from 'node:path';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, shell, type Rectangle } from 'electron';
+import { cleanYears } from '@shared/searchIntent';
+import { cleanCrateQuery } from '@shared/crates';
 import { IPC, decodeBridgeError, encodeBridgeError, type InvokeChannel, type CatalogInvokeResult, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
 import type { AiProviderId, ArtistLookup, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
 import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
 import { MusicBrainzClient, musicBrainzRetryAt } from '@shared/musicbrainz';
+import { BandcampClient } from '@shared/bandcamp';
 import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikipedia';
 import { wikiScene, type WikiSceneOptions } from '@shared/wikiScene';
+import { Crates } from './crates';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
+import { forgetKeys, keyStatus, knownKey, removeKey, saveKey } from './aiKeys';
 import { getServicesSession } from './session';
 import { YouTubeService } from './youtube';
 import { SpotifyService } from './spotify';
@@ -151,6 +156,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
   const userAgent = `AtlasSonico/${app.getVersion()} (https://github.com/falobo92/exploracion-musical)`;
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const wikidata = new WikidataClient((url, init) => net.fetch(url, init), userAgent);
+  const bandcamp = new BandcampClient((url, init) => net.fetch(url, init));
+  const crates = new Crates(() => join(app.getPath('userData'), 'discogs.sqlite'), (url, init) => net.fetch(url, init));
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
   const ollama = () => ollamaStatus(nodeFetch);
   const ollamaRunner: OllamaRunner = (system, prompt, choice, signal, onDelta, options) =>
@@ -187,7 +194,10 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'ytm.searchPlaylists': (query: string, limit?: number) => youtube.searchPlaylists(query, limit),
     'ytm.playlistTracks': (id: string, limit?: number) => youtube.playlistTracks(id, limit),
     'ytm.radio': (videoId: string, limit?: number) => youtube.radio(videoId, limit),
-    'ytm.artistSongs': (artistName: string, limit?: number, artistId?: string) => youtube.artistSongs(artistName, limit, artistId),
+    'ytm.artistSongs': (artistName: string, limit?: number, artistId?: string, years?: unknown) => youtube.artistSongs(artistName, limit, artistId, cleanYears(years)),
+    'ytm.artists': (name: string) => youtube.artists(String(name ?? '').slice(0, 160)),
+    'ytm.artistPage': (name: string, artistId?: string) => youtube.artistPage(String(name ?? '').slice(0, 160), typeof artistId === 'string' ? artistId : undefined),
+    'ytm.album': (id: string) => youtube.album(String(id ?? '')),
     'ytm.suggestions': (input: string) => youtube.suggestions(input),
     'ytm.myPlaylists': () => youtube.myPlaylists(),
     'ytm.likedSongs': (limit?: number) => youtube.likedSongs(limit),
@@ -221,6 +231,12 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
         youtubeId: typeof a.youtubeId === 'string' ? a.youtubeId : undefined,
       })) : [],
     ),
+    'indie.releases': (query: unknown) => bandcamp.releases(query),
+    'crates.info': () => crates.info(),
+    'crates.dig': (query: unknown) => crates.dig(cleanCrateQuery(query)),
+    'crates.alive': (videoId: string) => crates.alive(String(videoId ?? '')),
+    'crates.discs': (name: unknown) => crates.discs(typeof name === 'string' ? name.slice(0, 200) : ''),
+    'crates.past': (names: unknown) => crates.past(Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string').slice(0, 100).map((n) => n.slice(0, 200)) : []),
 
     'ai.status': () => aiStatus(ollama),
     'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
@@ -236,6 +252,9 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     },
     'ai.cancel': (streamId: string) => aiCancel(String(streamId)),
     'ai.limits': (provider: AiProviderId) => aiLimits(provider),
+    'ai.keyStatus': (id: unknown) => keyStatus(knownKey(id)),
+    'ai.saveKey': (id: unknown, key: unknown) => saveKey(knownKey(id), String(key ?? '').slice(0, 400)),
+    'ai.removeKey': (id: unknown) => removeKey(knownKey(id)),
 
     'knowledge.summary': (topic: string, rawOptions?: string | WikiOptions) => {
       const cleanTopic = typeof topic === 'string' ? topic.slice(0, 160) : '';
@@ -279,6 +298,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       stopAi();
       await player.stop().catch(() => undefined);
       if (options?.sessions) {
+        await forgetKeys();
         await accounts.logout('youtube').catch(() => undefined);
         await accounts.logout('spotify').catch(() => undefined);
         player.reloadPage();
@@ -309,7 +329,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     const isWikidata = channel.startsWith('wikidata.');
     // Una tarea de la IA cancelada (otra búsqueda, tiempo agotado) es normal: no es un error que registrar.
     const isAiRun = channel === 'ai.run';
-    if (!isWikidata && !isAiRun && !channel.startsWith('musicbrainz.')) return handler(...args);
+    if (!isWikidata && !isAiRun && !channel.startsWith('musicbrainz.') && !channel.startsWith('indie.')) return handler(...args);
     try {
       return { ok: true, value: await handler(...args) } satisfies CatalogInvokeResult<unknown>;
     } catch (error) {

@@ -1,3 +1,4 @@
+import { placeScope } from './placeFilter';
 import { emergingYears, searchIntent, type Years } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -38,6 +39,8 @@ export interface ScenePlan {
   canUseWiki: boolean;
   /** Investigación web W2-4 requiere al menos país o género. */
   canUseAiWeb: boolean;
+  /** El lugar son varios países: no hay una escena que recorrer artista por artista. */
+  several?: boolean;
   /** Clave normalizada para la caché de escena. */
   key: string;
 }
@@ -62,7 +65,8 @@ export function sceneIntent(
   const intent = interp?.intent ?? (text ? searchIntent(text) : { emerging: false, bands: false, formation: false, released: undefined, formed: undefined });
 
   // Nunca usar países inferidos por idioma o instrumento: solo selección explícita o `interp.places`.
-  const placeCode = criteria.countryCode || (interp?.places.length === 1 ? interp.places[0] : '');
+  const scope = placeScope(criteria, interp);
+  const placeCode = !scope.several && scope.strict.length === 1 ? scope.strict[0] : '';
   const countryCode = placeCode ? placeCode.toUpperCase() : undefined;
   const placeName = countryCode ? countryByCode(countryCode)?.name : undefined;
 
@@ -81,7 +85,8 @@ export function sceneIntent(
   const hasLifestyleOnly = Boolean(interp?.activity || interp?.mood) && !hasSceneAnchor && !countryAndGenre;
   if (hasLifestyleOnly) return null;
 
-  if (!(countryAndGenre || (hasSceneAnchor && (countryCode || genre)))) return null;
+  // «Cueca de países que no son Chile»: el estilo se exige igual, aunque el lugar sean muchos países.
+  if (!(countryAndGenre || (scope.several && genre) || (hasSceneAnchor && (countryCode || genre || scope.several)))) return null;
 
   const sceneDecade = !text && selectedScene ? interpret(selectedScene.label).decade ?? interpret(selectedScene.query).decade : undefined;
   const selected = Number(criteria.decade || interp?.decade || sceneDecade);
@@ -91,7 +96,7 @@ export function sceneIntent(
   const formed = intent.formed ?? (formation ? decadeYears : undefined) ?? (intent.emerging ? emergingYears(released ?? intent.formed) : undefined);
 
   const key = JSON.stringify([
-    countryCode ?? '',
+    countryCode ?? (scope.several ? scope.label : ''),
     normalize(genre ?? ''),
     genres.map(normalize),
     released ? `${released.from}-${released.to}` : '',
@@ -113,7 +118,8 @@ export function sceneIntent(
     bands: Boolean(intent.bands),
     formation,
     canUseWiki: Boolean(countryCode && genre),
-    canUseAiWeb: Boolean(countryCode || genre),
+    canUseAiWeb: !scope.several && Boolean(countryCode || genre),
+    several: scope.several,
     key,
   };
 }

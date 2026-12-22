@@ -17,6 +17,10 @@ const PROVIDER_NAMES: Record<AiProviderId, string> = {
   ollama: 'Ollama',
   geminiKey: 'Gemini (clave)',
   gateway: 'IA de Vercel',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+  mistral: 'Mistral',
+  deepseek: 'DeepSeek',
 };
 
 /** «en 2 h 10 min», «en 3 días». */

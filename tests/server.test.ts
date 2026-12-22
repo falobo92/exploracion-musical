@@ -258,7 +258,8 @@ describe('Gemini con tu clave', () => {
     const ranked = rankModels(MODELS.models);
     expect(ranked.map((m) => m.id)).toEqual(['gemini-9.5-flash', 'gemini-9.0-flash', 'gemini-9.5-flash-lite', 'gemini-9.5-pro', 'gemini-9.6-flash-preview-11-2026']);
     expect(modelChain(ranked, 'gemini-9.5-pro')).toEqual(['gemini-9.5-pro', 'gemini-9.5-flash', 'gemini-9.0-flash']);
-    expect(modelChain(ranked, 'no-existe')[0]).toBe('gemini-9.5-flash');
+    // Sin elegir (o si ya no existe), Flash-Lite: es el que más consultas gratis permite.
+    expect(modelChain(ranked, 'no-existe')).toEqual(['gemini-9.5-flash-lite', 'gemini-9.5-flash', 'gemini-9.0-flash']);
   });
 
   it('clasifica los errores de Google', async () => {
@@ -286,7 +287,8 @@ describe('Gemini con tu clave', () => {
       if (url.includes('/models?')) return new Response(JSON.stringify(MODELS));
       generate++;
       const config = body?.generationConfig as Record<string, unknown>;
-      // El primer modelo no acepta «thinkingConfig» y después se queda sin cuota: pasa al siguiente.
+      // Flash-Lite, el predeterminado, se queda sin cuota; el siguiente además rechaza «thinkingConfig».
+      if (url.includes('gemini-9.5-flash-lite:')) return googleError(429, 'Quota exceeded');
       if (url.includes('gemini-9.5-flash:')) return config.thinkingConfig ? googleError(400, 'Unknown name "thinkingConfig"') : googleError(429, 'Quota exceeded');
       return new Response(JSON.stringify(answer(PICKS)));
     };
@@ -310,8 +312,9 @@ describe('Gemini con tu clave', () => {
     const plan = parsePicks(result.text);
     expect(plan.title).toBe('Rock andino');
     expect(plan.picks[0]).toMatchObject({ artist: 'Banda', countryCode: 'BO' });
-    expect(generate).toBe(3);
+    expect(generate).toBe(4);
     expect(calls.filter((c) => c.url.includes(':generateContent')).map((c) => c.url.split('/models/')[1].split(':')[0])).toEqual([
+      'gemini-9.5-flash-lite',
       'gemini-9.5-flash',
       'gemini-9.5-flash',
       'gemini-9.0-flash',
@@ -486,5 +489,111 @@ describe('IA web: cancelación, cortes y reintentos', () => {
     const fetch = vi.fn().mockResolvedValueOnce(new Response('{"error":"reasoning_effort is not supported"}', { status: 400 })).mockResolvedValueOnce(aiReply('ok'));
     vi.stubGlobal('fetch', fetch);
     expect((await aiRun(song, { effort: 'low' }, aiCtx)).text).toBe('ok');
+  });
+});
+
+describe('claves de Groq, OpenRouter, Mistral y DeepSeek', () => {
+  let original: typeof fetch;
+  let calls: Array<{ url: string; auth: string | null; body?: Record<string, unknown> }>;
+  let respond: (url: string, body?: Record<string, unknown>) => Response;
+  const key = 'gsk_clave_de_prueba_000000000000';
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+  const models = { data: [{ id: 'whisper-large-v3' }, { id: 'openai/gpt-oss-20b' }, { id: 'openai/gpt-oss-120b' }] };
+  const answer = '{"title":"Chicha","picks":[{"artist":"Los Mirlos","title":"Sonido amazónico"}]}';
+  const job = { task: 'picks', input: { text: 'chicha', popularity: 'any', count: 10 } };
+
+  beforeEach(() => {
+    original = globalThis.fetch;
+    calls = [];
+    globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+      const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      calls.push({ url: String(input), body, auth: new Headers(init.headers).get('authorization') });
+      return respond(String(input), body);
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = original;
+  });
+  const signedIn = async () => sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+
+  it('rechaza un proveedor desconocido sin redirigir la petición a la IA de Vercel', async () => {
+    const cookie = await signedIn();
+    const result = await request('ai/run', { cookie, body: { provider: 'desconocido', job, stream: true } });
+    expect(result.status).toBe(400);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('comprueba la clave al guardarla y nunca la devuelve', async () => {
+    const cookie = await signedIn();
+    respond = () => json({ error: { message: `Invalid API Key ${key}` } }, 401);
+    const bad = await request('ai/keys/groq', { cookie, body: { action: 'save', key } });
+    expect(bad.status).toBe(400);
+    const message = (await bad.json()).error as string;
+    expect(message).toMatch(/no aceptó tu clave/);
+    expect(message).not.toContain(key);
+    respond = () => json(models);
+    const saved = await (await request('ai/keys/groq', { cookie, body: { action: 'save', key } })).text();
+    expect(saved).not.toContain(key);
+    expect(JSON.parse(saved)).toMatchObject({ configured: true, hint: key.slice(-4), models: [{ id: 'openai/gpt-oss-120b', label: 'gpt-oss-120b' }, { id: 'openai/gpt-oss-20b' }] });
+    const status = await (await request('ai/status', { cookie })).json();
+    expect(status.keys.groq.configured).toBe(true);
+    expect(status.keys.deepseek.configured).toBe(false);
+    expect((await (await request('ai/keys/groq', { cookie, body: { action: 'remove' } })).json()).configured).toBe(false);
+  });
+
+  it('pide canciones por partes y pasa al modelo de reserva si se acaba el cupo', async () => {
+    const cookie = await signedIn();
+    respond = (url, body) => {
+      if (url.endsWith('/models')) return json(models);
+      if (body?.model === 'openai/gpt-oss-120b') return json({ error: { message: 'Rate limit' } }, 429);
+      // El de reserva no admite las opciones extra: se repite sin ellas.
+      if (body?.response_format) return json({ error: { message: 'response_format not supported' } }, 400);
+      const sse = [answer.slice(0, 20), answer.slice(20)].map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join('');
+      return new Response(`${sse}data: [DONE]\n\n`);
+    };
+    await request('ai/keys/groq', { cookie, body: { action: 'save', key } });
+    const res = await request('ai/run', { cookie, body: { provider: 'groq', job, stream: true } });
+    const text = await res.text();
+    expect(text).toContain('"delta":');
+    const result = JSON.parse(text.split('data: ').at(-1)!).result;
+    expect(result.model).toBe('openai/gpt-oss-20b');
+    expect(result.truncated).toBeUndefined();
+    expect(parsePicks(result.text).picks[0]).toMatchObject({ artist: 'Los Mirlos' });
+    const chats = calls.filter((c) => c.url.endsWith('/chat/completions'));
+    expect(chats.map((c) => c.body!.model)).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'openai/gpt-oss-20b']);
+    expect(chats.every((c) => c.url.startsWith('https://api.groq.com/') && c.auth === `Bearer ${key}`)).toBe(true);
+  });
+
+  it('termina el flujo cuando el proveedor envía DONE aunque deje abierta la conexión', async () => {
+    const cookie = await signedIn();
+    const cancel = vi.fn();
+    respond = (url) => {
+      if (url.endsWith('/models')) return json(models);
+      return new Response(new ReadableStream({
+        start(controller) {
+          const chunk = JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] });
+          controller.enqueue(new TextEncoder().encode(`data: ${chunk}\n\ndata: [DONE]\n\n`));
+        },
+        cancel,
+      }));
+    };
+    await request('ai/keys/groq', { cookie, body: { action: 'save', key } });
+    const res = await request('ai/run', { cookie, body: { provider: 'groq', job, stream: true } });
+    const payload = JSON.parse((await res.text()).split('data: ').at(-1)!);
+    expect(payload.result.text).toBe(answer);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('de OpenRouter solo usa modelos gratuitos, aunque se pida otro', async () => {
+    const cookie = await signedIn();
+    respond = (url) => {
+      if (url.endsWith('/key')) return json({ data: {} });
+      if (url.endsWith('/models')) return json({ data: [{ id: 'anthropic/claude-caro' }, { id: 'google/gemma-4-31b-it:free' }] });
+      return json({ choices: [{ message: { content: answer }, finish_reason: 'stop' }] });
+    };
+    await request('ai/keys/openrouter', { cookie, body: { action: 'save', key: 'sk-or-v1-clave-de-prueba-000000' } });
+    const res = await request('ai/run', { cookie, body: { provider: 'openrouter', job, choice: { model: 'anthropic/claude-caro' } } });
+    expect((await res.json()).model).toBe('google/gemma-4-31b-it:free');
+    expect(calls.filter((c) => c.url.endsWith('/chat/completions')).every((c) => String(c.body!.model).endsWith(':free'))).toBe(true);
   });
 });

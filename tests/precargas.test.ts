@@ -9,7 +9,7 @@ vi.mock('@/lib/cache', () => ({
   cacheGet: vi.fn(async (key: string) => cache.get(key) ?? null),
   cacheSet: vi.fn(async (key: string, v: unknown) => void cache.set(key, { v, at: 1 })),
 }));
-vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn() }));
+vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn(), measureAudience: vi.fn() }));
 vi.mock('@/hooks/useAtlas', () => ({ listeningInput: () => ({}) }));
 vi.mock('@/lib/listening', () => ({
   knownMusic: () => ({ ids: new Set<string>(), artists: new Set<string>(), names: [] }),

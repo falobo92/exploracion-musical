@@ -49,7 +49,7 @@ describe('consulta canónica', () => {
 
   it('lo que cambia el resultado cambia la consulta', () => {
     expect(keyOf('rock chileno')).not.toBe(keyOf('rock argentino'));
-    expect(keyOf('rock chileno')).not.toBe(keyOf('rock chileno', { popularity: 'any' }));
+    expect(keyOf('rock chileno')).not.toBe(keyOf('rock chileno', { popularity: 'hidden' }));
     expect(keyOf('rock chileno')).not.toBe(keyOf('rock chileno de los 80'));
     expect(keyOf('rock chileno')).not.toBe(keyOf('rock chileno sin guitarras'));
     // Un nombre propio o una región solo los conserva el texto.
@@ -64,7 +64,7 @@ describe('consulta canónica', () => {
   });
 
   it('es un JSON sin campos vacíos', () => {
-    const query = canonicalQuery({ ...EMPTY_CRITERIA, text: 'rock chileno' }, interpret('rock chileno'));
+    const query = canonicalQuery({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'rock chileno' }, interpret('rock chileno'));
     expect(query).toMatchObject({ v: 2, places: ['CL'], genres: ['rock'], popularity: 'hidden' });
     expect(query.text).toBeUndefined();
     expect(Object.values(query).every((v) => v !== undefined && !(Array.isArray(v) && !v.length))).toBe(true);

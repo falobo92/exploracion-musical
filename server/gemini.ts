@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SYSTEM_PROMPT, buildPrompt, cacheableAnswer, jobKey, schemaFor, type AiChoice, type AiJob, type AiResult } from '../src/shared/aiTasks';
+import type { KeyStatus } from '../src/shared/aiApi';
 import { AiError, ClientAbort, redactCredential, sharedAnswer } from './ai';
 import { cached, cacheKey } from './cache';
 import { kv } from './store';
@@ -27,19 +28,7 @@ export interface GeminiModel {
   hint?: string;
 }
 
-export interface GeminiStatus {
-  configured: boolean;
-  /** De dónde sale la clave: guardada en Ajustes o variable de entorno. */
-  source: 'settings' | 'env' | null;
-  /** Últimos 4 caracteres, para reconocerla. */
-  hint?: string;
-  savedAt?: number;
-  /** Modelos que tu clave puede usar, el recomendado primero. */
-  models: GeminiModel[];
-  /** Se puede guardar desde Ajustes (hay Redis). */
-  canSave: boolean;
-  error?: string;
-}
+export type GeminiStatus = KeyStatus;
 
 /* ───────────── La clave ───────────── */
 
@@ -53,7 +42,7 @@ async function storedKey(): Promise<StoredKey | null> {
 async function activeKey(): Promise<{ key: string; source: 'settings' | 'env'; savedAt?: number } | null> {
   const saved = await storedKey();
   if (saved) return { key: saved.key, source: 'settings', savedAt: saved.savedAt };
-  const env = process.env.GEMINI_API_KEY?.trim();
+  const env = kv().ownKeysOnly ? undefined : process.env.GEMINI_API_KEY?.trim();
   return env ? { key: env, source: 'env' } : null;
 }
 
@@ -240,10 +229,13 @@ async function listModels(key: string, fresh = false): Promise<GeminiModel[]> {
   );
 }
 
-/** El modelo pedido (si tu clave lo tiene) y, detrás, los de respaldo por si se acaba la cuota. */
+/**
+ * El modelo pedido (si tu clave lo tiene) y, detrás, los de respaldo por si se acaba la cuota.
+ * Sin elegir, empieza por Flash-Lite: es el que más consultas gratis permite.
+ */
 export function modelChain(models: GeminiModel[], wanted: unknown): string[] {
   const ids = models.map((m) => m.id);
-  const first = typeof wanted === 'string' && ids.includes(wanted) ? wanted : ids[0];
+  const first = typeof wanted === 'string' && ids.includes(wanted) ? wanted : (ids.find((id) => tier(id) === 1 && !preview(id)) ?? ids[0]);
   if (!first) return [];
   const backups = ids.filter((id) => id !== first && tier(id) <= 1).slice(0, 2);
   return [first, ...backups];
@@ -328,7 +320,7 @@ function generationConfig(
   task: AiJob['task'],
   schema: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  const temperature = task === 'info' ? 0.35 : task === 'picks' ? 0.5 : 0.65;
+  const temperature = task === 'info' || task === 'places' ? 0.35 : task === 'picks' ? 0.5 : 0.65;
   const config: Record<string, unknown> = { maxOutputTokens: 8192, temperature };
   if (schema) {
     config.responseMimeType = 'application/json';

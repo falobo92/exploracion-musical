@@ -25,6 +25,8 @@ interface SettingsState {
   aiWebScene: boolean;
   /** Permite enviar un resumen compacto de gustos a la IA para enriquecer la playlist «Para mí» (desactivado por defecto). */
   aiTasteSummary: boolean;
+  /** Con clave: si la IA elegida falla o agota el cupo, probar las otras gratuitas conectadas. */
+  aiBackup: boolean;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -42,6 +44,7 @@ const DEFAULTS = {
   aiChoices: {} as SettingsState['aiChoices'],
   aiWebScene: false,
   aiTasteSummary: false,
+  aiBackup: true,
 };
 
 /** Ajustes de versiones anteriores (un campo por IA) → modelo + razonamiento. */
@@ -76,6 +79,7 @@ export function migrateSettings(old: Record<string, unknown> | undefined): Parti
     aiChoices: choices,
     aiWebScene: typeof s.aiWebScene === 'boolean' ? s.aiWebScene : DEFAULTS.aiWebScene,
     aiTasteSummary: typeof s.aiTasteSummary === 'boolean' ? s.aiTasteSummary : DEFAULTS.aiTasteSummary,
+    aiBackup: typeof s.aiBackup === 'boolean' ? s.aiBackup : DEFAULTS.aiBackup,
   };
 }
 

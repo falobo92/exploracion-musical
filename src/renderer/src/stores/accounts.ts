@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { AccountsState, AccountStatus, AiProviderId, AiProviderStatus, AiStatus, ServiceId } from '@shared/types';
+import { chooseAi } from '@shared/aiDevices';
 import { bridge, errorMessage } from '@/platform/bridge';
+import { device } from '@/platform/device';
 import { useSettings } from './settings';
 import { useUi } from './ui';
 
@@ -37,13 +39,10 @@ const NAMES: Record<ServiceId, string> = { youtube: 'YouTube Music', spotify: 'S
 
 /** Quien guarde datos de un servicio se apunta aquí para borrarlos al desconectarlo (sin import circular). */
 export const onLogout = new Set<(service: ServiceId) => void>();
+let aiRefreshId = 0;
 
-/** La IA que se usará: la elegida si está lista; si no, la primera conectada. */
-export function pickAi(status: AiStatus, preferred: string): AiProviderStatus | null {
-  if (preferred === 'none') return null;
-  const usable = status.providers.filter((p) => p.installed && p.signedIn !== false);
-  return usable.find((p) => p.id === preferred) ?? usable[0] ?? null;
-}
+/** La IA que se usará: la elegida si aquí está lista; si no, la que más conviene en este aparato. */
+export const pickAi = (status: AiStatus, preferred: string): AiProviderStatus | null => chooseAi(status.providers, preferred, device);
 
 export function useActiveAi(): AiProviderStatus | null {
   const ai = useAccounts((s) => s.ai);
@@ -98,7 +97,9 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     }
   },
   refreshAi: async () => {
+    const id = ++aiRefreshId;
     const ai = await bridge.ai.status().catch(() => ({ providers: [] }) as AiStatus);
+    if (id !== aiRefreshId) return;
     set({ ai, aiChecked: true });
   },
   login: async (service) => {
@@ -163,13 +164,14 @@ export const useAccounts = create<AccountsStore>((set, get) => ({
     set({ busy: provider });
     try {
       const ai = await bridge.ai.login(provider);
+      ++aiRefreshId;
       set({ ai, aiChecked: true });
       const status = ai.providers.find((p) => p.id === provider);
       if (status?.signedIn) {
         useSettings.getState().set({ aiProvider: provider });
         useUi.getState().toast(`${status.label} conectado. Lo usaré para entender tus búsquedas.`, 'success');
       } else if (provider === 'gemini' && status?.installed && status.signedIn === null) {
-        // Antigravity no dice si hay sesión: se confirma con la primera exploración.
+        // Una versión antigua de Antigravity no dice si hay sesión: se confirma con la primera exploración.
         useSettings.getState().set({ aiProvider: provider });
         useUi.getState().toast('Entra con tu cuenta de Google en la ventana de Antigravity que se abrió. Después prueba una búsqueda.', 'info', { duration: 9000 });
       } else if (provider !== 'ollama') {

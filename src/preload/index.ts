@@ -37,7 +37,10 @@ const bridge: AtlasBridge = {
     searchPlaylists: (query, limit) => invoke('ytm.searchPlaylists', query, limit),
     playlistTracks: (id, limit) => invoke('ytm.playlistTracks', id, limit),
     radio: (videoId, limit) => invoke('ytm.radio', videoId, limit),
-    artistSongs: (artistName, limit, artistId) => invoke('ytm.artistSongs', artistName, limit, artistId),
+    artistSongs: (artistName, limit, artistId, years) => invoke('ytm.artistSongs', artistName, limit, artistId, years),
+    artists: (name) => invoke('ytm.artists', name),
+    artistPage: (name, artistId) => invoke('ytm.artistPage', name, artistId),
+    album: (id) => invoke('ytm.album', id),
     suggestions: (input) => invoke('ytm.suggestions', input),
     myPlaylists: () => invoke('ytm.myPlaylists'),
     likedSongs: (limit) => invoke('ytm.likedSongs', limit),
@@ -64,6 +67,16 @@ const bridge: AtlasBridge = {
     artists: (query) => invokeCatalog('wikidata.artists', query),
     identify: (artists) => invokeCatalog('wikidata.identify', artists),
   },
+  indie: {
+    releases: (query) => invokeCatalog('indie.releases', query),
+  },
+  crates: {
+    info: () => invoke('crates.info'),
+    dig: (query) => invoke('crates.dig', query),
+    alive: (videoId) => invoke('crates.alive', videoId),
+    past: (names) => invoke('crates.past', names),
+    discs: (name) => invoke('crates.discs', name),
+  },
   ai: {
     status: () => invoke('ai.status'),
     login: (provider) => invoke('ai.login', provider),
@@ -72,6 +85,9 @@ const bridge: AtlasBridge = {
     cancel: (streamId) => invoke('ai.cancel', streamId),
     onDelta: (listener) => subscribe(IPC.aiDelta, listener),
     limits: (provider) => invoke('ai.limits', provider),
+    keyStatus: (id) => invoke('ai.keyStatus', id),
+    saveKey: (id, key) => invoke('ai.saveKey', id, key),
+    removeKey: (id) => invoke('ai.removeKey', id),
   },
   knowledge: {
     summary: (topic, options) => invoke('knowledge.summary', topic, options),

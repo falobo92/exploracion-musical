@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, Play, RefreshCw, Share } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
-import type { Track } from '@shared/types';
+import type { Popularity, Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
-import { hasAnyFilter } from '@/lib/discovery';
+import { hasAnyFilter, POPULARITY, popularityInfo } from '@/lib/discovery';
 import { retryArtistVerification } from '@/lib/enrich';
 import { cleanStory, type ExploreNote } from '@/lib/exploreRun';
 import { formatAgo, plural } from '@/lib/format';
@@ -21,6 +21,7 @@ import { usePlayer } from '@/stores/player';
 import { setAiChoice, useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { AiLine } from '@/components/atlas/AiLine';
+import { MissingData } from './MissingData';
 import { placesOf, tracksIn, useCityOf, type ResultPlace } from '@/hooks/useSpots';
 import { listenToCity } from '@/lib/cityMusic';
 import { useLibrary } from '@/stores/library';
@@ -158,6 +159,32 @@ function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: numb
   );
 }
 
+const REACH: Record<Popularity, string> = { hidden: 'hasta 50 mil', cult: '50 mil a 1 M', any: 'sin filtro', known: 'más de 1 M' };
+
+/** Qué tan conocida se quiere la música. Se cambia aquí mismo y la búsqueda (o la lista parecida) se rehace. */
+function PopularityPick({ running }: { running: boolean }) {
+  const popularity = useExplore((s) => s.criteria.popularity);
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const choose = (id: Popularity) => {
+    const store = useExplore.getState();
+    if (id === popularity) return;
+    if (store.note?.similarTo && store.base) return void store.similar(store.base.tracks, store.base.title, id);
+    // Con una lista abierta solo se elige cómo será la parecida.
+    if (store.note?.list) return store.setCriteria({ popularity: id });
+    void store.run({ popularity: id });
+  };
+  return (
+    <div className="text-[14px]">
+      <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
+        Popularidad: <span className="font-medium text-ink">{popularityInfo(popularity).label}</span>
+        <ChevronDown size={14} aria-hidden />
+      </button>
+      <Menu anchor={anchor.current} open={open} align="start" onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
+    </div>
+  );
+}
+
 export function Results() {
   const results = useExplore((s) => s.results);
   const note = useExplore((s) => s.note);
@@ -167,7 +194,8 @@ export function Results() {
   const text = useExplore((s) => s.criteria.text);
   const popularity = useExplore((s) => s.criteria.popularity);
   const requested = useExplore((s) => s.criteria.count);
-  const canRepeat = useExplore((s) => hasAnyFilter(s.criteria));
+  const canRepeat = useExplore((s) => hasAnyFilter(s.criteria) || Boolean(s.base));
+  const base = useExplore((s) => s.base);
   const running = status === 'running';
   const title = note?.title ?? 'Exploración';
   const [sort, setSort] = useState<TrackSort>('relevance');
@@ -180,8 +208,8 @@ export function Results() {
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
   const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
   const asked = useMemo<Asked>(
-    () => ({ strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, popularity }),
-    [note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, popularity],
+    () => ({ strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
+    [note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
   );
   // El tempo casi nunca se pide: ordenar por él solo se ofrece si hay datos.
   const sorts = useMemo(() => TRACK_SORT_OPTIONS.filter((o) => !o.value.startsWith('bpm') || results.filter((t) => t.bpm).length >= 3), [results]);
@@ -190,7 +218,9 @@ export function Results() {
     if (note?.city) return void listenToCity(note.city.code, note.city.name, false);
     return void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
   };
-  const places = (note?.countries ?? []).map((c) => countryByCode(c)).filter((c) => c !== undefined);
+  // Con un continente entero, los países que de verdad salieron.
+  const named = note?.strictLabel ? results.flatMap((t) => t.countryCode ?? []) : note?.countries ?? [];
+  const places = [...new Set(named)].map((c) => countryByCode(c)).filter((c) => c !== undefined);
   const region = regionById(note?.strictRegion);
   // Se escucha en el orden en que se ve: primero lo comprobado.
   const listen = () => usePlayer.getState().playList(byTrust(displayed, asked).flatMap((g) => g.items.map((i) => displayed[i])), 0, title);
@@ -201,7 +231,7 @@ export function Results() {
   const returnToMap = () => useUi.getState().setPane('places');
   const personal = note?.forYou && !running && !results.length;
   const story = note && <Note key={note.title} note={note} />;
-  const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : 'Otras canciones';
+  const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones';
 
   return (
     <>
@@ -236,17 +266,23 @@ export function Results() {
           <div className="mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
             <Button size="lg" onClick={() => useUi.getState().openDialog('save', title, displayed)}>Guardar</Button>
-            {!running && (note?.forYou || note?.novelty || note?.city || canRepeat) && (
-              <IconButton label={again} onClick={repeat}><RefreshCw size={17} /></IconButton>
-            )}
             <IconButton ref={more} label="Ordenar y exportar" active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
             <Menu anchor={more.current} open={menu} onClose={() => setMenu(false)} items={[
               ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
               { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
             ]} />
           </div>
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+            {note?.list && base ? (
+              <Button icon={<Sparkles size={15} />} disabled={running} onClick={() => void useExplore.getState().similar(base.tracks, base.title)}>Crear una parecida</Button>
+            ) : (note?.forYou || note?.novelty || note?.city || canRepeat) && (
+              <Button icon={<RefreshCw size={15} />} disabled={running} onClick={repeat}>{again}</Button>
+            )}
+            {!note?.forYou && !note?.city && <PopularityPick running={running} />}
+          </div>
           {story}
           <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
+          {!running && <MissingData key={title} tracks={results} />}
           <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" />
           {places.length > 0 && !region && (
             <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">

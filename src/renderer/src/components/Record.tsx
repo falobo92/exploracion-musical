@@ -2,7 +2,7 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { cx } from '@/lib/cx';
 import { reducedMotion } from '@/lib/motion';
 import type { Phase } from '@/lib/playback';
-import { Artwork } from './ui';
+import { Artwork, SleevePrint } from './ui';
 
 /** 33⅓ vueltas por minuto. */
 const TURN_MS = 1800;
@@ -75,10 +75,9 @@ export function Vinyl({ src, videoId, spinning = false, label, className, childr
 
 /** La carpeta: la portada entera, con el canto y la boca por donde sale el disco. */
 export function Sleeve({ src, videoId, alt, className, children }: { src?: string; videoId?: string; alt: string; className?: string; children?: ReactNode }) {
-  const initials = alt.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
   return (
     <div className={cx('sleeve', className)}>
-      <Artwork src={src} videoId={videoId} className="size-full object-cover" fallback={<span className="grid size-full place-items-center text-[12.5px] font-medium text-ink-3">{initials}</span>} />
+      <Artwork src={src} videoId={videoId} className="size-full object-cover" fallback={<SleevePrint name={alt} id={videoId} />} />
       {children}
     </div>
   );

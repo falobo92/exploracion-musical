@@ -1,12 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, Dices, GripVertical, ListX, Save, SkipBack, SkipForward, X } from 'lucide-react';
+import { ChevronRight, Dices, GripVertical, ListX, Save, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { trackUrl } from '@/lib/export';
-import { formatViews } from '@/lib/format';
+import { formatAudience, formatViews } from '@/lib/format';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
@@ -169,6 +169,12 @@ function Queue() {
             <div className="num text-[13.5px] text-ink-3">{upcoming ? `${upcoming} por sonar` : 'No queda nada por sonar'}</div>
           </div>
           <div className="flex shrink-0">
+            <Button size="sm" variant="ghost" icon={<Sparkles size={14} />} title="Otra lista con el mismo aire, con otros artistas" onClick={() => {
+              void useExplore.getState().similar(queue, label || 'tu cola');
+              useUi.getState().setView('explore');
+            }}>
+              Crear una parecida
+            </Button>
             <IconButton size="sm" label="Guardar la cola como lista" onClick={() => useUi.getState().openDialog('save', label || 'Mi cola', queue)}>
               <Save size={15} />
             </IconButton>
@@ -210,11 +216,12 @@ function StageFoot({ current, video }: { current: Track; video: boolean }) {
   const isAd = usePlayer((s) => s.state.isAd);
   const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
   const waiting = phase === 'finding' || phase === 'loading';
+  const kbps = usePlayer((s) => s.state.kbps);
   return (
     <div className="mt-2 flex min-h-9 items-center justify-between gap-3 text-[13.5px]">
       <span className="flex min-w-0 items-center gap-2 text-ink-3" aria-live="polite">
         {waiting && <Spinner size={12} className="text-accent-text" />}
-        <span className="truncate">{phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : ''}</span>
+        <span className="truncate">{phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
       </span>
       {isAd ? null : current.kind === 'video' && hasVideo ? (
         <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Qué se ve" className="flex shrink-0 rounded-full border border-line-2 p-0.5">
@@ -269,6 +276,7 @@ function NowPlaying({ video }: { video: boolean }) {
               current.album,
               current.bpm ? `${current.bpm} BPM${current.bpmSource === 'ai' ? ' (est.)' : ''}` : undefined,
               current.views !== undefined ? `${formatViews(current.views)} reproducciones` : undefined,
+              current.audience ? `artista con ${formatAudience(current.audience)}` : undefined,
             ]
               .filter(Boolean)
               .join(', ')}

@@ -11,6 +11,13 @@ export function inYears(year: string | undefined, range: Years): boolean {
   return n >= range.from && n <= range.to;
 }
 
+/** Un período que llega de fuera (la página o la red): dos años de verdad, o nada. */
+export function cleanYears(raw: unknown): Years | undefined {
+  const { from, to } = (raw ?? {}) as Partial<Years>;
+  const ok = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1800 && (n as number) <= 2200;
+  return ok(from) && ok(to) && from <= to ? { from, to } : undefined;
+}
+
 export const yearLabel = ({ from, to }: Years) => from === to ? String(from) : `${from}–${to}`;
 
 const Y = '((?:19|20)\\d{2})';
@@ -97,12 +104,11 @@ const CULT_POP_RE = /\b(de culto|culto|cult)\b/;
 const KNOWN_POP_RE = /\b(clasic[ao]s?|conocid[ao]s?|exitos?|hits?|famos[ao]s?|populares?|mainstream|imperdibles?)\b/;
 
 /**
- * Popularidad mixta para búsquedas en texto libre (decisión del usuario 20-12-2026):
- * 'any' por defecto salvo que la frase pida explícitamente rarezas, de culto o clásicos.
+ * La popularidad es «Cualquiera» salvo que la frase pida rarezas, música de culto o clásicos
+ * (decisión del usuario, 22-12-2026).
  */
 export function inferredPopularity(input: string): Popularity {
   const text = normalize(input);
-  if (!text) return 'hidden';
   if (HIDDEN_POP_RE.test(text)) return 'hidden';
   if (CULT_POP_RE.test(text)) return 'cult';
   if (KNOWN_POP_RE.test(text)) return 'known';

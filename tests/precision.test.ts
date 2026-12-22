@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/platform/bridge', () => ({
   bridge: {
     platform: 'desktop',
+    ytm: {},
     musicbrainz: { identify: mocks.identify },
   },
   errorMessage: (e: Error) => e.message,

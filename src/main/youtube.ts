@@ -1,8 +1,9 @@
 import type { Session } from 'electron';
 import { Innertube, YTNodes } from 'youtubei.js';
+import type { Years } from '@shared/searchIntent';
 import { encodeBridgeError, type YtmSearchOptions } from '@shared/bridge';
-import type { AccountStatus, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
-import { bestThumbnail, ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions } from '@shared/ytCore';
+import type { AccountStatus, ArtistListing, ArtistPage, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
+import { bestThumbnail, ytAlbum, ytArtistPage, ytArtists, ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions } from '@shared/ytCore';
 import { cookieHeader, hasCookie } from './session';
 
 /**
@@ -182,8 +183,20 @@ export class YouTubeService {
     return this.#read('radio', (yt) => ytRadio(yt, videoId, limit));
   }
 
-  artistSongs(artistName: string, limit = 20, artistId?: string): Promise<Track[]> {
-    return this.#read('canciones del artista', (yt) => ytArtistSongs(yt, artistName, { limit, artistId }));
+  artistSongs(artistName: string, limit = 20, artistId?: string, years?: Years): Promise<Track[]> {
+    return this.#read('canciones del artista', (yt) => ytArtistSongs(yt, artistName, { limit, artistId, years }));
+  }
+
+  artists(name: string): Promise<ArtistListing[]> {
+    return name.trim() ? this.#read('buscar el artista', (yt) => ytArtists(yt, name)) : Promise.resolve([]);
+  }
+
+  artistPage(name: string, artistId?: string): Promise<ArtistPage | null> {
+    return name.trim() || artistId ? this.#read('página del artista', (yt) => ytArtistPage(yt, name, artistId)) : Promise.resolve(null);
+  }
+
+  album(id: string): Promise<Track[]> {
+    return this.#read('disco', (yt) => ytAlbum(yt, id));
   }
 
   async suggestions(input: string): Promise<string[]> {

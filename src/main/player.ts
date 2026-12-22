@@ -71,8 +71,27 @@ const STATE_SCRIPT = `(() => {
     playabilityId: (pr && pr.videoDetails && pr.videoDetails.videoId) || null,
     reason: ps ? (ps.reason || text(screen && screen.reason) || text(screen && screen.subreason) || '').slice(0, 160) : '',
     proceeded,
+    // El formato puede cambiar tras los primeros segundos, y preguntarlo cuesta: cada 5 s basta.
+    itag: (() => {
+      const id = (d && d.video_id) || '';
+      const old = window.__atlasSound;
+      if (old && old.id === id && Date.now() - old.at < 5000) return old.itag;
+      let itag = 0;
+      try { itag = Number((p.getStatsForNerds().codecs.match(/\\((\\d+)\\)(?!.*\\(\\d+\\))/) || [])[1]) || 0; } catch (e) { itag = 0; }
+      window.__atlasSound = { id, at: itag ? Date.now() : 0, itag };
+      return itag;
+    })(),
   };
 })()`;
+
+/** Kilobits por segundo de cada formato de sonido de YouTube. Los de 256 son de Premium. */
+const SOUND_KBPS: Record<number, number> = { 141: 256, 774: 256, 251: 160, 140: 128, 250: 70, 249: 50, 139: 48 };
+
+/**
+ * La página pide ella misma la calidad alta en cada canción, y solo si eres suscriptor. Al cargarlas la app
+ * hay que decirlo igual, o YouTube Music da la normal aunque pagues Premium.
+ */
+const BEST_SOUND = "aac_high: Boolean(window.ytcfg?.get?.('IS_SUBSCRIBER'))";
 
 /**
  * CSS que deja solo el vídeo, llenando la vista. YouTube Music mete el reproductor en contenedores
@@ -112,6 +131,7 @@ interface RawState {
   playabilityId?: string | null;
   reason?: string;
   proceeded?: boolean;
+  itag?: number;
 }
 
 /** Estados de YouTube que no se arreglan esperando: se avisa enseguida para probar otra versión. */
@@ -169,6 +189,8 @@ export class PlayerController {
   #volumeDirty = true;
   #volumeRetryTimer: ReturnType<typeof setTimeout> | null = null;
   #volumeRetries = 0;
+  /** El vídeo al que ya se le pidió la mejor imagen. */
+  #sharp: string | null = null;
   #reloaded = false;
   /** Desde cuándo está cargando a mitad de canción. */
   #stalledSince = 0;
@@ -225,6 +247,8 @@ export class PlayerController {
       this.#volumeRetries = 0;
       void this.#applyVideoCss();
       void this.#applyVolumeOrRetry();
+      // Para la canción que se abre con la página, que la pide la propia web.
+      void this.#exec(`window.ytcfg?.set?.('AUDIO_QUALITY', 'AUDIO_QUALITY_HIGH')`);
     });
     contents.on('render-process-gone', () => {
       this.#pageReady = false;
@@ -258,7 +282,11 @@ export class PlayerController {
       const p = document.getElementById('movie_player');
       if (!p || typeof p.loadVideoById !== 'function') return false;
       // En pausa se deja puesta sin que llegue a sonar ni a contar en tu historial.
-      p[${this.#wantPlaying ? "'loadVideoById'" : "'cueVideoById'"}]({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${start} });
+      const how = ${this.#wantPlaying ? "'load'" : "'cue'"};
+      const id = ${JSON.stringify(videoId)};
+      // «…VideoById» descarta la opción de calidad.
+      if (typeof p[how + 'VideoByPlayerVars'] === 'function') p[how + 'VideoByPlayerVars']({ video_id: id, start: ${start}, ${BEST_SOUND} });
+      else p[how + 'VideoById']({ videoId: id, startSeconds: ${start} });
       return true;
     })()`;
       const swapped = await this.#exec<boolean>(code);
@@ -282,7 +310,7 @@ export class PlayerController {
     this.#seenExpectedPlaying = false;
     this.#next = null;
     this.#warmingSince = 0;
-    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
+    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined, kbps: undefined });
     void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
   }
 
@@ -390,7 +418,7 @@ export class PlayerController {
     this.#loaded = 0;
     this.#stuckHandled = false;
     this.#seenExpectedPlaying = false;
-    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
+    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined, kbps: undefined });
 
     // Camino rápido: cambiamos de vídeo sin recargar la página.
     const swapped = await this.#swap(videoId, start, request);
@@ -419,7 +447,7 @@ export class PlayerController {
     // Antes de que la actual suene, le quitaría red a lo que estás esperando oír.
     if (!videoId || !this.#seenExpectedPlaying || videoId === this.#expectedVideoId) return;
     this.#next = null;
-    await this.#exec(`document.getElementById('movie_player')?.preloadVideoByPlayerVars?.({ videoId: ${JSON.stringify(videoId)} })`);
+    await this.#exec(`document.getElementById('movie_player')?.preloadVideoByPlayerVars?.({ video_id: ${JSON.stringify(videoId)}, start: 0, ${BEST_SOUND} })`);
   }
 
   async play(): Promise<void> {
@@ -442,7 +470,7 @@ export class PlayerController {
     this.#expectedVideoId = null;
     this.#seenExpectedPlaying = false;
     this.#next = null;
-    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
+    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined, kbps: undefined });
     await this.#exec(`document.getElementById('movie_player')?.stopVideo?.()`);
   }
 
@@ -559,6 +587,19 @@ export class PlayerController {
     });
   }
 
+  /** Con el vídeo a la vista, la mejor imagen que haya; escondido, la que YouTube elija, que no se ve. */
+  #sharpen(videoId: string): void {
+    const shown = Boolean(this.#videoRect) && this.#state.hasVideo === true;
+    const key = shown ? videoId : null;
+    if (key === this.#sharp) return;
+    this.#sharp = key;
+    void this.#exec(`(() => {
+      const p = document.getElementById('movie_player');
+      const best = ${shown} ? (p?.getAvailableQualityLevels?.() ?? [])[0] : 'auto';
+      if (best) p?.setPlaybackQualityRange?.(best, best);
+    })()`);
+  }
+
   /** La página avisó de un cambio: se mira ya, sin esperar la siguiente vuelta. */
   #pollNow(): void {
     if (this.#destroyed || !this.#view) return;
@@ -601,6 +642,7 @@ export class PlayerController {
     if (!raw.ad && matchesExpected && raw.state === 1) {
       this.#seenExpectedPlaying = true;
       if (this.#next) void this.#prepareNext();
+      this.#sharpen(currentId!);
     }
 
     // YouTube ya respondió que este vídeo no se puede reproducir: no tiene sentido esperar.
@@ -681,6 +723,7 @@ export class PlayerController {
       muted: this.#muted,
       isAd: Boolean(raw.ad),
       hasVideo: raw.ad ? true : matchesExpected ? raw.picture ?? this.#state.hasVideo : undefined,
+      kbps: raw.ad || !matchesExpected ? undefined : SOUND_KBPS[raw.itag ?? 0],
       error: status === 'error' ? raw.error ?? 'No se pudo reproducir este vídeo.' : undefined,
     });
 
@@ -796,7 +839,8 @@ export class PlayerController {
       next.isAd !== this.#state.isAd ||
       next.error !== this.#state.error ||
       next.verifying !== this.#state.verifying ||
-      next.hasVideo !== this.#state.hasVideo;
+      next.hasVideo !== this.#state.hasVideo ||
+      next.kbps !== this.#state.kbps;
     const picture = next.hasVideo !== this.#state.hasVideo;
     this.#state = next;
     if (picture) this.#layoutView();

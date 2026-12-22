@@ -1,5 +1,5 @@
-import { axesOf, project, type Camera } from '@/lib/globe';
-import { angle, type Vec } from '@/lib/worldGeometry';
+import { axesOf, project, type Camera, type MusicRoute } from '@/lib/globe';
+import type { Vec } from '@/lib/worldGeometry';
 
 /**
  * El punto del lugar que suena, el aro con el que empieza y el arco de una canción a otra, en un
@@ -30,8 +30,33 @@ export interface Scene2d {
   place?: Vec;
 }
 
-const ARC_MS = 2600;
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+const TRAIL_MS = 680;
+interface JetPosition {
+  x: number;
+  y: number;
+  heading: number;
+  opacity: number;
+}
+
+/** Cinco pulsos en la estela. El avión ocupa su propia capa sobre las etiquetas. */
+function pulseTrail(ctx: CanvasRenderingContext2D, jet: JetPosition, beat: number, color: string) {
+  ctx.save();
+  ctx.translate(jet.x, jet.y);
+  ctx.rotate(jet.heading);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = color;
+  for (let i = 0; i < 5; i++) {
+    const x = -16 - i * 3;
+    const h = 0.6 + Math.sin((i + 1) * Math.PI / 6) * (1.9 + 1.5 * Math.cos(beat - i * 1.8));
+    ctx.globalAlpha = jet.opacity * (1 - i * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(x, -h);
+    ctx.lineTo(x, h);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 const unit = ([x, y, z]: Vec): Vec => {
   const m = Math.hypot(x, y, z) || 1;
   return [x / m, y / m, z / m];
@@ -46,7 +71,7 @@ function hidden(eye: Vec, p: Vec): boolean {
 
 export function createFx() {
   let rings: Ring[] = [];
-  let arc: { from: Vec; to: Vec; born: number } | null = null;
+  let arc: MusicRoute | null = null;
 
   return {
     get alive() {
@@ -56,20 +81,20 @@ export function createFx() {
     wave(at: Vec, radius: number, now: number) {
       rings = [{ at, born: now, lasts: 1100, reach: 34 / Math.max(1, radius), power: 0.5 }];
     },
-    arc(from: Vec, to: Vec, now: number) {
-      const way = angle(from, to);
-      if (way > 0.02 && way < 3.1) arc = { from, to, born: now };
-    },
-    /** En pausa nada se mueve. */
-    still() {
+    get route() { return arc; },
+    travel(route: MusicRoute | null) { arc = route; },
+    /** Al pausar, conserva el punto de vuelo, sin mantener el bucle de animación. */
+    still(now?: number) {
+      const position = arc && now !== undefined && now < arc.end ? arc.point(arc.progress(now)) : undefined;
       rings = [];
       arc = null;
+      return position;
     },
 
     draw(ctx: CanvasRenderingContext2D, { camera, width, height, now, raise, color, core, shade, place }: Scene2d) {
       ctx.clearRect(0, 0, width, height);
       rings = rings.filter((r) => now - r.born < r.lasts);
-      if (arc && now - arc.born >= ARC_MS) arc = null;
+      if (arc && now >= arc.end + TRAIL_MS) arc = null;
       const axes = axesOf(camera);
       const at = (p: Vec) => (hidden(axes.eye, p) ? null : project(camera, axes, p));
       const path = (points: Array<Vec>) => {
@@ -109,31 +134,33 @@ export function createFx() {
         stroke(ring.power * Math.min(1, t * 6) * (1 - t) ** 1.5, 1.2);
       }
 
+      let jet: JetPosition | null = null;
       if (arc) {
-        const age = now - arc.born;
-        const head = ease(Math.min(1, age / 1250));
-        const fade = Math.max(0, Math.min(1, (ARC_MS - age) / 900));
-        const way = angle(arc.from, arc.to);
-        const high = Math.min(0.24, way * 0.17);
-        const { from, to } = arc;
+        const route = arc;
+        const head = route.progress(now);
+        const fade = Math.min(1, 1 - (now - route.end) / TRAIL_MS);
+        // La altitud se reduce al acercar el mapa. Nunca quedamos por encima de la cámara.
+        const high = Math.min(0.085, route.distance * 0.12, 70 / camera.radius);
         const point = (t: number): Vec => {
-          const r = (1.008 + Math.sin(Math.PI * t) * high) / Math.sin(way);
-          return [0, 1, 2].map((k) => (Math.sin((1 - t) * way) * from[k] + Math.sin(t * way) * to[k]) * r) as Vec;
+          const p = route.point(t);
+          const lift = Math.sin(Math.PI * t);
+          const r = 1 + lift * high + (1 - lift) * (Math.hypot(...raise(p)) - 1);
+          return [p[0] * r, p[1] * r, p[2] * r];
         };
-        // Por tramos, para que la cola se apague.
         const pieces = 12;
         for (let i = 0; i < pieces; i++) {
-          const [a, b] = [(head * i) / pieces, (head * (i + 1)) / pieces];
-          path([0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => point(a + ((b - a) * k) / 8)));
-          stroke((0.15 + 0.85 * ((i + 1) / pieces) ** 2) * fade, 1.6);
+          const a = head * i / pieces;
+          path(Array.from({ length: 7 }, (_, k) => point(a + head * k / (6 * pieces))));
+          stroke((0.22 + 0.68 * ((i + 1) / pieces) ** 2) * fade, 1.3);
         }
         const tip = at(point(head));
         if (tip && head < 1) {
-          ctx.globalAlpha = fade;
-          ctx.fillStyle = core;
-          ctx.beginPath();
-          ctx.arc(tip.x, tip.y, 2.4, 0, Math.PI * 2);
-          ctx.fill();
+          const before = project(camera, axes, point(Math.max(0, head - 0.002)));
+          const after = project(camera, axes, point(Math.min(1, head + 0.002)));
+          const heading = Math.atan2(after.y - before.y, after.x - before.x);
+          const opacity = Math.max(0, Math.min(1, (now - route.start) / 140, (route.end - now) / 170));
+          jet = { x: tip.x, y: tip.y, heading, opacity };
+          pulseTrail(ctx, jet, (now - route.start) / 125, color);
         }
       }
 
@@ -148,6 +175,7 @@ export function createFx() {
         }
       }
       ctx.globalAlpha = 1;
+      return jet;
     },
   };
 }

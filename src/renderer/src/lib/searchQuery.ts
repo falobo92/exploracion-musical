@@ -1,3 +1,4 @@
+import { placeScope } from './placeFilter';
 import type { Popularity } from '@shared/types';
 import { normalize } from '@shared/text';
 import type { Criteria } from './discovery';
@@ -16,6 +17,8 @@ export interface SearchQuery {
   text?: string;
   /** Lo elegido en el mapa. */
   map?: { country?: string; scene?: string; decade?: string };
+  /** De dónde pueden ser los artistas, si son varios países: «+BO,PE» o «-CL». */
+  area?: string;
   /** Países nombrados en la frase: la búsqueda es estricta con ellos. */
   places?: string[];
   /** Países que sugiere la frase sin exigirlos (idioma, instrumento, estilo). */
@@ -64,10 +67,12 @@ export function canonicalQuery(criteria: Criteria, interp: Interpretation | null
     scene: normalize(criteria.scene) || undefined,
     decade: criteria.decade || undefined,
   };
+  const scope = placeScope(criteria, interp);
   const query: SearchQuery = {
     v: 2,
     text: interp && needsLiteralText(interp) ? normalize(interp.text) || undefined : undefined,
     map: map.country || map.scene || map.decade ? map : undefined,
+    area: scope.filter && `${scope.filter.mode === 'only' ? '+' : '-'}${scope.filter.codes.join(',')}`,
     places: codes(interp?.places),
     countries: codes(interp?.countries),
     region: interp?.regionId,

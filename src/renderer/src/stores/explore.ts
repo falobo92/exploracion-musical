@@ -1,24 +1,28 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { ArtistCatalog, Track } from '@shared/types';
+import type { ArtistCatalog, Popularity, Track } from '@shared/types';
 import { normalize, shuffle } from '@shared/text';
 import { inRegion, regionById } from '@shared/regions';
 import { inYears, yearLabel } from '@shared/searchIntent';
 import { plausibleTags } from '@shared/genreEra';
 import { countryByCode } from '@/data/countries';
 import { errorMessage, bridge } from '@/platform/bridge';
-import { EMPTY_CRITERIA, knownFame, scopeCriteria, type Criteria } from '@/lib/discovery';
+import { describeCriteria, EMPTY_CRITERIA, hasAnyFilter, knownFame, mergeCriteria, scopeCriteria, type Criteria } from '@/lib/discovery';
 import { baseNote, cleanStory, runExploration, wikiStory, type ExploreNote } from '@/lib/exploreRun';
 import { buildForYou } from '@/lib/forYou';
-import { locateArtists } from '@/lib/enrich';
+import { locateArtists, measureAudience } from '@/lib/enrich';
 import { chooseTrackIdentity, identityKey, knownIdentities } from '@/lib/identity';
 import { interpret, type Interpretation } from '@/lib/interpret';
+import { allowedCodes, cleanFilter } from '@/lib/placeFilter';
 import { findSearch, knownTracksOf, pickFromKnown, rememberTracks, saveSearch, sceneNote, selectionIsCertain, ttlFor } from '@/lib/knowledge';
 import { sceneIntent, type ScenePlan } from '@/lib/sceneIntent';
 import { canonicalQuery, searchKey, type SearchQuery } from '@/lib/searchQuery';
-import { matchesGenre } from '@/lib/relevance';
+import { alreadyOut, leadName, pastOf } from '@/lib/past';
+import { matchesGenre, releaseFits } from '@/lib/relevance';
 import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
 import { listeningInput } from '@/hooks/useAtlas';
+import { countryByAi, withOrigins } from '@/lib/origins';
+import { similarTo } from '@/lib/similar';
 import { SCENES } from '@/data/scenes';
 import { pickAi, useAccounts } from './accounts';
 import { resolveChoice } from '@shared/aiModels';
@@ -35,6 +39,19 @@ export interface RecentSearch {
   at: number;
   uses: number;
 }
+
+/** Una búsqueda hecha: con palabras, desde el mapa o al azar. */
+export interface PastSearch {
+  key: string;
+  title: string;
+  criteria: Criteria;
+  at: number;
+  uses: number;
+  /** Canciones que encontró la última vez. */
+  found?: number;
+}
+
+const MAX_SEARCHES = 300;
 
 export type LateTrackUpdate = {
   countryCode?: string;
@@ -59,6 +76,10 @@ interface ExploreStore {
   progress: string;
   error: string | null;
   recent: RecentSearch[];
+  /** Todo lo buscado, para el historial. */
+  searches: PastSearch[];
+  /** La lista de la que parte «Otra parecida». */
+  base: { title: string; tracks: Track[] } | null;
   /** Cuántas veces se pidió «otra selección» para la búsqueda actual. */
   variant: number;
   /** Si el usuario eligió manualmente la popularidad (para no pisarla con la popularidad mixta automática). */
@@ -84,10 +105,17 @@ interface ExploreStore {
   /** Como `run`, pero espera a que dejes de cambiar filtros (una sola búsqueda por ráfaga de cambios). */
   runSoon(override?: Partial<Criteria>): void;
   forgetRecent(text: string): void;
+  forgetSearch(key: string): void;
+  restoreSearch(search: PastSearch): void;
+  clearSearches(): void;
+  /** Otra lista parecida a esta, con otros artistas y otras canciones. */
+  similar(tracks: Track[], title: string, popularity?: Popularity): Promise<void>;
   cancel(): void;
   clear(): void;
   showTracks(tracks: Track[], title: string, criteria?: Criteria): void;
   patchTrack(id: string, patch: Partial<Track>): void;
+  /** Lo mismo para varias a la vez, con un solo repintado. */
+  patchTracks(patches: ReadonlyMap<string, Partial<Track>>): void;
   /** Aplica hallazgos tardíos y descarta pistas que contradicen los filtros estrictos de la exploración. */
   applyLateFilter(updates: Record<string, LateTrackUpdate>): { removed: number };
 }
@@ -127,7 +155,7 @@ interface Request {
 }
 const requests = new Map<string, Request>();
 function describeRequest(criteria: Criteria): Request {
-  const id = JSON.stringify([criteria.text, criteria.countryCode, criteria.scene, criteria.decade, criteria.popularity]);
+  const id = JSON.stringify([criteria.text, criteria.countryCode, criteria.scene, criteria.decade, criteria.popularity, criteria.area]);
   const hit = requests.get(id);
   if (hit) return hit;
   const interp = criteria.text.trim() ? interpret(criteria.text) : null;
@@ -256,7 +284,9 @@ async function fromKnowledge(criteria: Criteria, request: Request): Promise<Cach
   const { plan, interp } = request;
   if (!knowledgeCanAnswer(plan, interp)) return null;
   const rows = await knownTracksOf(plan.countryCode);
-  const tracks = pickFromKnown(rows, {
+  const pasts = plan.released ? await pastOf(bridge, rows.map((r) => leadName(r.track))) : undefined;
+  const current = pasts ? rows.filter(({ track }) => releaseFits(track, plan.released, true) && !alreadyOut(pasts.get(leadName(track)), track, plan.released)) : rows;
+  const tracks = pickFromKnown(current, {
     country: plan.countryCode,
     genres: plan.genres,
     released: plan.released,
@@ -310,6 +340,16 @@ function rememberSearch(recent: RecentSearch[], c: Criteria): RecentSearch[] {
   return [entry, ...recent.filter((r) => normalize(r.text) !== key)].slice(0, 40);
 }
 
+const searchId = (c: Criteria) => JSON.stringify([normalize(c.text), c.countryCode, c.area ?? null, c.scene, c.decade, c.popularity]);
+
+function logSearch(searches: PastSearch[], criteria: Criteria): PastSearch[] {
+  if (!hasAnyFilter(criteria)) return searches;
+  const key = searchId(criteria);
+  const before = searches.find((s) => s.key === key);
+  const entry: PastSearch = { key, title: describeCriteria(criteria), criteria: { ...criteria }, at: Date.now(), uses: (before?.uses ?? 0) + 1, found: before?.found };
+  return [entry, ...searches.filter((s) => s.key !== key)].slice(0, MAX_SEARCHES);
+}
+
 /** Corre una exploración sin tocar la interfaz y la guarda en la caché. Se cancela con `abortBackground`. */
 function background(criteria: Criteria): Promise<CachedExploration | null> {
   const key = runKeyOf(criteria);
@@ -334,7 +374,7 @@ function pickNewDestination(base: Criteria, fixed?: string): Criteria {
   // Evita repetir el país que acaba de sonar (aún puede no figurar en tu historial).
   const code = fixed ?? nextDestinations(countryListening(listeningInput()), 3).find((c) => c !== base.countryCode) ?? Object.keys(SCENES)[0];
   const scene = shuffle(SCENES[code] ?? [])[0];
-  return { ...base, text: '', decade: '', countryCode: code, scene: scene?.label ?? '' };
+  return mergeCriteria(base, { text: '', decade: '', countryCode: code, scene: scene?.label ?? '' });
 }
 
 export const useExplore = create<ExploreStore>()(
@@ -356,8 +396,9 @@ export const useExplore = create<ExploreStore>()(
         // Lo que se preparaba en segundo plano para otra cosa deja de gastar; solo se conserva lo que esta búsqueda aprovecha.
         abortBackground(options.fresh || options.novelty ? undefined : key);
         // La búsqueda puede resolverse antes del próximo render (caché o lista guardada).
-        useUi.getState().setPane('results');
-        set({ criteria, status: 'running', progress: 'Preparando la exploración…', error: null, results: [], note: null, recent: rememberSearch(get().recent, criteria) });
+        useUi.getState().beginResults();
+        set({ criteria, status: 'running', progress: 'Preparando la exploración…', error: null, results: [], note: null, base: null, recent: rememberSearch(get().recent, criteria), searches: logSearch(get().searches, criteria) });
+        const counted = (found: number) => set({ searches: get().searches.map((s) => (s.key === searchId(criteria) ? { ...s, found } : s)) });
 
         // 1) Lo ya guardado (la misma consulta, o la escena con canciones comprobadas) o lo que se estaba preparando: al instante.
         if (!options.fresh) {
@@ -372,6 +413,7 @@ export const useExplore = create<ExploreStore>()(
             if (result?.tracks.length) {
               const note = { ...result.note, novelty: options.novelty || result.note.novelty };
               set({ results: result.tracks, note, status: 'done', progress: '' });
+              counted(result.tracks.length);
               // Una selección guardada con algo sin comprobar se vuelve a guardar cuando la verificación termina.
               const display = { criteria, save: !note.knowledge && !(note.cachedAt && selectionIsCertain(result.tracks)) };
               shown = display;
@@ -381,6 +423,7 @@ export const useExplore = create<ExploreStore>()(
                 });
               }
               locateArtists(result.tracks);
+              void measureAudience(result.tracks);
               controller = null;
               return;
             }
@@ -403,6 +446,7 @@ export const useExplore = create<ExploreStore>()(
           });
           if (!live()) return;
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
+          counted(tracks.length);
           if (tracks.length === 0) set({
             error: note.strictGenres?.length
               ? 'No encontré canciones de artistas de esta escena que cumplan los filtros elegidos. Puedes reintentar la exploración o cambiar la popularidad o época.'
@@ -415,6 +459,7 @@ export const useExplore = create<ExploreStore>()(
             void keepVerified(criteria, tracks, note, save);
           }
           locateArtists(tracks);
+          void measureAudience(tracks);
         } catch (error) {
           if (!live()) return;
           const message = errorMessage(error);
@@ -433,16 +478,18 @@ export const useExplore = create<ExploreStore>()(
         progress: '',
         error: null,
         recent: [],
+        searches: [],
+        base: null,
         variant: 0,
         popularityPinned: false,
         setCriteria: (patch, options) =>
           set({
-            criteria: { ...get().criteria, ...patch },
+            criteria: mergeCriteria(get().criteria, patch),
             ...(options?.pinPopularity !== undefined ? { popularityPinned: options.pinPopularity } : {}),
           }),
 
         run: async (override, options) => {
-          const criteria = { ...get().criteria, ...override };
+          const criteria = mergeCriteria(get().criteria, override);
           if (!options?.fresh) set({ variant: 0 });
           await execute(criteria, { fresh: options?.fresh });
         },
@@ -450,6 +497,8 @@ export const useExplore = create<ExploreStore>()(
         again: async () => {
           set({ variant: get().variant + 1 });
           if (get().note?.forYou) return get().forYou();
+          const from = get().base;
+          if (from) return get().similar(from.tracks, from.title);
           if (get().note?.novelty) return get().discoverNew();
           // Otra selección: sin los artistas que acaban de salir.
           const shown = [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60);
@@ -458,22 +507,23 @@ export const useExplore = create<ExploreStore>()(
 
         surprise: async () => {
           const base = get().criteria;
-          const c = get().popularityPinned ? base : { ...base, popularity: 'hidden' as const };
+          const c = get().popularityPinned ? base : { ...base, popularity: 'any' as const };
           // Con IA: ella elige una escena rara de cualquier lugar (punk escocés, rap japonés…).
-          if (pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider) && !c.countryCode) {
+          if (pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider) && !c.countryCode && !c.area) {
             set({ variant: 0 });
             await execute({ ...c, text: '', scene: '', countryCode: '', decade: '' }, { fresh: true, surprise: true });
             return;
           }
-          const codes = Object.keys(SCENES);
-          const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0];
+          const allowed = c.area && allowedCodes(c.area);
+          const codes = Object.keys(SCENES).filter((x) => !allowed || allowed.includes(x));
+          const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0] ?? shuffle(allowed ?? [])[0];
           const scene = shuffle(SCENES[code] ?? [])[0];
           await get().run({ text: '', countryCode: code, scene: scene?.label ?? '', popularity: c.popularity });
         },
 
         discoverNew: async (countryCode) => {
           const raw = get().criteria;
-          const base = get().popularityPinned ? raw : { ...raw, popularity: 'hidden' as const };
+          const base = get().popularityPinned ? raw : { ...raw, popularity: 'any' as const };
           const ready = !countryCode && nextNew && nextNew.popularity === base.popularity && nextNew.count === base.count ? nextNew : null;
           if (!countryCode) nextNew = null;
           const criteria = ready ?? pickNewDestination(base, countryCode);
@@ -492,7 +542,7 @@ export const useExplore = create<ExploreStore>()(
           const live = () => controller === local;
           const criteria = get().criteria;
           const allowAi = useSettings.getState().aiTasteSummary;
-          useUi.getState().setPane('results');
+          useUi.getState().beginResults();
           set({
             status: 'running',
             progress: 'Preparando tu playlist «Para mí»…',
@@ -508,6 +558,7 @@ export const useExplore = create<ExploreStore>()(
               countries: [],
               forYou: true,
             },
+            base: null,
           });
           try {
             const res = await buildForYou({
@@ -544,7 +595,10 @@ export const useExplore = create<ExploreStore>()(
                 ? 'Escucha algunas canciones o guarda favoritas primero para que pueda armar tu playlist «Para mí».'
                 : null,
             });
-            if (res.tracks.length) locateArtists(res.tracks);
+            if (res.tracks.length) {
+              locateArtists(res.tracks);
+              void measureAudience(res.tracks);
+            }
           } catch (error) {
             if (!live()) return;
             const message = errorMessage(error);
@@ -555,12 +609,62 @@ export const useExplore = create<ExploreStore>()(
           }
         },
 
+        similar: async (tracks, title, popularity) => {
+          // Si se pide otra vez sobre la misma lista, tampoco se repite lo que acaba de salir.
+          const shown = get().note?.similarTo === title ? get().results : [];
+          // La popularidad elegida vale para esta lista; con otra se vuelve a «Cualquiera».
+          const sameList = get().note?.similarTo === title || (get().note?.list && get().base?.title === title);
+          const criteria: Criteria = { ...EMPTY_CRITERIA, count: get().criteria.count, popularity: popularity ?? (sameList ? get().criteria.popularity : 'any') };
+          runId++;
+          controller?.abort();
+          cancelPendingRun();
+          abortBackground();
+          forgetShown();
+          const local = new AbortController();
+          controller = local;
+          const live = () => controller === local;
+          const note: ExploreNote = {
+            title: `Parecida a ${title}`,
+            interpretation: 'Otros artistas y otras canciones que van bien con esa lista.',
+            chips: [], story: '', storyStatus: 'none', method: '', countries: [], similarTo: title,
+          };
+          useUi.getState().beginResults();
+          set({ criteria, base: { title, tracks }, status: 'running', progress: 'Escuchando la lista…', error: null, results: [], note });
+          try {
+            const res = await similarTo({
+              bridge, base: tracks, shown, count: criteria.count, popularity: criteria.popularity, signal: local.signal,
+              onProgress: (progress) => live() && set({ progress }),
+              onPartial: (partial) => live() && set({ results: partial }),
+            });
+            if (!live()) return;
+            set({
+              results: res.tracks, status: 'done', progress: '',
+              note: { ...note, method: res.tracks.length ? `Sale de lo que YouTube Music relaciona con ${res.seeds.length} artistas de la lista (${res.seeds.slice(0, 5).join(', ')}${res.seeds.length > 5 ? '…' : ''}). No repite ninguno de sus artistas.` : '' },
+              error: res.tracks.length ? null : criteria.popularity === 'any' ? 'YouTube Music no relaciona nada con esta lista.' : 'No encontré artistas afines con esa popularidad. Prueba con «Cualquiera».',
+            });
+            locateArtists(res.tracks);
+            void measureAudience(res.tracks);
+          } catch (error) {
+            if (!live()) return;
+            const message = errorMessage(error);
+            set({ status: 'error', error: message, progress: '' });
+            useUi.getState().toast(message, 'error');
+          } finally {
+            if (live()) controller = null;
+          }
+        },
+
+        forgetSearch: (key) => set({ searches: get().searches.filter((s) => s.key !== key) }),
+        restoreSearch: (search) => set({ searches: [...get().searches.filter((s) => s.key !== search.key), search].sort((a, b) => b.at - a.at) }),
+        // Las sugerencias del buscador salen de lo mismo: se borra todo.
+        clearSearches: () => set({ searches: [], recent: [] }),
+
         prepareNew: () => {
           if (!nextNew) nextNew = pickNewDestination(get().criteria);
         },
 
         prefetch: (override, options) => {
-          const criteria = { ...get().criteria, ...override };
+          const criteria = mergeCriteria(get().criteria, override);
           const key = runKeyOf(criteria);
           if (prefetching.has(key) || prefetching.size >= 2 || get().status === 'running') return;
           // Sin `run`, solo lo guardado en este equipo: si no hay nada, no se hace nada.
@@ -601,29 +705,35 @@ export const useExplore = create<ExploreStore>()(
           abortBackground();
           forgetShown();
           useUi.getState().setPane('places');
-          set({ results: [], note: null, status: 'idle', progress: '', error: null, criteria: { ...get().criteria, text: '', scene: '' } });
+          set({ results: [], note: null, base: null, status: 'idle', progress: '', error: null, criteria: { ...get().criteria, text: '', scene: '' } });
         },
 
         showTracks: (tracks, title, criteria) => {
+          const placed = withOrigins(tracks);
           runId++;
           controller?.abort();
           controller = null;
-          useUi.getState().setPane('results');
+          useUi.getState().beginResults();
           cancelPendingRun();
           abortBackground();
           forgetShown();
           set({
-            results: tracks,
+            results: placed,
             status: 'done',
             error: null,
             progress: '',
-            note: { title, interpretation: '', chips: [], story: '', storyStatus: 'none', method: '', countries: [] },
-            ...(criteria ? { criteria: { ...EMPTY_CRITERIA, ...criteria } } : {}),
+            note: { title, interpretation: '', chips: [], story: '', storyStatus: 'none', method: '', countries: [], ...(criteria ? {} : { list: true }) },
+            // Una lista no tiene filtros: los de la búsqueda anterior no dicen nada de ella.
+            base: criteria ? null : { title, tracks },
+            criteria: criteria ? { ...EMPTY_CRITERIA, ...criteria } : { ...EMPTY_CRITERIA, count: get().criteria.count },
           });
-          locateArtists(tracks);
+          // Una lista tuya puede traer cien artistas: se miran todos.
+          locateArtists(placed, 200);
         },
 
         patchTrack: (id, patch) => set({ results: get().results.map((t) => (t.id === id ? { ...t, ...patch } : t)) }),
+
+        patchTracks: (patches) => set({ results: get().results.map((t) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t)) }),
 
         applyLateFilter: (updates) => {
           const current = get().results;
@@ -662,14 +772,14 @@ export const useExplore = create<ExploreStore>()(
               changed = true;
               continue;
             }
-            if (info.genreTags?.length && strictGenres && !matchesGenre(info.genreTags, strictGenres) &&
+            if (info.genreTags?.length && strictGenres && !note?.abroad && !t.titleSays && !matchesGenre(info.genreTags, strictGenres) &&
               !(t.genreSource === 'wikipedia' && info.aboutSource === 'wikidata')) {
               removedByGenre++;
               changed = true;
               continue;
             }
             const patch: Partial<Track> = {};
-            if (info.countryCode && (!t.countryCode || t.countryUnchecked)) {
+            if (info.countryCode && (!t.countryCode || t.countryUnchecked || countryByAi(t))) {
               patch.countryCode = info.countryCode;
               patch.countrySource = info.countrySource ?? (info.about ? 'musicbrainz' : t.countrySource);
               // Saber que es británico no basta si se pidió Escocia.
@@ -706,7 +816,7 @@ export const useExplore = create<ExploreStore>()(
             const droppedExamples = [...new Set([...(note.droppedExamples ?? []), ...droppedCountryArtists.values()])].slice(0, 4);
             let selection = note.selection ?? '';
             if (strictCountries) {
-              const where = region?.label ?? strictCountries.map((c) => countryByCode(c)?.name ?? c).join(' y ');
+              const where = region?.label ?? note.strictLabel ?? strictCountries.map((c) => countryByCode(c)?.name ?? c).join(' y ');
               const sure = nextResults.filter((t) => !t.countryUnchecked && strictCountries.includes(t.countryCode ?? '')).length;
               const summary = `${sure} de ${nextResults.length} artistas con origen comprobado en ${where}.`;
               const pattern = /^\d+ de \d+ artistas (?:tienen su origen en .+ comprobado en (?:MusicBrainz|Wikidata|los catálogos)(?: y (?:MusicBrainz|Wikidata))?|con origen comprobado en .+)\./;
@@ -745,13 +855,18 @@ export const useExplore = create<ExploreStore>()(
     },
     {
       name: 'atlas.explore.v3',
-      version: 2,
+      version: 3,
       // Conservar filtros e historial, sin restaurar una lista o un error de la versión anterior.
-      migrate: (persisted) => ({ ...(persisted as ExploreStore), results: [], note: null }),
-      partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 80), note: s.note && storable(s.note), recent: s.recent }),
+      migrate: (persisted) => {
+        const p = persisted as ExploreStore;
+        // El historial empieza con las búsquedas que ya se recordaban.
+        const searches = (p.recent ?? []).map((r): PastSearch => ({ key: searchId({ ...EMPTY_CRITERIA, ...r.criteria }), title: describeCriteria({ ...EMPTY_CRITERIA, ...r.criteria }), criteria: { ...EMPTY_CRITERIA, ...r.criteria }, at: r.at, uses: r.uses }));
+        return { ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria, popularity: 'any' as const }, searches: [...new Map(searches.reverse().map((s) => [s.key, s])).values()].reverse(), results: [], note: null };
+      },
+      partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 200), note: s.note && storable(s.note), recent: s.recent, searches: s.searches, base: s.base && { ...s.base, tracks: s.base.tracks.slice(0, 200) } }),
       merge: (persisted, current) => {
         const p = persisted as Partial<ExploreStore>;
-        return { ...current, ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria }, recent: p.recent ?? [], status: p.results?.length ? 'done' : 'idle' };
+        return { ...current, ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria, area: cleanFilter(p.criteria?.area) }, recent: p.recent ?? [], searches: p.searches ?? [], base: p.base ?? null, status: p.results?.length ? 'done' : 'idle' };
       },
     },
   ),

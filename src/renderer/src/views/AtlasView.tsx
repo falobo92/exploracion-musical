@@ -32,7 +32,7 @@ export function AtlasView() {
   const mobile = useIsMobile();
   const { height } = useWindowSize();
   const showing = (status !== 'idle' || found > 0) && pane === 'results';
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLElement>(null);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
@@ -43,18 +43,21 @@ export function AtlasView() {
   }, [showing, place]);
 
   return (
-    <section
-      aria-label="Buscar y explorar"
-      className={cx('pointer-events-none flex h-full flex-col', !mobile && 'w-[calc(var(--column)+48px)]')}
+    <div
+      className={cx('atlas-column pointer-events-none flex h-full flex-col', !mobile && 'w-[calc(var(--column)+48px)]')}
       style={mobile ? { paddingTop: phoneGlobe(height, showing) - 72 } : undefined}
     >
-      <div
+      <section
         ref={scroller}
+        aria-label="Buscar y explorar"
+        tabIndex={0}
         data-scroll
-        className={cx('fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto pb-10', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}
+        onScroll={(e) => e.currentTarget.setAttribute('data-scrolling', '')}
+        onScrollEnd={(e) => e.currentTarget.removeAttribute('data-scrolling')}
+        className={cx('fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto scroll-pt-6 scroll-pb-10 pb-10 focus-visible:outline-offset-[-3px]', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}
       >
         {showing ? <Results /> : <><BackToResults /><Places /></>}
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }

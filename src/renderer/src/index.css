@@ -322,13 +322,44 @@
     background: linear-gradient(to bottom, var(--paper) 0, color-mix(in srgb, var(--paper) 72%, transparent) 55%, transparent 100%);
   }
   /* El texto se desvanece al llegar al borde, sin una raya que lo corte. */
+  /* Se mantiene el desplazamiento nativo, incluido el arrastre del indicador. */
   .fade-y {
+    overscroll-behavior-y: contain;
     scrollbar-color: transparent transparent;
-    mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 22px), transparent 100%);
+    mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 calc(100% - 22px), transparent 100%);
   }
-
-  .fade-y:hover {
-    scrollbar-color: var(--line-2) transparent;
+  .fade-y:is([data-scrolling], :focus-visible) {
+    scrollbar-color: var(--ink-3) transparent;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    @media (pointer: fine) and (forced-colors: none) {
+      .fade-y, .fade-y:is([data-scrolling], :focus-visible) {
+        scrollbar-width: auto;
+        scrollbar-color: auto;
+      }
+      .fade-y::-webkit-scrollbar { width: 12px; }
+      .fade-y::-webkit-scrollbar-track { margin-block: 24px; }
+      .fade-y::-webkit-scrollbar-thumb {
+        border: 4px solid transparent;
+        border-radius: 12px;
+        background: transparent;
+        background-clip: padding-box;
+      }
+      .fade-y:is([data-scrolling], :focus-visible)::-webkit-scrollbar-thumb,
+      .fade-y::-webkit-scrollbar-thumb:hover {
+        background-color: color-mix(in srgb, var(--ink-3) 50%, transparent);
+      }
+      .fade-y::-webkit-scrollbar-thumb:active {
+        background-color: var(--accent);
+      }
+    }
+  }
+  @media (forced-colors: active) {
+    .fade-y, .fade-y:is([data-scrolling], :focus-visible) {
+      mask-image: none;
+      scrollbar-color: auto;
+      scrollbar-width: auto;
+    }
   }
 
   /* Nombres de lugar y títulos de página: el eje de ancho, apretado. */

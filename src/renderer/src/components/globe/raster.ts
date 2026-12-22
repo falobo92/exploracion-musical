@@ -10,14 +10,28 @@ import { turn } from '@/lib/worldGeometry';
 type Polygon = Position[][];
 type Ring = Array<[number, number]>;
 
-/** Un anillo en casillas. Los que cruzan el antimeridiano se siguen de largo (salvo el borde del polo). */
+/** Un anillo en casillas. Los que cruzan el antimeridiano se siguen de largo. */
 function unroll(ring: Position[], width: number, height: number): Ring {
   let last = ring[0][0];
-  return ring.map(([lng, lat]) => {
-    last = Math.abs(lat) > 89 ? lng : last + turn(lng, last);
+  const points: Ring = ring.map(([lng, lat]) => {
+    last += turn(lng, last);
     return [((last + 180) / 360) * width, ((90 - lat) / 180) * height];
   });
+  const start = points[0];
+  const end = points[points.length - 1];
+  // Al rodear un polo, el primer y el último punto se separan una vuelta entera
+  // en el plano. Se cierra por el borde correspondiente, no a través del continente.
+  if (Math.abs(end[0] - start[0]) > width / 2) {
+    const pole = ring.reduce((sum, [, lat]) => sum + lat, 0) > 0 ? 0 : height;
+    points.push([end[0], pole], [start[0], pole]);
+  }
+  return points;
 }
+
+/** Natural Earth puede representar el continente polar como un borde degenerado
+ * en el polo y un segundo anillo con su costa, que es el contorno a rellenar. */
+const poleBoundary = (ring: Position[]) =>
+  ring.every(([, lat]) => Math.abs(lat) > 89.99 && Math.sign(lat) === Math.sign(ring[0][1]));
 
 /** Líneas de barrido por fila. En horizontal la cobertura es exacta. */
 const SUB = 4;
@@ -73,7 +87,8 @@ export function* rasterLand(shapes: Array<{ polygons: Polygon[] }>, width: numbe
   };
   for (const shape of shapes) {
     for (const polygon of shape.polygons) {
-      const rings = polygon.map((ring) => unroll(ring, width, height));
+      const boundary = polygon.length > 1 && poleBoundary(polygon[0]) ? polygon.slice(1) : polygon;
+      const rings = boundary.map((ring) => unroll(ring, width, height));
       cover(rings, height, put);
       const dot = speck(rings[0]);
       if (dot) cover([dot], height, put);

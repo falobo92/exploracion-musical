@@ -1,11 +1,12 @@
 import { cityName } from '@shared/cities';
 import type { AtlasBridge } from '@shared/bridge';
-import type { AccountsState, AiPick, ArtistIdentity, ArtistLookup, MusicBrainzArtist, MusicBrainzRecording, Popularity, Track } from '@shared/types';
+import type { AccountsState, AiPick, ArtistIdentity, Audience, ArtistLookup, MusicBrainzArtist, MusicBrainzRecording, Popularity, Track } from '@shared/types';
 import type { PicksMeta } from '@shared/aiTasks';
 import { normalize, overlap, shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { SCENES, type Scene } from '@/data/scenes';
-import { interpret, type Interpretation } from './interpret';
+import { interpret, namesCountry, type Interpretation } from './interpret';
+import { describeCodes, describeFilter, ofPlace, placeScope, samplePlaces, type PlaceFilter, type PlaceScope } from './placeFilter';
 import { bestRecording, leadArtist, sameArtist, songKey, spotifyTrackQuery, titleKey } from '@shared/trackMatch';
 import { inRegion, regionById } from '@shared/regions';
 import { yearLabel } from '@shared/searchIntent';
@@ -15,7 +16,10 @@ import { IDENTIFY_BATCH, artistLookupKey } from '@shared/musicbrainz';
 import { decodeBridgeError } from '@shared/bridge';
 import { asksForCovers, avoids, excludesSound, isSingleTrack, isUsefulList, listFitsExclusion, looksLikeChannel, type SongRules } from './quality';
 import { rankTracks } from './ranking';
+import { ageOf, alreadyOut, leadName, pastOf } from './past';
 import { genreFit, genreStrength, matchesGenre, relevance, releaseFits } from './relevance';
+import { crateArtists } from './crates';
+import { bringsSong, indieArtists, indieCovers, indieSong } from './indie';
 import { sceneIntent } from './sceneIntent';
 import { artistReferences, chooseIdentity, chooseTrackIdentity as chooseCatalogTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
@@ -27,10 +31,13 @@ import { artistReferences, chooseIdentity, chooseTrackIdentity as chooseCatalogT
  *  1. YouTube Music (con tu sesión): búsquedas y listas armadas por personas.
  *  2. El catálogo de artistas que trae la app (Wikidata), al instante; MusicBrainz y Wikidata en vivo
  *     lo completan. Artistas reales del país/estilo/época → su canción en YouTube Music.
- *  3. Tu IA (si conectaste Claude, ChatGPT, Gemini u Ollama): canciones concretas, que se buscan
+ *  3. Bandcamp: lo que publican por su cuenta las bandas nuevas o ignoradas por los catálogos.
+ *     Discogs (solo escritorio, en este equipo): discos de cualquier época, con sus canciones.
+ *  4. Tu IA (si conectaste Claude, ChatGPT, Gemini u Ollama): canciones concretas, que se buscan
  *     en YouTube Music una a una mientras la IA las escribe. Con IA, sus canciones van primero y
  *     lo demás solo completa.
- * Al final se filtra por popularidad usando las reproducciones que informa YouTube.
+ * Al final se filtra por popularidad: las reproducciones de la canción y el público del artista
+ * (oyentes al mes o suscriptores) que informa YouTube Music.
  */
 
 export interface Criteria {
@@ -38,6 +45,8 @@ export interface Criteria {
   text: string;
   /** Lugar elegido (ISO alfa-2). */
   countryCode: string;
+  /** Varios países, continentes o «todos menos…». Si está, `countryCode` va vacío. */
+  area?: PlaceFilter;
   /** Escena concreta del país (etiqueta de `SCENES`). */
   scene: string;
   /** Década ("1970"). */
@@ -51,7 +60,7 @@ export const EMPTY_CRITERIA: Criteria = {
   countryCode: '',
   scene: '',
   decade: '',
-  popularity: 'hidden',
+  popularity: 'any',
   count: 20,
 };
 
@@ -67,7 +76,7 @@ export function popularityInfo(id: Popularity) {
 }
 
 export function hasAnyFilter(c: Criteria): boolean {
-  return Boolean(c.text.trim() || c.countryCode || c.scene || c.decade);
+  return Boolean(c.text.trim() || c.countryCode || c.area || c.scene || c.decade);
 }
 
 /** Título corto de una exploración, para listas guardadas y el historial. */
@@ -77,6 +86,7 @@ export function describeCriteria(c: Criteria): string {
   const country = countryByCode(c.countryCode);
   if (c.scene && country) parts.push(`${c.scene}, ${country.name}`);
   else if (country) parts.push(country.name);
+  else if (c.area) parts.push(describeFilter(c.area));
   if (c.decade) parts.push(`años ${c.decade.slice(2)}`);
   return parts.join(', ') || 'Sorpresa del mundo';
 }
@@ -93,20 +103,38 @@ export function artistKeyOf(artist: string): string {
   return artistLookupKey(artist);
 }
 
+/** Aplica un cambio: elegir un país (o quitarlo) reemplaza la selección de varios, y al revés. */
+export function mergeCriteria(base: Criteria, patch: Partial<Criteria> | undefined): Criteria {
+  const next = { ...base, ...patch };
+  if (patch && 'area' in patch && patch.area) return { ...next, countryCode: '', scene: '' };
+  if (patch && 'countryCode' in patch && !('area' in patch)) delete next.area;
+  return next;
+}
+
 /**
  * Un nombre escrito («Mauricio Redolés», «Georgia on my mind») manda: el país, la escena o la década
  * que quedaron marcados en el mapa no lo filtran.
  */
 export function scopeCriteria(c: Criteria, interp: Interpretation | null): Criteria {
-  return interp?.free && (c.countryCode || c.scene || c.decade) ? { ...c, countryCode: '', scene: '', decade: '' } : c;
+  if (interp?.free && !interp.area && (c.countryCode || c.area || c.scene || c.decade)) return { ...c, countryCode: '', scene: '', decade: '', area: undefined };
+  // «Rock africano» con un país marcado antes en el mapa: manda la frase.
+  return interp?.area && (c.countryCode || c.scene) ? { ...c, countryCode: '', scene: '' } : c;
 }
+
+/**
+ * El público del artista llevado a la escala de reproducciones de los niveles. Quien reúne 40 mil oyentes
+ * al mes ronda las 800 mil reproducciones en lo más escuchado; YouTube Music muestra unas cuatro veces
+ * más oyentes que suscriptores (Los Bunkers: 3,1 M y 790 mil; Candelabro: 70 mil y 18 mil).
+ */
+export const audienceViews = (a: Audience): number => (a.kind === 'monthly' ? a.count : a.count * 4) * 20;
 
 function artistViews(tracks: Track[], fame?: Map<string, number>): Map<string, number> {
   const max = new Map([...(fame ?? [])].filter(([, views]) => views >= 0));
   for (const t of tracks) {
-    if (t.views === undefined) continue;
+    const known = Math.max(t.views ?? -1, t.audience ? audienceViews(t.audience) : -1);
+    if (known < 0) continue;
     const key = artistKeyOf(t.artist);
-    max.set(key, Math.max(max.get(key) ?? t.views, t.views));
+    max.set(key, Math.max(max.get(key) ?? known, known));
   }
   return max;
 }
@@ -177,21 +205,20 @@ async function trackForArtist(bridge: AtlasBridge, artist: Pick<ArtistIdentity, 
     (!artist.youtubeIds?.length || !r.artistId || artist.youtubeIds.includes(r.artistId)))) ?? null;
 }
 
-/** Popularidad del artista a partir de sus vídeos de YouTube. */
-const FAME_KEY = 'atlas.fame.v1';
+/** Popularidad del artista. La versión 1 miraba el vídeo más visto con su nombre, aunque fuera de otro. */
+const FAME_KEY = 'atlas.fame.v2';
 const FAME_MAX = 3000;
 const FAME_RETRY_MS = 14 * 24 * 60 * 60_000;
-type FameEntry = { views: number; checkedAt: number };
+type FameEntry = { views: number; checkedAt: number; audience?: Audience };
 const fameCache: Map<string, FameEntry> = (() => {
   const cache = new Map<string, FameEntry>();
   try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('atlas.fame.v1');
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FAME_KEY) : null;
     const entries = raw ? JSON.parse(raw) as Array<[string, FameEntry | number]> : [];
     for (const [key, entry] of entries.slice(-FAME_MAX)) {
-      // Las entradas antiguas sin fecha se conservan solo si tienen visitas positivas.
-      if (typeof entry === 'number') {
-        if (entry > 0) cache.set(key, { views: entry, checkedAt: Date.now() });
-      } else if (entry && Number.isFinite(entry.views) && Number.isFinite(entry.checkedAt)) {
+      if (typeof entry === 'number') continue;
+      if (entry && Number.isFinite(entry.views) && Number.isFinite(entry.checkedAt)) {
         if (entry.views > 0 || Date.now() - entry.checkedAt < FAME_RETRY_MS) cache.set(key, entry);
       }
     }
@@ -233,18 +260,41 @@ function cachedFame(key: string): number | undefined {
   return entry.views;
 }
 
-/** Lo que ya se sabe de la fama de un artista (máximo de reproducciones de sus vídeos), sin consultar nada. */
+/** Lo que ya se sabe de la fama de un artista, en la escala de reproducciones, sin consultar nada. */
 export function knownFame(artist: string): number | undefined {
   const views = cachedFame(artistKeyOf(artist));
   return views !== undefined && views >= 0 ? views : undefined;
 }
 
+/** El público de un artista que ya se consultó en este equipo. */
+export function knownAudience(artist: string): Audience | undefined {
+  return fameCache.get(artistKeyOf(artist))?.audience;
+}
+
+/** Su ficha en YouTube Music: por canal si se sabe cuál es; si no, por nombre, cuando nadie más lo lleva. */
+async function audienceOf(bridge: AtlasBridge, name: string, channel?: string): Promise<Audience | null | undefined> {
+  if (!bridge.ytm.artists) return undefined;
+  const list = await bridge.ytm.artists(name).catch(() => null);
+  if (!list) return null;
+  const same = list.filter((a) => artistKeyOf(a.name) === artistKeyOf(name));
+  const linked = channel ? list.find((a) => a.id === channel) : undefined;
+  if (linked) return linked.audience;
+  const heard = same.filter((a) => a.audience && a.audience.count >= 1000);
+  return heard.length > 1 ? undefined : (heard[0] ?? same[0])?.audience;
+}
+
+/**
+ * Cuánta gente escucha a cada artista. Manda la cifra que YouTube Music publica del artista; solo si no la
+ * da se estima con su vídeo más visto.
+ */
 export async function probeArtistFame(
   bridge: AtlasBridge,
   artists: string[],
   signal?: AbortSignal,
   /** Se va llenando a medida que llegan las respuestas: si se corta por tiempo, lo ya sabido sirve. */
   fame = new Map<string, number>(),
+  /** Canal de YouTube Music de cada artista, por clave: distingue a dos con el mismo nombre. */
+  channels?: ReadonlyMap<string, { youtubeId?: string }>,
 ): Promise<Map<string, number>> {
   const todo: string[] = [];
   const seen = new Set<string>();
@@ -260,9 +310,17 @@ export async function probeArtistFame(
     todo,
     6,
     async (name) => {
+      const key = artistLookupKey(name);
+      const audience = await audienceOf(bridge, name, channels?.get(key)?.youtubeId);
+      if (signal?.aborted) return;
+      if (audience) {
+        const views = audienceViews(audience);
+        rememberFame(key, { views, checkedAt: Date.now(), audience });
+        fame.set(key, views);
+        return;
+      }
       const found = await bridge.ytm.search(name, { limit: 8, kinds: ['video'] }).catch(() => undefined);
       if (!found || signal?.aborted) return;
-      const key = artistLookupKey(name);
       // Suyo: mismo artista, o su nombre como palabra en el título de un vídeo («Kudai - Sin despertar»).
       // Un nombre corto («Sol», «Luna») en un título no prueba nada.
       const inTitle = (title: string) => key.length >= 4 && ` ${normalize(title).replace(/[^\p{L}\p{N}]+/gu, ' ')} `.includes(` ${key} `);
@@ -342,8 +400,31 @@ export function namesOtherCountry(title: string, wanted: string[]): boolean {
   return places.length > 0 && !places.some((code) => wanted.includes(code));
 }
 
+/** Varios países: la frase tal cual y, además, país por país, para que no gane siempre el más grande. */
+function planAcross(c: Criteria, interp: Interpretation | null, random: () => number, scope: PlaceScope): Target[] {
+  const dated = interp?.intent?.released || interp?.intent?.formed;
+  const decade = dated ? ` ${yearLabel(dated)}` : interp?.decade || c.decade ? ` ${interp?.decade || c.decade}s` : '';
+  const countries = scope.strict.length <= 5 ? scope.strict : samplePlaces(scope, scope.origin.length ? 3 : 4, random);
+  const asks = Boolean(interp && (interp.genres?.length || interp.instruments.length || interp.activity || interp.mood || interp.rest.length));
+  if (interp && asks) {
+    const tags = interp.genres?.length || interp.instruments.length ? (interp.genres?.length ? interp.genres : interp.tags).slice(0, 2) : [];
+    const label = interp.chips[0];
+    // Con los países escritos uno a uno, las búsquedas de la frase ya son las de cada país.
+    const general = scope.filter ? interp.queries.slice(0, 2).map((q, i): Target => ({ query: `${q}${q.includes(decade.trim()) ? '' : decade}`, tags: i ? [] : tags, label })) : [];
+    const core = interp.core ?? interp.said ?? c.text.trim();
+    return [...general, ...countries.map((code): Target => ({ query: `${core} ${countryByCode(code)!.name}${decade}`, countryCode: code, tags, label }))];
+  }
+  return countries.map((code): Target => {
+    const scene = shuffle(SCENES[code] ?? [], random)[0];
+    const name = countryByCode(code)!.name;
+    if (!scene) return { query: `música de ${name}${decade}`, countryCode: code, tags: [], label: name };
+    return { query: `${scene.query}${/\d0s?\b|(?:19|20)\d\d/.test(scene.query) ? '' : decade}`, countryCode: code, tags: scene.tags, label: scene.label };
+  });
+}
+
 /** Convierte frase + lugar + época en búsquedas concretas (sin IA). */
-export function planTargets(c: Criteria, interp: Interpretation | null, random: () => number = Math.random): Target[] {
+export function planTargets(c: Criteria, interp: Interpretation | null, random: () => number = Math.random, scope: PlaceScope = placeScope(c, interp)): Target[] {
+  if (scope.several) return planAcross(c, interp, random, scope);
   const country = countryByCode(c.countryCode);
   // La frase ya trae su época («rock de los 80»): no se le suma otra.
   const decade = c.decade && !interp?.intent?.released && !interp?.intent?.formed && !interp?.decade ? ` ${c.decade}s` : '';
@@ -397,6 +478,8 @@ export interface DiscoveryLog {
   catalog?: string[];
   wikidataAtlas?: string[];
   wikidataVerified?: number;
+  /** Con el país que el propio artista declara en Bandcamp. */
+  indieVerified?: number;
   aiPicks: number;
   aiVerified: number;
   period?: string;
@@ -415,6 +498,10 @@ export interface DiscoveryLog {
   strict: string[];
   /** El lugar tal como se pidió, si es una región («Escocia»). */
   place?: string;
+  /** Lo mismo cuando son varios países: «Sudamérica menos Chile». */
+  where?: string;
+  /** De dónde es el estilo, si los artistas debían ser de otra parte. */
+  foreign?: string;
   /** Canciones sin año en ningún catálogo, de artistas activos en el período. */
   undated?: number;
   /** Artistas cuyo país se comprobó en MusicBrainz y coincide. */
@@ -443,6 +530,8 @@ export interface AiSource {
 }
 
 export interface DiscoveryContext {
+  /** Bandcamp ya se consultó para esta misma frase (lo hizo la búsqueda por escena). */
+  indieDone?: boolean;
   bridge: AtlasBridge;
   accounts: AccountsState;
   signal?: AbortSignal;
@@ -454,6 +543,12 @@ export interface DiscoveryContext {
   onPartial?: (tracks: Track[]) => void;
   /** Deja fuera pistas (p. ej. artistas que ya escuchaste, para «Absolutamente nuevo»). */
   exclude?: (track: Track) => boolean;
+}
+
+/** «Disco de 1975, sello Zambia Music Parlour, según Discogs.» */
+function crateNote(artist: ArtistIdentity): string {
+  const disc = artist.releases?.[0];
+  return `${[`Del disco «${disc?.title}»`, disc?.year, disc?.label && `sello ${disc.label}`].filter(Boolean).join(', ')}. Consta en Discogs.`;
 }
 
 /** Libera los temporizadores al terminar, también si el usuario cancela. */
@@ -552,15 +647,23 @@ export async function discover(
   // El canal de un vídeo no es su artista: «Cumbia Mix», «Rock Radio».
   const isSong = (t: Track) => isSingleTrack(t, songRules) && (t.kind !== 'video' || named(t) || !looksLikeChannel(t.artist));
   // País pedido (en el mapa o con nombre en la frase): solo entran artistas de allí, comprobados.
-  const strict = criteria.countryCode ? [criteria.countryCode] : (interp?.places ?? []);
+  const scope = placeScope(criteria, interp);
+  const strict = scope.strict;
   log.strict = strict;
+  log.where = scope.several ? scope.label : undefined;
+  /** «Cueca chilena» de quien no es de Chile: la ficha del artista no dirá «cueca»; lo dice la canción. */
+  const foreign = scope.origin.length > 0;
+  log.foreign = scope.asked.length ? describeCodes(scope.asked) : undefined;
+  const excluded = scope.filter?.mode === 'except' ? scope.filter.codes : [];
+  /** Los países que merece la pena reconocer en un título; con medio mundo permitido, ninguno. */
+  const near = strict.length <= 8 ? strict : [];
   // «punk escocés»: el país (Reino Unido) no basta, se comprueba la ciudad o la etiqueta del artista.
   const typedRegion = regionById(interp?.regionId);
   const region = typedRegion && strict.length === 1 && strict[0] === typedRegion.country ? typedRegion : undefined;
   log.place = region?.label;
   const genres = scene?.genres ?? interp?.genres ?? [];
   /** Un título que nombra el país no dice de dónde es la canción: «Voodoo Chile». */
-  const placeWords = strict.flatMap((code) => [countryByCode(code)?.name, countryByCode(code)?.nameEn])
+  const placeWords = near.flatMap((code) => [countryByCode(code)?.name, countryByCode(code)?.nameEn])
     .map((name) => normalize(name ?? '')).filter((name) => name.length > 3);
   const spaced = (s: string) => ` ${normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
   const namesPlace = (t: Track) => placeWords.some((name) => spaced(t.title).includes(` ${name} `));
@@ -569,7 +672,11 @@ export async function discover(
   log.emergingFrom = rules.emerging ? rules.formed?.from : undefined;
   const needsIdentity = strict.length > 0 || rules.needsIdentity;
   /** Año dentro del período; con una década, también sin año (se juzga por su artista). */
-  const dated = (t: Track) => releaseFits(t, rules.released, rules.undatedOk);
+  const dated = (t: Track) => releaseFits(t, rules.released, rules.undatedOk) && !oldSongs.has(t.id);
+  /** Canciones que ya existían antes del período y bandas que ya publicaban, según Discogs. */
+  const oldSongs = new Set<string>();
+  const oldArtists = new Set<string>();
+  const checkingPast = new Set<Promise<void>>();
   const undated = (t: Track) => Boolean(rules.released) && !/^\d{4}/.test(t.year ?? '');
   const suggested = new Map<Track, AiPick>();
   const recordingYears = new Map<string, string>();
@@ -601,7 +708,7 @@ export async function discover(
   const verdict = (t: Track): Verdict => {
     if (!strict.length) return 'ok';
     if (t.countryCode && !strict.includes(t.countryCode)) return 'other';
-    if (!region && (t.origin === 'musicbrainz' || (t.origin === 'wikidata' && t.countryCode))) return t.countryCode && strict.includes(t.countryCode) ? 'ok' : 'other';
+    if (!region && (t.origin === 'musicbrainz' || ((t.origin === 'wikidata' || bringsSong(t.origin)) && t.countryCode))) return t.countryCode && strict.includes(t.countryCode) ? 'ok' : 'other';
     const found = identities.get(identityKey(t.artist));
     const chosen = chooseTrackIdentity(t, strict);
     if (region && found?.length) {
@@ -615,10 +722,14 @@ export async function discover(
     // Homónimos y el de allí no es el más conocido (Tryo de Francia y de Chile): no se sabe cuál es.
     if (chosen?.ambiguous && found?.some((a) => a.countryCode && strict.includes(a.countryCode))) return 'unknown';
     if (found?.some((a) => a.countryCode)) return 'other';
+    // Solo consta su ciudadanía, y es la de un país que no se quiere.
+    if (found?.some((a) => a.countryHint && excluded.includes(a.countryHint))) return 'other';
+    // Quien canta cueca y nadie sabe de dónde es será chileno casi siempre: no se cuela como duda.
+    if (foreign && !suggested.has(t)) return found === undefined ? 'pending' : 'skip';
     // Para fechas o artistas emergentes se exige evidencia del país en el catálogo.
     if (rules.focused) return found === undefined ? 'pending' : 'unknown';
     // Canales con nombre de género o de país («Nueva canción chilena», «Chile Music»): no son artistas.
-    if (looksLikeChannel(t.artist, strict)) return 'skip';
+    if (looksLikeChannel(t.artist, near)) return 'skip';
     // En los vídeos subidos por cualquiera, el «artista» suele ser el canal o el título al revés.
     if (!suggested.has(t) && (t.kind === 'video' || namesPlace(t))) return 'skip';
     return found === undefined ? 'pending' : 'unknown';
@@ -656,8 +767,12 @@ export async function discover(
   const allGroups = () => [aiTier(), ...front, ...groups];
   // Casi ningún catálogo etiqueta la morenada o la champeta: ahí vale que lo diga la canción, su disco o la
   // lista que armó una persona. De dónde es el artista se comprueba igual.
-  const rareStyle = Boolean(scene?.genres.length) && !(await wellDocumented(bridge, scene!.genres));
+  const rareStyle = Boolean(scene?.genres.length) && (foreign || !(await wellDocumented(bridge, scene!.genres)));
   const styleLists = new Set<string>();
+  /** Lo que dice la propia canción: vale también cuando la ficha del artista habla de otra cosa. */
+  const titleSays = (t: Track): Track['titleSays'] =>
+    !rareStyle || !namesStyle(t) ? undefined : scope.asked.length && namesCountry(`${t.title} ${t.album ?? ''}`, scope.asked) ? 'origin' : 'style';
+  const namesStyleOf = (t: Track) => rareStyle && (namesStyle(t) || styleLists.has(t.id));
   const namesStyle = (t: { title: string; album?: string }) => scene!.genres.some((g) => spaced(`${t.title} ${t.album ?? ''}`).includes(` ${spaced(g).trim()}`));
   // «Cumbia psicodélica»: las fichas dicen «cumbia» y poco más. Lo segundo lo dicen el título, el disco o la lista.
   const second = interp?.mixed ? [interp.chips?.[1], interp.tags[1]].flatMap((name) => (name ? spaced(name).trim().replace(/^ps/, 's').slice(0, 6) : [])).filter((stem) => stem.length >= 4) : [];
@@ -669,11 +784,11 @@ export async function discover(
     const chosen = chooseTrackIdentity(t, strict);
     if (chosen?.ambiguous) return false;
     if (rareStyle && (namesStyle(t) || styleLists.has(t.id))) return true;
-    if ((t.origin === 'musicbrainz' || t.origin === 'wikidata') && t.genreSource === t.origin) return true;
+    if ((t.origin === 'musicbrainz' || t.origin === 'wikidata' || bringsSong(t.origin)) && t.genreSource === t.origin) return true;
     const artist = chosen?.identity;
     if (matchesGenre(artist ? plausibleTags(artist) : [], scene.genres)) return true;
-    if (artist && genresOf(artist).length) return false;
     const pick = suggested.get(t);
+    if (artist && genresOf(artist).length && !(foreign && pick)) return false;
     // Una propuesta concreta de la IA solo llega aquí si encontramos esa grabación por artista
     // y título. Si falta el catálogo de identidades, conserva el origen como pendiente.
     return Boolean(pick?.genre && matchesGenre([pick.genre], scene.genres) &&
@@ -690,21 +805,43 @@ export async function discover(
     // Sin año (o con uno de la IA que no corresponde), solo con pruebas de que el artista estaba
     // en actividad en esa década.
     if (undated(t) && (!pick || pick.year) && !rules.activeIn(known)) return false;
-    return rules.fitsArtist(known, Boolean(pick), pick?.debut);
+    // Un japonés que grabó una cueca no «hace cueca» según su ficha, y no por eso sobra.
+    const guest = foreign && known && (pick || namesStyleOf(t));
+    return rules.fitsArtist(guest ? { ...known, tags: [] } : known, Boolean(pick || guest), pick?.debut);
   };
   /** La IA primero, en su orden; después lo que sugirió buscar; al final las búsquedas propias. */
   const tiers = (): Track[][][] => (aiRunning && !needsIdentity && !showFastWhileWaiting ? [[aiTier()]] : [[aiTier()], front, groups]);
   const merged = (keep: (t: Track) => boolean): Track[] =>
     mergeResults([tiers().flatMap((tier) => mergeResults(tier.map((g) => g.filter((t) => keep(t) && relevant(t))), count * 3, perArtist))], count * 3, perArtist);
 
+  /** Lo que se sabe de la popularidad de cada artista, también de búsquedas anteriores. */
+  const knownViews = (): Map<string, number> => {
+    const seen = artistViews(allGroups().flat(), fame);
+    if (rules.emerging || criteria.popularity !== 'any') {
+      for (const t of allGroups().flat()) {
+        const key = artistKeyOf(t.artist);
+        const cached = cachedFame(key);
+        if (cached !== undefined && cached >= 0) seen.set(key, Math.max(seen.get(key) ?? cached, cached));
+      }
+    }
+    return seen;
+  };
+  /** Medio millón de oyentes al mes, o una canción con más de un millón de reproducciones: ya no es emergente. */
+  const established = (t: Track, seen = knownViews()): boolean =>
+    Boolean(rules.emerging) && (oldArtists.has(artistKeyOf(t.artist)) || (t.views ?? 0) > 1_000_000 || (seen.get(artistKeyOf(t.artist)) ?? 0) >= 10_000_000);
   /** Candidatas antes de filtrar por popularidad; en búsqueda estricta, las verificadas primero. */
   const candidates = (final = false): { pool: Track[]; unknown: Set<string> } => {
     if (!strict.length) return { pool: merged(() => true), unknown: new Set() };
     const ok = merged((t) => verdict(t) === 'ok');
-    if (rules.focused) return { pool: ok, unknown: new Set() };
     const okIds = new Set(ok.map((t) => t.id));
+    if (rules.focused) {
+      // Una banda de hace dos años no está en los catálogos. Si tu IA la propuso para esta escena y la
+      // canción existe con su fecha, sale detrás de lo comprobado y dice qué falta por confirmar.
+      const said = merged((t) => suggested.has(t) && verdict(t) === 'unknown' && Boolean(identities.get(identityKey(t.artist))) && !looksLikeChannel(t.artist, near) && !established(t)).filter((t) => !okIds.has(t.id));
+      return { pool: [...ok, ...said], unknown: new Set(said.map((t) => t.id)) };
+    }
     // Sin verificar: solo al final, para completar, y como mucho una de cada cuatro.
-    const wanted: Verdict[] = final || showFastWhileWaiting ? ['unknown', 'pending'] : ['unknown'];
+    const wanted: Verdict[] = (final || showFastWhileWaiting) && !foreign ? ['unknown', 'pending'] : ['unknown'];
     // Parecerse a una canción del país no la hace del país.
     const unknown = merged((t) => t.origin !== 'ytm-radio' && wanted.includes(verdict(t))).filter((t) => !okIds.has(t.id));
     return { pool: [...ok, ...unknown], unknown: new Set(unknown.map((t) => t.id)) };
@@ -730,12 +867,15 @@ export async function discover(
       const sure = out.filter((t) => !unknown.has(t.id));
       const maybe = out
         .filter((t) => unknown.has(t.id))
-        .slice(0, Math.max(0, Math.min(Math.floor(count / 4), count - sure.length)))
+        .slice(0, Math.max(0, Math.min(rules.focused ? count : Math.floor(count / 4), count - sure.length)))
         .map((t) => ({ ...t, countryUnchecked: true }));
       out = [...sure, ...maybe];
       log.unverified = maybe.length;
     }
-    return ranked([...pinned, ...out].map(describe)).slice(0, count);
+    return ranked([...pinned, ...out].map((t) => {
+      const says = titleSays(t);
+      return { ...describe(t), ...(says ? { titleSays: says } : {}) };
+    })).slice(0, count);
   };
   /** El orden de siempre: el artista escrito, lo comprobado y, dentro, quien mejor hace ese género. */
   const strengthOf = (t: Track): number | undefined => {
@@ -743,6 +883,8 @@ export async function discover(
     const identity = chooseTrackIdentity(t, strict);
     if (!identity || identity.ambiguous) return undefined;
     const tags = plausibleTags(identity.identity);
+    // Se pidió la de Chile: primero la que dice serlo.
+    if (scope.asked.length && titleSays(t) === 'origin') return 1;
     // Se sabe quién es, pero ningún catálogo dice que haga ese género: detrás de quienes sí.
     const strength = genreFit(tags, interp?.mixed ? interp.tags.slice(0, 3) : genres);
     if (second.length && strength) {
@@ -750,7 +892,8 @@ export async function discover(
       return both ? Math.max(0.9, strength) : Math.min(0.5, strength);
     }
     // Tu IA eligió esa canción para esta frase: no baja porque el artista haga además otras cosas.
-    return aiIds.has(t.id) ? Math.max(0.6, strength ?? 0) : strength;
+    if (aiIds.has(t.id)) return Math.max(0.6, strength ?? 0);
+    return scope.asked.length && strength ? Math.min(0.5, strength) : strength;
   };
   const ranked = (list: Track[]): Track[] => [
     ...list.filter(named),
@@ -819,7 +962,7 @@ export async function discover(
     const cached = knownIdentities(tracks.map((t) => t.artist), references);
     for (const [k, v] of cached) if (!identities.has(k)) identities.set(k, v);
     for (const t of tracks) {
-      if (t.origin === 'musicbrainz' || t.origin === 'wikidata' || queued.size >= limit) continue;
+      if (t.origin === 'musicbrainz' || t.origin === 'wikidata' || t.origin === 'bandcamp' || (t.origin === 'discogs' && t.countryCode) || queued.size >= limit) continue;
       const key = identityKey(t.artist);
       if (!key || queued.has(key) || identities.has(key)) continue;
       queued.add(key);
@@ -836,6 +979,20 @@ export async function discover(
     return excludedArtists.some((ex) => sameArtist(artist, ex) || normArtist.includes(ex));
   };
 
+  const checkPast = (tracks: Track[]) => {
+    if (!bridge.crates || (!rules.released && !rules.emerging)) return;
+    const job = pastOf(bridge, tracks.map(leadName)).then((pasts) => {
+      const before = oldSongs.size + oldArtists.size;
+      for (const [artist, past] of pasts) {
+        const own = tracks.filter((t) => leadName(t) === artist);
+        for (const t of own) if (alreadyOut(past, t, rules.released)) oldSongs.add(t.id);
+        if (rules.emerging && rules.formed && ageOf(past, own, rules.formed, strict[0]) === 'old') oldArtists.add(artistKeyOf(artist));
+      }
+      if (oldSongs.size + oldArtists.size > before) emit();
+    }).finally(() => checkingPast.delete(job));
+    checkingPast.add(job);
+  };
+
   const push = (incoming: Track[], priority = false) => {
     if (signal.aborted) return;
     // Sin año se guardan igual (solo se descarta un año que no corresponde): la selección exige la
@@ -845,6 +1002,7 @@ export async function discover(
     log.droppedKnown += matching.length - tracks.length;
     if (!tracks.length) return;
     (priority ? front : groups).push(tracks);
+    checkPast(tracks);
     if (needsIdentity) {
       const datedTracks = tracks.filter(dated);
       if (!aiRunning || rules.focused) requestIdentity(datedTracks);
@@ -868,7 +1026,7 @@ export async function discover(
   };
 
   const wide = criteria.popularity === 'hidden' || criteria.popularity === 'cult';
-  const targets = planTargets(criteria, interp, random);
+  const targets = planTargets(criteria, interp, random, scope);
   const perTarget = Math.ceil((count * (wide ? 2.4 : 1.6)) / Math.max(1, targets.length));
 
   const searchJob = (query: string, extra: Partial<Track>, limit: number, priority = false) =>
@@ -936,7 +1094,7 @@ export async function discover(
   };
 
   /** Músicos reales de un lugar o de un estilo → su canción. `broad`: del país entero, hagan lo que hagan. */
-  const atlasJob = (target: Target, take: number, broad = false) =>
+  const atlasJob = (target: Target, take: number, broad = 0) =>
     safely('atlas', async () => {
       const country = countryByCode(target.countryCode);
       if (!country && !target.tags.length) return;
@@ -951,17 +1109,17 @@ export async function discover(
         beginTo: rules.formed?.to ?? rules.released?.to,
         limit: 60,
       };
-      const about = [target.label, log.place ?? country?.name].filter(Boolean).join(', ');
+      const about = [target.label, log.place ?? country?.name ?? log.where].filter(Boolean).join(', ');
       const eligible = (a: ArtistIdentity) => a.name.length < 60 && rules.fitsArtist(a) &&
         (region ? inRegion(a, region) === 'yes' : !strict.length || strict.includes(a.countryCode ?? a.countryHint ?? ''));
       // Una región casi no sale en las búsquedas generales: el catálogo es su fuente principal.
       // Muchos músicos con ficha no tienen canciones en YouTube: del país entero se prueban más, hasta completar.
-      const capacity = broad ? count * (bridge.catalog ? 5 : 2) : rules.released || region ? Math.min(region ? 24 : 16, count) : take;
+      const capacity = broad ? broad * (bridge.catalog ? 5 : 2) : rules.released || region ? Math.min(region ? 24 : 16, count) : take;
       // Variedad al azar, pero antes quienes hacen sobre todo ese estilo.
       const strong = (a: { tags: string[] }) => (genreStrength(a.tags, target.tags) >= 0.6 ? 0 : 1);
       // El catálogo de la app contesta al instante: sus canciones se buscan ya. Los que están en la red
       // aportan, a la vez, a quienes aquí no constan; pueden tardar o caerse sin retener nada.
-      const local = ((await bridge.catalog?.artists({ ...query, limit: 300 }).catch(() => [])) ?? []).filter(eligible).slice(0, capacity);
+      const local = ((await bridge.catalog?.artists({ ...query, countries: scope.several && !country ? strict : undefined, limit: 300 }).catch(() => [])) ?? []).filter(eligible).slice(0, capacity);
       check(signal);
       if (local.length) (log.catalog ??= []).push(about);
       const names = new Set(local.map((a) => identityKey(a.name)));
@@ -997,7 +1155,7 @@ export async function discover(
     });
 
   /** Las canciones de esos músicos, con su ficha puesta. `mb`: los que MusicBrainz puede fechar. */
-  const bringSongs = async (target: Target, usable: ArtistIdentity[], mb: ArtistIdentity[], broad: boolean): Promise<void> => {
+  const bringSongs = async (target: Target, usable: ArtistIdentity[], mb: ArtistIdentity[], broad: number): Promise<void> => {
     if (!usable.length) return;
     const country = countryByCode(target.countryCode);
     for (const a of usable) if (!identities.get(identityKey(a.name))) identities.set(identityKey(a.name), [a]);
@@ -1016,7 +1174,7 @@ export async function discover(
     }
     let added = 0;
     await mapLimit(usable, broad ? 8 : 5, async (artist) => {
-      if (broad && added >= count) return;
+      if (broad && added >= broad) return;
       const songs = shuffle(recordings.filter((r) => r.artistId === artist.musicBrainzId && rules.fitsDate(r.year)), random);
       const source = identitySource(artist);
       const add = (track: Track, year = track.year) => {
@@ -1066,13 +1224,52 @@ export async function discover(
     }, signal);
   };
 
+  /** Bandas que publican por su cuenta: nuevas, pequeñas o que ningún catálogo ha fichado. */
+  const indieTried = new Set<string>();
+  const indieJob = (target: Target, most: number, source: 'bandcamp' | 'discogs') =>
+    safely(source, async () => {
+      if (region || rules.formed) return;
+      const list = (await (source === 'discogs' ? crateArtists : indieArtists)(bridge, {
+        countryCode: target.countryCode,
+        countries: strict.length && !target.countryCode ? strict : undefined,
+        tags: target.tags,
+        popularity: criteria.popularity,
+        released: rules.released,
+      })).filter((a) => a.name.length < 60 && !indieTried.has(a.url!) && rules.fitsArtist(a));
+      check(signal);
+      let added = 0;
+      await mapLimit(shuffle(list, random), 8, async (artist) => {
+        if (added >= most) return;
+        indieTried.add(artist.url!);
+        const song = await indieSong(bridge, artist, (t) => isSong(t) && releaseFits(t, rules.released, true));
+        if (!song || added >= most) return;
+        added++;
+        const key = identityKey(artist.name);
+        // De un país solo probable, que lo averigüen los demás catálogos.
+        if (!identities.get(key)?.length && (source === 'bandcamp' || artist.countryCode)) identities.set(key, [artist]);
+        const about = describeArtist(artist);
+        push([{
+          ...song,
+          countryCode: artist.countryCode,
+          countrySource: artist.countryCode ? source : undefined,
+          countryHint: artist.countryHint ?? target.countryCode,
+          city: artist.area,
+          style: artist.tags[0] ?? target.label,
+          genreSource: artist.tags.length ? source : undefined,
+          ...(about ? { about, aboutSource: source } : {}),
+          aboutUrl: artist.url,
+          note: source === 'discogs' ? crateNote(artist) : `Lo publica por su cuenta en Bandcamp${artist.area ? `, desde ${artist.area}` : ''}.`,
+        }]);
+      }, signal);
+    });
+
   /** Un estilo que los catálogos no etiquetan: se busca, músico a músico del país, si tiene una canción que lo diga. */
-  const rareStyleJob = (target: Target) =>
+  const rareStyleJob = (target: Target, most = count * 4) =>
     safely('estilo', async () => {
       const artists = ((await bridge.catalog?.artists({ countryCode: target.countryCode, limit: 300 }).catch(() => [])) ?? []).filter((a) => a.countryCode && rules.fitsArtist({ ...a, tags: [] }));
       const country = countryByCode(target.countryCode);
       let added = 0;
-      await mapLimit(artists.slice(0, count * 4), 8, async (artist) => {
+      await mapLimit(artists.slice(0, most), 8, async (artist) => {
         if (added >= count) return;
         const found = (await bridge.ytm.search(`${artist.name} ${target.tags[0]}`, { limit: 8, kinds: ['song'] }).catch(() => []))
           .find((t) => isSong(t) && leadArtist(artist.name, t.artist) && namesStyle(t) && releaseFits(t, rules.released) && (!artist.youtubeIds?.length || !t.artistId || artist.youtubeIds.includes(t.artistId)));
@@ -1084,22 +1281,38 @@ export async function discover(
       }, signal);
     });
 
+  let indieRounds = 0;
+  const indieSources = (more = false): Array<Promise<void>> => {
+    if (ctx.indieDone || indieRounds > (more ? 1 : 0) || criteria.popularity === 'known') return [];
+    indieRounds++;
+    const homes = targets.filter((t) => t.countryCode || t.tags.length).slice(0, 3);
+    const most = Math.ceil((wide || more ? count : count / 2) / Math.max(1, homes.length));
+    // Antes de Bandcamp (2009) solo están los discos de Discogs; después, se reparten.
+    const share = bridge.crates && indieCovers(rules.released) ? Math.ceil(most / 2) : most;
+    return homes.flatMap((target) => [indieJob(target, share, 'discogs'), indieJob(target, more ? most : share, 'bandcamp')]);
+  };
   /** No repetir la búsqueda del país sin género al probar otra redacción de la misma frase. */
   let wideStarted = false;
   const wideSources = (): Array<Promise<void>> => {
     if (wideStarted) return [];
     wideStarted = true;
-    const jobs: Array<Promise<void>> = [];
+    const jobs: Array<Promise<void>> = indieSources();
     targets.forEach((target, i) => {
       const extra: Partial<Track> = { countryHint: target.countryCode, style: target.label, origin: 'ytm-search' };
       if (i === 0 || (!rules.focused && criteria.popularity !== 'known')) jobs.push(playlistJob(target.query, extra, Math.max(4, Math.ceil(perTarget / 2))));
       if (target.tags.length || (i === 0 && target.countryCode)) jobs.push(atlasJob(target, Math.ceil(perTarget / 2) + (wide ? 3 : 1)));
     });
-    if (rareStyle && bridge.catalog && targets[0]?.countryCode && targets[0].tags.length) jobs.push(rareStyleJob(targets[0]));
+    if (rareStyle && bridge.catalog) {
+      const homes = (scope.several ? targets : targets.slice(0, 1)).filter((t) => t.countryCode && t.tags.length).slice(0, 3);
+      for (const home of homes) jobs.push(rareStyleJob(home, Math.ceil((count * 4) / homes.length)));
+    }
     // Un país desde el mapa: sus estilos solo orientan la búsqueda. Pocas fichas dicen «wassoulou» o
     // «desert blues», así que también se buscan músicos del país, hagan lo que hagan.
-    if ((bridge.catalog || bridge.wikidata) && targets[0]?.countryCode && targets.some((t) => t.tags.length) && !criteria.text.trim() && !criteria.scene && !rules.focused) {
-      jobs.push(atlasJob({ query: '', countryCode: targets[0].countryCode, tags: [] }, count, true));
+    const placeOnly = scope.several ? targets.every((t) => t.countryCode) && !genres.length : !criteria.text.trim();
+    if ((bridge.catalog || bridge.wikidata) && targets[0]?.countryCode && targets.some((t) => t.tags.length) && placeOnly && !criteria.scene && !rules.focused) {
+      const homes = scope.several ? targets : targets.slice(0, 1);
+      const each = Math.ceil(count / homes.length);
+      for (const home of homes) jobs.push(atlasJob({ query: '', countryCode: home.countryCode, tags: [] }, each, each));
     }
     // Spotify no distingue origen del artista de mercado de escucha. Si hay país
     // y fechas, las búsquedas se hacen por artista o grabación en resolveSong/atlasJob.
@@ -1126,6 +1339,8 @@ export async function discover(
     // ── 1) Búsquedas rápidas por reglas (omitidas en consultas semánticas/negativas con IA para no mostrar basura) ──
     const fast: Array<Promise<void>> = semanticWithAi ? [] : runFastQueries();
     if (!ctx.ai || rules.focused) fast.push(...wideSources());
+    // Con IA también: ella conoce lo escrito en alguna parte, no lo que salió el mes pasado.
+    else if (wide && !semanticWithAi) fast.push(...indieSources());
     const fastDone = fast.length ? within(Promise.all(fast), 6000, signal) : Promise.resolve();
 
     // ── 2) Tu IA: cada canción se busca en YouTube Music en cuanto la escribe ──
@@ -1271,7 +1486,7 @@ export async function discover(
     let fameParallel: Promise<void> = Promise.resolve();
     if (initialDoubts.length) {
       fame ??= new Map<string, number>();
-      fameParallel = within(probeArtistFame(bridge, initialDoubts, signal, fame), 2500, signal).then(() => {
+      fameParallel = within(probeArtistFame(bridge, initialDoubts, signal, fame, references), 2500, signal).then(() => {
         log.fameChecked = fame!.size;
       });
     }
@@ -1305,6 +1520,7 @@ export async function discover(
       check(signal);
     }
 
+    await Promise.all(checkingPast);
     // ── 2c) Faltan canciones: más fuentes antes de rendirse ──
     // Los filtros (país, época, popularidad) suelen dejar fuera la mayoría de lo que trae una
     // búsqueda general. En consultas semánticas con IA ya resuelta, no se rellena con búsquedas
@@ -1321,6 +1537,8 @@ export async function discover(
           const variants = wide ? [`${main.query} underground`, `${main.query} joyas ocultas`] : [main.query, `${main.query} playlist`];
           for (const q of variants) jobs.push(playlistJob(q, extra, perTarget));
         }
+        // Antes de rellenar con lo dudoso, más artistas que sí dicen de dónde son y qué hacen.
+        jobs.push(...indieSources(true));
         // Las búsquedas de la interpretación que no se usaron.
         const planned = new Set(log.queries.map(normalize));
         for (const q of (interp?.queries ?? []).filter((q) => !planned.has(normalize(q))).slice(0, 2)) {
@@ -1362,7 +1580,7 @@ export async function discover(
     if (remainingDoubts.length) {
       progress(`Comprobando qué tan conocidos son ${remainingDoubts.length} artistas…`);
       fame ??= new Map<string, number>();
-      await within(probeArtistFame(bridge, remainingDoubts, signal, fame), 2500, signal);
+      await within(probeArtistFame(bridge, remainingDoubts, signal, fame, references), 2500, signal);
       log.fameChecked = fame.size;
     }
     // ── 3b) Faltan comprobadas y los catálogos aún están respondiendo: unos segundos más valen la
@@ -1389,6 +1607,7 @@ export async function discover(
     for (const [k, v] of cached) if (!identities.has(k)) identities.set(k, v);
   }
 
+  await Promise.all(checkingPast);
   clearTimeout(fastFallbackTimer);
   clearTimeout(flushTimer);
   work.abort();
@@ -1404,19 +1623,7 @@ export async function discover(
   // contradicciones, y marcando el país como sin comprobar en vez de borrarlo en silencio.
   if (needsIdentity && tracks.length < count && !ctx.signal?.aborted) {
     const shown = new Set(tracks.map((t) => t.id));
-    // Emergentes: lo que ya tiene millones de reproducciones no lo es, se sepa o no quién es.
-    const seen = artistViews(allGroups().flat(), fame);
-    if (rules.emerging || criteria.popularity !== 'any') {
-      for (const t of allGroups().flat()) {
-        const key = artistKeyOf(t.artist);
-        const cached = cachedFame(key);
-        if (cached !== undefined && cached >= 0) seen.set(key, Math.max(seen.get(key) ?? cached, cached));
-      }
-    }
-    const established = (t: Track) => {
-      const max = seen.get(artistKeyOf(t.artist));
-      return Boolean(rules.emerging) && max !== undefined && max > 1_000_000;
-    };
+    const seen = knownViews();
     // Si los catálogos respondieron, lo dudoso no pasa de una de cada cuatro (o de tantas como haya
     // comprobadas). Solo con los catálogos caídos se completa toda la selección, y avisada.
     const names = new Set(allGroups().flat().map((t) => identityKey(t.artist)));
@@ -1434,16 +1641,21 @@ export async function discover(
       !shown.has(t.id) &&
       unanswered(t) &&
       isSong(t) &&
-      // Que se parezca a una canción del país no la hace del país.
+      // Que se parezca a una canción del país no la hace del país. Con bastantes ya comprobadas, tampoco vale
+      // rellenar con lo que solo coincide en las palabras («Icelandic Arpeggios»).
       !(strict.length && t.origin === 'ytm-radio') &&
+      !(strict.length && t.origin === 'ytm-search' && !suggested.has(t) && tracks.length >= count / 3) &&
+      // Una celebridad mundial de la que nada dice que sea de allí casi nunca lo es.
+      !(strict.length && !suggested.has(t) && (t.views ?? 0) > 20_000_000) &&
       // Con los catálogos caídos nadie puede acreditar el género: se admite lo encontrado, avisado,
       // salvo lo que solo salió por llamarse como el género («Hip Hop Life», «Tropicália»).
       (fitsScene(t) || (down && !identities.get(identityKey(t.artist)) && !namesGenre(t))) &&
-      releaseFits(t, rules.released, rules.undatedOk) &&
+      dated(t) &&
       !avoids(t, avoid) &&
-      !established(t) &&
+      !established(t, seen) &&
       !(strict.length && t.countryCode && !strict.includes(t.countryCode)) &&
-      !looksLikeChannel(t.artist, strict) &&
+      !looksLikeChannel(t.artist, near) &&
+      !(foreign && !suggested.has(t)) &&
       !(strict.length && !suggested.has(t) && namesOtherCountry(t.title, strict)) &&
       (suggested.has(t) || !strict.length || !namesPlace(t)) &&
       rescueFits(t));
@@ -1486,12 +1698,13 @@ export async function discover(
     log.droppedUnsure = new Set(allGroups().flat().filter((t) => verdict(t) === 'skip').map((t) => identityKey(t.artist))).size;
     log.verified = tracks.filter((t) => !t.countryUnchecked && strict.includes(t.countryCode ?? '')).length;
     log.wikidataVerified = tracks.filter((t) => !t.countryUnchecked && t.countrySource === 'wikidata' && strict.includes(t.countryCode ?? '')).length;
+    log.indieVerified = tracks.filter((t) => !t.countryUnchecked && t.countrySource === 'bandcamp' && strict.includes(t.countryCode ?? '')).length;
     log.unverified = tracks.length - log.verified;
   }
   log.selection = summarizeSelection(
     tracks.map((t) => chooseTrackIdentity(t, strict.length ? strict : t.countryHint ? [t.countryHint] : [])),
     strict,
-    region?.label,
+    region?.label ?? log.where,
   );
   if (!tracks.length && errors.length && !allGroups().flat().length) throw errors[0];
   return { tracks, log };
@@ -1532,7 +1745,7 @@ export function summarizeSelection(chosen: Array<{ identity: ArtistIdentity; cer
   if (strict.length) {
     const where = place ?? strict.map((c) => countryByCode(c)?.name ?? c).join(' y ');
     const verified = known.filter((c) => c.certain && strict.includes(c.identity.countryCode ?? ''));
-    const sources = [...new Set(verified.map((c) => identitySource(c.identity) === 'wikidata' ? 'Wikidata' : 'MusicBrainz'))];
+    const sources = [...new Set(verified.map((c) => ({ wikidata: 'Wikidata', musicbrainz: 'MusicBrainz', bandcamp: 'Bandcamp', discogs: 'Discogs' })[identitySource(c.identity)]))];
     parts.push(`${verified.length} de ${total} artistas tienen su origen en ${where} comprobado en ${sources.join(' y ') || 'los catálogos'}.`);
   } else if (countries.size) {
     parts.push(`Países: ${top(countries, 5)}.`);
@@ -1557,13 +1770,15 @@ export function describeMethod(c: Criteria, log: DiscoveryLog): string {
   if (log.spotify) parts.push(`Encontré ${log.spotify} de estas grabaciones en Spotify.`);
   if (log.spotifyProblem) parts.push(`No pude usar Spotify en esta búsqueda (${log.spotifyProblem.replace(/[.\s]+$/, '')}).`);
   if (log.strict.length) {
-    const where = log.place ?? log.strict.map((code) => countryByCode(code)?.name ?? code).join(' y ');
+    const where = log.place ?? log.where ?? log.strict.map((code) => countryByCode(code)?.name ?? code).join(' y ');
     const wikidata = log.wikidataVerified ?? 0;
-    const musicbrainz = log.verified - wikidata;
+    const own = log.indieVerified ?? 0;
+    const musicbrainz = log.verified - wikidata - own;
     parts.push(
       [
-        musicbrainz ? `Según MusicBrainz, ${musicbrainz} ${musicbrainz === 1 ? 'canción es' : 'canciones son'} de artistas de ${where}.` : '',
-        wikidata ? `Según Wikidata, ${wikidata} ${wikidata === 1 ? 'canción es' : 'canciones son'} de artistas de ${where}.` : '',
+        musicbrainz ? `Según MusicBrainz, ${musicbrainz} ${musicbrainz === 1 ? 'canción es' : 'canciones son'} de artistas ${ofPlace(where)}.` : '',
+        wikidata ? `Según Wikidata, ${wikidata} ${wikidata === 1 ? 'canción es' : 'canciones son'} de artistas ${ofPlace(where)}.` : '',
+        own ? `En ${own}, el propio artista dice en Bandcamp que es de allí.` : '',
         log.droppedOtherCountry
           ? `Descarté ${log.droppedOtherCountry} ${log.droppedOtherCountry === 1 ? 'artista' : 'artistas'} de otros ${log.place ? 'lugares' : 'países'}${log.droppedExamples.length ? ` (${log.droppedExamples.join(', ')})` : ''}.`
           : '',
@@ -1581,6 +1796,9 @@ export function describeMethod(c: Criteria, log: DiscoveryLog): string {
     const checked = log.strict.length ? log.verified : Math.max(0, log.found - log.unchecked);
     parts.push(`Encontré ${log.found} de ${log.requested} canciones${log.strict.length || log.period ? ` (${checked} de ${log.requested} con evidencia)` : ''}.`);
   }
+  if (log.foreign && log.found) parts.push(log.aiVerified
+    ? `Que el estilo sea de ${log.foreign} lo dicen el título, el disco, la lista o tu IA: los catálogos no lo anotan canción por canción.`
+    : `Que sea el estilo de ${log.foreign} lo dicen el título, el disco o la lista: sin tu IA puede colarse la variante de otro país.`);
   if (log.aiVerified) parts.push(`Tu IA propuso ${log.aiPicks} canciones y comprobé que ${log.aiVerified} existen en el catálogo.`);
   if (log.queries.length) parts.push(`Busqué ${log.queries.slice(0, 3).map((q) => `«${q}»`).join(', ')} en YouTube Music.`);
   if (log.playlists.length) parts.push(`Tomé canciones de ${log.playlists.length === 1 ? 'una lista armada' : 'listas armadas'} por personas (${log.playlists.slice(0, 2).map((p) => `«${p}»`).join(', ')}).`);
@@ -1589,7 +1807,7 @@ export function describeMethod(c: Criteria, log: DiscoveryLog): string {
   if (log.wikidataAtlas?.length) parts.push(`Consulté Wikidata por género y país para encontrar artistas de ${log.wikidataAtlas.filter(Boolean).slice(0, 2).join(' y ')}.`);
   const pop = popularityInfo(c.popularity);
   if (c.popularity !== 'any') parts.push(`Me quedé con lo que suena a «${pop.label.toLowerCase()}» (${pop.hint.toLowerCase()} en YouTube)${log.droppedByPopularity ? ` y dejé fuera ${log.droppedByPopularity} demasiado ${c.popularity === 'known' ? 'poco conocidas' : 'conocidas'}` : ''}.`);
-  if (log.fameChecked) parts.push(`Para ${log.fameChecked} artistas sin datos, miré cuántas reproducciones tiene su vídeo más visto.`);
+  if (log.fameChecked) parts.push(`De ${log.fameChecked} artistas miré cuántos oyentes o suscriptores tienen en YouTube Music.`);
   if (log.soundUnchecked) parts.push('Ningún catálogo dice qué instrumentos suenan: sin tu IA, busqué lo que suele sonar en su lugar y puede colarse alguno.');
   if (log.droppedByAvoid) parts.push(`Quité ${log.droppedByAvoid} cuyo título nombraba lo que no querías.`);
   if (log.droppedKnown) parts.push(`Dejé fuera ${log.droppedKnown} de artistas que ya están en tu historial, favoritas o listas.`);

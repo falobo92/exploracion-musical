@@ -40,7 +40,7 @@ La app nunca ve tu contraseña ni tus tokens.
 | --- | --- | --- | --- |
 | Claude (Pro/Max) | Claude Code | `npm install -g @anthropic-ai/claude-code` | En Ajustes → «Iniciar sesión» (abre `claude auth login`) |
 | ChatGPT (Plus/Pro/Team) | Codex CLI | `npm install -g @openai/codex` | En Ajustes → «Iniciar sesión» (abre la página de OpenAI) |
-| Gemini (cuenta de Google) | Antigravity CLI (`agy`), el reemplazo de Gemini CLI | Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex` · Linux/macOS: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | En Ajustes → «Iniciar sesión» (abre `agy`, que te lleva a entrar con Google) |
+| Gemini (cuenta de Google) | Antigravity CLI (`agy`), el reemplazo de Gemini CLI | Windows (PowerShell): `irm https://antigravity.google/cli/install.ps1 \| iex` · Linux/macOS: `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | En Ajustes → «Iniciar sesión» (abre `agy login`, que te lleva a entrar con Google) |
 | Ollama (local, sin cuenta) | Ollama | [ollama.com](https://ollama.com/download) | No hace falta |
 
 - **Modelo y razonamiento**: todas las IA se configuran igual en Ajustes, con dos selectores (qué modelo y
@@ -95,31 +95,46 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
 - **Explorar** con una frase, con filtros opcionales de lugar, escena y época, o **Al azar** (un país y una
   escena del atlas). Los resultados llegan en vivo y se pueden detener. La nota explica cómo se eligieron las canciones.
 - **Globo** siempre presente, con los estilos escritos sobre cada lugar (sin teselas ni servicios externos). Toca un estilo y
-  vuela hasta allí, lo busca y empieza a sonar. Toca un país, una región o un continente para abrir su página: resumen de
+  vuela hasta allí, lo busca y empieza a sonar. El país que suena lleva su borde en celeste. Toca un país, una región o un continente para abrir su página: resumen de
   Wikipedia, estilos, regiones y vecinos. Al acercarte aparecen más nombres.
   Se ve con **relieve** o **plano** y esquemático, más liviano: se cambia con el botón que está bajo el zoom. Costas y fronteras se dibujan como
   líneas a la resolución de la pantalla, así que siguen nítidas al acercarse. El buscador también encuentra lugares y estilos.
+- **Seguir avión** (el botón con el avión, o la tecla G). Cuando la música cambia de lugar, un pequeño avión con una estela de pulsos une los dos puntos.
+  Para que la cámara viaje con él, pulsa el botón del globo o la tecla `G`. Vuelve a pulsar, arrastra el globo
+  o cambia el zoom para explorar libremente. Si activas la reducción de movimiento del sistema, verás el destino
+  directamente. Los pulsos de la estela son una animación gráfica.
+- **Buscar por fechas** («2024-2026», «emergentes», «de los 90») deja fuera remasterizados y recopilatorios: cuenta el año en que
+  salió la canción, no el de la reedición. En el escritorio, el catálogo de Discogs (opcional) dice además si una banda ya publicaba antes.
 - **Reproductor**: la barra, el panel «Suena ahora» y las listas dicen siempre lo mismo: qué suena, de dónde viene y qué sigue.
   Lo que añades tú suena antes que el resto de la lista. El panel muestra el disco o, si la grabación lo tiene, el
   **vídeo**. La cola se ordena arrastrando y se conserva al cerrar la app. Al terminar puede seguir la radio.
   Admite teclas multimedia y guarda un historial (cuenta a los 30 s). Si una versión no se puede reproducir (bloqueada en tu país,
   retirada, con verificación de edad), lo detecta al momento y prueba otra versión de la misma canción antes de
   pasar a la siguiente.
-- **Sobre la canción** (`I`, su botón en el reproductor o el menú de cualquier canción): ficha con la historia
-  de la canción, el álbum, el artista, curiosidades y canciones parecidas que puedes poner con un clic, más un
-  cuadro para preguntarle lo que quieras a la IA. Se escribe solo cuando la abres, con el artículo de Wikipedia del
-  artista como referencia, y se guarda: la segunda vez sale al instante.
+  Con Premium, el escritorio pide siempre el sonido de 256 kb/s y la mejor imagen del vídeo. «Suena ahora» muestra los kb/s que llegan de verdad:
+  algunas grabaciones no tienen versión de 256.
+- **Sobre la canción** (`I`, su botón en el reproductor o el menú de cualquier canción): una ficha breve con la
+  historia de la canción y su época, los discos del artista (año, sello y portada; un clic los pone), datos de los
+  catálogos y por dónde seguir: artistas que comparten público y canciones del mismo país, estilo y años. Todo eso sale
+  de Discogs y YouTube Music, sin IA; tu IA solo escribe el texto y responde lo que le preguntes, con preguntas
+  sugeridas para esa canción. Lo leído y lo respondido queda guardado.
+- **Crear una parecida**: con una lista abierta (tuya, de YouTube Music, de Spotify) o desde la cola, arma otra con el
+  mismo aire y sin repetir ninguno de sus artistas ni canciones. No gasta IA. «Otra parecida» trae otra tanda.
+- **Buscar los datos que faltan**: si una lista tiene canciones sin país, cruza Wikidata, MusicBrainz, Discogs y la ficha de
+  YouTube Music (dos fuentes que coinciden distinguen a los que se llaman igual) y le pregunta a tu IA solo por el resto.
+  Lo que dice la IA lleva «?» hasta que un catálogo lo confirme.
+- **Popularidad**: siempre empieza en «Cualquiera» y se cambia junto a los resultados (desconocida, de culto, conocida).
 - **Lo que escucho**: el mismo globo, iluminado por dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
   tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países
   y **próximos destinos**: países que nunca escuchaste, empezando por los continentes que menos recorres.
 - **Un país nuevo**: un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas
   ni tus listas. La siguiente queda preparada en segundo plano para que el botón responda al instante.
 - **Rápida**: las exploraciones y búsquedas se guardan en caché (una búsqueda repetida sale al instante;
-  «Otra selección» pide canciones distintas, con otro enfoque y sin repetir artistas). El buscador sugiere tus búsquedas y las de YouTube Music, y
+  «Otras canciones» pide canciones distintas, con otro enfoque y sin repetir artistas). El buscador sugiere tus búsquedas y las de YouTube Music, y
   prepara en segundo plano lo que dejas marcado o bajo el cursor.
-- **Biblioteca**: favoritas, exploraciones guardadas, historial, tus listas de YouTube Music y Spotify.
+- **Biblioteca**: favoritas, exploraciones guardadas, historial (canciones escuchadas y búsquedas, también las del mapa), tus listas de YouTube Music y Spotify.
 - **Guardar** en la app, como lista privada de YouTube Music o como lista de Spotify. **Exportar** a texto, CSV, JSON o M3U.
-- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita, `G` ir en el globo a donde suena, `Alt ←/→` volver o avanzar (lista completa en Ajustes).
+- **Atajos**. `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita, `G` activar o soltar el seguimiento del avión, `Alt ←/→` volver o avanzar (lista completa en Ajustes).
 - **Empezar de cero** (Ajustes → Datos): elige qué borrar (ajustes, caché, exploraciones, uso de la IA, biblioteca
   y, en el escritorio, las sesiones de YouTube Music y Spotify) y la app vuelve a su estado inicial.
 - Tema oscuro de fábrica; el claro y el del sistema se eligen en Ajustes.
@@ -180,13 +195,14 @@ O para uno en concreto: `npm run dist:win`, `npm run dist:mac`, `npm run dist:li
 | `npm run build:vercel` | Construye `.vercel/output` (lo que publica Vercel) |
 | `npm run data:countries` | Regenera la tabla de países desde `world-countries` |
 | `npm run data:genres` | Regenera el árbol de géneros desde Wikidata |
-| `npm run data:artists` | Regenera el catálogo de artistas desde Wikidata (después del árbol de géneros; el servidor tiene un cupo por hora y el script espera) |
+| `npm run data:artists` | Regenera el catálogo de artistas desde Wikidata (después del árbol de géneros; si el espejo agota su cupo por hora, sigue por lotes con el servicio oficial; tarda cerca de media hora) |
+| `npm run data:discogs -- <discogs_AAAAMMDD_releases.xml.gz> <salida.sqlite>` | Crea el catálogo de discos de Discogs para el escritorio (unos 8 min). El archivo se baja de [data.discogs.com](https://data.discogs.com) (11 GB, CC0) y el resultado va en la carpeta de datos de la app con el nombre `discogs.sqlite` (en Linux, `~/.config/Atlas Sónico/`). Es opcional y no se sube al repositorio |
 
 ## Diseño
 
-Un globo oscuro que ocupa toda la ventana y, encima, solo texto: sin tarjetas ni paneles de relleno. Una tipografía,
-Instrument Sans, y **un solo color de acento**, reservado para lo que suena y lo que se puede tocar. Los colores son
-variables al inicio de `src/renderer/src/index.css`, con su versión para el tema claro; el globo usa las mismas.
+El globo comparte la pantalla con la búsqueda y las carátulas de descubrimiento. La interfaz usa Instrument Sans
+y reserva el naranja para la reproducción y las acciones principales. Las variables de los temas claro y oscuro
+están en `src/renderer/src/index.css`. La [revisión de la aplicación](AUDITORIA.md) recoge los cambios y las pruebas.
 
 ## Arquitectura
 

@@ -1,20 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
-import { COUNTRIES, CONTINENTS, countryByCode } from '@/data/countries';
+import { countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { DECADES } from '@/data/styles';
-import { POPULARITY, hasAnyFilter, popularityInfo } from '@/lib/discovery';
+import { POPULARITY, hasAnyFilter, mergeCriteria, popularityInfo } from '@/lib/discovery';
 import { cx } from '@/lib/cx';
 import { findPlaces, type FoundPlace } from '@/lib/findPlaces';
-import { plural } from '@/lib/format';
 import { listenTo, openPlaceId } from '@/lib/go';
 import { interpret } from '@/lib/interpret';
+import { describeFilter, filterChip, filterFrom, patchFrom } from '@/lib/placeFilter';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { COUNT_CHOICES, DEFAULT_COUNT, snapCount, useExplore, type RecentSearch } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
+import { PlacePicker } from './PlacePicker';
 import { Button, Combobox, Floating, IconButton, Spinner, useOverlay, type ComboOption } from './ui';
 
 /** Frases de ejemplo: muestran que se puede pedir con palabras. */
@@ -27,6 +28,8 @@ export const EXAMPLES = [
   'rock con zampoñas',
   'jazz etíope de los 70',
   'cumbia psicodélica',
+  'rock africano de los 70',
+  'cueca que no sea de Chile',
   'temas de la tele que todos tararean',
   'electrónica con instrumentos andinos',
   'canciones tristes en portugués',
@@ -35,31 +38,18 @@ export const EXAMPLES = [
   'pop japonés de los 80',
 ];
 
-const COUNTRY_OPTIONS: ComboOption[] = (() => {
-  const order = new Map(CONTINENTS.map((c, i) => [c.code, i]));
-  return COUNTRIES.filter((c) => c.continent !== 'AN')
-    .sort((a, b) => (order.get(a.continent)! - order.get(b.continent)!) || a.name.localeCompare(b.name, 'es'))
-    .map((c) => ({
-      value: c.code,
-      label: c.name,
-      hint: SCENES[c.code] ? plural(SCENES[c.code].length, 'escena', 'escenas') : undefined,
-      group: CONTINENTS.find((x) => x.code === c.continent)?.label,
-    }));
-})();
-
 /** Lanza la exploración con lo que haya; sin nada escrito ni lugar, sorprende. */
 export function submitExplore(text?: string) {
   const store = useExplore.getState();
   const patch: Partial<typeof store.criteria> = text !== undefined ? { text } : {};
   const finalText = (text ?? store.criteria.text).trim();
-  // Popularidad mixta (decisión 20-12-2026): texto libre usa 'any' salvo que la frase indique rareza/clásicos.
-  if (finalText && !store.popularityPinned) {
+  if (!store.popularityPinned) {
     patch.popularity = inferredPopularity(finalText);
   }
   // Si la frase nombra otro país («rock chileno»), manda la frase: fuera el lugar y la escena de antes.
   const places = text ? interpret(text).places : [];
   if (places.length && store.criteria.countryCode && !places.includes(store.criteria.countryCode)) Object.assign(patch, { countryCode: '', scene: '' });
-  const criteria = { ...store.criteria, ...patch };
+  const criteria = mergeCriteria(store.criteria, patch);
   if (!hasAnyFilter(criteria)) return void store.surprise();
   void store.run(Object.keys(patch).length ? patch : undefined);
 }
@@ -132,7 +122,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const hasFilters = useExplore((s) => Boolean(s.criteria.countryCode || s.criteria.scene || s.criteria.decade));
+  const hasFilters = useExplore((s) => Boolean(s.criteria.countryCode || s.criteria.area || s.criteria.scene || s.criteria.decade));
   const listId = useId();
   useEffect(() => {
     if (!hero) setDraft(text);
@@ -192,7 +182,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4',
         )}
       >
-        <Search size={hero ? 19 : 16} aria-hidden className="mr-2.5 shrink-0 text-ink-3" />
+        <Search size={hero ? 19 : 16} aria-hidden className={cx('mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />
         <input
           id="search-input"
           value={draft}
@@ -245,6 +235,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             <X size={16} />
           </button>
         )}
+        {!hero && <PlaceChip compact className="mr-1 max-w-[46%] !shrink max-lg:hidden" />}
         <FilterButton hero={hero} text={draft} />
         {hero && (
           <button type="submit" title="Buscar (Enter)" aria-label="Buscar" className="ml-1 grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors hover:bg-accent-strong">
@@ -252,6 +243,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           </button>
         )}
       </form>
+      {hero && <PlaceChip className="mt-3 ml-1 max-w-full" />}
 
       {showList && (
         <ul
@@ -293,13 +285,37 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
 
 /* ─────────────── Filtros ─────────────── */
 
+/** El lugar puesto en los filtros sigue ahí en la próxima búsqueda: se ve y se quita de un toque. */
+function PlaceChip({ className, compact }: { className?: string; compact?: boolean }) {
+  const countryCode = useExplore((s) => s.criteria.countryCode);
+  const area = useExplore((s) => s.criteria.area);
+  if (!countryCode && !area) return null;
+  const label = filterChip(filterFrom(countryCode, area)!);
+  // Arriba hay poco sitio: «Menos Chile» se entiende igual.
+  const short = compact ? label.replace(/^Todos menos (.)/, 'Menos $1') : label;
+  return (
+    <button
+      type="button"
+      title={`Quitar el filtro de lugar: ${label}`}
+      aria-label={`Quitar el filtro de lugar: ${label}`}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => useExplore.getState().setCriteria({ countryCode: '', area: undefined, scene: '' })}
+      className={cx('inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-3 text-[13.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink', className)}
+    >
+      <MapPin size={13} aria-hidden className="shrink-0 text-accent-text" />
+      <span className="truncate">{short}</span>
+      <X size={13} aria-hidden className="shrink-0" />
+    </button>
+  );
+}
+
 /** Lo que la frase ya dice del lugar y la época: se muestra como entendido, sin tocar nada. */
 function useReading(text: string) {
   return useMemo(() => {
     const read = text.trim() ? interpret(text) : null;
     const region = regionById(read?.regionId);
     const places = (read?.places ?? []).map((c) => countryByCode(c)?.name).filter(Boolean);
-    return { place: region ? region.label : places.length && places.length < 3 ? places.join(' o ') : '', decade: read?.decade ? `Años ${read.decade.slice(2)}` : '' };
+    return { place: read?.area && !places.length ? describeFilter(read.area) : region ? region.label : places.length && places.length < 3 ? places.join(' o ') : '', decade: read?.decade ? `Años ${read.decade.slice(2)}` : '' };
   }, [text]);
 }
 
@@ -323,7 +339,9 @@ function Field({ label, aside, quiet, children }: { label: string; aside?: strin
 /** Cuántas, qué tan conocidas, de dónde y de cuándo. Con resultados a la vista, cambiar algo busca de nuevo. */
 function FilterButton({ hero, text }: { hero: boolean; text: string }) {
   const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
+  const placeAnchor = useRef<HTMLButtonElement>(null);
   const criteria = useExplore((s) => s.criteria);
   const onResults = useUi((s) => s.view === 'explore' && s.pane === 'results');
   const autoRun = onResults && !hero && text === criteria.text;
@@ -333,7 +351,8 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
   const scenes = SCENES[criteria.countryCode] ?? [];
   const sceneOptions = useMemo<ComboOption[]>(() => scenes.map((s) => ({ value: s.label, label: s.label })), [scenes]);
   const count = snapCount(criteria.count);
-  const active = [criteria.countryCode, criteria.scene, criteria.decade, count !== DEFAULT_COUNT, pinned].filter(Boolean).length;
+  const chosen = filterFrom(criteria.countryCode, criteria.area);
+  const active = [chosen, criteria.scene, criteria.decade, count !== DEFAULT_COUNT, pinned].filter(Boolean).length;
 
   const change = (patch: Parameters<typeof set>[0], options?: { pinPopularity?: boolean }) => {
     set(patch, options);
@@ -363,15 +382,30 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
         <Field label="Qué tan conocidas" aside={popularityInfo(criteria.popularity).hint.toLowerCase()} quiet>
           {POPULARITY.map((p) => <Choice key={p.id} on={criteria.popularity === p.id} onClick={() => change({ popularity: p.id }, { pinPopularity: true })}>{p.label}</Choice>)}
         </Field>
-        <Field label="De dónde" aside={!criteria.countryCode && reading.place ? `la frase ya dice ${reading.place}` : undefined}>
-          <Combobox label="País" placeholder="Cualquier país" value={criteria.countryCode} options={COUNTRY_OPTIONS} onChange={(countryCode) => change({ countryCode, scene: '' })} emptyLabel="Cualquier país" searchPlaceholder="Buscar país" />
+        <Field label="De dónde" aside={!chosen && reading.place ? `la frase ya dice ${reading.place}` : undefined}>
+          <button
+            ref={placeAnchor}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={picking}
+            aria-label={`Países: ${chosen ? filterChip(chosen) : 'cualquiera'}`}
+            onClick={() => setPicking(!picking)}
+            className={cx('inline-flex h-9 max-w-full items-center gap-2 rounded-lg border px-3 text-[14px] transition-colors hover:border-ink-3 hover:text-ink', chosen ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2')}
+          >
+            <span className="truncate">{chosen ? filterChip(chosen) : 'Cualquier país'}</span>
+            <ChevronDown size={13} aria-hidden className="shrink-0 opacity-60" />
+          </button>
+          <PlacePicker commitOnClose anchor={placeAnchor.current} open={picking} onClose={() => setPicking(false)} value={chosen} onDone={(filter) => {
+            const patch = patchFrom(filter);
+            if (JSON.stringify(patchFrom(chosen)) !== JSON.stringify(patch)) change({ ...patch, scene: '' });
+          }} />
           {sceneOptions.length > 0 && <Combobox label="Estilo" placeholder="Cualquier estilo" value={criteria.scene} options={sceneOptions} onChange={(scene) => change({ scene })} emptyLabel="Cualquier estilo" searchable={false} width={240} />}
         </Field>
         <Field label="De cuándo" aside={!criteria.decade && reading.decade ? `la frase ya dice ${reading.decade.toLowerCase()}` : undefined}>
           {DECADES.map((d) => <Choice key={d} on={criteria.decade === d} onClick={() => change({ decade: criteria.decade === d ? '' : d })} className="h-8 px-3">{d}</Choice>)}
         </Field>
         <div className="sticky -bottom-5 mt-5 -mb-5 flex items-center justify-between border-t border-line bg-surface py-4">
-          <button type="button" disabled={!active} onClick={() => change({ countryCode: '', scene: '', decade: '', count: DEFAULT_COUNT, popularity: text.trim() ? inferredPopularity(text) : 'hidden' }, { pinPopularity: false })} className="text-[14px] text-ink-2 hover:text-ink disabled:opacity-40">Quitar filtros</button>
+          <button type="button" disabled={!active} onClick={() => change({ countryCode: '', area: undefined, scene: '', decade: '', count: DEFAULT_COUNT, popularity: inferredPopularity(text) }, { pinPopularity: false })} className="text-[14px] text-ink-2 hover:text-ink disabled:opacity-40">Quitar filtros</button>
           <Button variant="primary" size="sm" onClick={() => {
             setOpen(false);
             if (autoRun) anchor.current?.focus({ preventScroll: true });

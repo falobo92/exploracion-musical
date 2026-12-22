@@ -123,17 +123,33 @@ function ArtworkImage({ src, videoId, className, fallback }: ArtworkProps) {
   );
 }
 
+const PRINTS = [
+  ['#15334c', '#64e2cb'], ['#591e33', '#ffa255'], ['#33224c', '#d5afff'],
+  ['#173e36', '#e6e064'], ['#26345c', '#ff8473'], ['#4a273a', '#ff9fbe'],
+];
+
+/** Funda local cuando el servicio no proporciona una imagen o no hay conexión. */
+export function SleevePrint({ name, id }: { name: string; id?: string }) {
+  const initials = name.trim().split(/\s+/).slice(0, 2).map((word) => [...word][0]).join('').toUpperCase();
+  const seed = [...(id || name)].reduce((total, c) => (total * 31 + c.charCodeAt(0)) >>> 0, 0);
+  const [ink, accent] = PRINTS[seed % PRINTS.length];
+  return (
+    <svg viewBox="0 0 80 80" className="size-full" aria-hidden>
+      <rect width="80" height="80" fill={ink} />
+      <g fill="none" stroke={accent} transform={`translate(${50 + seed % 29} ${47 + seed % 23})`}>
+        {[10, 16, 22, 28, 34, 40, 46].map((r) => <circle key={r} r={r} strokeWidth={r === 28 ? 4 : 1.5} />)}
+        <circle r="5" fill={accent} />
+      </g>
+      <text x="8" y="24" fill="#fffbef" stroke={ink} strokeWidth="3" paintOrder="stroke" fontSize="21" fontWeight="650">{initials}</text>
+    </svg>
+  );
+}
+
 export function Cover({ src, videoId, alt, size = 40, className, rounded = 'rounded-md' }: { src?: string; videoId?: string; alt: string; size?: number; className?: string; rounded?: string }) {
-  const initials = alt
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase();
   return (
     <div className={cx('relative shrink-0 overflow-hidden bg-sunken', rounded, className)} style={{ width: size, height: size }}>
       <Artwork src={src} videoId={videoId} className="size-full object-cover"
-        fallback={<div className="grid size-full place-items-center text-[12.5px] font-medium text-ink-3">{initials}</div>} />
+        fallback={<SleevePrint name={alt} id={videoId} />} />
     </div>
   );
 }

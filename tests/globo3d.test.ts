@@ -56,14 +56,16 @@ describe('cámara del relieve', () => {
     const focal = 1400;
     expect(discOf({ radius: radiusForDisc(380, focal), focal })).toBeCloseTo(380, 6);
     expect(tiltFor(400, 400)).toBe(0);
-    expect(tiltFor(1200, 400)).toBeGreaterThan(0.4);
-    expect(tiltFor(1200, 400)).toBeLessThan(0.7);
+    expect(tiltFor(1200, 400)).toBeGreaterThan(0);
+    expect(tiltFor(1200, 400)).toBeLessThan(9 * Math.PI / 180);
+    expect(tiltFor(12000, 400)).toBeCloseTo(9 * Math.PI / 180);
 
     const from: Camera = { lat: -18, lng: 170, radius: 700, x: 700, y: 450, tilt: 0.1, focal };
     const to: Camera = { lat: -18, lng: -170, radius: 900, x: 700, y: 450, tilt: 0.3, focal };
     const mid = flight(from, to)(0.5);
     expect(Math.abs(mid.lng)).toBeGreaterThan(175);
-    expect(mid.tilt).toBeGreaterThan(0.2);
+    expect(mid.tilt).toBeGreaterThan(0.1);
+    expect(mid.tilt).toBeLessThanOrEqual((from.tilt + to.tilt) / 2);
   });
 });
 

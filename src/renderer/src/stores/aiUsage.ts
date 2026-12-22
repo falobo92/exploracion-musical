@@ -118,6 +118,7 @@ export const TASK_LABELS: Record<AiTaskId, string> = {
   info: 'Fichas de canciones',
   ask: 'Preguntas',
   scene: 'Investigación de escena',
+  places: 'Países que faltaban',
 };
 
 /** Cuántas consultas fallaron por cada motivo (las antiguas, sin motivo, cuentan como «error»). */

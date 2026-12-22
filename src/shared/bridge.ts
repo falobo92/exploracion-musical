@@ -1,3 +1,6 @@
+import type { IndieQuery, IndieRelease } from './bandcamp';
+import type { CrateDisc, CrateInfo, CratePast, CrateQuery } from './crates';
+import type { KeyProviderId, KeyStatus } from './aiApi';
 import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
 import type { WikiOptions } from './wikipedia';
@@ -11,6 +14,8 @@ import type {
   AiStatus,
   KnowledgeSummary,
   ArtistIdentity,
+  ArtistListing,
+  ArtistPage,
   ArtistLookup,
   ArtistLocation,
   CreatedPlaylist,
@@ -28,6 +33,8 @@ import type {
 export interface MusicBrainzQuery {
   groupsOnly?: boolean;
   countryCode?: string;
+  /** Solo el catálogo de la app: artistas de cualquiera de estos países, repartidos entre ellos. */
+  countries?: string[];
   /** Región con música propia (id de `REGIONS`): se busca por sus ciudades, no por el país entero. */
   region?: string;
   /** Cuando hay más artistas de los que caben: los más documentados o los menos. */
@@ -86,7 +93,14 @@ export interface AtlasBridge {
     /** Radio de YouTube Music a partir de una canción (personalizada si hay sesión). */
     radio(videoId: string, limit?: number): Promise<Track[]>;
     /** Canciones principales (y lanzamientos recientes) de un artista concreto en YouTube Music. */
-    artistSongs(artistName: string, limit?: number, artistId?: string): Promise<Track[]>;
+    /** Con `years`, abre los discos de esa época en vez de los más nuevos. */
+    artistSongs(artistName: string, limit?: number, artistId?: string, years?: Years): Promise<Track[]>;
+    /** Artistas con ese nombre en YouTube Music y el público de cada uno. */
+    artists?(name: string): Promise<ArtistListing[]>;
+    /** Discos, descripción y artistas afines de un artista. `null` si nadie se llama así. */
+    artistPage?(name: string, artistId?: string): Promise<ArtistPage | null>;
+    /** Las canciones de un disco (`PageRelease.id`). */
+    album?(id: string): Promise<Track[]>;
     suggestions(input: string): Promise<string[]>;
     myPlaylists(): Promise<PlaylistSummary[]>;
     likedSongs(limit?: number): Promise<Track[]>;
@@ -127,6 +141,23 @@ export interface AtlasBridge {
     identify(artists: ArtistLookup[]): Promise<Record<string, ArtistIdentity[]>>;
   };
 
+  /** Discos que publican los propios artistas (Bandcamp): bandas nuevas y rarezas que ningún catálogo ficha. */
+  indie?: {
+    releases(query: IndieQuery): Promise<IndieRelease[]>;
+  };
+
+  /** Los discos de Discogs guardados en este equipo (solo escritorio, si se creó el archivo). */
+  crates?: {
+    info(): Promise<CrateInfo | null>;
+    dig(query: CrateQuery): Promise<CrateDisc[]>;
+    /** ¿Ese vídeo sigue existiendo y se puede reproducir aquí? */
+    alive(videoId: string): Promise<boolean>;
+    /** Los discos fechados de cada artista. */
+    past(names: string[]): Promise<Record<string, CratePast[]>>;
+    /** Los discos de un artista, del más antiguo al más nuevo. Con ese nombre puede haber más de uno. */
+    discs(name: string): Promise<CrateDisc[]>;
+  };
+
   /** El catálogo de artistas que viaja con la app: responde al instante y sin red. */
   catalog?: {
     artists(query: MusicBrainzQuery): Promise<ArtistIdentity[]>;
@@ -134,8 +165,8 @@ export interface AtlasBridge {
   };
 
   /**
-   * Tu IA, con tu cuenta y sin claves: Claude Code, Codex (ChatGPT) o Antigravity CLI (Gemini) instalados
-   * en tu equipo, u Ollama local. La app nunca ve tus credenciales.
+   * Tu IA: con tu cuenta (Claude Code, Codex o Antigravity CLI, solo en el escritorio), con una clave
+   * (Gemini, Groq…) u Ollama en tu equipo. La interfaz nunca ve tus credenciales.
    */
   ai: {
     status(): Promise<AiStatus>;
@@ -149,6 +180,10 @@ export interface AtlasBridge {
     /** Detiene una tarea en curso. */
     cancel(streamId: string): Promise<void>;
     onDelta(listener: (event: { id: string; text: string }) => void): () => void;
+    /** Claves de las IA que funcionan con una: guardar, quitar o ver su estado. La clave nunca vuelve. */
+    keyStatus(id: KeyProviderId): Promise<KeyStatus>;
+    saveKey(id: KeyProviderId, key: string): Promise<KeyStatus>;
+    removeKey(id: KeyProviderId): Promise<KeyStatus>;
     /** Los límites de uso de tu plan que informa la herramienta (null si no los da). */
     limits(provider: AiProviderId): Promise<AiLimits | null>;
   };
@@ -213,6 +248,9 @@ export type InvokeChannel =
   | 'ytm.playlistTracks'
   | 'ytm.radio'
   | 'ytm.artistSongs'
+  | 'ytm.artists'
+  | 'ytm.artistPage'
+  | 'ytm.album'
   | 'ytm.suggestions'
   | 'ytm.myPlaylists'
   | 'ytm.likedSongs'
@@ -232,11 +270,20 @@ export type InvokeChannel =
   | 'musicbrainz.credits'
   | 'wikidata.artists'
   | 'wikidata.identify'
+  | 'indie.releases'
+  | 'crates.info'
+  | 'crates.dig'
+  | 'crates.alive'
+  | 'crates.past'
+  | 'crates.discs'
   | 'ai.status'
   | 'ai.login'
   | 'ai.run'
   | 'ai.cancel'
   | 'ai.limits'
+  | 'ai.keyStatus'
+  | 'ai.saveKey'
+  | 'ai.removeKey'
   | 'knowledge.summary'
   | 'knowledge.scene'
   | 'player.load'

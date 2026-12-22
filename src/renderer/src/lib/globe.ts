@@ -1,4 +1,4 @@
-import { angle, dot, toLatLng, toVec, turn, type Vec, type View } from './worldGeometry';
+import { dot, toLatLng, toVec, turn, type Vec, type View } from './worldGeometry';
 
 /**
  * La cámara del globo, en perspectiva: mira un punto de la superficie (lat, lng), que cae en (x, y)
@@ -83,8 +83,8 @@ export const discOf = ({ radius, focal }: Pick<Camera, 'radius' | 'focal'>) => r
 /** Y al revés: el radio de cámara con el que el disco mide eso. */
 export const radiusForDisc = (disc: number, focal: number) => (disc * (disc + Math.hypot(disc, focal))) / focal;
 
-/** De lejos se mira de frente; al acercarse a un país la cámara se tumba y aparece el horizonte. */
-export const tiltFor = (radius: number, world: number) => 34 * RAD * smooth(Math.log(radius / world / 1.08) / Math.log(2.1));
+/** El horizonte se mantiene casi de frente, incluso a la escala de una ciudad. */
+export const tiltFor = (radius: number, world: number) => 9 * RAD * smooth(Math.log(radius / world / 1.18) / Math.log(3));
 
 /** Cambia el tamaño dejando quieto lo que hay bajo el puntero. */
 export function zoomAt(camera: Camera, radius: number, x: number, y: number, tilt = camera.tilt): Camera {
@@ -112,15 +112,49 @@ export function radiusFor(view: View, width: number, height: number, focal = hei
   return focal / Math.max(0.02, (focal * Math.sin(angle)) / half - (1 - Math.cos(angle)));
 }
 
-/** Camino entre dos cámaras: por el círculo máximo y, si es largo, alejándose e inclinándose a mitad de viaje. */
+/** Arco menor de la esfera. También hay rumbo definido si los destinos son antípodas. */
+export function greatCircle(from: Vec, to: Vec) {
+  const cos = Math.min(1, Math.max(-1, dot(from, to)));
+  const distance = Math.acos(cos);
+  let tangent: Vec = [to[0] - cos * from[0], to[1] - cos * from[1], to[2] - cos * from[2]];
+  if (Math.hypot(...tangent) < 1e-9) {
+    tangent = Math.abs(from[2]) < 0.95 ? [-from[1], from[0], 0] : [0, -from[2], from[1]];
+  }
+  const length = Math.hypot(...tangent);
+  const point = (t: number): Vec => {
+    if (t <= 0) return from;
+    if (t >= 1) return to;
+    const a = Math.cos(t * distance);
+    const b = Math.sin(t * distance) / length;
+    return [from[0] * a + tangent[0] * b, from[1] * a + tangent[1] * b, from[2] * a + tangent[2] * b];
+  };
+  return { distance, point };
+}
+
+/** Avión y cámara comparten reloj y recorrido, también al cruzar el meridiano de 180°. */
+export function musicRoute(from: Vec, to: Vec, start: number) {
+  const { distance, point } = greatCircle(from, to);
+  if (distance < 1e-5) return null;
+  const duration = Math.min(4400, 1700 + 1700 * Math.sqrt(distance));
+  const end = start + duration;
+  const progress = (now: number) => {
+    const t = Math.min(1, Math.max(0, (now - start) / duration));
+    return 0.35 * t + 0.65 * smooth(t);
+  };
+  return { distance, point, start, end, progress };
+}
+
+export type MusicRoute = NonNullable<ReturnType<typeof musicRoute>>;
+
+/** Camino entre dos cámaras, con un leve alejamiento en los viajes largos. */
 export function flight(from: Camera, to: Camera): (t: number) => Camera {
   const a = toVec(from.lat, from.lng);
   const b = toVec(to.lat, to.lng);
-  const way = angle(a, b);
+  const { distance: way, point } = greatCircle(a, b);
   const far = Math.min(1, way / 1.4);
   const low = Math.min(from.radius, to.radius);
   return (t) => {
-    const at = way < 1e-6 ? { lat: to.lat, lng: to.lng } : toLatLng([0, 1, 2].map((i) => (Math.sin((1 - t) * way) * a[i] + Math.sin(t * way) * b[i]) / Math.sin(way || 1)) as Vec);
+    const at = toLatLng(point(t));
     const zoom = Math.exp(Math.log(from.radius) * (1 - t) + Math.log(to.radius) * t);
     const dip = Math.sin(Math.PI * t) * far * 0.35;
     const mix = (p: number, q: number) => p + (q - p) * t;
@@ -130,10 +164,29 @@ export function flight(from: Camera, to: Camera): (t: number) => Camera {
       radius: zoom + (Math.min(zoom, low) * 0.8 - zoom) * dip,
       x: mix(from.x, to.x),
       y: mix(from.y, to.y),
-      tilt: mix(from.tilt, to.tilt) + Math.sin(Math.PI * t) * far * 0.2,
+      tilt: mix(from.tilt, to.tilt) * (1 - dip),
       focal: to.focal,
     };
   };
 }
 
 export const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+/** Al enganchar la cámara en pleno vuelo, alcanza al avión sin saltar al aeropuerto de salida. */
+export function trackFlight(route: MusicRoute, from: Camera, to: Camera, start: number) {
+  const catchUp = Math.max(1, Math.min(700, route.end - start));
+  const origin = toVec(from.lat, from.lng);
+  return (now: number): Camera => {
+    if (now >= route.end) return to;
+    const progress = route.progress(now);
+    const position = route.point(progress);
+    const k = smooth((now - start) / catchUp);
+    const { lat, lng } = toLatLng(k === 1 ? position : greatCircle(origin, position).point(k));
+    const lift = Math.sin(progress * Math.PI) * Math.min(1, route.distance);
+    return {
+      ...to, lat: clampLat(lat), lng,
+      radius: from.radius * (1 - k) + to.radius * (1 - lift * 0.35) * k,
+      tilt: from.tilt * (1 - k) + to.tilt * (1 - lift) * k,
+    };
+  };
+}

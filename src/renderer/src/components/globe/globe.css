@@ -24,6 +24,7 @@
   --globe-land-low: #2b3532;
   --globe-land-high: #b8b2a6;
   --globe-outline: #f4ece0;
+  --globe-playing: #8ec5ff;
   --globe-city: #ffca7a;
   --globe-city-lit: #fff1cf;
   --globe-gain-graticule: 0.045;
@@ -59,6 +60,7 @@
   --globe-land-low: #bcae86;
   --globe-land-high: #ece4d0;
   --globe-outline: #26221c;
+  --globe-playing: #0b4f9e;
   --globe-city: #6d2608;
   --globe-city-lit: #3d1402;
   --globe-gain-graticule: 0.08;
@@ -94,6 +96,7 @@
     --globe-land-low: #bcae86;
     --globe-land-high: #ece4d0;
     --globe-outline: #26221c;
+  --globe-playing: #0b4f9e;
     --globe-city: #6d2608;
     --globe-city-lit: #3d1402;
     --globe-gain-graticule: 0.08;
@@ -153,6 +156,13 @@
   font-size: 13px;
   color: var(--ink-2);
 }
+/* Sobre los puntos, nombres y ayudas del globo, sin interceptar gestos. */
+.globe-jet {
+  z-index: 6;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px rgb(12 17 30 / 0.8)) drop-shadow(0 2px 2px rgb(8 15 25 / 0.45));
+  will-change: transform;
+}
 /* Donde suena la música: un resplandor que respira despacio. En pausa se queda quieto. */
 .sound-glow {
   position: absolute;
@@ -199,4 +209,24 @@
     0 0 2px var(--globe-halo),
     0 1px 4px var(--globe-halo),
     0 2px 14px var(--globe-halo);
+}
+
+.follow-flight {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  border-color: var(--line-2);
+}
+.follow-flight[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--surface) 95%, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 78%, var(--surface));
+  color: var(--accent-text);
+}
+.follow-flight:hover {
+  border-color: var(--accent);
+}
+@media (max-width: 767px) {
+  .follow-flight {
+    width: 38px;
+    height: 38px;
+  }
 }

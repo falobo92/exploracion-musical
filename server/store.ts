@@ -10,6 +10,8 @@
 export interface Kv {
   /** true si los datos sobreviven a reinicios (Redis conectado). */
   readonly persistent: boolean;
+  /** Equipo propio (escritorio): solo valen las claves pegadas en Ajustes, no las variables de entorno ajenas. */
+  readonly ownKeysOnly?: boolean;
   get<T>(key: string): Promise<T | null>;
   set(key: string, value: unknown, options?: { ttlSec?: number; onlyIfMissing?: boolean }): Promise<boolean>;
   /** Incrementa un contador que caduca a los `ttlSec` segundos de su primer uso. */
@@ -224,10 +226,12 @@ export function kv(): Kv {
   return instance;
 }
 
-/** Solo para pruebas. */
-export function setKvForTests(value: Kv | null): void {
+/** El escritorio pone aquí su propio almacén. */
+export function setKv(value: Kv | null): void {
   instance = value;
 }
+
+export const setKvForTests = setKv;
 
 export function memoryKv(): Kv {
   return new MemoryKv();

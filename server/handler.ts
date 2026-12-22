@@ -1,3 +1,4 @@
+import { cleanYears } from '../src/shared/searchIntent';
 import { GATEWAY_MODELS } from '../src/shared/types';
 import { sanitizeJob } from '../src/shared/aiTasks';
 import {
@@ -14,9 +15,13 @@ import {
 } from './auth';
 import { AiError, aiAvailable, aiRun, aiStream } from './ai';
 import { geminiRun, geminiStatus, geminiStream, removeGeminiKey, saveGeminiKey } from './gemini';
+import { compatJob, compatStatus, compatStatuses, removeCompatKey, saveCompatKey } from './compat';
+import { isCompatId } from '../src/shared/aiApi';
 import { kv } from './store';
 import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
+import { ALBUM_ID } from '../src/shared/ytCore';
+import { indieReleases } from './indie';
 
 /**
  * Única función de la versión web: `/api/*`. Todo pide sesión salvo entrar.
@@ -234,7 +239,19 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             if (!artist.trim()) return json([], 200, browserCache);
             const artistId = q.get('artistId') ?? undefined;
             if (artistId && !/^UC[\w-]{22}$/.test(artistId)) return fail(400, 'BAD_REQUEST', 'Canal de artista inválido.');
-            return json(await yt.artistSongs(artist, num(q.get('limit'), 20, 50), artistId), 200, browserCache);
+            return json(await yt.artistSongs(artist, num(q.get('limit'), 20, 50), artistId, cleanYears({ from: Number(q.get('from') ?? NaN), to: Number(q.get('to') ?? NaN) })), 200, browserCache);
+          }
+          case '/api/yt/artists':
+            return json(await yt.artists((q.get('name') ?? '').slice(0, 160)), 200, browserCache);
+          case '/api/yt/artist-page': {
+            const artistId = q.get('artistId') ?? undefined;
+            if (artistId && !/^UC[\w-]{22}$/.test(artistId)) return fail(400, 'BAD_REQUEST', 'Canal de artista inválido.');
+            return json(await yt.artistPage((q.get('name') ?? '').slice(0, 160), artistId), 200, browserCache);
+          }
+          case '/api/yt/album': {
+            const id = q.get('id') ?? '';
+            if (!ALBUM_ID.test(id)) return fail(400, 'BAD_REQUEST', 'Disco inválido.');
+            return json(await yt.album(id), 200, browserCache);
           }
           case '/api/yt/suggest':
             return json(await yt.suggestions((q.get('q') ?? '').slice(0, 120)), 200, browserCache);
@@ -244,10 +261,32 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       }
     }
 
+    // ── Bandcamp: desde el navegador no se puede consultar directamente ──
+    if (path === '/api/indie' && method === 'GET') {
+      const q = url.searchParams;
+      const list = await indieReleases({ countryCode: q.get('country') ?? undefined, tag: q.get('tag') ?? undefined, order: q.get('order') ?? undefined }).catch((error: unknown) => error as Error);
+      return list instanceof Error ? upstreamError(list) : json(list, 200, { 'Cache-Control': 'private, max-age=3600' });
+    }
+
     // ── IA: Gemini con tu clave gratis, o la AI Gateway de tu cuenta de Vercel ──
     if (path === '/api/ai/status' && method === 'GET') {
-      const [gemini, gatewayBlocked] = await Promise.all([geminiStatus(), kv().get<string>(GATEWAY_BLOCKED).catch(() => null)]);
-      return json({ available: aiAvailable(ctx), models: GATEWAY_MODELS, gatewayBlocked: gatewayBlocked ?? undefined, gemini });
+      const [gemini, keys, gatewayBlocked] = await Promise.all([geminiStatus(), compatStatuses(), kv().get<string>(GATEWAY_BLOCKED).catch(() => null)]);
+      return json({ available: aiAvailable(ctx), models: GATEWAY_MODELS, gatewayBlocked: gatewayBlocked ?? undefined, gemini, keys });
+    }
+    const keyProvider = path.match(/^\/api\/ai\/keys\/([a-z]+)$/)?.[1];
+    if (keyProvider !== undefined && isCompatId(keyProvider)) {
+      if (method === 'GET') return json(await compatStatus(keyProvider));
+      if (method === 'POST') {
+        const data = await body<{ action?: string; key?: string }>(request, requestBodyLimit(path));
+        try {
+          if (data?.action === 'remove') return json(await removeCompatKey(keyProvider));
+          if (data?.action === 'save' && typeof data.key === 'string') return json(await saveCompatKey(keyProvider, data.key));
+          return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+        } catch (error) {
+          if (error instanceof AiError) return fail(400, 'BAD_REQUEST', error.message);
+          return upstreamError(error);
+        }
+      }
     }
     if (path === '/api/ai/gemini') {
       if (method === 'GET') return json(await geminiStatus());
@@ -267,6 +306,9 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean; stream?: boolean }>(request, requestBodyLimit(path));
       const job = sanitizeJob(data?.job);
       if (!job) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+      if (data?.provider !== undefined && data.provider !== 'gateway' && data.provider !== 'gemini' && !isCompatId(data.provider)) {
+        return fail(400, 'BAD_REQUEST', 'Proveedor de IA inválido.');
+      }
       if (job.task === 'scene') return fail(400, 'UNSUPPORTED', 'La investigación web de escenas solo está disponible en la app de escritorio.');
       const raw = (data?.choice ?? {}) as Record<string, unknown>;
       const choice = {
@@ -291,8 +333,9 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             };
             const onDelta = (delta: string) => send({ delta });
             try {
-              const result =
-                data.provider === 'gemini'
+              const result = isCompatId(data.provider)
+                ? await compatJob(data.provider, job, choice, { fresh: Boolean(data.fresh), signal, onDelta })
+                : data.provider === 'gemini'
                   ? await geminiStream(job, choice, onDelta, Boolean(data.fresh), signal)
                   : await aiStream(job, choice, ctx, onDelta, Boolean(data.fresh), signal);
               send({ result });
@@ -316,6 +359,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         });
       }
       try {
+        if (isCompatId(data?.provider)) return json(await compatJob(data.provider, job, choice, { fresh: Boolean(data.fresh), signal: request.signal }));
         if (data?.provider === 'gemini') return json(await geminiRun(job, choice, Boolean(data.fresh), request.signal));
         return json(await aiRun(job, choice, ctx, Boolean(data?.fresh), request.signal));
       } catch (error) {

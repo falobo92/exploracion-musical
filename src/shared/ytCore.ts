@@ -1,6 +1,7 @@
 import { Log, YTMusic, YTNodes, type Innertube } from 'youtubei.js';
-import type { PlaylistSummary, Track } from './types';
-import { cleanTitle, normalize, parseViewCount, splitArtistTitle } from './text';
+import type { ArtistListing, ArtistPage, Audience, PageRelease, PlaylistSummary, Track } from './types';
+import { cleanTitle, isCollection, normalize, parseViewCount, splitArtistTitle } from './text';
+import { inYears, type Years } from './searchIntent';
 
 /**
  * Lectura de YouTube Music (InnerTube) común a la app de escritorio (con tu sesión) y al
@@ -341,6 +342,8 @@ export async function ytRadio(yt: Innertube, videoId: string, limit = 25): Promi
 
 const YEAR_EXACT = /^[12]\d{3}$/;
 const MAX_ALBUM_FETCHES = 3;
+/** Con dudas también: aquí solo se deja de tomar ese año, no se descarta la canción. */
+const isReissue = (title: string): boolean => isCollection(title) || /\b(?:deluxe|expanded|best|complete|singles)\b/i.test(title);
 
 const stripTopic = (name: string): string => name.replace(/\s*-\s*topic$/i, '').trim();
 const artistKey = (name: string): string => normalize(stripTopic(name));
@@ -393,24 +396,143 @@ interface TopTrackEntry {
   albumId?: string;
 }
 
-/** «533K monthly audience», «8.32K subscribers», «1,2 M de oyentes» → número aproximado. */
-function audienceOf(item: ListItem): number {
-  const m = (item.subtitle?.toString?.() ?? '').match(/(\d+(?:[.,]\d+)?)\s*([KMB])?/i);
-  return m ? Number(m[1].replace(',', '.')) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? '').toUpperCase()] ?? 1) : 0;
+const MONTHLY = /mensual|monthly|al mes/i;
+const FOLLOWERS = /suscri|subscri/i;
+
+/** «Artista • 3,15 M usuarios mensuales», «790 mil suscriptores», «8.32K subscribers» → público del artista. */
+export function parseAudience(text: string | undefined): Audience | undefined {
+  const field = text?.split('•').map((part) => part.trim()).find((part) => MONTHLY.test(part) || FOLLOWERS.test(part));
+  const m = field?.match(/(\d[\d.,]*)\s*(mil|millones|millón|[KMB])?(?!\p{L})/iu);
+  if (!m) return undefined;
+  const unit = { k: 1e3, mil: 1e3, m: 1e6, millones: 1e6, millón: 1e6, b: 1e9 }[(m[2] ?? '').toLowerCase()];
+  // Con unidad, el signo es decimal («3,15 M»); sin ella, separa los miles («1.204 suscriptores»).
+  const count = unit ? Number(m[1].replace(',', '.')) * unit : Number(m[1].replace(/[.,]/g, ''));
+  return Number.isFinite(count) ? { count: Math.round(count), kind: MONTHLY.test(field!) ? 'monthly' : 'subscribers' } : undefined;
+}
+
+const entryOf = (item: ListItem, track: Track): TopTrackEntry => {
+  const album = albumOf(item);
+  return { track: track.album || !album?.name ? track : { ...track, album: album.name }, albumId: album?.id };
+};
+
+const audienceOf = (item: ListItem): Audience | undefined => parseAudience(item.subtitle?.toString?.());
+
+/** El disco de una canción. En la página del artista viene como un enlace suelto en la última columna. */
+function albumOf(item: ListItem): { id: string; name: string } | undefined {
+  if (item.album?.id) return { id: item.album.id, name: item.album.name ?? '' };
+  for (const column of item.flex_columns ?? []) {
+    for (const run of (column.title as { runs?: Array<{ text?: string; endpoint?: { payload?: { browseId?: string } } }> } | undefined)?.runs ?? []) {
+      const id = run.endpoint?.payload?.browseId;
+      if (id?.startsWith('MPREb')) return { id, name: run.text ?? '' };
+    }
+  }
+  return undefined;
+}
+
+const CHANNEL_ID = /^UC[\w-]{22}$/;
+export const ALBUM_ID = /^MPREb_[\w-]{6,30}$/;
+
+/** La página de un artista: discos, descripción y artistas afines. `null` si nadie se llama exactamente así. */
+export async function ytArtistPage(yt: Innertube, artistName: string, artistId?: string): Promise<ArtistPage | null> {
+  const target = artistKey(artistName);
+  const linked = CHANNEL_ID.test(artistId ?? '') ? artistId! : undefined;
+  let id = linked;
+  let shared = false;
+  let audience: Audience | undefined;
+  if (!id) {
+    if (!target) return null;
+    const search = await yt.music.search(artistName.trim(), { type: 'artist' });
+    const same = listItems(search).filter((item) => item.item_type === 'artist' && item.id && artistKey(item.name ?? item.title ?? '') === target);
+    if (!same[0]?.id) return null;
+    id = same[0].id;
+    shared = isSharedName(same);
+    audience = audienceOf(same[0]);
+  }
+  const page = await yt.music.getArtist(id);
+  const header = page.header as { title?: { toString(): string }; description?: { toString(): string } } | undefined;
+  const songs: string[] = [];
+  const releases = new Map<string, PageRelease>();
+  const related: ArtistListing[] = [];
+  for (const section of page.sections ?? []) {
+    if (section?.is?.(YTNodes.MusicShelf)) {
+      for (const node of section.contents ?? []) {
+        const title = (node as ListItem).title?.toString?.().trim();
+        if (title) songs.push(title);
+      }
+      continue;
+    }
+    if (!section?.is?.(YTNodes.MusicCarouselShelf)) continue;
+    for (const node of section.contents ?? []) {
+      const item = node as YTNodes.MusicTwoRowItem;
+      if (!item?.is?.(YTNodes.MusicTwoRowItem) || !item.id) continue;
+      const title = item.title?.toString?.().trim() ?? '';
+      const about = item.subtitle?.toString?.() ?? '';
+      if (item.item_type === 'album' && title && !releases.has(item.id)) {
+        releases.set(item.id, {
+          id: item.id,
+          title,
+          year: yearOfRelease(item),
+          kind: /\bsingle|sencillo/i.test(about) ? 'single' : /\bep\b/i.test(about) ? 'ep' : 'album',
+          thumbnail: bestThumbnail(item.thumbnail),
+        });
+      } else if (item.item_type === 'artist' && title && CHANNEL_ID.test(item.id)) {
+        related.push({ id: item.id, name: stripTopic(title), audience: parseAudience(about), thumbnail: bestThumbnail(item.thumbnail) });
+      }
+    }
+  }
+  const description = header?.description?.toString().trim();
+  return {
+    id,
+    name: stripTopic(header?.title?.toString() ?? '') || artistName.trim(),
+    ...(shared ? { shared } : {}),
+    // Sin descripción, la librería escribe «N/A».
+    ...(description && description !== 'N/A' ? { description: description.replace(/\u200b/g, '').slice(0, 1500) } : {}),
+    ...(audience ? { audience } : {}),
+    songs,
+    releases: [...releases.values()],
+    related,
+  };
+}
+
+/** Las canciones de un disco, en su orden. */
+export async function ytAlbum(yt: Innertube, id: string): Promise<Track[]> {
+  if (!ALBUM_ID.test(id)) return [];
+  const album = await yt.music.getAlbum(id);
+  const title = album.header?.title?.toString?.()?.trim();
+  const by = (album.header as { strapline_text_one?: { toString(): string } } | undefined)?.strapline_text_one?.toString().trim();
+  const year = yearOfAlbum(album);
+  const thumbnail = bestThumbnail(thumbnailsOfAlbum(album));
+  return (album.contents ?? []).flatMap((node) => {
+    const item = node as ListItem;
+    const track = item?.is?.(YTNodes.MusicResponsiveListItem) ? fromListItem(item, by) : null;
+    return track ? [{ ...track, album: track.album ?? title, year: track.year ?? year, thumbnail: track.thumbnail ?? thumbnail }] : [];
+  });
+}
+
+/** Artistas que YouTube Music devuelve al buscar un nombre, con su público. */
+export async function ytArtists(yt: Innertube, name: string): Promise<ArtistListing[]> {
+  const search = await yt.music.search(name.trim(), { type: 'artist' });
+  return listItems(search).filter((item) => item.item_type === 'artist' && item.id).slice(0, 8).map((item) => ({
+    id: item.id!,
+    name: stripTopic(item.name ?? item.title ?? ''),
+    audience: audienceOf(item),
+    thumbnail: bestThumbnail(item.thumbnails),
+  }));
 }
 
 /**
  * ¿El nombre lo comparten varios artistas de verdad? Tres o más iguales, o un segundo con público
  * propio. Un canal vacío o repetido del mismo artista no cuenta.
  */
-const isSharedName = (same: ListItem[]): boolean => same.length >= 3 || (same.length === 2 && Math.min(...same.map(audienceOf)) >= 1000);
+const isSharedName = (same: ListItem[]): boolean => same.length >= 3 || (same.length === 2 && Math.min(...same.map((item) => audienceOf(item)?.count ?? 0)) >= 1000);
 
 /**
  * Canciones principales (y lanzamientos recientes) de un artista concreto en YouTube Music.
  * Solo acepta coincidencia exacta tras normalizar el nombre; ante cualquier error devuelve [].
  */
-export async function ytArtistSongs(yt: Innertube, artistName: string, options: { limit?: number; artistId?: string } = {}): Promise<Track[]> {
+export async function ytArtistSongs(yt: Innertube, artistName: string, options: { limit?: number; artistId?: string; years?: Years } = {}): Promise<Track[]> {
   const limit = options.limit ?? 20;
+  const { years } = options;
   const target = artistKey(artistName);
   if (!target || limit <= 0) return [];
 
@@ -418,6 +540,7 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
   let matchedId = linkedId;
   let matchedName = artistName.trim();
   let nameShared = false;
+  let audience: Audience | undefined;
   if (!matchedId) {
     let search: YTMusic.Search;
     try {
@@ -430,6 +553,7 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
     if (!matchedItem?.id) return [];
     nameShared = isSharedName(same);
     matchedId = matchedItem.id;
+    audience = audienceOf(matchedItem);
     matchedName = stripTopic(matchedItem.name ?? matchedItem.title ?? '') || matchedName;
   }
 
@@ -438,6 +562,13 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
     artist = await yt.music.getArtist(matchedId);
   } catch {
     return [];
+  }
+
+  if (!audience && artist.header && 'subscription_button' in artist.header) {
+    // «Suscribirse a este canal 17,9 mil»
+    const label = (artist.header.subscription_button as { subscribe_accessibility_label?: string } | null)?.subscribe_accessibility_label;
+    const count = label?.match(/\d[\d.,]*\s*(?:mil(?:lones|lón)?|[KMB])?/i)?.[0];
+    audience = count ? parseAudience(`${count} subscribers`) : undefined;
   }
 
   const topEntries: TopTrackEntry[] = [];
@@ -450,7 +581,7 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
         const item = node as ListItem;
         if (!item?.is?.(YTNodes.MusicResponsiveListItem)) continue;
         const track = fromListItem(item, matchedName);
-        if (track) topEntries.push({ track, albumId: item.album?.id });
+        if (track) topEntries.push(entryOf(item, track));
       }
       continue;
     }
@@ -474,7 +605,7 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
       const item = node as ListItem;
       if (item?.is?.(YTNodes.MusicResponsiveListItem) && item.item_type === 'song') {
         const track = fromListItem(item, matchedName);
-        if (track) topEntries.push({ track, albumId: item.album?.id });
+        if (track) topEntries.push(entryOf(item, track));
       }
     }
   }
@@ -484,6 +615,7 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
   const yearByTitle = new Map<string, string>();
   const yearByTrackId = new Map<string, string>();
   for (const rel of releases) {
+    if (years && isReissue(rel.title)) continue;
     if (rel.id && rel.year) yearByReleaseId.set(rel.id, rel.year);
     rememberEarliestYear(yearByTitle, normalize(rel.title), rel.year);
   }
@@ -509,17 +641,25 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
   if (missingYear || uniqueTopCount < limit) {
     const wantedIds = new Set<string>();
     const wantedAlbumNames = new Set<string>();
-    for (const entry of topEntries) {
+    for (const entry of topEntries.slice(0, limit)) {
       if (entry.track.year) continue;
       if (entry.albumId) wantedIds.add(entry.albumId);
       if (entry.track.album) wantedAlbumNames.add(normalize(entry.track.album));
     }
 
-    const withId = releases.filter((r): r is ArtistRelease & { id: string } => Boolean(r.id));
-    const prioritized = [
-      ...withId.filter((r) => wantedIds.has(r.id) || wantedAlbumNames.has(normalize(r.title))),
-      ...withId.filter((r) => !wantedIds.has(r.id) && !wantedAlbumNames.has(normalize(r.title))),
-    ].slice(0, MAX_ALBUM_FETCHES);
+    // Buscando una época, solo se abren los discos de esa época: el año ya viene en la página del artista.
+    const withId = releases.filter((r): r is ArtistRelease & { id: string } => Boolean(r.id) && (!years || !r.year || inYears(r.year, years)));
+    const wanted = (r: ArtistRelease & { id: string }) => wantedIds.has(r.id) || wantedAlbumNames.has(normalize(r.title));
+    const listed = new Set(releases.map((r) => r.id));
+    // El disco de una canción famosa suele ser viejo y no salir en la página del artista: se abre para fecharla.
+    const undated = [...wantedIds].filter((id) => !listed.has(id)).slice(0, years ? 5 : 2).map((id) => ({ id, title: '' }));
+    const prioritized: Array<ArtistRelease & { id: string }> = [
+      ...[
+        ...withId.filter(wanted),
+        ...(uniqueTopCount < limit ? withId.filter((r) => !wanted(r)) : []),
+      ].slice(0, undated.length ? (years ? 2 : 1) : MAX_ALBUM_FETCHES),
+      ...undated,
+    ];
 
     if (prioritized.length > 0) {
       const settled = await Promise.allSettled(prioritized.map((rel) => yt.music.getAlbum(rel.id)));
@@ -529,7 +669,8 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
         const rel = prioritized[i];
         const album = res.value;
         const albumTitle = album.header?.title?.toString?.()?.trim() || rel.title || undefined;
-        const albumYear = yearOfAlbum(album) ?? rel.year;
+        // El año de una reedición o de un «grandes éxitos» no es el de sus canciones.
+        const albumYear = (years || !rel.title) && isReissue(albumTitle ?? '') ? undefined : yearOfAlbum(album) ?? rel.year;
         const albumThumb = rel.thumbnail ?? bestThumbnail(thumbnailsOfAlbum(album));
 
         if (albumYear) {
@@ -557,8 +698,17 @@ export async function ytArtistSongs(yt: Innertube, artistName: string, options: 
   }
 
   const tracks = [...topEntries.map((e) => e.track), ...albumTracks];
+  // Si la misma canción ya estaba en un disco anterior, vale el año del primero.
+  if (years) for (const t of tracks) {
+    const first = yearByTitle.get(normalize(t.title));
+    if (first && t.year && first < t.year) t.year = first;
+  }
+  // Lo de la época pedida va primero, para que el tope no lo deje fuera.
+  if (years) tracks.sort((a, b) => Number(inYears(b.year, years)) - Number(inYears(a.year, years)));
+  const released = releases.flatMap((r) => (r.year ? [Number(r.year)] : []));
+  const about = { ...(audience ? { audience } : {}), ...(released.length ? { artistSince: Math.min(...released) } : {}) };
   const matched = linkedId ? tracks.filter((t) => t.artistId ? t.artistId === linkedId : artistKey(t.artist) === target) : tracks;
-  return dedupe(matched.map((t) => ({ ...t, ...(linkedId && !t.artistId ? { artistId: linkedId } : {}), ...(nameShared ? { nameShared } : {}) }))).slice(0, limit);
+  return dedupe(matched.map((t) => ({ ...t, ...about, ...(linkedId && !t.artistId ? { artistId: linkedId } : {}), ...(nameShared ? { nameShared } : {}) }))).slice(0, limit);
 }
 
 export async function ytSuggestions(yt: Innertube, input: string): Promise<string[]> {

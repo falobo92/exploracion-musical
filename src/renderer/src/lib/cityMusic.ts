@@ -69,8 +69,8 @@ export async function listenToCity(code: string, name: string, play = true): Pro
   const store = useExplore.getState();
   const said = cityName(name)!;
   const { criteria } = store;
-  const popularity = store.popularityPinned ? criteria.popularity : 'hidden';
-  store.showTracks([], said, { ...criteria, text: '', countryCode: '', scene: '', decade: '' });
+  const popularity = store.popularityPinned ? criteria.popularity : 'any';
+  store.showTracks([], said, { ...criteria, popularity, text: '', countryCode: '', scene: '', decade: '' });
   const run = explorationRunId();
   const live = () => explorationRunId() === run;
   let selection = playerSelection();

@@ -248,6 +248,11 @@ const BUDGETS: Record<AiProviderId, BudgetSpec> = {
   chatgpt: { first: null, idle: null, base: 90_000, perPick: 1_500, max: 145_000 },
   geminiKey: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
   gateway: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
+  groq: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
+  // Los modelos gratuitos de OpenRouter a veces hacen cola o razonan antes de escribir.
+  openrouter: { first: 40_000, idle: 20_000, base: 60_000, perPick: 1_200, max: 120_000 },
+  mistral: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
+  deepseek: { first: 30_000, idle: 15_000, base: 50_000, perPick: 1_000, max: 120_000 },
   ollama: { first: 60_000, idle: 30_000, base: 120_000, perPick: 2_000, max: 240_000 },
 };
 

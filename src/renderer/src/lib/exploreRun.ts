@@ -11,8 +11,8 @@ import { activeAi, authorLine, runAi } from './ai';
 import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 import { searchedArtist } from './relevance';
-import { enforceUncheckedCap } from './sceneEvidence';
 import { sceneIntent } from './sceneIntent';
+import { describeCodes, describeFilter, filterChip, ofPlace, placeScope } from './placeFilter';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
 /** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
@@ -32,6 +32,12 @@ export interface ExploreNote {
   countries: string[];
   /** Países exigidos de forma estricta (se conservan para descartar hallazgos tardíos). */
   strictCountries?: string[];
+  /** Cómo se dice ese conjunto de países, si son varios. */
+  strictLabel?: string;
+  /** De dónde se pidió que fuera el estilo, si los artistas son de otra parte («cueca chilena» sin chilenos). */
+  styleFrom?: string;
+  /** Se buscó un estilo lejos de su cuna: la ficha del artista puede hablar de otros géneros. */
+  abroad?: boolean;
   /** Región concreta exigida («scotland»): no basta con el país. */
   strictRegion?: string;
   /** Géneros exigidos por una escena, incluidos sus nombres equivalentes. */
@@ -52,6 +58,10 @@ export interface ExploreNote {
   novelty?: boolean;
   /** Playlist «Para mí» basada en gustos y escuchas (sin repetir conocidos). */
   forYou?: boolean;
+  /** Una lista ya hecha (tuya o de una radio): no se buscó nada. */
+  list?: boolean;
+  /** Se armó a partir de otra lista: su nombre. */
+  similarTo?: string;
   /** La escena la eligió tu IA al azar. */
   surprise?: boolean;
   /** Es un recorrido por los músicos de una ciudad (su nombre en el catálogo). */
@@ -80,6 +90,7 @@ const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNote {
   const country = countryByCode(c.countryCode);
   // «chile» a secas: «Música de Chile».
+  const scope = placeScope(c, interp);
   const named = interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined;
   const placeOnly = named && normalize(c.text).replace(/^musica (de |del )?/, '') === normalize(named.name);
   const title = placeOnly
@@ -90,21 +101,24 @@ export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNot
       ? c.scene
       : country
         ? `Música de ${country.name}`
-        : 'Sorpresa del mundo';
+        : c.area
+          ? `Música ${ofPlace(describeFilter(c.area))}`
+          : 'Sorpresa del mundo';
   const chips = interp?.chips.length
     ? [...interp.chips]
     : [c.scene && country ? country.name : '', !c.scene && country ? country.name : '', c.decade ? `Años ${c.decade.slice(2)}` : ''].filter(Boolean);
   if (interp && country && !chips.includes(country.name)) chips.push(country.name);
+  if (c.area) chips.push(filterChip(c.area));
   if (interp && c.decade && !interp.decade) chips.push(`Años ${c.decade.slice(2)}`);
   return {
     title,
     // «Música de Chile» ya lo dice todo: sin «de Chile» debajo.
-    interpretation: placeOnly ? '' : interp?.summary ?? '',
+    interpretation: placeOnly ? '' : [interp && scope.asked.length && !interp.area ? interp.summary.replace(/(^|, )de (?=[^,]+$)/, '$1estilo de ') : interp?.summary, interp && c.area && scope.filter && !interp.area ? `artistas ${ofPlace(scope.label)}` : ''].filter(Boolean).join('; '),
     chips,
     story: '',
     storyStatus: 'loading',
     method: '',
-    countries: interp?.countries.length ? interp.countries : c.countryCode ? [c.countryCode] : [],
+    countries: scope.several ? (scope.strict.length <= 60 ? scope.strict : []) : interp?.countries.length ? interp.countries : c.countryCode ? [c.countryCode] : [],
   };
 }
 
@@ -193,7 +207,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   criteria = scopeCriteria(criteria, interp);
   const country = countryByCode(criteria.countryCode);
   // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
-  const place = country ?? (interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined);
+  const scope = placeScope(criteria, interp);
+  const place = !scope.several && scope.strict.length === 1 ? countryByCode(scope.strict[0]) : undefined;
   const surprise = Boolean(hooks.surprise) && !criteria.text.trim() && !criteria.scene;
   const scenePlan = sceneIntent(criteria, interp);
   let note = baseNote(criteria, interp);
@@ -201,7 +216,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   if (scenePlan) {
     note = {
       ...note,
-      strictCountries: scenePlan.countryCode ? [scenePlan.countryCode] : undefined,
+      strictCountries: scope.several ? scope.strict : scenePlan.countryCode ? [scenePlan.countryCode] : undefined,
       strictGenres: scenePlan.genres.length ? scenePlan.genres : undefined,
       strictPeriod: scenePlan.released,
     };
@@ -233,13 +248,16 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
 
   if (ai) {
     // El nivel de popularidad ya viaja en su propio campo.
-    const fallbackText = country ? `${criteria.scene || 'Música'} de ${country.name}` : '';
+    const fallbackText = country ? `${criteria.scene || 'Música'} de ${country.name}` : scope.several ? `Música ${ofPlace(scope.label)}` : '';
     const picks = (): AiJob => ({
       task: 'picks',
       input: {
         text: criteria.text.trim() || fallbackText,
         country: place?.code,
-        placeName: regionById(interp?.regionId)?.label ?? place?.name,
+        placeName: scope.several ? scope.label : regionById(interp?.regionId)?.label ?? place?.name,
+        manyPlaces: scope.several || undefined,
+        notFrom: scope.filter?.mode === 'except' ? describeCodes(scope.filter.codes) : undefined,
+        styleFrom: scope.asked.length ? describeCodes(scope.asked) : undefined,
         scene: criteria.scene || undefined,
         decade: criteria.decade || interp?.decade || undefined,
         popularity: criteria.popularity,
@@ -274,7 +292,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
             patch({
               title: meta.title || note.title,
               interpretation: focused && note.interpretation ? note.interpretation : meta.interpretation || note.interpretation,
-              countries: interp?.places.length || country ? note.countries : meta.countries,
+              countries: interp?.places.length || country || scope.several ? note.countries : meta.countries,
               chips: withRegions.slice(0, 5),
             });
             onMeta(meta);
@@ -304,10 +322,13 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
           const result = await runAi(picks(), { signal: hooks.signal, onText: feed });
           context = reader.story;
           author = authorLine(result.provider, result.model);
+          // Contestó el respaldo: se dice, para que la autoría no sorprenda.
+          const backup = result.provider.id !== ai.id ? `${ai.label} no respondió, así que contestó ${result.provider.label}.` : undefined;
+          if (backup) patch({ aiProblem: backup });
           if (context) patch({ story: context, storyStatus: 'done', source: { kind: 'ai', label: author } });
           else if (!focused) {
             wikiFallback = true;
-            wikipedia = fromWikipedia();
+            wikipedia = fromWikipedia(backup);
           }
           if (!seen.size) throw new Error(`${ai.label} no devolvió canciones válidas. Probé con los catálogos musicales.`);
         } catch (error) {
@@ -342,10 +363,50 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   // «Cumbia psicodélica»: casi ninguna ficha dice las dos cosas, y buscar primero artistas traería cumbia
   // a secas. Las listas y canciones con esas palabras aciertan más; quién es cada uno se comprueba igual.
   const mixed = Boolean(interp?.mixed && !scenePlan?.emerging && !scenePlan?.bands && !scenePlan?.formed);
-  const useScene = Boolean(!known && !surprise && !mixed && scenePlan && (bridge.knowledge.scene || aiWebEnabled));
+  const useScene = Boolean(!known && !surprise && !mixed && scenePlan && !scenePlan.several && (bridge.knowledge.scene || aiWebEnabled));
 
   let sceneTracks: Track[] = [];
   let sceneMethod = '';
+  /** La búsqueda general, que completa lo que la escena no dio. */
+  let extra: Awaited<ReturnType<typeof discover>> | null | undefined;
+  let extraTracks: Track[] = [];
+  const leadOf = (t: Track) => normalize(t.artist.split(',')[0]);
+  const together = (): Track[] => {
+    if (!sceneTracks.length) return extraTracks.slice(0, criteria.count);
+    const ids = new Set(sceneTracks.map((t) => t.id));
+    const artists = new Set(sceneTracks.map(leadOf));
+    return [...sceneTracks, ...extraTracks.filter((t) => !ids.has(t.id) && !artists.has(leadOf(t)))].slice(0, criteria.count);
+  };
+  const complete = async (): Promise<void> => {
+    const sceneArtists = new Set(sceneTracks.map(leadOf));
+    missing = criteria.count - sceneTracks.length;
+    covered = [...new Set(sceneTracks.map((t) => t.artist.split(',')[0].trim()))];
+    extra = await discover(sceneTracks.length ? { ...criteria, count: missing } : criteria, {
+      bridge,
+      accounts: useAccounts.getState().accounts,
+      signal: hooks.signal,
+      interpretation: interp,
+      ai: source,
+      indieDone: useScene,
+      onProgress: hooks.onProgress,
+      onPartial: (partial) => {
+        extraTracks = partial;
+        hooks.onPartial?.(together());
+      },
+      exclude: known || previous.size || sceneArtists.size
+        ? (t) => {
+            const artist = leadOf(t);
+            return sceneArtists.has(artist) || previous.has(artist) || Boolean(known && (known.ids.has(t.id) || known.artists.has(artist)));
+          }
+        : undefined,
+    }).catch((error: unknown) => {
+      if (!sceneTracks.length || hooks.signal?.aborted) throw error;
+      // La segunda búsqueda solo completa el cupo. Conserva lo comprobado de la primera.
+      console.warn('[explorar] No pude completar la selección de la escena', error);
+      return null;
+    });
+    extraTracks = extra?.tracks ?? [];
+  };
   let sceneSources: string[] | undefined;
 
   if (useScene && scenePlan) {
@@ -404,6 +465,14 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       signal: hooks.signal,
       fresh: hooks.fresh,
       aiWeb,
+      // Las canciones que tu IA conoce y los catálogos salen en segundos; investigar en la web, en minutos.
+      // Se deja para cuando de verdad falta, y no gasta tu plan por unas pocas canciones.
+      beforeWeb: async (partial) => {
+        sceneTracks = partial;
+        if (partial.length < criteria.count) await complete();
+        const short = criteria.count - together().length;
+        return short > criteria.count * 0.4 ? short : 0;
+      },
       artistQuery: scenePlan.countryCode || scenePlan.genres.length
         ? {
             countryCode: scenePlan.countryCode,
@@ -423,10 +492,9 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
         : undefined,
       onProgress: hooks.onProgress,
       onUpdate: (partial, meta) => {
-        hooks.onPartial?.(partial);
-        if (meta.investigatingWeb) {
-          hooks.onProgress?.(`${meta.verifiedCount} de ${meta.totalRequested} comprobadas. Busco más artistas…`);
-        }
+        sceneTracks = partial;
+        if (meta.sources.length) sceneSources = meta.sources;
+        hooks.onPartial?.(together());
       },
     });
     sceneTracks = sceneResult.tracks;
@@ -444,55 +512,20 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   let tracks = sceneTracks;
   let method = sceneMethod;
   let selection: string | undefined;
-  let strictCountries = scenePlan?.countryCode ? [scenePlan.countryCode] : undefined;
+  let strictCountries = scope.several ? scope.strict : scenePlan?.countryCode ? [scenePlan.countryCode] : undefined;
   let droppedOtherCountry: number | undefined;
   let droppedExamples: string[] | undefined;
 
-  if (sceneTracks.length < criteria.count && !hooks.signal?.aborted) {
-    const sceneArtists = new Set(sceneTracks.map((t) => normalize(t.artist.split(',')[0])));
-    missing = criteria.count - sceneTracks.length;
-    covered = [...new Set(sceneTracks.map((t) => t.artist.split(',')[0].trim()))];
-    const complementCriteria: Criteria = sceneTracks.length
-      ? { ...criteria, count: criteria.count - sceneTracks.length }
-      : criteria;
-    const extra = await discover(complementCriteria, {
-      bridge,
-      accounts: useAccounts.getState().accounts,
-      signal: hooks.signal,
-      interpretation: interp,
-      ai: source,
-      onProgress: hooks.onProgress,
-      onPartial: sceneTracks.length
-        ? (partial) => {
-            const mergedIds = new Set(sceneTracks.map((t) => t.id));
-            hooks.onPartial?.(enforceUncheckedCap([...sceneTracks, ...partial.filter((t) => !mergedIds.has(t.id))], criteria.count));
-          }
-        : hooks.onPartial,
-      exclude: known || previous.size || sceneArtists.size
-        ? (t) => {
-            const artist = normalize(t.artist.split(',')[0]);
-            return sceneArtists.has(artist) || previous.has(artist) || Boolean(known && (known.ids.has(t.id) || known.artists.has(artist)));
-          }
-        : undefined,
-    }).catch((error: unknown) => {
-      if (!sceneTracks.length || hooks.signal?.aborted) throw error;
-      // La segunda búsqueda solo completa el cupo. Conserva lo comprobado de la primera.
-      console.warn('[explorar] No pude completar la selección de la escena', error);
-      return null;
-    });
-    if (extra) {
-      const seenIds = new Set(sceneTracks.map((t) => t.id));
-      tracks = sceneTracks.length
-        ? enforceUncheckedCap([...sceneTracks, ...extra.tracks.filter((t) => !seenIds.has(t.id))], criteria.count)
-        : extra.tracks;
-      method = [sceneMethod, describeMethod(criteria, extra.log)].filter(Boolean).join(' ');
-      selection = extra.log.selection || undefined;
-      strictCountries = extra.log.strict.length ? extra.log.strict : strictCountries;
-      droppedOtherCountry = extra.log.droppedOtherCountry || undefined;
-      droppedExamples = extra.log.droppedExamples.length ? extra.log.droppedExamples : undefined;
-    } else {
-      method = `${sceneMethod} No pude conseguir más canciones en los catálogos.`;
-    }
+  if (extra === undefined && sceneTracks.length < criteria.count && !hooks.signal?.aborted) await complete();
+  if (extra) {
+    tracks = together();
+    method = [sceneMethod, describeMethod(criteria, extra.log)].filter(Boolean).join(' ');
+    selection = extra.log.selection || undefined;
+    strictCountries = extra.log.strict.length ? extra.log.strict : strictCountries;
+    droppedOtherCountry = extra.log.droppedOtherCountry || undefined;
+    droppedExamples = extra.log.droppedExamples.length ? extra.log.droppedExamples : undefined;
+  } else if (extra === null) {
+    method = `${sceneMethod} No pude conseguir más canciones en los catálogos.`;
   }
 
   // La escena se completó con los catálogos: la IA no hizo falta y la descripción es la de Wikipedia.
@@ -520,6 +553,9 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     selection,
     sceneSources,
     strictCountries,
+    strictLabel: scope.several ? scope.label : undefined,
+    styleFrom: scope.asked.length ? describeCodes(scope.asked) : undefined,
+    abroad: scope.origin.length > 0 || undefined,
     strictGenres,
     strictPeriod: scenePlan?.released ?? interp?.intent?.released,
     strictRegion: interp?.regionId,

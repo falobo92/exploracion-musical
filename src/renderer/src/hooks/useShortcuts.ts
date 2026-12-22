@@ -68,6 +68,8 @@ export function useShortcuts() {
           break;
         case 'ArrowUp':
         case 'ArrowDown': {
+          // Con el foco en la columna, las flechas desplazan el contenido.
+          if (e.target instanceof HTMLElement && e.target.matches('[data-scroll][tabindex="0"]')) return;
           e.preventDefault();
           const { volume, muted } = useSettings.getState();
           const next = arrowVolume(e.key, volume, muted);
@@ -87,7 +89,11 @@ export function useShortcuts() {
           if (mod) return;
           const key = e.key.toLowerCase();
           if (key === 'm') player.toggleMute();
-          else if (key === 'g') ui.showSounding();
+          else if (key === 'g') {
+            const follow = document.querySelector<HTMLButtonElement>('[data-follow-flight]');
+            if (follow) follow.click();
+            else ui.showSounding();
+          }
           else if (key === 'l' && current) {
             const added = useLibrary.getState().toggleFavorite(current);
             ui.toast(added ? `“${current.title}” en favoritas` : 'Quitada de favoritas', 'success');

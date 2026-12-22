@@ -81,3 +81,15 @@ describe('errores de las herramientas', () => {
     expect(rejectedModel('rate limit reached')).toBeNull();
   });
 });
+
+describe('mientras inicias sesión', () => {
+  // «Cannot read properties of undefined (reading 'id')»: Ajustes se caía al conectar Gemini, aún sin lista de modelos.
+  it.each(['claude', 'chatgpt', 'gemini', 'ollama', 'geminiKey', 'gateway', 'groq', 'openrouter', 'mistral', 'deepseek'] as const)('%s sin modelos conocidos no deja huecos en las listas', (id) => {
+    for (const models of [undefined, [], ['modelo-raro-ultra', 'gemini-3.1-pro-none']]) {
+      const provider = { id, models };
+      for (const model of ['', 'modelo-raro-ultra', 'gemini-3.1-pro']) expect(effortChoices(provider, model).every((e) => e?.label)).toBe(true);
+      expect(modelChoices(provider).every((m) => m?.label)).toBe(true);
+      expect(() => resolveChoice(provider, { model: 'gemini-3.1-pro', effort: 'none' })).not.toThrow();
+    }
+  });
+});

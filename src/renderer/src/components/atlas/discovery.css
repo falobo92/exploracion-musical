@@ -1,13 +1,26 @@
+/* En la portada, los bordes difuminados indican que hay más contenido.
+   Las listas largas y el modo de alto contraste conservan la barra nativa. */
+@media (forced-colors: none) {
+  .atlas-column > [data-scroll]:has(.discovery) {
+    scrollbar-width: none;
+    mask-image: linear-gradient(to bottom, transparent, #000 20px, #000 calc(100% - 36px), transparent);
+  }
+  .atlas-column > [data-scroll]:has(.discovery)::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 .discovery {
   container-type: inline-size;
   padding-top: clamp(8px, 3vh, 40px);
 }
 
 .discovery-title {
-  font-size: 15.4cqw;
+  font-size: 15cqw;
   font-weight: 605;
   font-stretch: 94%;
-  letter-spacing: -0.055em;
+  letter-spacing: -0.05em;
+  word-spacing: 0.05em;
   line-height: 1;
   margin-bottom: clamp(20px, 3.3vh, 34px);
 }
@@ -29,6 +42,8 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4.5%;
+  /* Deja sitio al último vinilo también cuando sale de su funda. */
+  padding-inline-end: 3%;
   margin-top: 12px;
 }
 .mix {
@@ -48,7 +63,11 @@
   position: absolute;
   width: 95%;
   inset: 2.5%;
+  overflow: clip;
   transform: translateX(12%);
+}
+.mix-art .vinyl,
+.mix-art .vinyl-spin {
   transition: transform 300ms cubic-bezier(.2,.8,.2,1);
 }
 .mix-art .sleeve {
@@ -65,7 +84,10 @@
   transform: translateY(-4px);
 }
 .mix:is(:hover, :focus-visible) .vinyl {
-  transform: translateX(22%) rotate(30deg);
+  transform: translateX(22%);
+}
+.mix:is(:hover, :focus-visible) .vinyl-spin {
+  transform: rotate(30deg);
 }
 .mix-title {
   font-size: clamp(14px, 4.1cqw, 19px);
@@ -116,6 +138,24 @@
   .discovery-section { margin-top: 18px; }
   .discovery-section h2 { font-size: 18px; }
   .mixes { margin-top: 6px; }
-  .mix-title { margin-top: 9px; font-size: 4.15cqw; }
+  .mix-title { margin-top: 9px; font-size: max(13px, 4.15cqw); }
   .mix-description { display: none; }
+}
+
+/* En ventanas bajas el reproductor sigue visible sin relegar las opciones de descubrimiento. */
+@media (min-width: 768px) {
+  .atlas-column { container: atlas / size; }
+  @container atlas (max-height: 750px) {
+    .discovery { padding-top: 4px; }
+    .discovery-title { font-size: 13.6cqw; margin-bottom: 22px; }
+    .discovery-section { margin-top: 24px; }
+    .mixes { margin-top: 8px; }
+    .mix-title { margin-top: 10px; }
+  }
+  @container atlas (max-height: 555px) {
+    .discovery-title { font-size: 11.6cqw; margin-bottom: 16px; }
+    .discovery-section { margin-top: 16px; }
+    .mix-art { width: 84%; }
+    .mix-description { display: none; }
+  }
 }

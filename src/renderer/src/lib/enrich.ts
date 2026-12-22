@@ -4,6 +4,8 @@ import { plausibleTags } from '@shared/genreEra';
 import { bridge } from '@/platform/bridge';
 import { artistKey, useLibrary } from '@/stores/library';
 import { useExplore, type LateTrackUpdate } from '@/stores/explore';
+import { artistKeyOf, knownAudience, probeArtistFame } from './discovery';
+import { countryByAi } from './origins';
 import { artistReferences, chooseIdentity, chooseTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
 /**
@@ -49,7 +51,7 @@ export function locateArtists(tracks: Track[], max = 50): void {
     const lookup = identityKey(t.artist);
     if (!key || key === 'desconocido' || !lookup) continue;
     // Antes se guardaba '' para siempre, incluso tras una búsqueda incompleta.
-    const known = t.countryCode && !t.countryUnchecked ? t.countryCode : Object.hasOwn(cache, key) && cache[key];
+    const known = t.countryCode && !t.countryUnchecked && !countryByAi(t) ? t.countryCode : Object.hasOwn(cache, key) && cache[key];
     if (known) {
       // Una lista guardada puede tener el país sin la ficha que llegó en segundo plano.
       if (!visible.has(t.id)) continue;
@@ -67,6 +69,27 @@ export function locateArtists(tracks: Track[], max = 50): void {
     pausedUntil = 0;
   }
   enrichCredits(tracks);
+}
+
+/** El público de cada artista que se ve en la lista, según YouTube Music. Se recuerda en el equipo. */
+export async function measureAudience(tracks: Track[]): Promise<void> {
+  const pendingAudience = tracks.filter((t) => !t.audience && !(t.nameShared && !t.artistId));
+  if (!bridge.ytm.artists || !pendingAudience.length) return;
+  const channels = artistReferences(pendingAudience);
+  const names = [...new Map(pendingAudience.map((t) => [artistKeyOf(t.artist), t.artist.split(',')[0].trim()])).values()];
+  const publish = () => {
+    const patches = new Map<string, Partial<Track>>();
+    for (const t of useExplore.getState().results) {
+      const audience = t.audience ? undefined : knownAudience(t.artist);
+      if (audience && !(t.nameShared && !t.artistId)) patches.set(t.id, { audience });
+    }
+    if (patches.size) useExplore.getState().patchTracks(patches);
+  };
+  // De a doce: la lista se va completando sin repintarse por cada artista.
+  for (let i = 0; i < names.length; i += 12) {
+    await probeArtistFame(bridge, names.slice(i, i + 12), undefined, undefined, channels).catch(() => undefined);
+    publish();
+  }
 }
 
 /** Un reintento manual despierta la cola aunque se haya quedado esperando a otro trabajo. */
@@ -135,7 +158,7 @@ function publishArtists(lists: Map<string, ArtistIdentity[]>, retry = false): vo
   const explore = useExplore.getState();
   const updates: Record<string, LateTrackUpdate> = {};
   for (const t of explore.results) {
-    if (t.countryCode && !t.countryUnchecked) continue;
+    if (t.countryCode && !t.countryUnchecked && !countryByAi(t)) continue;
     const entry = patches.get(artistKey(t.artist));
     if (!entry) continue;
     if (entry.reference?.youtubeId && t.artistId && entry.reference.youtubeId !== t.artistId && entry.list.some((a) => a.source === 'wikidata')) continue;

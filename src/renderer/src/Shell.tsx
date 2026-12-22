@@ -3,6 +3,7 @@ import { Globe } from 'lucide-react';
 import { isDesktop } from '@/platform/bridge';
 import { startSync } from '@/lib/syncEngine';
 import { locateArtists } from '@/lib/enrich';
+import { followQueue } from '@/lib/queuePlace';
 import { useExplore } from '@/stores/explore';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
@@ -73,10 +74,12 @@ export default function Shell() {
     const preload = idle(() => void Promise.allSettled([loadLibrary(), loadProfile(), loadSettings()]));
     const stopUpdates = useUpdates.getState().init();
     const stopPlayer = usePlayer.getState().init();
+    const stopPlaces = followQueue();
     return () => {
       if (window.cancelIdleCallback) window.cancelIdleCallback(preload);
       else window.clearTimeout(preload);
       stopUpdates();
+      stopPlaces();
       stopPlayer();
     };
   }, []);
@@ -86,10 +89,6 @@ export default function Shell() {
   useEffect(() => {
     if (!roomForPanel) useUi.getState().setPanel(null);
   }, [view, roomForPanel]);
-  // Una búsqueda nueva se muestra entera, no con el filtro de lugar de la anterior.
-  useEffect(() => useExplore.subscribe((s, previous) => {
-    if (useUi.getState().resultPlace && (s.note?.title !== previous.note?.title || (s.status === 'running' && previous.status !== 'running'))) useUi.getState().setResultPlace(null);
-  }), []);
   useShortcuts();
 
   // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.

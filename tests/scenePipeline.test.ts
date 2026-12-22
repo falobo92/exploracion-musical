@@ -73,7 +73,7 @@ function makeBridge(opts: {
         opts.mbIdentify?.(names) ?? Promise.resolve(Object.fromEntries(names.map((n) => [artistLookupKey(n), []]))),
       areaCountries: async () => ({}),
     },
-    ai: { status: async () => ({ providers: [] }), login: unused, run: unused, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null },
+    ai: { status: async () => ({ providers: [] }), login: unused, run: unused, cancel: async () => undefined, onDelta: () => () => undefined, limits: async () => null, keyStatus: vi.fn(), saveKey: vi.fn(), removeKey: vi.fn() },
     knowledge: {
       summary: async () => null,
       scene: () => opts.wiki?.() ?? Promise.resolve([]),
@@ -216,10 +216,12 @@ describe('runScenePipeline: escenarios integrados simulados', () => {
         track('hit', name, 'Éxito', { views: 2_000_000 }),
       ],
     });
+    const songs = vi.spyOn(bridge.ytm, 'artistSongs');
     const res = await runScenePipeline({
       bridge, accounts: accounts(), plan, count: 50, popularity: 'hidden', avoid: [],
       artistQuery: { countryCode: 'BR', tags: plan.genres }, fresh: true,
     });
+    expect(songs).toHaveBeenCalledWith('Grupo Tropicalista Raro', 20, undefined, undefined);
     expect(res.tracks.map((t) => t.id)).toEqual(['rare1']);
     expect(res.meta.verifiedCount).toBe(1);
   });
@@ -257,6 +259,7 @@ describe('runScenePipeline: escenarios integrados simulados', () => {
         return [];
       },
     });
+    const songs = vi.spyOn(bridge.ytm, 'artistSongs');
     const res = await runScenePipeline({
       bridge,
       accounts: accounts(),
@@ -275,6 +278,7 @@ describe('runScenePipeline: escenarios integrados simulados', () => {
         },
       },
     });
+    expect(songs).toHaveBeenCalledWith('Hesse Kassel', 20, undefined, expect.objectContaining({ from: 2020 }));
     const artists = res.tracks.map((t) => t.artist);
     expect(artists).toContain('Hesse Kassel');
     expect(artists).toContain('Candelabro');
@@ -343,7 +347,7 @@ describe('runScenePipeline: escenarios integrados simulados', () => {
     const result = await runScenePipeline({ bridge, accounts: accounts(), plan, count: 6, popularity: 'any', avoid: [], fresh: true, artistQuery: { countryCode: 'BR', tags: plan.genres }, artistSongs });
     expect(mbIdentify).not.toHaveBeenCalled();
     expect(wdIdentify).toHaveBeenCalledWith([{ name: linked.name, wikidataId: linked.wikidataId }]);
-    expect(artistSongs).toHaveBeenCalledWith(alternative.name, 20, alternative.youtubeIds![0]);
+    expect(artistSongs).toHaveBeenCalledWith(alternative.name, 5, alternative.youtubeIds![0], undefined);
     expect(result.tracks).toHaveLength(2);
     expect(result.tracks.every((t) => t.countryCode === 'BR' && !t.countryUnchecked && t.countrySource === 'wikidata' && t.aboutSource === 'wikidata')).toBe(true);
     expect(result.tracks.find((t) => t.artist === linked.name)?.genreSource).toBe('wikipedia');

@@ -42,6 +42,8 @@ uniform vec3 uBorder;
 uniform float uBorderAlpha;
 uniform vec4 uGain; /* gratícula, brillo, atmósfera, estrellas */
 uniform vec3 uOutline;
+uniform vec3 uPlaying;
+uniform vec3 uShade;
 uniform float uLightMode;
 uniform vec2 uDrift;
 out vec4 color;
@@ -53,7 +55,8 @@ const vec3 LUMA = vec3(0.299, 0.587, 0.114);
 
 /* La fila 0 de las texturas es el polo norte. */
 vec2 mapUv(vec3 p) {
-  return vec2(atan(p.y, p.x) / TAU + 0.5, 0.5 - asin(clamp(p.z, -1.0, 1.0)) * 2.0 / TAU);
+  float lng = dot(p.xy, p.xy) > 1e-12 ? atan(p.y, p.x) : 0.0;
+  return vec2(lng / TAU + 0.5, 0.5 - asin(clamp(p.z, -1.0, 1.0)) * 2.0 / TAU);
 }
 /* Dónde corta el rayo una esfera de radio r; si la roza por fuera, el punto más cercano. */
 vec3 hit(vec3 ray, float b, float c, float r) {
@@ -78,19 +81,33 @@ float smoothTone(vec2 uv) {
 }
 /* Pendiente al este y al norte, y cuánto asoma el punto sobre lo que lo rodea: ríos hondos, crestas claras. */
 vec3 ground(vec2 uv, vec2 dx, vec2 dy, float lat) {
-  float foot = max(sqrt(length(dx * HIGH) * length(dy * HIGH)), 1.0);
+  vec2 spread = vec2(length(dx * HIGH), length(dy * HIGH));
+  float foot = max(1.0, max(sqrt(spread.x * spread.y), 0.3 * max(spread.x, spread.y)));
   float lod = log2(foot);
   vec2 s = foot / HIGH;
   float e = textureLod(uHigh, uv + vec2(s.x, 0.0), lod).r - textureLod(uHigh, uv - vec2(s.x, 0.0), lod).r;
   float n = textureLod(uHigh, uv - vec2(0.0, s.y), lod).r - textureLod(uHigh, uv + vec2(0.0, s.y), lod).r;
   float over = textureLod(uHigh, uv, lod).r - textureLod(uHigh, uv, lod + 3.0).r;
-  return vec3(vec2(e / max(cos(lat), 0.2), n) / pow(foot, 0.45), over);
+  float width = max(0.0, cos(lat));
+  // Cerca de un polo las longitudes convergen y la malla deja de definir una
+  // dirección este fiable. Se atenúa la pendiente en una transición continua.
+  float polar = smoothstep(0.006, 0.08, width);
+  return vec3(vec2(e / max(width, 0.2), n) / pow(foot, 0.45), over) * polar;
+}
+
+/* Las pendientes del relieve básico se guardan con una curva de raíz cuadrada. */
+vec2 unpackSlope(vec2 packed) {
+  vec2 s = packed * 2.0 - 1.0;
+  return sign(s) * s * s * 32.0;
 }
 
 vec3 air(vec3 tone, float facing, float sun) {
   float r = 1.0 - facing;
-  tone = mix(tone, uAtmos, clamp(r * r * r * uGain.z * (0.16 + 0.84 * smoothstep(-0.28, 0.72, sun)), 0.0, 0.92));
-  return tone * mix(0.7, 1.0, smoothstep(0.0, 0.58, facing));
+  float horizon = r * r * r * r;
+  float light = smoothstep(-0.22, 0.72, sun);
+  vec3 scatter = mix(uAtmos, uAtmosWarm, 0.16 * (1.0 - smoothstep(0.0, 0.72, abs(sun))));
+  tone *= mix(mix(0.78, 0.91, uLightMode), 1.0, smoothstep(0.0, 0.58, facing));
+  return mix(tone, scatter, clamp(horizon * uGain.z * (0.24 + 0.76 * light), 0.0, 0.78));
 }
 
 float hash(vec2 p) {
@@ -107,7 +124,7 @@ float stars(vec2 at, float size, float rare) {
 /* El fondo: halo, sombra de estudio en claro y polvo de estrellas en oscuro. */
 vec4 sky(vec3 ray, float b, float near) {
   float height = max(near - 1.0, 0.0);
-  float glow = b < 0.0 ? exp(-height / 0.022) * 0.68 + exp(-height / 0.088) * 0.32 : 0.0;
+  float glow = b < 0.0 ? exp(-height / 0.016) * 0.76 + exp(-height / 0.065) * 0.24 : 0.0;
   float limbSun = dot(normalize(uEye - ray * b), uLight);
   float side = 0.5 + 0.5 * limbSun;
   float halo = clamp(uGain.z * glow * (0.2 + 0.8 * smoothstep(0.0, 0.88, side)), 0.0, 1.0);
@@ -117,7 +134,7 @@ vec4 sky(vec3 ray, float b, float near) {
     vec3 eye = uEye - (uRight * 0.058 - uUp * 0.036);
     float bs = dot(eye, ray);
     float d = max(sqrt(max(0.0, dot(eye, eye) - bs * bs)) - 0.94, 0.0);
-    float drop = bs < 0.0 ? min(0.16, exp(-d * d / 0.02) * 0.16) : 0.0;
+    float drop = bs < 0.0 ? exp(-d * d / 0.02) * 0.12 : 0.0;
     float rim = halo * 0.5;
     return vec4(tone * rim, rim + drop * (1.0 - rim));
   }
@@ -151,18 +168,23 @@ void main() {
     return;
   }
 
-  /* Paralaje: dos pasos bastan para que las sierras se asomen. */
-  float r = 1.0 + textureGrad(uTerrain, flat0, dx, dy).r * uExag;
-  r = mix(r, 1.0 + textureGrad(uTerrain, mapUv(normalize(hit(ray, b, c, r))), dx, dy).r * uExag, 0.7);
-  vec3 p = normalize(hit(ray, b, c, r));
-
   ivec2 pixel = ivec2(gl_FragCoord.xy);
   vec4 mask = texelFetch(uMask, pixel, 0);
   vec4 lines = texelFetch(uLines, pixel, 0);
   float land = mask.r;
+
+  /* El mar conserva la superficie esférica. Junto a la orilla la altura del
+     continente no desplaza el color ni los detalles batimétricos. */
+  vec3 p = base;
+  if (land > 0.0) {
+    float exag = uExag * land;
+    float r = 1.0 + textureGrad(uTerrain, flat0, dx, dy).r * exag;
+    r = mix(r, 1.0 + textureGrad(uTerrain, mapUv(normalize(hit(ray, b, c, r))), dx, dy).r * exag, 0.7);
+    p = normalize(hit(ray, b, c, r));
+  }
   vec2 uv = mapUv(p);
   float lat = (0.5 - uv.y) * TAU * 0.5;
-  vec3 rise = uHighOn > 0.0 ? ground(uv, dx, dy, lat) * uHighOn : vec3(0.0);
+  vec3 rise = uHighOn > 0.0 ? ground(uv, dx, dy, lat) : vec3(0.0);
   /* Cuánto del punto es de lo elegido. */
   float lit = mask.g;
   if (uSpot.w < 1.5) lit = max(lit, smoothstep(uSpot.w, uSpot.w + (1.0 - uSpot.w) * 0.35, dot(p, uSpot.xyz)));
@@ -175,24 +197,33 @@ void main() {
   vec3 tone = vec3(0.0);
 
   if (land < 1.0) {
-    float day = smoothstep(-0.22, 0.92, sun);
-    vec3 sea = textureGrad(uSeaTex, uv, dx, dy).rgb * mix(uNight, vec3(1.0), day);
-    /* El fondo del mar, apenas insinuado. */
-    vec3 bed = normalize(p - east * rise.x * 2.2 - north * rise.y * 2.2);
-    sea *= clamp(1.0 + (dot(bed, uLight) - sun) * 1.1 + rise.z * 0.9, 0.72, 1.4);
+    float day = smoothstep(-0.32, 0.92, sun);
+    vec4 water = textureGrad(uSeaTex, flat0, dx, dy);
+    vec3 sea = water.rgb * mix(uNight, vec3(1.0), day);
+    /* Las dorsales reciben luz y las fosas se sombrean; junto a tierra se
+       atenúa el efecto para que los acantilados no parezcan olas. */
+    vec2 floorTilt = rise.xy * 2.8;
+    floorTilt /= 1.0 + length(floorTilt) * 0.65;
+    vec3 bed = normalize(p - east * floorTilt.x - north * floorTilt.y);
+    float bedShade = clamp((dot(bed, uLight) - sun) * 1.3 + rise.z * 1.15, -0.27, 0.34);
+    sea *= 1.0 + bedShade * uHighOn * (1.0 - water.a * 0.82);
     /* Retícula cada 15°, de un píxel a cualquier distancia: se mide con lo que cambia el mapa en pantalla. */
     float degrees15 = (0.5 - uv.y) * 180.0;
     float dLat = abs(fract(degrees15 / 15.0 + 0.5) - 0.5) * 15.0 / max(length(vec2(dx.y, dy.y)) * 180.0, 1e-5);
     float dLng = abs(fract((uv.x - 0.5) * 24.0 + 0.5) - 0.5) * 15.0 / max(length(vec2(dx.x, dy.x)) * 360.0, 1e-5);
     float line = (1.0 - smoothstep(0.3, 0.9, min(dLat, dLng))) * (1.0 - smoothstep(70.0, 78.0, abs(degrees15)));
     sea = mix(sea, uGraticule, line * uGain.x * (0.3 + 0.7 * day));
-    float nh = max(dot(p, normalize(uLight - ray)), 0.0);
+    float nh = max(dot(base, normalize(uLight - ray)), 0.0);
     float n8 = nh * nh;
     n8 *= n8;
     n8 *= n8;
     float n64 = n8 * n8 * n8 * n8;
     n64 *= n64;
-    sea += uSheen * (n64 * 0.16 + n8 * n8 * 0.04) * uGain.y * smoothstep(-0.15, 0.55, sun);
+    /* Reflejo ancho del cielo y un núcleo de luz suave, ambos sobre el agua lisa. */
+    float glint = n64 * 0.11 + n8 * n8 * 0.06;
+    float grazing = 1.0 - facing;
+    float fresnel = grazing * grazing * grazing * grazing * grazing;
+    sea += uSheen * (glint + fresnel * 0.035) * uGain.y * smoothstep(-0.15, 0.55, sun);
     tone = sea * (1.0 - 0.22 * uFocus);
   }
 
@@ -204,7 +235,9 @@ void main() {
     if (close > 0.0) shine = mix(shine, smoothTone(uv), close);
     vec3 tint = textureGrad(uTintTex, uv, dx, dy).rgb;
     vec3 rock = clamp(tint + (shine - dot(tint, LUMA)), 0.0, 1.0);
-    vec2 tilt = rise.xy * mix(5.0, 8.0, close);
+    vec2 coarseTilt = unpackSlope(terrain.gb) * uExag * 1.6;
+    float polar = smoothstep(0.006, 0.08, max(0.0, cos(lat)));
+    vec2 tilt = mix(coarseTilt * polar, rise.xy * mix(5.3, 8.0, close), uHighOn);
     /* Las cumbres no se queman: la pendiente se frena al crecer. */
     tilt /= 1.0 + length(tilt) * 0.55;
     vec3 normal = normalize(p - east * tilt.x - north * tilt.y);
@@ -221,11 +254,13 @@ void main() {
     float ndl = dot(normal, uLight);
     float diffuse = smoothstep(-0.3, 1.0, mix(sun, ndl, 0.6));
     rock *= mix(uFill, uKey, diffuse) * mix(terrain.a * 1.25, 1.0, 0.5 * uHighOn);
-    rock *= clamp(1.0 + (ndl - sun) * 0.95 + rise.z * 1.5, 0.5, 1.6);
+    rock *= clamp(1.0 + (ndl - sun) * 0.92 + rise.z * 1.35 * uHighOn, 0.53, 1.55);
     rock = mix(rock, uBorder, lines.r * uBorderAlpha * (1.0 - 0.45 * uFocus));
     tone = mix(tone, rock, land);
   }
   tone = mix(tone, uOutline, lines.g * 0.92);
+  tone = mix(tone, uShade, min(lines.b, 0.4) * 1.4);
+  tone = mix(tone, uPlaying, smoothstep(0.4, 1.0, lines.b));
   /* Una pizca de ruido: los degradados no hacen bandas. */
   tone += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
 

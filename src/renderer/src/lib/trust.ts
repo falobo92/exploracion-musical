@@ -2,7 +2,7 @@ import { cityName } from '@shared/cities';
 import type { Track } from '@shared/types';
 import { regionById } from '@shared/regions';
 import { countryByCode } from '@/data/countries';
-import { formatViews } from './format';
+import { formatAudience, formatViews } from './format';
 import type { ExploreNote } from './exploreRun';
 
 /**
@@ -27,9 +27,9 @@ export interface Trust {
   gap: string;
 }
 
-const CATALOG = { musicbrainz: 'MusicBrainz', wikidata: 'Wikidata', wikipedia: 'Wikipedia' } as const;
+const CATALOG = { musicbrainz: 'MusicBrainz', wikidata: 'Wikidata', wikipedia: 'Wikipedia', bandcamp: 'según su página de Bandcamp', discogs: 'según sus primeros discos en Discogs', youtube: 'según su ficha de YouTube Music' } as const;
 
-export type Asked = Pick<ExploreNote, 'strictCountries' | 'strictRegion' | 'strictGenres' | 'strictPeriod'> & { popularity?: string };
+export type Asked = Pick<ExploreNote, 'strictCountries' | 'strictRegion' | 'strictGenres' | 'strictPeriod' | 'styleFrom'> & { popularity?: string };
 
 export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const checks: TrustCheck[] = [];
@@ -53,7 +53,10 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   }
 
   const genre = t.about?.match(/ de ([^·]+)/)?.[1]?.trim() ?? t.style;
-  if (t.genreSource && t.genreSource !== 'ai') checks.push({ what: 'Género', state: 'ok', detail: [genre, CATALOG[t.genreSource]].filter(Boolean).join(', ') });
+  // «Cueca chilena» de un boliviano: que haga cuecas no dice que esta sea la chilena. Lo dice el título, si acaso.
+  if (t.titleSays && (!asked.styleFrom || t.titleSays === 'origin')) checks.push({ what: 'Género', state: 'ok', detail: t.titleSays === 'origin' ? 'el título o el disco dicen el estilo y de dónde es' : 'lo dicen el título o el disco' });
+  else if (asked.styleFrom && !(byAi && t.style)) checks.push({ what: 'Género', state: 'missing', detail: [genre, `no consta que sea la variante de ${asked.styleFrom}`].filter(Boolean).join(', ') });
+  else if (t.genreSource && t.genreSource !== 'ai' && !asked.styleFrom) checks.push({ what: 'Género', state: 'ok', detail: [genre, CATALOG[t.genreSource]].filter(Boolean).join(', ') });
   else if (wanted.has('Género')) {
     checks.push(byAi && t.style
       ? { what: 'Género', state: 'said', detail: `${t.style}, según tu IA` }
@@ -63,7 +66,8 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   if (t.year) checks.push({ what: 'Año', state: t.estimatedYear ? 'said' : 'ok', detail: t.estimatedYear ? `${t.year}, según tu IA` : t.year });
   else if (wanted.has('Año')) checks.push({ what: 'Año', state: 'missing', detail: 'no consta cuándo se publicó' });
 
-  if (t.views !== undefined) checks.push({ what: 'Popularidad', state: 'ok', detail: `${formatViews(t.views)} reproducciones en YouTube` });
+  const crowd = t.audience && `el artista tiene ${formatAudience(t.audience)} en YouTube Music`;
+  if (t.views !== undefined || crowd) checks.push({ what: 'Popularidad', state: 'ok', detail: [t.views !== undefined && `${formatViews(t.views)} reproducciones en YouTube`, crowd].filter(Boolean).join('; ') });
   else if (wanted.has('Popularidad') || t.popularityUnchecked) checks.push({ what: 'Popularidad', state: 'missing', detail: 'YouTube no da la cifra' });
 
   checks.push(t.kind === 'video'
@@ -75,7 +79,7 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const unsure = t.origin === 'ai' && t.certainty === 'media' && !t.countrySource && !t.genreSource;
   const missing = relevant.filter((c) => c.state === 'missing');
   const level = missing.length ? 'open' : relevant.some((c) => c.state === 'said') || unsure ? 'partial' : 'checked';
-  const names = { Origen: 'el origen', Género: 'el género', Año: 'el año', Popularidad: 'las reproducciones', Canción: 'la canción' } as const;
+  const names = { Origen: 'el origen', Género: asked.styleFrom ? `que el estilo sea de ${asked.styleFrom}` : 'el género', Año: 'el año', Popularidad: 'las reproducciones', Canción: 'la canción' } as const;
   const list = (items: TrustCheck[]) => new Intl.ListFormat('es').format(items.map((c) => names[c.what]));
   const said = relevant.filter((c) => c.state === 'said');
   const gap = missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';

@@ -1,6 +1,7 @@
 import type { Track } from '@shared/types';
+import { audienceViews } from './discovery';
 
-export type TrackSort = 'relevance' | 'bpm-desc' | 'bpm-asc' | 'year-desc' | 'views-asc';
+export type TrackSort = 'relevance' | 'bpm-desc' | 'bpm-asc' | 'year-desc' | 'views-asc' | 'audience-asc';
 
 export const TRACK_SORT_OPTIONS: Array<{ value: TrackSort; label: string; hint?: string }> = [
   { value: 'relevance', label: 'Relevancia', hint: 'Verificadas primero' },
@@ -8,6 +9,7 @@ export const TRACK_SORT_OPTIONS: Array<{ value: TrackSort; label: string; hint?:
   { value: 'bpm-asc', label: 'Más lenta (BPM ↑)', hint: 'Pistas con BPM arriba' },
   { value: 'year-desc', label: 'Más reciente', hint: 'Por año de publicación' },
   { value: 'views-asc', label: 'Menos escuchadas', hint: 'Reproducciones de YouTube' },
+  { value: 'audience-asc', label: 'Artistas menos conocidos', hint: 'Público en YouTube Music' },
 ];
 
 const numYear = (y?: string) => {
@@ -36,9 +38,10 @@ export function sortTracks(tracks: Track[], sort: TrackSort): Track[] {
       if (ay !== by) return by - ay;
       return a.idx - b.idx;
     }
-    if (sort === 'views-asc') {
-      const av = a.track.views;
-      const bv = b.track.views;
+    if (sort === 'views-asc' || sort === 'audience-asc') {
+      const size = (t: Track) => (sort === 'views-asc' ? t.views : t.audience && audienceViews(t.audience));
+      const av = size(a.track);
+      const bv = size(b.track);
       if (av !== undefined && bv === undefined) return -1;
       if (av === undefined && bv !== undefined) return 1;
       if (av !== undefined && bv !== undefined && av !== bv) return av - bv;

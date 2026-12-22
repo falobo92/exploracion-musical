@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Disc3, Heart, Pencil, Play, RefreshCw, Share, Shuffle, Trash2 } from 'lucide-react';
+import { ArrowLeft, Disc3, Heart, Pencil, Play, RefreshCw, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
-import { EMPTY_CRITERIA, describeCriteria } from '@/lib/discovery';
+import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discovery';
 import { plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
-import { useExplore } from '@/stores/explore';
+import { useExplore, type PastSearch } from '@/stores/explore';
 import { countryOfTrack, useLibrary, type HistoryEntry, type SavedExploration } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useUi, type LibraryTab } from '@/stores/ui';
@@ -201,7 +201,82 @@ function dayLabel(ts: number): string {
   return d.toLocaleDateString('es-CL', { day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 }
 
+/** Historial: lo que has escuchado o lo que has buscado. */
 function History() {
+  const searches = useExplore((s) => s.searches.length);
+  const heard = useLibrary((s) => s.history.length);
+  const [part, setPart] = useState<'heard' | 'searches'>(!heard && searches ? 'searches' : 'heard');
+  return (
+    <>
+      <div role="group" aria-label="Qué historial ver" className="mb-5 flex gap-1.5">
+        {([['heard', 'Canciones escuchadas', heard], ['searches', 'Búsquedas', searches]] as const).map(([id, label, count]) => (
+          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-9 rounded-full border px-3.5 text-[14px] transition-colors', part === id ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
+            {label} <span className="num opacity-60">{count}</span>
+          </button>
+        ))}
+      </div>
+      {part === 'heard' ? <Heard /> : <Searches />}
+    </>
+  );
+}
+
+function Searches() {
+  const searches = useExplore((s) => s.searches);
+  const [confirmClear, setConfirmClear] = useState(false);
+  if (!searches.length)
+    return (
+      <EmptyState title="Sin búsquedas" art={collection('random')} action={<ExploreButtons />}>
+        Lo que busques, con palabras o desde el mapa, queda aquí para volver a ello.
+      </EmptyState>
+    );
+  const days = new Map<string, PastSearch[]>();
+  for (const s of searches) days.set(dayLabel(s.at), [...(days.get(dayLabel(s.at)) ?? []), s]);
+  const open = (s: PastSearch) => {
+    void useExplore.getState().run({ ...EMPTY_CRITERIA, area: undefined, ...s.criteria });
+    useUi.getState().setView('explore');
+  };
+  const forget = (s: PastSearch) => {
+    useExplore.getState().forgetSearch(s.key);
+    useUi.getState().toast(`«${s.title}» olvidada`, 'info', { action: { label: 'Deshacer', run: () => useExplore.getState().restoreSearch(s) } });
+  };
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="display text-[26px] text-ink">Búsquedas</h2>
+        {confirmClear ? (
+          <Button size="sm" variant="danger" onBlur={() => setConfirmClear(false)} onClick={() => useExplore.getState().clearSearches()}>¿Borrar todas?</Button>
+        ) : (
+          <IconButton size="sm" label="Borrar las búsquedas" onClick={() => setConfirmClear(true)}><Trash2 size={15} /></IconButton>
+        )}
+      </div>
+      {[...days].map(([day, list]) => (
+        <section key={day}>
+          <div className="kicker mb-1 mt-5 first-letter:uppercase">{day}</div>
+          <ul>
+            {list.map((s) => (
+              <li key={s.key} className="group flex items-center gap-3 border-b border-line">
+                <button type="button" onClick={() => open(s)} className="min-w-0 flex-1 py-3 text-left">
+                  <span className="block truncate text-[16px] text-ink group-hover:underline first-letter:uppercase">{s.title}</span>
+                  <span className="block truncate text-[13.5px] text-ink-3">
+                    {[
+                      s.found !== undefined && (s.found ? plural(s.found, 'canción', 'canciones') : 'sin resultados'),
+                      s.criteria.popularity !== 'any' && popularityInfo(s.criteria.popularity).label.toLowerCase(),
+                      s.uses > 1 && `${s.uses} veces`,
+                    ].filter(Boolean).join(', ')}
+                  </span>
+                </button>
+                <span className="num shrink-0 text-[13px] text-ink-3">{new Date(s.at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
+                <IconButton size="sm" label={`Olvidar «${s.title}»`} onClick={() => forget(s)}><X size={14} /></IconButton>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Heard() {
   const history = useLibrary((s) => s.history);
   const passport = usePassport();
   const [limit, setLimit] = useState(120);
@@ -364,6 +439,18 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
               }}
             >
               Abrir en el atlas
+            </Button>
+          )}
+          {open.tracks && open.tracks.length > 0 && (
+            <Button
+              size="sm"
+              icon={<Sparkles size={14} />}
+              onClick={() => {
+                void useExplore.getState().similar(open.tracks!, open.title);
+                useUi.getState().setView('explore');
+              }}
+            >
+              Crear una parecida
             </Button>
           )}
         </ListHeader>

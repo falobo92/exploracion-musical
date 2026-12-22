@@ -1,7 +1,8 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { clampLat, drag, ease, flight, radiusFor, radiusForDisc, tiltFor, unproject, zoomAt, axesOf, project, type Camera } from '@/lib/globe';
+import { clampLat, drag, ease, flight, musicRoute, trackFlight, radiusFor, radiusForDisc, tiltFor, unproject, zoomAt, axesOf, project, type Camera } from '@/lib/globe';
 import { PLACES, angle, placeById, shapeAt, toLatLng, toVec, type Vec, type View } from '@/lib/worldGeometry';
 import { cityName } from '@shared/cities';
+import jetUrl from '@/assets/globe/avion.webp?url';
 import { cx } from '@/lib/cx';
 import { cityNear, loadCities, musicians, type City } from './cities';
 import { createFx } from './fx';
@@ -50,8 +51,6 @@ export interface Sounding {
 
 export interface GlobeHandle {
   zoom(factor: number): void;
-  /** Vuela a un punto sin alejarse de lo que se está mirando. */
-  goTo(at: Vec): void;
   home(): void;
 }
 
@@ -64,6 +63,9 @@ export interface GlobeProps {
   /** Hacia dónde mirar; sin nada, el mundo entero. Cambia al cambiar `focusKey`. */
   focus: View | null;
   focusKey: string;
+  /** Navegación elegida por la persona, estable mientras llegan más resultados. */
+  intent: string;
+  following: boolean;
   /** Tope de acercamiento (radio del globo en píxeles): deja ver los países de alrededor. */
   closest?: number;
   heat: Map<string, number>;
@@ -104,25 +106,28 @@ const focalFor = (h: number) => Math.max(400, h * 1.5);
 const worldRadius = (w: number, h: number, focal: number) => radiusForDisc(Math.max(72, Math.min(w, h) * 0.475), focal);
 
 export function Globe(props: GlobeProps) {
-  const { inset, focus, focusKey, closest, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, spin, flat, active, className } = props;
+  const { inset, intent, following, focusKey, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, spin, flat, active, className } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const effects = useRef<HTMLCanvasElement>(null);
+  const jet = useRef<HTMLImageElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const pinEls = useRef(new Map<string, HTMLElement>());
   const tag = useRef<HTMLDivElement>(null);
   const glow = useRef<HTMLDivElement>(null);
   const live = useRef(props);
   live.current = props;
-  const [engine] = useState(() => createEngine(live, { box, canvas, effects, tip, pinEls, tag, glow }));
+  const [engine] = useState(() => createEngine(live, { box, canvas, effects, jet, tip, pinEls, tag, glow }));
 
-  useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home, goTo: engine.goTo }), [engine]);
+  useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home }), [engine]);
   useLayoutEffect(() => engine.start(), [engine]);
   // Todo lo que cambia lo que se ve pide un cuadro; el encuadre, un viaje.
   useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active]);
-  useEffect(() => engine.look(), [engine, focusKey, closest, focus === null, inset.left, inset.right, inset.top, inset.bottom]);
+  useLayoutEffect(() => engine.layout(), [engine, inset.left, inset.right, inset.top, inset.bottom]);
+  useEffect(() => engine.look(), [engine, intent, focusKey, active]);
   useEffect(() => engine.idle(Boolean(spin && active)), [engine, spin, active]);
   useEffect(() => engine.song(), [engine, sounding, active]);
+  useEffect(() => engine.follow(), [engine, following, active]);
   useEffect(() => engine.mode(), [engine, flat]);
 
   return (
@@ -135,8 +140,8 @@ export function Globe(props: GlobeProps) {
       style={{ height: props.mapHeight }}
       className={cx('globe absolute inset-0 touch-none overflow-hidden outline-offset-[-4px]', !active && 'invisible', className)}
     >
-      <canvas ref={effects} className="pointer-events-none absolute inset-0 z-[1] size-full" aria-hidden />
       <canvas ref={canvas} className="absolute inset-0 z-[1] size-full" aria-hidden />
+      <canvas ref={effects} className="pointer-events-none absolute inset-0 z-[4] size-full" aria-hidden />
       {pins.map((pin) => (
         <div
           key={pin.key}
@@ -158,6 +163,7 @@ export function Globe(props: GlobeProps) {
         </>
       )}
       <div ref={tip} role="tooltip" className="globe-tip" hidden />
+      <img ref={jet} src={jetUrl} alt="" draggable={false} className="globe-jet absolute top-0 left-0 size-6 md:size-7" hidden />
     </div>
   );
 }
@@ -166,6 +172,7 @@ interface Parts {
   box: React.RefObject<HTMLDivElement | null>;
   canvas: React.RefObject<HTMLCanvasElement | null>;
   effects: React.RefObject<HTMLCanvasElement | null>;
+  jet: React.RefObject<HTMLImageElement | null>;
   tip: React.RefObject<HTMLDivElement | null>;
   pinEls: React.RefObject<Map<string, HTMLElement>>;
   tag: React.RefObject<HTMLDivElement | null>;
@@ -203,7 +210,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   /** De qué lado del punto va la etiqueta de lo que suena: no cambia mientras quepa. */
   let side = 0;
   let shownSpots: ShownSpot[] = [];
-  let trip: { path: (t: number) => Camera; from: number; ms: number } | null = null;
+  let trip: { path: (now: number) => Camera; end: number; following?: boolean; resized?: boolean } | null = null;
+  let lastIntent = live.current.intent;
+  let lastFocus = live.current.focusKey;
   let glide: { dx: number; dy: number } | null = null;
   let held: { x: number; y: number; at: number; moved: number } | null = null;
   let spinning = false;
@@ -256,28 +265,37 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   };
   /** El país bajo el puntero, sea por su nombre, por una ciudad o por él mismo. */
   const overPlace = () => (hit?.kind === 'city' ? hit.city.code : hit?.kind === 'spot' ? hit.spot.place : hit?.id ?? null);
+  const soundingCountry = () => placeById(live.current.sounding?.place)?.country ?? null;
   const syncCountries = (instant = false) => {
     if (!glReady || !gl) return;
     const p = live.current;
-    gl.countries({ lit: p.lit, found: p.found, heat: p.heat, hover: overPlace() ?? p.hover ?? null, quiet: Boolean(p.plain) }, instant);
+    gl.countries({ lit: p.lit, found: p.found, heat: p.heat, hover: overPlace() ?? p.hover ?? null, playing: soundingCountry(), quiet: Boolean(p.plain) }, instant);
   };
   const song = () => {
-    const p = live.current;
+    const { active, sounding, following } = live.current;
     fxDirty = true;
     schedule();
-    const { sounding } = p;
-    if (!sounding?.active || !p.active) {
-      fx.still();
-      if (!sounding) {
-        lastPlayingKey = '';
-        lastPlayingAt = undefined;
-      }
+    const now = performance.now();
+    if (!active || !sounding?.active || !camera.radius || document.hidden) {
+      const pausedAt = fx.still(now);
+      // Retoma el trayecto desde el último punto, incluso si al reanudar suena la misma canción.
+      if (pausedAt || trip?.following) lastPlayingKey = '';
+      if (pausedAt) lastPlayingAt = pausedAt;
+      if (trip?.following) trip = null;
+      // Sin lugar conocido, el avión espera donde sonó la última: desde ahí saldrá hacia la próxima que lo tenga.
+      if (!sounding) lastPlayingKey = '';
       return;
     }
-    if (calm() || document.hidden || !camera.radius) return;
-    if (sounding.key !== lastPlayingKey) {
-      if (lastPlayingAt) fx.arc(lastPlayingAt, sounding.at, performance.now());
-      fx.wave(sounding.at, camera.radius, performance.now());
+    const changed = sounding.key !== lastPlayingKey;
+    const refined = lastPlayingAt && angle(lastPlayingAt, sounding.at) > 1e-5;
+    if (changed || refined) {
+      // Si la ciudad se confirma tarde, corrige la llegada del mismo vuelo. No repitas el despegue.
+      const current = fx.route;
+      const from = current && now < current.end ? current.point(current.progress(now)) : changed ? lastPlayingAt : undefined;
+      const route = from && !calm() ? musicRoute(from, sounding.at, now) : null;
+      fx.travel(route);
+      if (!calm()) fx.wave(sounding.at, camera.radius, route?.end ?? now);
+      if (following) follow();
       lastPlayingKey = sounding.key;
     }
     lastPlayingAt = sounding.at;
@@ -375,11 +393,21 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     palette ??= readPalette(parts.box.current!);
     const raise = raiser();
     const { sounding, pins } = live.current;
-    fx.draw(ctx, {
+    const position = fx.draw(ctx, {
       camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, core: palette.ink, shade: palette.shade,
       // Sin ciudad, el punto caería sobre el nombre del país: ya lo señala la etiqueta.
       place: sounding && (sounding.exact || !pins.some((pin) => pin.place === sounding.place)) ? sounding.at : undefined,
     });
+    const jet = parts.jet.current;
+    if (jet && position) {
+      // La imagen apunta al norte y el ángulo proyectado se mide desde el este.
+      const { x, y, heading, opacity } = position;
+      jet.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${heading + Math.PI / 2}rad)`;
+      jet.style.opacity = String(opacity);
+      if (jet.hidden) jet.hidden = false;
+    } else if (jet && !jet.hidden) {
+      jet.hidden = true;
+    }
     fxDirty = false;
     lastFx = now;
   }
@@ -391,9 +419,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const dt = Math.min(50, now - (last || now));
     let again = false;
     if (trip) {
-      const t = Math.min(1, (now - trip.from) / trip.ms);
-      camera = trip.path(ease(t));
-      if (t >= 1) trip = null;
+      camera = trip.path(now);
+      if (trip.resized) camera = reframe(camera);
+      if (now >= trip.end) trip = null;
       dirty = again = true;
     } else if (glide) {
       camera = drag(camera, glide.dx * dt, glide.dy * dt);
@@ -438,7 +466,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       dirty = false;
       render(ctx, dt, motion ? quality : 1);
       drawFx(now);
-    } else if (fxDirty || (fx.alive && now - lastFx >= 32)) drawFx(now);
+    } else if (fxDirty || (fx.alive && now - lastFx >= 32)) {
+      if (fx.route && lastFx < fx.route.end && now >= fx.route.end) ask();
+      drawFx(now);
+    }
     if (again || fading || fx.alive) schedule();
     else last = 0;
   }
@@ -461,8 +492,16 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     if (p.mapHeight) {
       const mid = (p.inset.top + p.mapHeight) / 2;
       blocked.push([0, mid - 46, 56, mid + 46], [width - 56, mid - 46, width, mid + 46]);
+      if (p.sounding) blocked.push([width / 2 - 28, height - 49, width / 2 + 28, height]);
     } else {
-      blocked.push([width - p.inset.right - 80, height - p.inset.bottom - (p.sounding ? 252 : 194), width, height]);
+      const right = width - p.inset.right;
+      blocked.push([right - 80, height - p.inset.bottom - 194, width, height]);
+      if (p.sounding) blocked.push([right - 80, height - p.inset.bottom - 256, right, height - p.inset.bottom - 200]);
+    }
+    // La etiqueta del destino y los nombres cercanos dejan paso al avión.
+    const obstacles = blocked.length;
+    if (p.following && fx.route && performance.now() < fx.route.end) {
+      blocked.push([camera.x - 46, camera.y - 34, camera.x + 46, camera.y + 34]);
     }
     // El punto que suena no se tapa con ningún nombre; los demás, solo si no queda otro sitio.
     const { sounding } = p;
@@ -503,7 +542,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       blocked.push(box);
     }
 
-    placeSound(axes, blocked);
+    placeSound(axes, blocked, obstacles);
     placeSpots(axes, blocked);
 
     labels = placeLabels(camera, axes, {
@@ -532,7 +571,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
 
     if (glReady && gl) gl.render({ camera, width, height, world: worldNow(), scale });
     paint(ctx, {
-      camera, width, height, palette, heat: p.heat, lit: p.lit, found: p.found, hover: overPlace() ?? p.hover ?? null,
+      camera, width, height, palette, heat: p.heat, lit: p.lit, found: p.found, hover: overPlace() ?? p.hover ?? null, playing: soundingCountry(),
       spots: shownSpots, hoverSpot: hit?.kind === 'spot' ? hit.id : p.hoverSpot ?? null,
       quiet: p.plain, labels: [...alphas.values()], hoverLine: hit && 'line' in hit ? hit.line ?? null : null,
       overlay: glReady, lights: lights(), raise,
@@ -540,7 +579,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   }
 
   /** La etiqueta de lo que suena, junto a su punto y sin tapar los nombres. Se va con él al otro lado del globo. */
-  function placeSound(axes: ReturnType<typeof axesOf>, blocked: Array<[number, number, number, number]>) {
+  function placeSound(axes: ReturnType<typeof axesOf>, blocked: Array<[number, number, number, number]>, obstacles: number) {
     const p = live.current;
     const el = parts.tag.current;
     if (!p.sounding || !el) return;
@@ -549,7 +588,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const spot = project(camera, axes, raise ? raise(at) : at);
     const { inset } = p;
     const inside = spot.x > inset.left && spot.x < width - inset.right && spot.y > inset.top && spot.y < (p.mapHeight ?? height) - inset.bottom;
-    const alpha = inside ? Math.max(0, Math.min(1, (spot.depth - 0.1) / 0.16)) : 0;
+    const flying = fx.route && performance.now() < fx.route.end - 100;
+    const alpha = inside && !flying ? Math.max(0, Math.min(1, (spot.depth - 0.1) / 0.16)) : 0;
     // El nombre del país está sobre el punto: la etiqueta va por debajo o por encima de él.
     const pin = exact ? undefined : p.pins.find((x) => x.place === place);
     const gap = pin ? pin.height / 2 + 4 : 15;
@@ -560,17 +600,19 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const fits = (i: number, areas: typeof blocked) => i < sides.length && !areas.some((area) => clash(area, boxAt(sides[i])));
     const order = [side, 0, 1, 2, 3];
     // Primero, donde no tape nada; si no hay, al menos fuera de los paneles.
-    side = order.find((i) => fits(i, blocked)) ?? order.find((i) => fits(i, blocked.slice(0, 4))) ?? 0;
+    const panels = blocked.slice(0, obstacles);
+    side = order.find((i) => fits(i, blocked)) ?? order.find((i) => fits(i, panels)) ?? 0;
     const [dx, dy] = sides[side] ?? sides[0];
     el.style.transform = `translate3d(${spot.x + dx}px, ${spot.y + dy}px, 0)`;
+    const fitsPanel = fits(side, panels);
     el.style.opacity = String(alpha);
-    el.style.visibility = alpha ? '' : 'hidden';
+    el.style.visibility = alpha && fitsPanel ? '' : 'hidden';
     const halo = parts.glow.current;
     if (halo) {
       halo.style.translate = `${spot.x}px ${spot.y}px`;
       halo.style.visibility = alpha > 0.5 && !pin ? '' : 'hidden';
     }
-    if (!alpha) return;
+    if (!alpha || !fitsPanel) return;
     blocked.push(boxAt([dx, dy]));
   }
 
@@ -692,7 +734,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       trip = null;
     } else {
       const way = angle(toVec(camera.lat, camera.lng), toVec(to.lat, to.lng));
-      trip = { path: flight(camera, to), from: performance.now(), ms: ms ?? Math.min(1700, 620 + way * 650 + Math.abs(Math.log(to.radius / camera.radius)) * 260) };
+      const start = performance.now();
+      const duration = ms ?? Math.min(1700, 620 + way * 650 + Math.abs(Math.log(to.radius / camera.radius)) * 260);
+      const path = flight(camera, to);
+      trip = { path: (now) => path(ease(Math.max(0, Math.min(1, (now - start) / duration)))), end: start + duration };
     }
     ask();
   }
@@ -716,6 +761,22 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     } else fly({ ...camera, radius, tilt }, 320);
   }
 
+  function reframe(view: Camera): Camera {
+    const { x, y } = free();
+    const radius = Math.max(view.radius, smallest());
+    return { ...view, x, y, radius, focal: focalFor(height), tilt: tiltForRadius(radius) };
+  }
+
+  /** Al cambiar las barras o el tamaño de la ventana, conserva el punto y la escala manuales. */
+  function layout() {
+    if (!width || !height) return;
+    const { x, y } = free();
+    if (camera.x === x && camera.y === y && camera.focal === focalFor(height)) return;
+    if (trip) trip.resized = true;
+    camera = moved || trip ? reframe(camera) : target();
+    ask();
+  }
+
   function start() {
     const el = parts.box.current!;
     const cv = parts.canvas.current!;
@@ -733,16 +794,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       over.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!width) return;
       gl?.resize(width, height);
-      const focal = focalFor(height);
       if (first) camera = target();
-      else {
-        const to = target();
-        trip = null;
-        if (moved) {
-          const radius = Math.max(camera.radius, smallest());
-          camera = { ...camera, x: to.x, y: to.y, radius, tilt: tiltForRadius(radius), focal };
-        } else camera = to;
-      }
+      else layout();
       // Al cambiar de tamaño el lienzo queda en blanco: se pinta ya, no en el próximo cuadro.
       repaint();
     };
@@ -864,7 +917,11 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const key = (e: KeyboardEvent) => {
       if (e.target !== el || e.ctrlKey || e.metaKey || e.altKey) return;
       const push: Record<string, [number, number]> = { ArrowLeft: [90, 0], ArrowRight: [-90, 0], ArrowUp: [0, 90], ArrowDown: [0, -90] };
-      if (push[e.key]) fly(drag(camera, ...push[e.key]), 260);
+      if (push[e.key]) {
+        moved = true;
+        live.current.onMoved?.();
+        fly(drag(camera, ...push[e.key]), 260);
+      }
       else if (e.key === '+' || e.key === '=') zoom(1.5);
       else if (e.key === '-') zoom(1 / 1.5);
       else if (e.key === '0') home();
@@ -907,20 +964,36 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   }
 
   /** Lleva un punto al centro, lo bastante cerca para saber dónde está. */
-  function goTo(at: Vec) {
-    if (!width) return;
+  function follow() {
+    const { following, sounding, active } = live.current;
+    if (!width || !following || !sounding || !active) {
+      if (trip?.following) trip = null;
+      return;
+    }
     leave();
     spinning = false;
     moved = true;
     finishReveal();
     const area = free();
-    const { lat, lng } = toLatLng(at);
+    const { lat, lng } = toLatLng(sounding.at);
     const radius = Math.max(worldNow() * 1.9, Math.min(worldNow() * 5, camera.radius));
-    fly({ lat: clampLat(lat), lng, radius, x: area.x, y: area.y, tilt: tiltForRadius(radius), focal: focalFor(height) });
+    const to = { lat: clampLat(lat), lng, radius, x: area.x, y: area.y, tilt: tiltForRadius(radius), focal: focalFor(height) };
+    const now = performance.now();
+    const route = fx.route;
+    if (route && now < route.end && !calm()) {
+      glide = null;
+      trip = { path: trackFlight(route, camera, to, now), end: route.end, following: true };
+      ask();
+    } else {
+      fly(to);
+      if (trip) trip.following = true;
+    }
   }
 
   function home() {
-    spinning = moved = false;
+    spinning = false;
+    moved = true;
+    live.current.onMoved?.();
     const area = free();
     const focal = focalFor(height);
     fly({ lat: 9, lng: camera.lng, radius: worldNow(), x: area.x, y: area.y, tilt: 0, focal });
@@ -930,7 +1003,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     start,
     zoom: (factor: number) => zoom(factor),
     home,
-    goTo,
+    follow,
+    layout,
     song,
     mode,
     refresh: () => {
@@ -938,11 +1012,18 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       ask();
     },
     look: () => {
+      const { active, intent, focusKey } = live.current;
+      if (!width || !active) return;
+      const navigate = lastIntent !== intent;
+      const changed = lastFocus !== focusKey;
+      lastIntent = intent;
+      lastFocus = focusKey;
+      if (live.current.following || (!navigate && (!changed || moved))) return;
       moved = false;
-      if (width) fly(target());
+      fly(target());
     },
     idle: (on: boolean) => {
-      spinning = on && !calm();
+      spinning = on && !moved && !calm();
       // Una breve entrada deja los estilos quietos para leerlos y ahorra batería.
       spinUntil = performance.now() + 4200;
       if (spinning) ask();

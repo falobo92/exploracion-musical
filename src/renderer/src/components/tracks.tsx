@@ -4,9 +4,10 @@ import type { Track } from '@shared/types';
 import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
+import { countryByAi } from '@/lib/origins';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
-import { formatViews } from '@/lib/format';
+import { formatAudience, formatViews } from '@/lib/format';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
@@ -191,7 +192,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const open = () => home && useUi.getState().openPlace(home.code, place === region?.label ? region?.id : null);
   const year = track.year ? `${track.year}${track.estimatedYear ? '?' : ''}` : '';
   const yearTitle = track.estimatedYear ? 'Año según tu IA, sin confirmar' : undefined;
-  const views = track.views !== undefined ? `${track.views.toLocaleString('es')} reproducciones en YouTube` : track.popularityUnchecked ? 'YouTube no da la cifra' : undefined;
+  const views = [track.views !== undefined && `${track.views.toLocaleString('es')} reproducciones en YouTube`, track.audience && `${track.artist.split(',')[0]}: ${formatAudience(track.audience)}`].filter(Boolean).join('\n') || (track.popularityUnchecked ? 'YouTube no da la cifra' : undefined);
 
   const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-[13.5px] text-ink-3 hover:text-ink-2 hover:underline" onClick={() => setDetails(!details)}>{gap}</button>;
   const items = () => [
@@ -246,6 +247,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
           <div className="truncate text-[14.5px] text-ink-3">
             {next && <span className="text-accent-text">Sigue · </span>}
             {track.artist}
+            {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
             {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
           </div>
           {gap && why}
@@ -353,7 +355,7 @@ export function TrackList({
                   next={next === track.id}
                   favorite={favIds.has(track.id)}
                   country={countryOfTrack(track, cache)}
-                  countrySure={!track.countryUnchecked && Boolean(track.countryCode || cache[artistKey(track.artist)])}
+                  countrySure={!track.countryUnchecked && !countryByAi(track) && Boolean(track.countryCode || cache[artistKey(track.artist)])}
                   region={region}
                   known={Boolean(region || asked?.strictCountries?.length === 1)}
                   trust={trusts?.[i]}

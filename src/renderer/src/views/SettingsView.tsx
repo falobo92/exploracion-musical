@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, RefreshCw } from 'lucide-react';
+import type { CrateInfo } from '@shared/crates';
+import { Check, Copy, Lock, RefreshCw } from 'lucide-react';
 import { SPOTIFY_PKCE_REDIRECT_URI, isValidSpotifyClientId } from '@shared/spotifyPkce';
-import type { AccountStatus, AiProviderStatus, ServiceId } from '@shared/types';
+import { isCli, lockedOn } from '@shared/aiDevices';
+import type { AccountStatus, AiProviderId, AiProviderStatus, ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, isDesktop } from '@/platform/bridge';
+import { device } from '@/platform/device';
 import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type SettingsSection } from '@/stores/ui';
@@ -12,7 +15,10 @@ import { useUpdates } from '@/stores/updates';
 import { Button, IconButton, Kbd, PageTitle, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
-import { GeminiKeySettings } from '@/components/GeminiKeySettings';
+import { AiBench } from '@/components/AiBench';
+import { aiChain } from '@/lib/ai';
+import { ApiKeySettings } from '@/components/ApiKeySettings';
+import { COMPAT_PROVIDERS, KEY_IDS, isCompatId, isKeyId } from '@shared/aiApi';
 import { ModelPicker } from '@/components/ModelPicker';
 import { AiUsageMonitor } from '@/components/AiUsageMonitor';
 
@@ -30,7 +36,7 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
   [<Kbd key="s">S</Kbd>, 'Aleatorio'],
   [<Kbd key="rp">R</Kbd>, 'Repetir'],
   [<Kbd key="sl">/</Kbd>, 'Ir al buscador'],
-  [<Kbd key="g">G</Kbd>, 'Ir en el globo a donde suena la música'],
+  [<Kbd key="g">G</Kbd>, 'Seguir el avión en el globo o soltar la cámara'],
   [<Kbd key="bk">{isMac ? '⌥' : 'Alt'} ← →</Kbd>, 'Volver al lugar anterior o al siguiente'],
   [<Kbd key="esc">Esc</Kbd>, 'Cerrar el panel o subir un nivel en el atlas'],
   [<Kbd key="l">L</Kbd>, 'Favorita la que suena'],
@@ -83,11 +89,17 @@ const AI_NOTES: Record<string, string> = {
   gemini: 'Usa Antigravity CLI, el reemplazo de Gemini CLI, con tu cuenta de Google (gratis, AI Pro o AI Ultra).',
   ollama: 'Un modelo que corre en tu equipo, sin cuenta.',
   gateway: 'La AI Gateway de tu cuenta de Vercel. Su crédito gratis pide una tarjeta registrada en Vercel.',
-  geminiKey: 'Gemini de Google con tu clave gratis de AI Studio. Sin tarjeta; funciona también en el celular.',
+  geminiKey: 'Gemini de Google con una clave gratis de AI Studio. Sin tarjeta.',
 };
 
-/** Solo las herramientas del escritorio se conectan con «Iniciar sesión». */
-const CLI_LOGIN = new Set(['claude', 'chatgpt', 'gemini']);
+/** Cómo se llega a cada IA: así se agrupan. */
+const AI_GROUPS: Array<{ title: string; ids: AiProviderId[] }> = [
+  { title: 'Con tu cuenta', ids: ['claude', 'chatgpt', 'gemini'] },
+  { title: 'Con una clave', ids: KEY_IDS },
+  { title: 'Otras', ids: ['ollama', 'gateway'] },
+];
+/** Nombres de las que este aparato no puede ni detectar. */
+const AI_NAMES: Partial<Record<AiProviderId, string>> = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', ollama: 'Ollama', gateway: 'IA de Vercel' };
 
 /** Qué se paga con cada IA (debajo del selector de modelo). */
 const COST_NOTES: Partial<Record<string, string>> = {
@@ -100,7 +112,7 @@ const COST_NOTES: Partial<Record<string, string>> = {
 };
 
 function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'warn' } {
-  if (p.id === 'geminiKey' && !p.signedIn) return { text: 'Falta pegar tu clave', tone: 'muted' };
+  if (isKeyId(p.id) && !p.signedIn) return p.error ? { text: p.error, tone: 'warn' } : { text: 'Sin clave', tone: 'muted' };
   if (!p.installed) {
     if (p.error) return { text: p.error, tone: 'warn' };
     const text = p.id === 'ollama' ? 'No detectado' : p.id === 'gateway' ? 'Se activa al desplegar en Vercel' : 'No instalado';
@@ -112,24 +124,44 @@ function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'w
   return { text: ['Conectado', p.account, p.version].filter(Boolean).join(', '), tone: 'ok' };
 }
 
-function AiRow({ provider, active }: { provider: AiProviderStatus; active: boolean }) {
+function Radio({ on, label, disabled, onSelect }: { on: boolean; label: string; disabled?: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={on}
+      tabIndex={on ? 0 : -1}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onSelect}
+      className={cx("relative mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-[7px] after:content-[''] disabled:opacity-30", on ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
+    >
+      {on && <span className="size-2.5 rounded-full bg-ink" />}
+    </button>
+  );
+}
+
+/** Una IA que este aparato no puede usar: se ve, con el motivo, pero no se elige. */
+function LockedRow({ id, reason }: { id: AiProviderId; reason: string }) {
+  return (
+    <div className="grid grid-cols-[18px_minmax(0,1fr)] items-center gap-x-3 border-b border-line py-3 text-ink-3">
+      <Lock size={15} aria-hidden className="justify-self-center" />
+      <p className="flex flex-wrap items-baseline justify-between gap-x-4 text-[14px]">
+        <span className="text-[15px] font-medium text-ink-2">{AI_NAMES[id]}</span>
+        <span>{reason}</span>
+      </p>
+    </div>
+  );
+}
+
+/** `chosen`: la elegiste tú. `active`: es la que responde ahora (con «Automática» puede ser cualquiera). */
+function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chosen: boolean; active: boolean }) {
   const busy = useAccounts((s) => s.busy === provider.id);
   const state = aiState(provider);
   const usable = provider.installed && provider.signedIn !== false;
   return (
     <div className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-line py-4 sm:grid-cols-[18px_minmax(0,1fr)_auto]">
-      <button
-        type="button"
-        role="radio"
-        aria-checked={active}
-        tabIndex={active ? 0 : -1}
-        aria-label={`Usar ${provider.label}`}
-        disabled={!usable}
-        onClick={() => useSettings.getState().set({ aiProvider: provider.id })}
-        className={cx("relative mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-[7px] after:content-[''] disabled:opacity-30", active ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
-      >
-        {active && <span className="size-2.5 rounded-full bg-ink" />}
-      </button>
+      <Radio on={chosen} label={`Usar ${provider.label}`} disabled={!usable} onSelect={() => useSettings.getState().set({ aiProvider: provider.id })} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-[15px] font-semibold text-ink">{provider.label}</span>
@@ -138,9 +170,9 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
             <span className="truncate">{state.text}</span>
           </span>
         </div>
-        <p className="text-[14px] text-ink-3">{AI_NOTES[provider.id]}</p>
-        {active && usable && <ModelPicker provider={provider} note={COST_NOTES[provider.id]} />}
-        {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
+        <p className="text-[14px] text-ink-3">{isCompatId(provider.id) ? COMPAT_PROVIDERS[provider.id].note : AI_NOTES[provider.id]}</p>
+        {active && usable && <ModelPicker provider={provider} note={isCompatId(provider.id) ? (COMPAT_PROVIDERS[provider.id].free ? 'Gratis mientras quede cupo.' : 'Cada consulta se cobra en tu cuenta.') : COST_NOTES[provider.id]} />}
+        {isKeyId(provider.id) && <ApiKeySettings id={provider.id} configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
@@ -156,16 +188,16 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         )}
       </div>
       <div className="shrink-0 empty:hidden max-sm:col-start-2">
-        {provider.installed && provider.signedIn === false && CLI_LOGIN.has(provider.id) ? (
+        {provider.installed && provider.signedIn === false && isCli(provider.id) ? (
           <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
             {busy ? 'Esperando…' : 'Iniciar sesión'}
           </Button>
-        ) : usable && !active ? (
+        ) : active ? (
+          <span className="text-[14px] font-semibold text-ink">En uso</span>
+        ) : usable ? (
           <Button size="sm" variant="ghost" onClick={() => useSettings.getState().set({ aiProvider: provider.id })}>
             Usar
           </Button>
-        ) : active ? (
-          <span className="text-[14px] font-semibold text-ink">En uso</span>
         ) : null}
       </div>
     </div>
@@ -180,19 +212,18 @@ function AiSection() {
   const aiTasteSummary = useSettings((s) => s.aiTasteSummary);
   const active = pickAi(ai, preferred);
   const [checking, setChecking] = useState(false);
-  const cliActive = active && CLI_LOGIN.has(active.id);
+  const cliActive = active && isCli(active.id);
+  const aiBackup = useSettings((s) => s.aiBackup);
+  const withKey = ai.providers.filter((p) => isKeyId(p.id) && p.signedIn);
+  const automatic = preferred !== 'none' && active?.id !== preferred;
+  const backups = active ? aiChain(active).slice(1) : [];
   return (
     <Section
       title="Inteligencia artificial"
       description={
-        isDesktop ? (
-          'Elige qué IA interpreta tus búsquedas, propone canciones y escribe las notas. Atlas usa la herramienta oficial de cada servicio en tu equipo. Las consultas cuentan para los límites de tu plan.'
-        ) : (
-          <>
-            Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web lo más simple es{' '}
-            <b className="font-semibold text-ink">Gemini con tu clave gratis</b> de Google. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
-          </>
-        )
+        isDesktop
+          ? 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí puedes usar tus cuentas de Claude, ChatGPT y Gemini, claves gratuitas, o las dos cosas a la vez.'
+          : 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí funciona con claves: la de Gemini es gratis y no pide tarjeta.'
       }
       aside={
         <IconButton
@@ -212,21 +243,31 @@ function AiSection() {
         </div>
       ) : (
         <div role="radiogroup" onKeyDown={choiceKeys} aria-label="IA para explorar">
-          {ai.providers.map((p) => (
-            <AiRow key={p.id} provider={p} active={active?.id === p.id} />
+          <div className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-x-3 border-b border-line pb-4">
+            <Radio on={automatic} label="Automática" onSelect={() => useSettings.getState().set({ aiProvider: '' })} />
+            <div>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-[15px] font-semibold text-ink">Automática</span>
+                {automatic && <span className="text-[14px] text-ink-3">{active ? `Ahora usa ${active.label}` : 'Todavía no hay ninguna conectada'}</span>}
+              </div>
+              <p className="text-[14px] text-ink-3">
+                {isDesktop ? 'En este computador usa primero tus cuentas y, si no hay, tus claves gratuitas.' : `En ${device === 'phone' ? 'el teléfono' : 'la web'} usa tus claves gratuitas.`} Las que cobran por consulta solo se usan si las eliges.
+              </p>
+            </div>
+          </div>
+          {AI_GROUPS.map((group) => (
+            <div key={group.title}>
+              <h3 className="mt-6 border-b border-line pb-2 text-[13.5px] text-ink-3">{group.title}</h3>
+              {group.ids.map((id) => {
+                const reason = lockedOn(device, id);
+                if (reason) return <LockedRow key={id} id={id} reason={reason} />;
+                const provider = ai.providers.find((p) => p.id === id);
+                return provider && <AiRow key={id} provider={provider} chosen={!automatic && preferred === id} active={active?.id === id} />;
+              })}
+            </div>
           ))}
-          <div className="flex items-center gap-4 py-3.5">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={preferred === 'none'}
-              tabIndex={active ? -1 : 0}
-              aria-label="No usar IA"
-              onClick={() => useSettings.getState().set({ aiProvider: 'none' })}
-              className={cx("relative grid size-[18px] shrink-0 place-items-center rounded-full border after:absolute after:-inset-[7px] after:content-['']", preferred === 'none' ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
-            >
-              {preferred === 'none' && <span className="size-2.5 rounded-full bg-ink" />}
-            </button>
+          <div className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-x-3 py-4">
+            <Radio on={preferred === 'none'} label="No usar IA" onSelect={() => useSettings.getState().set({ aiProvider: 'none' })} />
             <div>
               <div className="text-[15px] font-semibold text-ink">Sin IA</div>
               <p className="text-[14px] text-ink-3">Las frases se interpretan con reglas sencillas y la nota viene de Wikipedia.</p>
@@ -266,8 +307,20 @@ function AiSection() {
           />
         </div>
       )}
-      {!isDesktop && (
-        <p className="mt-2 text-[14px] text-ink-3">Para usar tus suscripciones de Claude, ChatGPT o Gemini, abre la app de escritorio: allí inician sesión con tu cuenta.</p>
+      {preferred !== 'none' && withKey.length > 0 && (
+        <>
+          <div className="mt-4 flex items-start justify-between gap-4 border-t border-line pt-4">
+            <div className="min-w-0">
+              <div className="text-[15px] font-semibold text-ink">Respaldo automático</div>
+              <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+                Si la IA en uso falla o agota su cupo, sigue con otra gratuita que tengas con clave (Gemini, Groq u OpenRouter). Las de pago nunca entran solas.
+                {aiBackup && backups.length > 0 && ` Ahora: ${backups.map((p) => p.label).join(', ')}.`}
+              </p>
+            </div>
+            <Toggle label="Respaldo automático" checked={aiBackup} onChange={(v) => useSettings.getState().set({ aiBackup: v })} />
+          </div>
+          <AiBench providers={withKey} />
+        </>
       )}
     </Section>
   );
@@ -514,6 +567,21 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
   );
 }
 
+/** Si este equipo tiene el catálogo de Discogs, cuántos discos trae y de cuándo es. */
+function CrateNote() {
+  const [info, setInfo] = useState<CrateInfo | null>(null);
+  useEffect(() => {
+    void bridge.crates?.info().then(setInfo).catch(() => undefined);
+  }, []);
+  if (!info) return null;
+  const date = new Date(`${info.date}T12:00:00Z`).toLocaleDateString('es', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return (
+    <p className="mt-3 text-[14px] leading-relaxed text-ink-2">
+      Este equipo guarda además {info.discs.toLocaleString('es')} discos de Discogs ({date}), para encontrar rarezas de cualquier época sin depender de otros catálogos.
+    </p>
+  );
+}
+
 function UpdatesRow() {
   const state = useUpdates((s) => s.state);
   if (!state) return null;
@@ -695,6 +763,7 @@ export function SettingsView() {
                     : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
                   El país de cada artista sale primero del catálogo que trae la app (hecho con Wikidata) y, si falta, de MusicBrainz y Wikidata.
                 </p>
+                {isDesktop && <CrateNote />}
                 {isDesktop && <UpdatesRow />}
                 <button type="button" className="link mt-2 min-h-8 text-[14px] text-ink" onClick={() => useUi.getState().setView('explore')}>
                   Volver al atlas

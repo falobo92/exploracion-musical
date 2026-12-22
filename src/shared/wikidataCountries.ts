@@ -167,7 +167,8 @@ export const COUNTRY_ITEMS: Record<string, readonly string[]> = {
   NF: ["Q31057"],
   NG: ["Q1033"],
   NI: ["Q811"],
-  NL: ["Q29999"],
+  // El Reino (Q29999) tiene el código ISO, pero la música y las ciudades figuran en el país (Q55).
+  NL: ["Q55", "Q29999"],
   NO: ["Q20"],
   NP: ["Q837"],
   NR: ["Q697"],
