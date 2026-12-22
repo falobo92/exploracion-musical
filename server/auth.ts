@@ -1,6 +1,6 @@
 import { createHmac, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { INITIAL_CREDENTIAL, MIN_PASSWORD, normalizeUser, type Credential } from '../src/shared/access';
+import { INITIAL_CREDENTIAL, INITIAL_SINCE, MIN_PASSWORD, normalizeUser, type Credential } from '../src/shared/access';
 import { kv } from './store';
 
 export { MIN_PASSWORD, normalizeUser };
@@ -74,9 +74,10 @@ async function currentGeneration(): Promise<number> {
   return store.persistent ? (await store.get<number>(KEYS.generation)) ?? 0 : 0;
 }
 
-function currentCredential(): Promise<Credential | null> {
+async function currentCredential(): Promise<Credential | null> {
   const store = kv();
-  return store.persistent ? store.get<Credential>(KEYS.credential) : Promise.resolve(null);
+  const saved = store.persistent ? await store.get<Credential>(KEYS.credential) : null;
+  return saved && (saved.changedAt ?? 0) >= INITIAL_SINCE ? saved : null;
 }
 
 export function resetAuthCache(): void {

@@ -7,7 +7,7 @@ import { cx } from '@/lib/cx';
 import { formatAgo, plural } from '@/lib/format';
 import { locateArtists } from '@/lib/enrich';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
-import { hasAccounts } from '@/platform/bridge';
+import { useMusicAccounts } from '@/stores/desk';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { useExternal } from '@/stores/external';
@@ -154,13 +154,14 @@ function Destinations({ codes, onReroll }: { codes: string[]; onReroll: () => vo
 function Sources({ input }: { input: ReturnType<typeof useListening>['input'] }) {
   const external = useExternal();
   const accounts = useAccounts((s) => s.accounts);
+  const linked = useMusicAccounts();
   const connected = accounts.youtube.connected || accounts.spotify.connected;
   const rows: Array<[string, number]> = [
     ['Escuchas en Atlas', input.history.length],
     ['Favoritas', input.favorites.length],
     ['Canciones guardadas', input.saved.reduce((n, s) => n + s.tracks.length, 0)],
   ];
-  if (hasAccounts || external.liked.length || external.playlists.length) {
+  if (linked || external.liked.length || external.playlists.length) {
     rows.push(['Me gusta de YouTube Music', external.liked.length], ['Canciones de tus listas', external.playlists.length]);
   }
   return (
@@ -175,7 +176,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
         ))}
       </dl>
       <div className="mt-4 text-[14.5px] text-ink-2">
-        {hasAccounts ? (
+        {linked ? (
           connected ? (
             <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" onClick={() => void external.importLibrary()} disabled={external.status === 'loading'} icon={external.status === 'loading' ? <Spinner size={13} /> : <RefreshCw size={13} />}>
@@ -197,7 +198,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
             </>
           )
         ) : (
-          'En la web cuenta lo que escuchas aquí. Tus «Me gusta» y listas de YouTube Music y Spotify se leen desde la app de escritorio.'
+          'Aquí cuenta lo que escuchas en Atlas. Tus «Me gusta» y listas de YouTube Music y Spotify se suman con tu computador conectado.'
         )}
       </div>
     </section>

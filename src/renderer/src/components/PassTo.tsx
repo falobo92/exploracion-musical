@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { CreatedPlaylist, Track } from '@shared/types';
 import { plural } from '@/lib/format';
 import { passTo, type PassService } from '@/lib/passTo';
-import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
+import { bridge, errorMessage } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
+import { useMusicAccounts } from '@/stores/desk';
 import { usePlayer } from '@/stores/player';
 import { Button, Spinner } from './ui';
 
@@ -13,6 +14,7 @@ type Step = { at: 'idle' } | { at: 'making'; done: number } | { at: 'ready'; lis
 
 function Service({ id, name, title, tracks, locked }: { id: PassService; name: string; title: string; tracks: Track[]; locked?: string }) {
   const [step, setStep] = useState<Step>({ at: 'idle' });
+  const linked = useMusicAccounts();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -37,7 +39,7 @@ function Service({ id, name, title, tracks, locked }: { id: PassService; name: s
           ? step.list.partial
             ? `Quedó a medias, con ${step.list.added} de ${tracks.length}. ${step.list.failure ?? ''}`
             : `${step.list.added < tracks.length ? `Encontré ${step.list.added} de ${tracks.length}. ` : ''}${step.list.id ? `También queda en tu biblioteca de ${name}.` : 'Es una lista de paso: no se guarda en tu cuenta.'}`
-          : id === 'youtube' && !hasAccounts
+          : id === 'youtube' && !linked
             ? 'Abre una lista de paso, sin usar tu cuenta.'
             : 'Crea una lista privada en tu cuenta.');
   return (
@@ -71,13 +73,14 @@ function Service({ id, name, title, tracks, locked }: { id: PassService; name: s
 
 /** Lleva la lista a la app oficial, que es la que sigue sonando con la pantalla apagada. */
 export function PassTo({ title, tracks }: { title: string; tracks: Track[] }) {
+  const linked = useMusicAccounts();
   const accounts = useAccounts((s) => s.accounts);
   return (
     <div>
       <p className="text-[14.5px] leading-relaxed text-ink-2">«{title}», {plural(tracks.length, 'canción', 'canciones')}. En su propia app sigue sonando con la pantalla apagada, si tu plan lo permite.</p>
       <div className="mt-2">
-        <Service id="youtube" name={hasAccounts ? 'YouTube Music' : 'YouTube'} title={title} tracks={tracks} locked={hasAccounts && !accounts.youtube.connected ? bridge.platform === 'phone' ? 'Conecta YouTube Music en Ajustes.' : 'Conecta YouTube Music en el computador, en Ajustes.' : undefined} />
-        <Service id="spotify" name="Spotify" title={title} tracks={tracks} locked={!hasAccounts ? 'Necesita tu computador conectado.' : !accounts.spotify.connected ? 'Conecta Spotify en el computador, en Ajustes.' : undefined} />
+        <Service id="youtube" name={linked ? 'YouTube Music' : 'YouTube'} title={title} tracks={tracks} locked={linked && !accounts.youtube.connected ? bridge.platform === 'phone' ? 'Conecta YouTube Music en Ajustes.' : 'Conecta YouTube Music en el computador, en Ajustes.' : undefined} />
+        <Service id="spotify" name="Spotify" title={title} tracks={tracks} locked={!linked ? 'Necesita tu computador conectado.' : !accounts.spotify.connected ? 'Conecta Spotify en el computador, en Ajustes.' : undefined} />
       </div>
     </div>
   );

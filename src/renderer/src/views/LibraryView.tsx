@@ -7,7 +7,8 @@ import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discover
 import { plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
-import { bridge, errorMessage, hasAccounts, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { useMusicAccounts } from '@/stores/desk';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore, type PastSearch } from '@/stores/explore';
 import { countryOfTrack, useLibrary, type HistoryEntry, type SavedExploration } from '@/stores/library';
@@ -367,13 +368,14 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   const account = useAccounts((s) => s.accounts[service]);
   const busy = useAccounts((s) => s.busy);
   const [lists, setLists] = useState<PlaylistSummary[] | null>(null);
+  const linked = useMusicAccounts();
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenList | null>(null);
   const [reload, setReload] = useState(0);
   const name = service === 'youtube' ? 'YouTube Music' : 'Spotify';
 
   useEffect(() => {
-    if (!hasAccounts || !account.connected) return;
+    if (!account.connected) return;
     let alive = true;
     setLists(null);
     setError(null);
@@ -399,8 +401,8 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     setOpen(null);
   };
 
-  if (!hasAccounts)
-    return <EmptyState title={`${name} está en la app de escritorio`} art={emptyArt(<Disc3 size={32} aria-hidden />)}>En el navegador no se usan cuentas. Abre Atlas Sónico en el escritorio para ver tus listas.</EmptyState>;
+  if (!linked)
+    return <EmptyState title={`${name} está en tu computador`} art={emptyArt(<Disc3 size={32} aria-hidden />)}>Tus listas se ven aquí cuando el computador está encendido, con Atlas abierto y unido a la web.</EmptyState>;
   if (!account.connected)
     return (
       <EmptyState

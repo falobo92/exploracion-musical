@@ -79,7 +79,7 @@ sudo tailscale set --operator=$USER
 ```
 
 1. Instala Tailscale en el iPhone desde la App Store y entra con la misma cuenta.
-2. En el computador, abre Atlas Sónico → *Ajustes → Teléfono* y activa «Atender a mi teléfono». Si falta algo, la misma página dice qué.
+2. En el computador, abre Atlas Sónico → *Ajustes → Teléfono* y activa «Atender por la red privada». Si falta algo, la misma página dice qué.
 3. Pulsa «Emparejar teléfono».
 4. En el iPhone: *Ajustes → Tu computador → Leer el código*.
 

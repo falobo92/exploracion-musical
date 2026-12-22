@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, Copy, RefreshCw, Smartphone } from 'lucide-react';
+import { Check, ChevronDown, Copy, RefreshCw, Smartphone } from 'lucide-react';
 import type { LinkPairing, LinkStatus, TailscaleState } from '@shared/link';
 import { qrMatrix, qrPath } from '@shared/qr';
 import { formatAgo } from '@/lib/format';
 import { bridge, errorMessage } from '@/platform/bridge';
 import { useUi } from '@/stores/ui';
 import { Button, IconButton, Spinner, Toggle } from './ui';
+import { WebLink } from './WebLink';
 
 const isLinux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
@@ -158,6 +159,7 @@ export function PhoneSettings() {
   const [status, setStatus] = useState<LinkStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState<LinkPairing | null>(null);
+  const [privateOpen, setPrivateOpen] = useState(false);
   const known = status?.devices.length ?? 0;
 
   useEffect(() => {
@@ -186,72 +188,80 @@ export function PhoneSettings() {
 
   return (
     <div>
-      <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
-        <div>
-          <div className="text-[15px] font-semibold text-ink">Atender a mi teléfono</div>
-          <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
-            Mientras Atlas esté abierto aquí, tu iPhone puede usar tus IA (Claude, ChatGPT, Gemini, Ollama), los discos de Discogs y Spotify, y comparte contigo favoritas, historial y listas. Las claves y sesiones no salen de este computador.
-          </p>
-        </div>
-        <Toggle label="Atender a mi teléfono" checked={status.enabled} onChange={(on) => !busy && void run(on ? link.enable : link.disable)} />
-      </div>
-
-      {step && (
-        <div className="border-b border-line py-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="text-[15px] font-semibold text-ink">{step.title}</div>
-            <Button size="sm" variant="ghost" disabled={busy} icon={busy ? <Spinner size={13} /> : <RefreshCw size={13} />} onClick={() => void run(link.status)}>Ya está, revisar</Button>
+      <WebLink key={status.relay?.url ?? ''} relay={status.relay} onChange={setStatus} />
+      <details open={privateOpen || status.enabled} onToggle={(e) => setPrivateOpen(e.currentTarget.open)} className="group border-b border-line">
+        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 text-[15px] font-semibold text-ink">
+          Otra forma: red privada con Tailscale
+          <ChevronDown size={16} className="ml-auto text-ink-3 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <p className="mb-4 max-w-[560px] text-[14px] leading-relaxed text-ink-3">Nada pasa por la web: el teléfono habla directo con este computador. A cambio, hay que instalar Tailscale en los dos.</p>
+        <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
+          <div>
+            <div className="text-[15px] font-semibold text-ink">Atender por la red privada</div>
+            <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+              Tu iPhone abre la página que sirve este computador, con tus IA, tus catálogos y la misma biblioteca.
+            </p>
           </div>
-          <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-2">{step.text}</p>
-          {isLinux && step.commands?.map((command) => <Command key={command} text={command} />)}
-          {step.page && <Button size="sm" className="mt-3" onClick={() => void bridge.system.openExternal(status.approveUrl ?? step.page![1])}>{step.page[0]}</Button>}
+          <Toggle label="Atender por la red privada" checked={status.enabled} onChange={(on) => !busy && void run(on ? link.enable : link.disable)} />
         </div>
-      )}
-      {status.enabled && status.tailscale === 'error' && (
-        <div className="flex items-start justify-between gap-4 border-b border-line py-4">
-          <p role="alert" className="text-[14px] text-danger">{status.error ?? 'No pude abrir la conexión para el teléfono.'}</p>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(link.enable)}>Reintentar</Button>
-        </div>
-      )}
 
-      {status.url && (
-        <div className="border-b border-line py-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className="size-1.5 rounded-full bg-ok" /> Listo para tu teléfono</div>
-              <p className="mt-0.5 truncate text-[14px] text-ink-3 select-all">{status.url}</p>
+        {step && (
+          <div className="border-b border-line py-4">
+            <div className="flex items-start justify-between gap-4">
+              <div className="text-[15px] font-semibold text-ink">{step.title}</div>
+              <Button size="sm" variant="ghost" disabled={busy} icon={busy ? <Spinner size={13} /> : <RefreshCw size={13} />} onClick={() => void run(link.status)}>Ya está, revisar</Button>
             </div>
-            <Button
-              variant={pairing ? 'ghost' : known ? 'secondary' : 'primary'}
-              size="sm"
-              onClick={() => {
-                if (pairing) {
-                  setPairing(null);
-                  void link.cancelPairing();
-                } else void link.pair().then(setPairing).catch((error) => useUi.getState().toast(errorMessage(error), 'error'));
-              }}
-            >
-              {pairing ? 'Cancelar' : known ? 'Emparejar otro' : 'Emparejar teléfono'}
-            </Button>
+            <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-2">{step.text}</p>
+            {isLinux && step.commands?.map((command) => <Command key={command} text={command} />)}
+            {step.page && <Button size="sm" className="mt-3" onClick={() => void bridge.system.openExternal(status.approveUrl ?? step.page![1])}>{step.page[0]}</Button>}
           </div>
-          {pairing && <Pairing key={pairing.code} pairing={pairing} onEnd={() => setPairing(null)} />}
-        </div>
-      )}
-
-      {status.enabled && <LoginSettings user={status.user} onSaved={setStatus} />}
-
-      {status.devices.map((device) => (
-        <div key={device.id} className="flex items-center gap-3 border-b border-line py-3.5">
-          <Smartphone size={18} aria-hidden className="shrink-0 text-ink-3" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[15px] font-semibold text-ink">{device.name}</div>
-            <p className="text-[14px] text-ink-3">Visto {formatAgo(device.lastSeen)}</p>
+        )}
+        {status.enabled && status.tailscale === 'error' && (
+          <div className="flex items-start justify-between gap-4 border-b border-line py-4">
+            <p role="alert" className="text-[14px] text-danger">{status.error ?? 'No pude abrir la conexión para el teléfono.'}</p>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(link.enable)}>Reintentar</Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => void run(() => link.revoke(device.id))}>Quitar</Button>
-        </div>
-      ))}
+        )}
 
-      {status.enabled && (
+        {status.url && (
+          <div className="border-b border-line py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className="size-1.5 rounded-full bg-ok" /> Listo para tu teléfono</div>
+                <p className="mt-0.5 truncate text-[14px] text-ink-3 select-all">{status.url}</p>
+              </div>
+              <Button
+                variant={pairing ? 'ghost' : known ? 'secondary' : 'primary'}
+                size="sm"
+                onClick={() => {
+                  if (pairing) {
+                    setPairing(null);
+                    void link.cancelPairing();
+                  } else void link.pair().then(setPairing).catch((error) => useUi.getState().toast(errorMessage(error), 'error'));
+                }}
+              >
+                {pairing ? 'Cancelar' : known ? 'Emparejar otro' : 'Emparejar teléfono'}
+              </Button>
+            </div>
+            {pairing && <Pairing key={pairing.code} pairing={pairing} onEnd={() => setPairing(null)} />}
+          </div>
+        )}
+
+        {status.enabled && <LoginSettings user={status.user} onSaved={setStatus} />}
+
+        {status.devices.map((device) => (
+          <div key={device.id} className="flex items-center gap-3 border-b border-line py-3.5">
+            <Smartphone size={18} aria-hidden className="shrink-0 text-ink-3" />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[15px] font-semibold text-ink">{device.name}</div>
+              <p className="text-[14px] text-ink-3">Visto {formatAgo(device.lastSeen)}</p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => void run(() => link.revoke(device.id))}>Quitar</Button>
+          </div>
+        ))}
+      </details>
+
+      {(status.enabled || status.relay) && (
         <div className="flex items-start justify-between gap-4 pt-4">
           <div>
             <div className="text-[15px] font-semibold text-ink">No dejar que el equipo se duerma</div>

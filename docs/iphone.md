@@ -1,26 +1,58 @@
-# Atlas Sónico en el iPhone, como página web
+# Atlas Sónico en el iPhone
 
-Atlas se abre en Safari y se deja en la pantalla de inicio, con su ícono. No se instala ninguna app fuera de la App Store, no se usa
-tu Apple ID y no inicias sesión en Google dentro de Atlas en el teléfono. Para seguir escuchando con la pantalla apagada, pasas la
-lista a la app oficial de YouTube Music o de Spotify.
+Atlas se abre en Safari, en **https://atlas-sonico.vercel.app**, y se deja en la pantalla de inicio con su ícono. No se instala nada ni se
+usa tu Apple ID. Con tu computador encendido y unido a la web, el teléfono usa además tus IA, los discos de Discogs y tus cuentas de música.
+
+## 1. Preparar la web (una vez)
+
+1. En [vercel.com](https://vercel.com), abre el proyecto y entra en *Storage › Create Database › Upstash for Redis*. El plan gratis alcanza. Conéctala
+   al proyecto y vuelve a publicarlo (*Deployments › Redeploy*).
+2. Abre la web, entra con tu usuario y la contraseña inicial, y cámbiala en *Ajustes › Acceso*. Mientras siga la inicial, el computador no se une:
+   es corta y su huella está en un repositorio público.
+
+## 2. Unir el computador (una vez)
+
+En la app de escritorio, abre *Ajustes › Teléfono*, escribe el usuario y la contraseña de la web, y pulsa «Unir». Desde ahí se conecta solo cada vez que
+abres Atlas. La opción de no dejar que el equipo se duerma está en la misma página.
+
+## 3. En el iPhone
+
+Abre la web en Safari, entra, y elige *Compartir › Agregar a inicio*. En *Ajustes › Tu computador* se ve si está conectado.
 
 ## Qué funciona
 
-| | Con tu computador | En la página de Vercel |
+| | Con tu computador | Sin él |
 | --- | --- | --- |
-| Necesita el computador encendido y Atlas abierto | Sí | No |
 | Buscar, explorar por lugar, globo, fichas | Sí | Sí |
 | IA | Claude, ChatGPT, Gemini, Ollama y las que tengan clave | Las que tengan clave (Gemini tiene una gratis) |
-| Favoritas, historial y listas compartidas con el escritorio | Sí | No |
-| Escuchar en la página, con la pantalla encendida | Sí | Sí |
+| Discos de Discogs | Sí | No |
+| Favoritas, historial y listas compartidas con el escritorio | Sí | Se guardan en la web y se juntan después |
 | Pasar una lista a YouTube Music | Como lista privada de tu cuenta | Como lista de paso, en YouTube |
 | Pasar una lista a Spotify | Sí, con Spotify conectado en el escritorio | No |
 | «Seguir en el computador» | Sí | No |
 
-## 1. Preparar el computador (una vez)
+## Escuchar
 
-[Tailscale](https://tailscale.com) es una red privada entre tus aparatos, gratis para uso personal. Con ella el teléfono llega a tu
-computador desde cualquier parte, con cifrado y sin abrir nada a internet. En Arch o CachyOS:
+- **En la página.** La primera vez, el iPhone puede pedir que toques el vídeo o el botón de reproducir. Después las canciones pasan solas
+  mientras la pantalla siga encendida. Puede mostrar anuncios aunque tengas Premium.
+- **Con la pantalla apagada.** En los resultados, en la cola o en Biblioteca, usa «Pasar a YouTube o Spotify»: *Crear lista* y después *Abrir*. Que
+  siga sonando depende de tu plan: YouTube Music lo permite con Premium.
+
+## Seguridad
+
+- El computador no abre ninguna puerta: es él quien pregunta a la web si hay algo que hacer.
+- El teléfono solo puede pedir una lista cerrada de cosas (buscar, preguntar a la IA de música, sincronizar, crear una lista). No puede ejecutar
+  órdenes, leer archivos ni ver tus claves o sesiones.
+- Lo que pides y las respuestas pasan por tu proyecto de Vercel y tu Redis de Upstash. Los pedidos caducan al minuto y las respuestas a los 5.
+- Cambiar la contraseña o cerrar todas las sesiones desconecta también el computador: vuelve a entrar en *Ajustes › Teléfono*.
+- Solo hay un computador unido a la vez; al unir otro, el anterior queda fuera.
+
+El plan gratis de Upstash incluye 500.000 comandos al mes. En reposo, el computador gasta unos 7.200 al día si está encendido las 24 horas; usar la web suma más.
+
+## Otra forma: red privada con Tailscale
+
+Nada pasa por la web: el teléfono habla directo con el computador. A cambio hay que instalar [Tailscale](https://tailscale.com) en los dos, y con el
+computador apagado la página no abre. En Arch o CachyOS:
 
 ```bash
 sudo pacman -S tailscale
@@ -38,47 +70,15 @@ sudo tailscale up
 sudo tailscale set --operator=$USER
 ```
 
-La tercera orden da una dirección para crear la cuenta o entrar en ella.
+La tercera orden da una dirección para crear la cuenta o entrar en ella. El nombre del computador queda en un registro público de certificados: si
+lleva tu nombre, cámbialo antes en la [página de Tailscale](https://login.tailscale.com/admin/machines).
 
-El nombre del computador queda en un registro público de certificados. Si lleva tu nombre, cámbialo antes en la
-[página de Tailscale](https://login.tailscale.com/admin/machines).
+1. Instala Tailscale en el iPhone, entra con la misma cuenta y enciéndelo.
+2. En el computador, abre *Ajustes › Teléfono › Otra forma* y activa «Atender por la red privada». Si falta algo, la misma página dice qué.
+3. Pulsa «Emparejar teléfono», apunta con la cámara del iPhone al código y ábrelo en Safari.
 
-## 2. Conectar el iPhone
-
-1. Instala **Tailscale** desde la App Store, entra con la misma cuenta y enciéndelo.
-2. En el computador, abre Atlas › *Ajustes › Teléfono* y activa «Atender a mi teléfono». Si falta algo, la misma página dice qué.
-3. Pulsa «Emparejar teléfono».
-4. Apunta con la cámara del iPhone al código y ábrelo en Safari.
-5. En Safari: *Compartir › Agregar a inicio*.
-
-También puedes entrar sin el código: abre en Safari la dirección que muestra *Ajustes › Teléfono* y escribe tu usuario y tu contraseña.
-Lo mismo si el ícono te lo pide: a veces el iPhone no le pasa el acceso de Safari.
-
-**Cambia la contraseña inicial** en *Ajustes › Teléfono › Usuario y contraseña*, en el computador. Es fácil de adivinar y su huella está en un
-repositorio público. Al cambiarla, todos los teléfonos tienen que entrar de nuevo. Si la olvidas, pon otra ahí mismo.
-
-## 3. Escuchar
-
-- **En la página.** La primera vez, el iPhone puede pedir que toques el vídeo o el botón de reproducir. Después las canciones pasan solas
-  mientras la pantalla siga encendida.
-- **Con la pantalla apagada.** En los resultados, en la cola o en Biblioteca, usa «Pasar a YouTube o Spotify»: *Crear lista* y después *Abrir*. La lista
-  queda también en tu cuenta. Que siga sonando con la pantalla apagada depende de tu plan: YouTube Music lo permite con Premium.
-
-## Lo que conviene saber
-
-- Dentro de la página suena el reproductor incrustado de YouTube. Puede mostrar anuncios aunque tengas Premium.
-- Las listas las crea la app de escritorio, con la sesión de YouTube Music o de Spotify que ya tiene.
-- Spotify limita cuántas consultas acepta. Si pide esperar, la lista puede tardar o quedar a medias, y Atlas lo dice.
-- Con el computador apagado, el ícono no abre. Para esos casos sirve la página de Vercel.
-
-## Seguridad del enlace
-
-- El servidor escucha solo en el propio computador; quien lo muestra a tus aparatos, con cifrado, es Tailscale.
-- El código para emparejar sirve una vez y dura 3 minutos. El computador guarda solo la huella de la llave de cada teléfono.
-- Del usuario y la contraseña solo se guarda la huella. Tras 6 intentos malos, ese acceso se cierra 15 minutos.
-- El teléfono puede pedir una lista cerrada de cosas (buscar, preguntar a la IA de música, sincronizar, crear una lista). No puede leer tus
-  claves ni tus archivos, ni abrir programas.
-- *Ajustes › Teléfono* muestra los teléfonos emparejados y permite quitarlos.
+Esa página tiene su propio usuario y contraseña, que se cambian ahí mismo. El código para emparejar sirve una vez y dura 3 minutos, y tras 6 intentos
+malos el acceso se cierra 15 minutos.
 
 ## La app instalable
 

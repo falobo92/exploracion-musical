@@ -694,6 +694,8 @@ export async function discover(
   /** Canciones de tu IA ya encontradas, en el orden en que las propuso. */
   const aiSlots: Array<Track | null> = [];
   const aiIds = new Set<string>();
+  /** Lo que propuso tu IA y no llegó a la lista: sin esto, desaparecería sin explicación. */
+  const lostPicks = new Map<number, LeftOut>();
   /** Búsquedas sugeridas por la IA (completan) y búsquedas propias (último recurso). */
   const front: Track[][] = [];
   const groups: Track[][] = [];
@@ -966,9 +968,9 @@ export async function discover(
       if (place !== 'ok') return 'unsure';
       return criteria.popularity !== 'any' && !popular.has(t.id) ? 'popularity' : 'spare';
     };
-    const rows = all.map((t): LeftOut => ({ track: describe(t), why: reason(t) }));
+    const rows = [...lostPicks.values(), ...all.map((t): LeftOut => ({ track: describe(t), why: reason(t) }))];
     // Primero lo que propuso tu IA para esta frase; después, lo que más cerca estuvo de entrar.
-    const closeness = (r: LeftOut) => (aiIds.has(r.track.id) ? 0 : r.why === 'spare' ? 1 : r.why === 'unsure' ? 2 : 3);
+    const closeness = (r: LeftOut) => (aiIds.has(r.track.id) || r.why === 'missing' ? 0 : r.why === 'spare' ? 1 : r.why === 'unsure' ? 2 : 3);
     return rows.map((r, i) => ({ r, i })).sort((a, b) => closeness(a.r) - closeness(b.r) || a.i - b.i).map(({ r }) => r).slice(0, 100);
   };
 
@@ -1474,15 +1476,27 @@ export async function discover(
             onPick: (pick) => {
               const index = log.aiPicks++;
               aiSlots[index] = null;
+              const lose = (why: WhyOut, found?: Track) => lostPicks.set(index, {
+                track: found ?? {
+                  id: `ai:${artistKeyOf(pick.artist)}:${songKey(pick.title)}`, artist: pick.artist, title: pick.title, album: pick.album, note: pick.why, origin: 'ai',
+                  year: pick.year, estimatedYear: Boolean(pick.year), countryCode: pick.countryCode, countryUnchecked: Boolean(pick.countryCode), style: pick.genre, city: pick.city,
+                },
+                why,
+              });
               // Con años escritos («2024 a 2026»), lo que la propia IA fecha fuera ni se busca.
-              if (signal.aborted || (pick.year && !rules.undatedOk && !rules.fitsDate(pick.year))) return;
-              if (isExcludedArtist(pick.artist)) return;
-              if (strict.length && pick.countryCode && !strict.includes(pick.countryCode)) return;
+              if (signal.aborted || isExcludedArtist(pick.artist)) return;
+              if (pick.year && !rules.undatedOk && !rules.fitsDate(pick.year)) return void lose('year');
+              if (strict.length && pick.countryCode && !strict.includes(pick.countryCode)) return void lose('country');
+              // Hasta que aparezca en YouTube Music. Si la búsqueda termina antes, no se sabe.
+              lose('unsure');
               resolving.push(
                 slot(async () => {
                   if (signal.aborted) return;
                   const base = await resolveSong(pick.artist, pick.title);
-                  if (signal.aborted || !base || isExcludedArtist(base.artist)) return;
+                  if (signal.aborted) return;
+                  if (!base) return void lose('missing');
+                  lostPicks.delete(index);
+                  if (isExcludedArtist(base.artist)) return;
                   const about = describeAiPick(pick);
                   const track: Track = {
                     ...base,
@@ -1505,7 +1519,7 @@ export async function discover(
                     origin: 'ai' as const,
                     certainty: aiCertainty(pick, base),
                   };
-                  if (!dated(track)) return;
+                  if (!dated(track)) return void lose('year', track);
                   if (ctx.exclude?.(track)) {
                     log.droppedKnown++;
                     return;

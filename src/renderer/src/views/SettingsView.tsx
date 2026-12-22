@@ -7,7 +7,8 @@ import type { AccountStatus, AiProviderId, AiProviderStatus, ServiceId } from '@
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, hasAccounts, isDesktop, isPhone } from '@/platform/bridge';
-import { device } from '@/platform/device';
+import { device, isTouch } from '@/platform/device';
+import { useMusicAccounts } from '@/stores/desk';
 import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type SettingsSection } from '@/stores/ui';
@@ -161,6 +162,8 @@ function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chose
   const busy = useAccounts((s) => s.busy === provider.id);
   const state = aiState(provider);
   const usable = provider.installed && provider.signedIn !== false;
+  // Lo del computador se instala y se conecta en él. Ollama también puede estar en el equipo donde abres la web.
+  const here = isDesktop || (!isPhone && provider.id === 'ollama');
   return (
     <div className="grid grid-cols-[18px_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-line py-4 sm:grid-cols-[18px_minmax(0,1fr)_auto]">
       <Radio on={chosen} label={`Usar ${provider.label}`} disabled={!usable} onSelect={() => useSettings.getState().set({ aiProvider: provider.id })} />
@@ -175,8 +178,8 @@ function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chose
         <p className="text-[14px] text-ink-3">{isCompatId(provider.id) ? COMPAT_PROVIDERS[provider.id].note : AI_NOTES[provider.id]}</p>
         {active && usable && <ModelPicker provider={provider} note={isCompatId(provider.id) ? (COMPAT_PROVIDERS[provider.id].free ? 'Gratis mientras quede cupo.' : 'Cada consulta se cobra en tu cuenta.') : COST_NOTES[provider.id]} />}
         {isKeyId(provider.id) && bridge.platform !== 'linked' && <ApiKeySettings id={provider.id} configured={Boolean(provider.signedIn)} />}
-        {isPhone && !usable && !isKeyId(provider.id) && <p className="text-[14px] text-ink-3">Se conecta en tu computador, en Ajustes.</p>}
-        {!isPhone && !provider.installed && provider.install && (
+        {!here && !usable && !isKeyId(provider.id) && provider.id !== 'gateway' && <p className="text-[14px] text-ink-3">Se conecta en tu computador, en Ajustes.</p>}
+        {here && !provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
               <button type="button" className="link min-h-8 text-[14px] text-ink" onClick={() => void bridge.system.openExternal(provider.install!)}>
@@ -191,7 +194,7 @@ function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chose
         )}
       </div>
       <div className="shrink-0 empty:hidden max-sm:col-start-2">
-        {!isPhone && provider.installed && provider.signedIn === false && isCli(provider.id) ? (
+        {here && provider.installed && provider.signedIn === false && isCli(provider.id) ? (
           <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
             {busy ? 'Esperando…' : 'Iniciar sesión'}
           </Button>
@@ -228,7 +231,7 @@ function AiSection() {
           ? 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí puedes usar tus cuentas de Claude, ChatGPT y Gemini, claves gratuitas, o las dos cosas a la vez.'
           : isPhone
             ? 'Interpreta tus búsquedas, propone canciones y escribe las notas. En el teléfono funciona con claves (la de Gemini es gratis y no pide tarjeta) y, con tu computador conectado, también con tus cuentas de Claude, ChatGPT y Gemini.'
-            : 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí funciona con claves: la de Gemini es gratis y no pide tarjeta.'
+            : 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí funciona con claves (la de Gemini es gratis y no pide tarjeta) y, con tu computador conectado, también con tus cuentas de Claude, ChatGPT y Gemini.'
       }
       aside={
         <IconButton
@@ -630,13 +633,14 @@ const SETTINGS_SECTIONS = ([
   { id: 'usage', title: 'Uso de la IA' },
   { id: 'music', title: 'Música y reproducción' },
   { id: 'access', title: 'Acceso' },
-  { id: 'phone', title: isPhone ? 'Tu computador' : 'Teléfono' },
+  { id: 'phone', title: isDesktop ? 'Teléfono' : 'Tu computador' },
   { id: 'data', title: 'Datos y velocidad' },
   { id: 'keys', title: 'Atajos' },
   { id: 'about', title: 'Acerca de' },
-] as const).filter(({ id }) => (id === 'access' ? !hasAccounts : id === 'phone' ? hasAccounts : id !== 'keys' || !isPhone));
+] as const).filter(({ id }) => (id === 'access' ? !hasAccounts : id !== 'keys' || !isPhone));
 
 export function SettingsView() {
+  const linked = useMusicAccounts();
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
   const theme = useSettings((s) => s.theme);
   const [version, setVersion] = useState('');
@@ -721,8 +725,8 @@ export function SettingsView() {
               </Section>
             )}
             <div hidden={section !== 'music'} className="space-y-8">
-              {hasAccounts ? (
-                <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. Puedes desconectarte aquí sin cerrar la sesión en otros equipos.">
+              {linked ? (
+                <Section title="Música" description={isDesktop || bridge.platform === 'phone' ? 'Inicia sesión en la página oficial de cada servicio. Puedes desconectarte aquí sin cerrar la sesión en otros equipos.' : 'Son las cuentas de tu computador: se conectan y desconectan en él.'}>
                   {SERVICES.map((s) => (
                     <ServiceRow key={s.id} {...s} active={section === 'music'} />
                   ))}
@@ -730,7 +734,7 @@ export function SettingsView() {
               ) : (
                 <Section
                   title="Música"
-                  description="En la web las búsquedas en YouTube Music son anónimas y la música suena con el reproductor de YouTube. Tus listas y «Me gusta» de YouTube Music y Spotify se conectan en la app de escritorio."
+                  description="En la web las búsquedas en YouTube Music son anónimas y la música suena con el reproductor de YouTube. Con tu computador conectado se suman tus listas y «Me gusta» de YouTube Music y Spotify."
                 >
                   {null}
                 </Section>
@@ -744,20 +748,20 @@ export function SettingsView() {
                   </div>
                   <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
                 </div>
-                {isPhone && (
+                {(isPhone || isTouch) && (
                   <div className="border-t border-line py-3">
                     <div className="text-[15px] font-semibold text-ink">Con la pantalla apagada</div>
                     <p className="text-[14px] text-ink-3">
-                      {bridge.platform === 'phone' ? 'La música sigue y pasa sola a la siguiente, con los botones en la pantalla de bloqueo. Hace falta YouTube Premium.' : 'En el navegador, el iPhone corta la música al apagar la pantalla. Para seguir escuchando, usa la app de iPhone.'}
+                      {bridge.platform === 'phone' ? 'La música sigue y pasa sola a la siguiente, con los botones en la pantalla de bloqueo. Hace falta YouTube Premium.' : 'En el navegador, el iPhone corta la música al apagar la pantalla. Para seguir escuchando, usa «Pasar a YouTube o Spotify» en la lista o en la cola.'}
                     </p>
                   </div>
                 )}
               </Section>
             </div>
-            {section === 'phone' && hasAccounts && (
+            {section === 'phone' && (
               <div>
-                <Section title={isPhone ? 'Tu computador' : 'Teléfono'} description={isPhone ? 'Suma al teléfono lo que solo existe en tu computador.' : 'Lleva Atlas en el iPhone, conectado a este computador.'}>
-                  {isPhone ? <DeskSettings /> : <PhoneSettings />}
+                <Section title={isDesktop ? 'Teléfono' : 'Tu computador'} description={isDesktop ? 'Usa Atlas en el teléfono, conectado a este computador.' : 'Suma aquí lo que solo existe en tu computador: Claude, ChatGPT, los discos de Discogs y tus cuentas de música.'}>
+                  {isDesktop ? <PhoneSettings /> : <DeskSettings />}
                 </Section>
               </div>
             )}

@@ -14,6 +14,11 @@ const raw: AtlasBridge = window.atlas ?? ((inPhoneApp ? createPhoneBridge() : nu
  * con caché local delante de todas las lecturas.
  */
 export const bridge: AtlasBridge = { ...withCache(raw), catalog: localCatalog };
+// Los discos de Discogs están en el computador: sin él, es como si no existieran y la búsqueda usa lo demás.
+if (raw.desk && raw.platform !== 'linked') {
+  const { desk, crates } = raw;
+  Object.defineProperty(bridge, 'crates', { enumerable: true, get: () => (desk.state().online ? crates : undefined) });
+}
 export const isDesktop = bridge.platform === 'desktop';
 /** Tus cuentas de música funcionan aquí: radio, «Me gusta», tus listas. En la web pública, no. */
 export const hasAccounts = bridge.platform !== 'web';

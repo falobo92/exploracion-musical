@@ -51,7 +51,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
     {
       label: liked ? 'Quitar «Me gusta» de YouTube Music' : 'Me gusta en YouTube Music',
       icon: <ThumbsUp size={15} className={liked ? 'fill-current' : ''} />,
-      disabled: !hasAccounts || !yt.connected || !track.videoId,
+      disabled: !yt.connected || !track.videoId,
       onSelect: () => void toggleLike(track),
     },
     {

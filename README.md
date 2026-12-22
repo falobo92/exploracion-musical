@@ -172,9 +172,9 @@ Claude, ChatGPT o Gemini (instala antes su herramienta, ver la tabla de arriba).
 
 ## En el iPhone
 
-Tu computador sirve Atlas a tu iPhone por una red privada (Tailscale): se abre en Safari, queda en la pantalla de inicio y usa
-sus IA, sus discos y tu biblioteca. Para oír con la pantalla apagada, «Pasar a YouTube o Spotify» lleva la lista a la app
-oficial. [Guía paso a paso](docs/iphone.md).
+Se abre en Safari la web de Vercel y queda en la pantalla de inicio. Si tu computador está encendido y unido a la web (*Ajustes › Teléfono*), el
+teléfono usa también tus IA, los discos de Discogs y tus cuentas de música. Para la pantalla apagada, pasa la lista a YouTube Music o Spotify.
+[Guía paso a paso](docs/iphone.md).
 
 ## Uso (desarrollo)
 
@@ -238,8 +238,9 @@ Toda la interfaz habla con la plataforma a través de **`AtlasBridge`** (`src/sh
 
 ### iPhone
 
-La página que abre Safari es la misma interfaz con otra implementación de `AtlasBridge`
-(`src/renderer/src/platform/linkedBridge.ts`): todo lo hace el computador, menos el sonido.
+La web se une al computador con un puente: él pregunta (`src/main/relay.ts`), la web deja pedidos en Redis (`server/relay.ts`, `server/relayStore.ts`) y
+la página los recoge (`src/renderer/src/platform/relaySend.ts`). Por la red privada, en cambio, la página la sirve el computador
+(`src/renderer/src/platform/linkedBridge.ts`).
 
 Hay además una [app instalable](docs/iphone-app.md) (`ios/`, `src/renderer/src/platform/phone/`), sin publicar. Tiene tres piezas:
 
@@ -330,4 +331,4 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - MusicBrainz admite una consulta por segundo: la ubicación de artistas en el mapa se completa en segundo plano.
 - En la web, YouTube puede frenar las búsquedas que llegan desde servidores. Si pasa, la app lo dice; lo que ya
   está en caché sigue funcionando y la app de escritorio no se ve afectada.
-- En el iPhone, la página no suena con la pantalla apagada y necesita el computador encendido: [qué funciona](docs/iphone.md#qué-funciona).
+- En el iPhone, la página no suena con la pantalla apagada: [qué funciona](docs/iphone.md#qué-funciona).

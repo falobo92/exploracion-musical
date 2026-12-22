@@ -1,0 +1,139 @@
+/* Antes de entrar: el globo de la app, más grande que la pantalla, y el formulario a su lado. */
+
+.access {
+  position: relative;
+  display: grid;
+  height: 100%;
+  overflow: hidden auto;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.access-globe {
+  position: absolute;
+  inset: -14vh -18vw -14vh 26vw;
+  pointer-events: none;
+  /* El halo se apaga antes de llegar al borde del lienzo. */
+  mask-image: linear-gradient(to right, transparent, #000 14%);
+}
+
+.access-body {
+  position: relative;
+  align-self: center;
+  width: min(100%, 360px);
+  margin-left: clamp(40px, 9vw, 168px);
+  padding-block: 40px;
+}
+
+.access-title {
+  margin-bottom: 36px;
+  font-size: clamp(60px, 6.6vw, 104px);
+  line-height: 0.92;
+}
+
+/* Usuario y contraseña forman una sola pieza. */
+.access-fields {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+
+  label {
+    position: relative;
+    display: block;
+
+    + label {
+      border-top: 1px solid var(--line-2);
+    }
+
+    span {
+      position: absolute;
+      top: 10px;
+      left: 16px;
+      font-size: 13px;
+      color: var(--ink-3);
+      pointer-events: none;
+    }
+  }
+
+  input {
+    display: block;
+    width: 100%;
+    height: 62px;
+    padding: 24px 16px 6px;
+    background: transparent;
+    font-size: 17px;
+    color: var(--ink);
+    outline: none;
+
+    &:focus {
+      background: color-mix(in srgb, var(--ink) 5%, transparent);
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+
+    /* El navegador pinta de otro color lo que rellena solo. */
+    &:autofill {
+      -webkit-text-fill-color: var(--ink);
+      caret-color: var(--ink);
+      transition: background-color 99999s;
+    }
+  }
+
+  button {
+    position: absolute;
+    right: 8px;
+    bottom: 9px;
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    border-radius: 10px;
+    color: var(--ink-3);
+
+    &:hover {
+      color: var(--ink);
+    }
+  }
+
+  &[data-wrong] {
+    border-color: var(--danger);
+  }
+}
+
+/* En el teléfono el globo asoma por arriba y el formulario queda al alcance del pulgar. */
+@media (max-width: 860px) {
+  .access-globe {
+    inset: -4vh -7vw auto;
+    height: 64vh;
+    mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  }
+
+  .access-body {
+    align-self: end;
+    width: min(100%, 460px);
+    margin-inline: auto;
+    padding: 24px 24px max(28px, env(safe-area-inset-bottom));
+  }
+
+  .access-title {
+    margin-bottom: 22px;
+    font-size: clamp(48px, 15.5vw, 76px);
+  }
+}
+
+/* Con el teclado abierto casi no queda alto. */
+@media (max-height: 520px) {
+  .access-globe {
+    opacity: 0.35;
+  }
+
+  .access-title {
+    margin-bottom: 14px;
+    font-size: 36px;
+  }
+
+  .access-body {
+    padding-block: 14px;
+  }
+}

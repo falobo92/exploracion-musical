@@ -308,7 +308,7 @@ function NowPlaying({ video }: { video: boolean }) {
                 {country.name}{current.countryUnchecked ? '?' : ''}
               </button>
             )}
-            {hasAccounts && yt.connected && current.videoId && (
+            {yt.connected && current.videoId && (
               <button
                 type="button"
                 className="link hover:text-ink"

@@ -18,5 +18,8 @@ export const INITIAL_CREDENTIAL: Credential = {
   iterations: 210_000,
 };
 
+/** Desde cuándo vale la inicial (22 de diciembre de 2026). Una contraseña guardada antes queda reemplazada por ella. */
+export const INITIAL_SINCE = Date.UTC(2026, 11, 22, 20, 0);
+
 export const MIN_PASSWORD = 8;
 export const normalizeUser = (user: string) => user.trim().toLowerCase();

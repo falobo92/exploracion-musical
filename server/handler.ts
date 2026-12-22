@@ -22,6 +22,7 @@ import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
 import { ALBUM_ID } from '../src/shared/ytCore';
 import { indieReleases } from './indie';
+import { deskRoute, dropDesk, relayBodyLimit, relayRoute } from './relay';
 
 /**
  * Única función de la versión web: `/api/*`. Todo pide sesión salvo entrar.
@@ -116,6 +117,8 @@ async function body<T>(request: Request, maxBytes = 64 * 1024): Promise<T | null
 export function requestBodyLimit(path: string): number {
   const route = path.replace(/\/+$/, '');
   if (route === '/api/state') return MAX_LIBRARY_BYTES;
+  const relay = relayBodyLimit(route);
+  if (relay) return relay;
   return route === '/api/ai/run' ? 16 * 1024 : 4096;
 }
 
@@ -173,6 +176,9 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       return withCookies(json({ ok: true }), sessionCookies(request, null, 0));
     }
 
+    // Tu computador entra con su propio token, sin cookies.
+    if (path.startsWith('/api/relay/desk/')) return await deskRoute(request, path, { body, json, fail, ip: ctx.ip });
+
     const parsedCookies = cookies(request);
     const session = await readSession(parsedCookies[SESSION_COOKIE]);
     if (!session) {
@@ -181,6 +187,8 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
     }
 
     if (path === '/api/session' && method === 'GET') return json(await sessionInfo(session, ctx));
+
+    if (path.startsWith('/api/relay/')) return await relayRoute(request, path, { body, json, fail, ip: ctx.ip });
 
     if (path === '/api/password' && method === 'POST') {
       const data = await body<{ current?: string; next?: string }>(request, requestBodyLimit(path));
@@ -196,6 +204,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         const status = result.reason === 'no-storage' ? 409 : result.reason === 'locked' ? 429 : 400;
         return fail(status, result.reason === 'no-storage' ? 'UNSUPPORTED' : 'BAD_REQUEST', messages[result.reason]);
       }
+      await dropDesk();
       // Las demás sesiones quedan cerradas; esta sigue abierta con una cookie nueva.
       const { token, maxAge } = await createSessionToken(session.user, result.generation);
       const fresh = await readSession(token);
@@ -205,6 +214,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
 
     if (path === '/api/logout-all' && method === 'POST') {
       if (!(await bumpGeneration())) return fail(409, 'UNSUPPORTED', 'Necesita Redis conectado para cerrar las demás sesiones.');
+      await dropDesk();
       return withCookies(json({ ok: true }), sessionCookies(request, null, 0));
     }
 
@@ -385,6 +395,8 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
     return fail(404, 'NOT_FOUND', 'No existe.');
   } catch (error) {
     console.error('[api]', path, error instanceof Error ? error.name : 'UnknownError');
+    // Las gratuitas se archivan tras un tiempo sin uso: sin este aviso parecería que la contraseña está mal.
+    if (error instanceof Error && error.message.startsWith('Redis')) return fail(503, 'UPSTREAM', 'La base de datos de la web no responde. Ábrela en Vercel › Storage y revisa que esté activa.');
     return fail(500, 'UNKNOWN', 'Algo falló en el servidor.');
   }
 }

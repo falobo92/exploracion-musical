@@ -74,7 +74,7 @@ export default async function nodeHandler(req: IncomingMessage, res: ServerRespo
     });
     const setCookies = response.headers.getSetCookie();
     if (setCookies.length) res.setHeader('Set-Cookie', setCookies);
-    if (response.headers.get('content-type')?.includes('text/event-stream') && response.body) {
+    if (/text\/event-stream|application\/x-ndjson/.test(response.headers.get('content-type') ?? '') && response.body) {
       const reader = response.body.getReader();
       const cancel = () => void reader.cancel().catch(() => undefined);
       gone.signal.addEventListener('abort', cancel, { once: true });

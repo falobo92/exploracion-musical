@@ -1,3 +1,5 @@
+import { MemoryRelay, UpstashRelay, type RelayStore } from './relayStore';
+
 /**
  * Almacén clave-valor del servidor web.
  *
@@ -12,6 +14,8 @@ export interface Kv {
   readonly persistent: boolean;
   /** Equipo propio (escritorio): solo valen las claves pegadas en Ajustes, no las variables de entorno ajenas. */
   readonly ownKeysOnly?: boolean;
+  /** Mensajes entre la web y tu computador. */
+  readonly relay?: RelayStore;
   get<T>(key: string): Promise<T | null>;
   set(key: string, value: unknown, options?: { ttlSec?: number; onlyIfMissing?: boolean }): Promise<boolean>;
   /** Incrementa un contador que caduca a los `ttlSec` segundos de su primer uso. */
@@ -30,6 +34,7 @@ interface LoginLimit { key: string; max: number; ttlSec: number }
 
 class MemoryKv implements Kv {
   readonly persistent = false;
+  readonly relay = new MemoryRelay();
   #data = new Map<string, { value: string; expires: number }>();
 
   #alive(key: string) {
@@ -108,10 +113,13 @@ class MemoryKv implements Kv {
 /** Cliente mínimo de la API REST de Upstash (sin dependencias). */
 class UpstashKv implements Kv {
   readonly persistent = true;
+  readonly relay: RelayStore;
   constructor(
     private readonly url: string,
     private readonly token: string,
-  ) {}
+  ) {
+    this.relay = new UpstashRelay(url, token, (...args) => this.#command(...args));
+  }
 
   async #call<T>(path: string, body: unknown): Promise<T> {
     const res = await fetch(`${this.url}${path}`, {
@@ -119,6 +127,8 @@ class UpstashKv implements Kv {
       headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
+    }).catch((error: unknown) => {
+      throw new Error(`Redis no contesta: ${(error as Error)?.message}`);
     });
     if (!res.ok) throw new Error(`Redis respondió ${res.status}`);
     return (await res.json()) as T;

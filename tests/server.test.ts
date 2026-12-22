@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAuthCache } from '../server/auth';
 import { handle } from '../server/handler';
 import { memoryKv, setKvForTests, type Kv } from '../server/store';
+import { INITIAL_CREDENTIAL, INITIAL_SINCE } from '../src/shared/access';
 import { parsePicks } from '../src/shared/aiTasks';
 
 /** Redis de mentira (en memoria) que se declara persistente. */
@@ -15,7 +16,7 @@ function persistentKv(): Kv {
 function credential(user: string, password: string) {
   const salt = 'sal-de-prueba';
   const iterations = 1000;
-  return { user, salt, iterations, hash: pbkdf2Sync(`${user}\n${password}`, salt, iterations, 32, 'sha256').toString('base64url') };
+  return { user, salt, iterations, changedAt: Date.now(), hash: pbkdf2Sync(`${user}\n${password}`, salt, iterations, 32, 'sha256').toString('base64url') };
 }
 
 const ORIGIN = 'http://localhost:5173';
@@ -51,6 +52,24 @@ afterEach(() => {
 });
 
 describe('acceso a la versión web', () => {
+  it('la contraseña inicial reemplaza a una guardada antes de pedirla, y cede ante la que elijas después', async () => {
+    const before = { ...INITIAL_CREDENTIAL };
+    Object.assign(INITIAL_CREDENTIAL, credential('prueba', 'inicial-inventada'));
+    try {
+      const enter = async (password: string) => (await request('login', { body: { user: 'Prueba ', password } })).status;
+      const store = persistentKv();
+      setKvForTests(store);
+      await store.set('atlas:auth:credential', { ...credential('otra', 'clave-antigua'), changedAt: INITIAL_SINCE - 1 });
+      expect(await enter('inicial-inventada')).toBe(200);
+      expect(await enter('clave-antigua')).toBe(401);
+      await store.set('atlas:auth:credential', credential('prueba', 'clave-de-prueba-1'));
+      expect(await enter('inicial-inventada')).toBe(401);
+      expect(await enter('clave-de-prueba-1')).toBe(200);
+    } finally {
+      Object.assign(INITIAL_CREDENTIAL, before);
+    }
+  });
+
   it('sin sesión no entrega nada', async () => {
     const res = await request('session');
     expect(res.status).toBe(401);

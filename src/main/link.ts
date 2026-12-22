@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize as normalizePath, sep } from 'node:path';
-import { CODE_ALPHABET, cleanCode, isLinkChannel, type LinkCall, type LinkChannel, type LinkDevice, type LinkLine, type LinkPairing } from '@shared/link';
+import { LinkCalls, type LinkCallsOptions } from './linkCalls';
+import { CODE_ALPHABET, cleanCode, isLinkChannel, type LinkCall, type LinkDevice, type LinkLine, type LinkPairing } from '@shared/link';
 
 /**
  * El servidor que atiende a tu teléfono. Escucha solo en este equipo (127.0.0.1): quien lo saca a tu red
@@ -21,11 +22,9 @@ const LOGIN_TRIES = 6;
 const LOGIN_LOCK = 15 * 60_000;
 const IDLE_DAYS = 90;
 const BEAT = 15_000;
-/** Una respuesta de la IA sigue viva este rato si el teléfono se apaga a la mitad: al volver, la recoge. */
-const ORPHAN = 3 * 60_000;
-const KEEP_DONE = 5 * 60_000;
 const BODY_MAX = 512 * 1024;
 const SYNC_MAX = 8 * 1024 * 1024;
+const DRAIN_MAX = 32 * 1024 * 1024;
 export const LINK_COOKIE = '__Host-atlas_link';
 
 interface StoredDevice extends LinkDevice {
@@ -37,7 +36,7 @@ export interface LinkStore {
   save(devices: StoredDevice[]): void;
 }
 
-export interface LinkOptions {
+export interface LinkOptions extends LinkCallsOptions {
   store: LinkStore;
   /** Carpeta con la interfaz ya construida. */
   uiDir: string;
@@ -45,10 +44,7 @@ export interface LinkOptions {
   hosts: () => string[];
   /** Comprueba el usuario y la contraseña de la página. */
   login?: (user: string, password: string) => Promise<boolean>;
-  call: (channel: LinkChannel, args: unknown[], onDelta: (text: string) => void) => Promise<unknown>;
   onDevices?: (devices: LinkDevice[]) => void;
-  /** Hay (o ya no hay) una petición en curso: el equipo no debe dormirse a la mitad. */
-  onBusy?: (busy: boolean) => void;
   port?: number;
 }
 
@@ -61,14 +57,6 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.avif': 'image/avif',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
 };
-
-/** Una respuesta de la IA en marcha: la puede leer más de una conexión, una tras otra. */
-interface Job {
-  text: string;
-  done?: LinkLine;
-  readers: Set<(line: LinkLine) => void>;
-  timer?: ReturnType<typeof setTimeout>;
-}
 
 class HttpError extends Error {
   constructor(readonly status: number, message: string) {
@@ -84,11 +72,11 @@ export class LinkServer {
   #lockedUntil = 0;
   #loginTries = 0;
   #loginLockedUntil = 0;
-  #jobs = new Map<string, Job>();
-  #busy = 0;
+  readonly #calls: LinkCalls;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: LinkOptions) {
+    this.#calls = new LinkCalls(options);
     const oldest = Date.now() - IDLE_DAYS * 86_400_000;
     this.#devices = options.store.load().filter((d) => d.lastSeen > oldest);
   }
@@ -98,7 +86,7 @@ export class LinkServer {
   }
 
   get busy(): boolean {
-    return this.#busy > 0;
+    return this.#calls.busy;
   }
 
   get port(): number | null {
@@ -128,7 +116,7 @@ export class LinkServer {
     this.#server = null;
     this.#code = null;
     this.#flush();
-    for (const [key, job] of this.#jobs) this.#drop(key, job);
+    this.#calls.drop();
     if (!server) return;
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
@@ -151,7 +139,7 @@ export class LinkServer {
 
   revoke(id: string): void {
     this.#devices = this.#devices.filter((d) => d.id !== id);
-    for (const [key, job] of this.#jobs) if (key.startsWith(`${id}:`)) this.#drop(key, job);
+    this.#calls.drop(id);
     this.#changed();
   }
 
@@ -309,76 +297,13 @@ export class LinkServer {
     const write = (line: LinkLine) => {
       if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(line)}\n`);
     };
-    const beat = setInterval(() => write({ beat: 1 }), BEAT);
-    if (this.#busy++ === 0) this.options.onBusy?.(true);
+    const gone = new AbortController();
+    res.once('close', () => gone.abort());
     try {
-      const streamId = channel === 'ai.run' && typeof args[3] === 'string' && /^[\w-]{4,60}$/.test(args[3]) ? args[3] : null;
-      if (streamId) await this.#follow(`${device.id}:${streamId}`, args, write, res);
-      else {
-        // Los identificadores de tareas son de cada teléfono: no puede detener las de la ventana.
-        const own = channel === 'ai.cancel' ? [ownId(`${device.id}:${String(args[0])}`)] : args;
-        if (channel === 'ai.cancel') {
-          const key = `${device.id}:${String(args[0])}`;
-          const job = this.#jobs.get(key);
-          if (job) this.#drop(key, job);
-        }
-        write(await settle(this.options.call(channel, own, () => undefined)));
-      }
+      await this.#calls.run(device.id, channel, args, write, gone.signal, BEAT);
     } finally {
-      clearInterval(beat);
-      if (--this.#busy === 0) this.options.onBusy?.(false);
       res.end();
     }
-  }
-
-  /** Empieza una respuesta de la IA, o se suma a la que ya estaba en marcha con ese identificador. */
-  async #follow(key: string, args: unknown[], write: (line: LinkLine) => void, res: ServerResponse): Promise<void> {
-    let job = this.#jobs.get(key);
-    if (!job) {
-      const started: Job = { text: '', readers: new Set() };
-      job = started;
-      this.#jobs.set(key, started);
-      const run = this.options.call('ai.run', [args[0], args[1], args[2], ownId(key)], (text) => {
-        started.text += text;
-        for (const read of started.readers) read({ delta: text });
-      });
-      void settle(run).then((line) => {
-        started.done = line;
-        for (const read of started.readers) read(line);
-        if (started.timer) clearTimeout(started.timer);
-        started.timer = setTimeout(() => this.#jobs.delete(key), KEEP_DONE);
-      });
-    } else if (job.text) write({ delta: job.text });
-    if (job.timer && !job.done) {
-      clearTimeout(job.timer);
-      job.timer = undefined;
-    }
-    if (job.done) return write(job.done);
-    const current = job;
-    await new Promise<void>((resolve) => {
-      const read = (line: LinkLine) => {
-        write(line);
-        if ('ok' in line) finish();
-      };
-      const finish = () => {
-        current.readers.delete(read);
-        res.off('close', leave);
-        resolve();
-      };
-      const leave = () => {
-        finish();
-        // Nadie escucha: si no vuelve pronto, no se sigue gastando.
-        if (!current.done && !current.readers.size) current.timer = setTimeout(() => this.#drop(key, current), ORPHAN);
-      };
-      current.readers.add(read);
-      res.on('close', leave);
-    });
-  }
-
-  #drop(key: string, job: Job): void {
-    if (job.timer) clearTimeout(job.timer);
-    this.#jobs.delete(key);
-    if (!job.done) void Promise.resolve(this.options.call('ai.cancel', [ownId(key)], () => undefined)).catch(() => undefined);
   }
 
   #file(req: IncomingMessage, res: ServerResponse, path: string): void {
@@ -409,12 +334,6 @@ export class LinkServer {
   }
 }
 
-/** `aiRun` acepta identificadores cortos y sin signos: la huella de «teléfono + tarea» no choca con otra. */
-const ownId = (key: string) => `link-${sha(key).slice(0, 24)}`;
-
-const settle = (job: Promise<unknown>): Promise<LinkLine> =>
-  job.then((value): LinkLine => ({ ok: true, value: value ?? null }), (error: unknown): LinkLine => ({ ok: false, message: error instanceof Error ? error.message : String(error) }));
-
 const cookie = (token: string, seconds: number) => `${LINK_COOKIE}=${token}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -427,9 +346,11 @@ async function readJson(req: IncomingMessage, max: number): Promise<unknown> {
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > max) throw new HttpError(413, 'Petición demasiado grande.');
-    chunks.push(chunk as Buffer);
+    // Lo que sobra se lee y se tira: si se corta a la mitad, el teléfono no alcanza a recibir el motivo.
+    if (size > DRAIN_MAX) break;
+    if (size <= max) chunks.push(chunk as Buffer);
   }
+  if (size > max) throw new HttpError(413, 'Petición demasiado grande.');
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {

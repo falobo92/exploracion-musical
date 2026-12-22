@@ -8,18 +8,23 @@ import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { SYSTEM_PROMPT, buildPrompt, schemaFor } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { wikiScene } from '@shared/wikiScene';
-import { call, callStream } from './api';
-import { device } from './device';
+import { api, call, callStream } from './api';
+import { createDesk } from './desk';
+import { deskParts } from './deskParts';
+import { relayHello, relaySend } from './relaySend';
+import { isCli } from '@shared/aiDevices';
+import { isTouch } from './device';
 import { IframePlayer } from './iframePlayer';
 
 /**
  * Puente de la versión web (Vercel). Las búsquedas en YouTube Music y la IA pasan por la
  * función del servidor (`/api`), que pide tu sesión; MusicBrainz y Wikipedia se consultan
  * directo desde el navegador y la música suena con el reproductor embebido de YouTube.
- * Tus listas y «Me gusta» de YouTube Music / Spotify siguen siendo de la app de escritorio.
+ * Con tu computador unido a la web suma lo que solo existe en él: Claude, ChatGPT, Ollama, los discos de
+ * Discogs y tus cuentas de YouTube Music y Spotify.
  */
 const desktopOnly = (what: string) => () =>
-  Promise.reject(new Error(encodeBridgeError('UNSUPPORTED', `${what} está disponible en la app de escritorio.`)));
+  Promise.reject(new Error(encodeBridgeError('UNSUPPORTED', `${what} se hace en la app de tu computador.`)));
 
 const DISCONNECTED: AccountsState = { youtube: { connected: false }, spotify: { connected: false } };
 
@@ -45,6 +50,8 @@ export function createWebBridge(): AtlasBridge {
 
   /** Peticiones en curso del servidor o del modelo local. */
   const running = new Map<string, AbortController>();
+  /** Las IA que presta el computador. */
+  let fromDesk = new Set<string>();
   const deltaListeners = new Set<(event: { id: string; text: string }) => void>();
 
   const serverAi = async (): Promise<AiProviderStatus[]> => {
@@ -68,35 +75,63 @@ export function createWebBridge(): AtlasBridge {
     ];
   };
 
+  const desk = createDesk({
+    send: relaySend,
+    paired: relayHello,
+    pair: desktopOnly('Unir el computador'),
+    forget: async () => void (await api('relay/forget', { body: {} })),
+  });
+  const parts = deskParts(desk.client);
+  const online = () => desk.state().online;
+  const needsDesk = <A extends unknown[], T>(what: string, run: (...args: A) => Promise<T>) => (...args: A): Promise<T> =>
+    online() ? run(...args) : Promise.reject(new Error(encodeBridgeError('UNSUPPORTED', `${what} necesita tu computador encendido, con Atlas abierto y unido a la web.`)));
+  /** Lo que solo sabe el computador: sin él, nada (no es un error). */
+  const ifDesk = <T,>(run: () => Promise<T>, empty: T): Promise<T> => (online() ? run().catch(() => empty) : Promise.resolve(empty));
+
+  /** YouTube frena a veces a los servidores de la web, no a tu casa: ese rato busca el computador. */
+  let blockedUntil = 0;
+  const orDesk = <A extends unknown[], T>(server: (...args: A) => Promise<T>, theirs: (...args: A) => Promise<T>) => async (...args: A): Promise<T> => {
+    if (Date.now() < blockedUntil && online()) return theirs(...args);
+    try {
+      return await server(...args);
+    } catch (error) {
+      if (!/YouTube está frenando/.test((error as Error)?.message)) throw error;
+      blockedUntil = Date.now() + 5 * 60_000;
+      if (!online()) throw error;
+      return theirs(...args);
+    }
+  };
+
   return {
     platform: 'web',
+    desk: desk.bridge,
     accounts: {
-      get: async () => DISCONNECTED,
+      get: () => ifDesk(() => desk.client.call<AccountsState>('accounts.get', []), DISCONNECTED),
       login: desktopOnly('Conectar cuentas'),
-      logout: async () => DISCONNECTED,
+      logout: desktopOnly('Desconectar cuentas'),
       spotifyCookie: desktopOnly('Conectar Spotify'),
       onChange: () => () => undefined,
     },
     ytm: {
-      search: (q, o) => call<Track[]>('yt/search', { query: { q, limit: o?.limit, kinds: o?.kinds?.join(',') } }),
-      searchPlaylists: (q, limit) => call<PlaylistSummary[]>('yt/playlists', { query: { q, limit } }),
-      playlistTracks: (id, limit) => call<Track[]>('yt/playlist', { query: { id, limit } }),
-      radio: (v, limit) => call<Track[]>('yt/radio', { query: { v, limit } }),
-      artistSongs: (artist, limit, artistId, years) => call<Track[]>('yt/artist-songs', { query: { artist, limit, artistId, from: years?.from, to: years?.to } }),
-      artists: (name) => call<ArtistListing[]>('yt/artists', { query: { name } }),
-      artistPage: (name, artistId) => call<ArtistPage | null>('yt/artist-page', { query: { name, artistId } }),
-      album: (id) => call<Track[]>('yt/album', { query: { id } }),
+      search: orDesk((q, o) => call<Track[]>('yt/search', { query: { q, limit: o?.limit, kinds: o?.kinds?.join(',') } }), parts.ytm.search),
+      searchPlaylists: orDesk((q, limit) => call<PlaylistSummary[]>('yt/playlists', { query: { q, limit } }), parts.ytm.searchPlaylists),
+      playlistTracks: orDesk((id, limit) => call<Track[]>('yt/playlist', { query: { id, limit } }), parts.ytm.playlistTracks),
+      radio: orDesk((v, limit) => call<Track[]>('yt/radio', { query: { v, limit } }), parts.ytm.radio),
+      artistSongs: orDesk((artist, limit, artistId, years) => call<Track[]>('yt/artist-songs', { query: { artist, limit, artistId, from: years?.from, to: years?.to } }), parts.ytm.artistSongs),
+      artists: orDesk((name) => call<ArtistListing[]>('yt/artists', { query: { name } }), parts.ytm.artists),
+      artistPage: orDesk((name, artistId) => call<ArtistPage | null>('yt/artist-page', { query: { name, artistId } }), parts.ytm.artistPage),
+      album: orDesk((id) => call<Track[]>('yt/album', { query: { id } }), parts.ytm.album),
       suggestions: (q) => (q.trim() ? call<string[]>('yt/suggest', { query: { q } }).catch(() => []) : Promise.resolve([])),
-      myPlaylists: desktopOnly('Tus listas de YouTube Music'),
-      likedSongs: desktopOnly('Tus Me gusta de YouTube Music'),
-      createPlaylist: desktopOnly('Guardar en YouTube Music'),
-      rate: desktopOnly('Me gusta en YouTube Music'),
+      myPlaylists: needsDesk('Ver tus listas', parts.ytm.myPlaylists),
+      likedSongs: needsDesk('Ver tus «Me gusta»', parts.ytm.likedSongs),
+      createPlaylist: needsDesk('Guardar en YouTube Music', parts.ytm.createPlaylist),
+      rate: needsDesk('El «Me gusta»', parts.ytm.rate),
     },
     spotify: {
-      search: desktopOnly('Buscar en Spotify'),
-      myPlaylists: desktopOnly('Tus listas de Spotify'),
-      playlistTracks: desktopOnly('Abrir listas de Spotify'),
-      createPlaylist: desktopOnly('Guardar en Spotify'),
+      search: needsDesk('Buscar en Spotify', parts.spotify.search),
+      myPlaylists: needsDesk('Ver tus listas', parts.spotify.myPlaylists),
+      playlistTracks: needsDesk('Abrir listas de Spotify', parts.spotify.playlistTracks),
+      createPlaylist: needsDesk('Guardar en Spotify', parts.spotify.createPlaylist),
       open: openSpotify,
     },
     musicbrainz: {
@@ -115,13 +150,36 @@ export function createWebBridge(): AtlasBridge {
     indie: {
       releases: ({ countryCode, tag, order }) => call<IndieRelease[]>('indie', { query: { country: countryCode, tag, order } }),
     },
+    crates: {
+      info: () => ifDesk(parts.crates.info, null),
+      dig: (...a) => ifDesk(() => parts.crates.dig(...a), []),
+      alive: (...a) => ifDesk(() => parts.crates.alive(...a), false),
+      past: (...a) => ifDesk(() => parts.crates.past(...a), {}),
+      discs: (...a) => ifDesk(() => parts.crates.discs(...a), []),
+    },
     ai: {
       status: async () => {
-        const [server, ollama] = await Promise.all([serverAi(), device === 'phone' ? null : ollamaStatus((url, init) => fetch(url, init))]);
-        return { providers: ollama ? [...server, ollama] : server };
+        const [server, local, theirs] = await Promise.all([
+          serverAi(),
+          isTouch ? null : ollamaStatus((url, init) => fetch(url, init)),
+          ifDesk<AiProviderStatus[]>(parts.ai.providers, []),
+        ]);
+        const own = local ? [...server, local] : server;
+        fromDesk = new Set();
+        const lend = (p: AiProviderStatus): AiProviderStatus => {
+          const other = p.installed && p.signedIn !== false ? undefined : theirs.find((t) => t.id === p.id && t.installed && t.signedIn !== false);
+          if (!other) return p;
+          fromDesk.add(p.id);
+          return isKeyId(p.id) ? { ...other, account: 'con la clave de tu computador' } : other;
+        };
+        const merged = own.map(lend);
+        const more = theirs.filter((t) => (isCli(t.id) || t.id === 'ollama') && !merged.some((p) => p.id === t.id));
+        for (const p of more) fromDesk.add(p.id);
+        return { providers: [...more, ...merged] };
       },
       login: desktopOnly('Conectar tu cuenta de IA'),
       run: async (job, provider, choice, streamId) => {
+        if (isCli(provider) || fromDesk.has(provider)) return needsDesk('Esta IA', () => parts.ai.run(job, provider, choice, streamId, (event) => deltaListeners.forEach((l) => l(event))))();
         if (provider === 'gateway' || provider === 'ollama' || isKeyId(provider)) {
           const controller = new AbortController();
           if (streamId) running.set(streamId, controller);
@@ -155,12 +213,14 @@ export function createWebBridge(): AtlasBridge {
         }
         throw new Error(encodeBridgeError('UNSUPPORTED', 'Esa IA está disponible en la app de escritorio.'));
       },
-      cancel: async (streamId) => running.get(streamId)?.abort(),
+      cancel: async (streamId) => {
+        if (!parts.ai.cancel(streamId)) running.get(streamId)?.abort();
+      },
       onDelta: (listener) => {
         deltaListeners.add(listener);
         return () => deltaListeners.delete(listener);
       },
-      limits: async () => null,
+      limits: (provider) => (fromDesk.has(provider) ? ifDesk(() => parts.ai.limits(provider), null) : Promise.resolve(null)),
       keyStatus: (id) => call<KeyStatus>(keyPath(id)),
       saveKey: (id, key) => call<KeyStatus>(keyPath(id), { body: { action: 'save', key } }),
       removeKey: (id) => call<KeyStatus>(keyPath(id), { body: { action: 'remove' } }),
@@ -178,7 +238,7 @@ export function createWebBridge(): AtlasBridge {
       setMuted: (m) => getPlayer().setMuted(m),
       setVideoRect: (r) => getPlayer().setVideoRect(r),
       stop: () => getPlayer().stop(),
-      rate: desktopOnly('Me gusta en YouTube Music'),
+      rate: needsDesk('El «Me gusta»', parts.ytm.rate),
       onState: (l) => getPlayer().onState(l),
       onCommand: (l) => getPlayer().onCommand(l),
     },

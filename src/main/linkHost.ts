@@ -1,11 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { hostname } from 'node:os';
 import { app, powerSaveBlocker } from 'electron';
 import { LINK_CHANNELS, type LinkChannel, type LinkPairing, type LinkStatus, type LinkWindowRequest } from '@shared/link';
 import { encodeBridgeError } from '@shared/bridge';
 import type { Credential } from '@shared/access';
 import { MIN_PASSWORD, normalizeUser } from '@shared/access';
+import type { RelayStatus } from '@shared/relay';
+import { keyring } from './aiKeys';
+import { LinkCalls } from './linkCalls';
+import { RelayAgent, relayLeave, relayLogin, relayUrl } from './relay';
 import { checkLogin, newLogin, readLogin } from './linkLogin';
 import { LinkServer, type LinkOptions } from './link';
 import { SERVE_PORT, serve, tailnet, unserve, type Tailnet } from './tailscale';
@@ -19,15 +24,31 @@ interface Saved {
   devices: Devices;
   /** Sin él, valen el usuario y la contraseña iniciales. */
   login?: Credential;
+  relay?: SavedRelay;
+}
+
+/** El token va cifrado con el llavero del sistema; sin llavero, en este archivo, que solo lee tu usuario. */
+interface SavedRelay {
+  url: string;
+  user: string;
+  token: string;
+  encrypted: boolean;
 }
 
 const WINDOW_TIMEOUT = 15_000;
+const isRelay = (raw: unknown): raw is SavedRelay => {
+  const r = raw as Partial<SavedRelay> | undefined;
+  return typeof r?.url === 'string' && typeof r.user === 'string' && typeof r.token === 'string';
+};
 const SERVER_CHANNELS = new Set<string>(LINK_CHANNELS);
 
 export class LinkHost {
   readonly #file = () => join(app.getPath('userData'), 'phone-link.json');
   #saved: Saved;
   #server: LinkServer;
+  #calls: LinkCalls;
+  #relay: RelayAgent | null = null;
+  #relayState: RelayStatus['state'] = 'connecting';
   #net: Tailnet = { state: 'stopped' };
   #error: string | undefined;
   #awake: number | null = null;
@@ -41,7 +62,13 @@ export class LinkHost {
     private readonly onChange: (status: LinkStatus) => void,
   ) {
     this.#saved = this.#read();
+    const options = {
+      call: (channel: LinkChannel, args: unknown[], onDelta: (text: string) => void) => (SERVER_CHANNELS.has(channel) ? call(channel as (typeof LINK_CHANNELS)[number], args, onDelta) : this.#window(channel, args)),
+      onBusy: () => this.#keepAwake(),
+    };
+    this.#calls = new LinkCalls(options);
     this.#server = new LinkServer({
+      ...options,
       store: {
         load: () => this.#saved.devices,
         save: (devices) => {
@@ -52,9 +79,7 @@ export class LinkHost {
       uiDir: join(import.meta.dirname, '../renderer'),
       hosts: () => (this.#net.host ? [this.#net.host] : []),
       login: (user, password) => checkLogin(this.#saved.login, user, password),
-      call: (channel, args, onDelta) => (SERVER_CHANNELS.has(channel) ? call(channel as (typeof LINK_CHANNELS)[number], args, onDelta) : this.#window(channel, args)),
       onDevices: () => this.#tell(),
-      onBusy: () => this.#keepAwake(),
     });
   }
 
@@ -64,7 +89,7 @@ export class LinkHost {
       if (!existsSync(this.#file())) return empty;
       const raw = JSON.parse(readFileSync(this.#file(), 'utf8')) as Partial<Saved>;
       const devices = (Array.isArray(raw.devices) ? raw.devices : []).filter((d) => typeof d?.id === 'string' && typeof d.hash === 'string' && typeof d.lastSeen === 'number');
-      return { enabled: raw.enabled === true, keepAwake: raw.keepAwake === true, devices, login: readLogin(raw.login) };
+      return { enabled: raw.enabled === true, keepAwake: raw.keepAwake === true, devices, login: readLogin(raw.login), relay: isRelay(raw.relay) ? raw.relay : undefined };
     } catch {
       return empty;
     }
@@ -96,6 +121,7 @@ export class LinkHost {
       keepAwake: this.#saved.keepAwake,
       devices: this.#server.devices,
       user: this.#saved.login?.user,
+      relay: this.#saved.relay && { url: this.#saved.relay.url, user: this.#saved.relay.user, state: this.#relayState },
     };
   }
 
@@ -114,6 +140,83 @@ export class LinkHost {
   /** Al abrir la app, si lo dejaste encendido. */
   resume(): void {
     if (this.#saved.enabled) void this.enable();
+    void this.#openRelay();
+  }
+
+  /* ───────────── La web ───────────── */
+
+  /** Entra en la web con tu usuario. La contraseña no se guarda: solo el token que da a cambio. */
+  joinWeb(address: string, user: string, password: string): Promise<LinkStatus> {
+    return this.#inTurn(async () => {
+      let entered: SavedRelay;
+      try {
+        const url = relayUrl(address);
+        const { token, user: name } = await relayLogin(url, user, password, hostname());
+        const lock = await keyring();
+        entered = { url, user: name, token: lock ? await lock.encrypt(token) : token, encrypted: Boolean(lock) };
+      } catch (error) {
+        throw new Error(encodeBridgeError('UNKNOWN', error instanceof Error ? error.message : 'No pude entrar en la web.'));
+      }
+      this.#closeRelay();
+      this.#saved.relay = entered;
+      this.#write();
+      await this.#openRelay();
+      return this.#tell();
+    });
+  }
+
+  leaveWeb(): Promise<LinkStatus> {
+    return this.#inTurn(async () => {
+      const saved = this.#saved.relay;
+      const token = saved && (await this.#relayToken(saved).catch(() => null));
+      this.#closeRelay();
+      this.#saved.relay = undefined;
+      this.#write();
+      // Sin conexión, el token queda olvidado aquí y muere al unir otro computador o cambiar la contraseña.
+      if (saved && token) await relayLeave(saved.url, token).catch(() => undefined);
+      return this.#tell();
+    });
+  }
+
+  async #relayToken({ token, encrypted }: SavedRelay): Promise<string> {
+    if (!encrypted) return token;
+    const lock = await keyring();
+    if (!lock) throw new Error('El llavero del sistema está bloqueado.');
+    return lock.decrypt(token);
+  }
+
+  async #openRelay(): Promise<void> {
+    const saved = this.#saved.relay;
+    if (!saved) return;
+    this.#relayState = 'connecting';
+    let token: string;
+    try {
+      token = await this.#relayToken(saved);
+    } catch {
+      this.#relayState = 'rejected';
+      this.#tell();
+      return;
+    }
+    if (this.#saved.relay !== saved) return;
+    this.#relay = new RelayAgent({
+      url: saved.url,
+      token,
+      calls: this.#calls,
+      onState: (state) => {
+        if (this.#saved.relay !== saved || state === this.#relayState) return;
+        this.#relayState = state;
+        this.#keepAwake();
+        this.#tell();
+      },
+    });
+    this.#relay.start();
+    this.#keepAwake();
+  }
+
+  #closeRelay(): void {
+    this.#relay?.stop();
+    this.#relay = null;
+    this.#keepAwake();
   }
 
   status(): Promise<LinkStatus> {
@@ -188,7 +291,7 @@ export class LinkHost {
   }
 
   #keepAwake(): void {
-    const want = this.#server.port !== null && (this.#saved.keepAwake || this.#server.busy);
+    const want = (this.#server.port !== null || (this.#relay !== null && this.#relayState !== 'rejected')) && (this.#saved.keepAwake || this.#server.busy || this.#calls.busy);
     if (want && this.#awake === null) this.#awake = powerSaveBlocker.start('prevent-app-suspension');
     if (!want && this.#awake !== null) {
       powerSaveBlocker.stop(this.#awake);
@@ -225,10 +328,12 @@ export class LinkHost {
     this.#saved.login = undefined;
     this.#write();
     this.#server.revokeAll();
+    if (this.#saved.relay) await this.leaveWeb();
     if (this.#saved.enabled) await this.disable();
   }
 
   stop(): void {
+    this.#closeRelay();
     void this.#server.stop();
     if (this.#awake !== null) powerSaveBlocker.stop(this.#awake);
     this.#awake = null;

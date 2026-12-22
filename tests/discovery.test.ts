@@ -311,7 +311,9 @@ describe('discover', () => {
       },
     };
     const criteria = { ...EMPTY_CRITERIA, text: 'rock con zampoñas', popularity: 'any' as const, count: 10 };
-    const { tracks, log } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text), ai }, () => 0.3);
+    const { tracks, log, leftOut } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text), ai }, () => 0.3);
+    // Lo que tu IA propuso y no existe en el catálogo también se cuenta, con su motivo.
+    expect(leftOut?.[0]).toMatchObject({ track: { artist: 'Nadie', title: 'Inventada', origin: 'ai' }, why: 'missing' });
     expect(tracks[0]).toMatchObject({ videoId: 'k', note: 'Clásico andino', origin: 'ai', countryCode: 'BO' });
     expect(log).toMatchObject({ aiPicks: 2, aiVerified: 1 });
     expect(tracks.some((x) => x.videoId === 'g')).toBe(false);

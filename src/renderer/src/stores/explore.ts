@@ -299,6 +299,10 @@ async function fromKnowledge(criteria: Criteria, request: Request): Promise<Cach
   });
   if (!tracks) return null;
   const base = baseNote(criteria, interp);
+  // Las que también cumplen y no cupieron. Con popularidad pedida no se sabe cuáles eran.
+  const spare = criteria.popularity !== 'any' ? [] : current
+    .filter((r) => r.genres.length && matchesGenre(r.genres, plan.genres) && (!plan.released || Boolean(r.year && inYears(r.year, plan.released))))
+    .map(({ track, countryCode, countrySource, year }): LeftOut => ({ track: { ...track, countryCode, countrySource, ...(year ? { year, estimatedYear: false } : {}) }, why: 'spare' }));
   // La descripción de esta escena ya escrita en otra búsqueda.
   const previous = await sceneNote(plan.key);
   const story = cleanStory(previous?.story ?? '');
@@ -316,6 +320,7 @@ async function fromKnowledge(criteria: Criteria, request: Request): Promise<Cach
       strictGenres: plan.genres,
       strictPeriod: plan.released,
       knowledge: true,
+      leftOut: mergeLeftOut(tracks, [], previous?.leftOut, spare),
     },
   };
 }
@@ -552,6 +557,7 @@ export const useExplore = create<ExploreStore>()(
           controller = local;
           const live = () => controller === local;
           const criteria = get().criteria;
+          const seen = new Map<string, LeftOut>();
           const allowAi = useSettings.getState().aiTasteSummary;
           useUi.getState().beginResults();
           set({
@@ -579,7 +585,11 @@ export const useExplore = create<ExploreStore>()(
               allowAi,
               signal: local.signal,
               onProgress: (progress) => live() && set({ progress }),
-              onPartial: (partial) => live() && set({ results: partial }),
+              onPartial: (partial) => {
+                if (!live()) return;
+                for (const track of partial) seen.set(track.id, { track, why: 'spare' });
+                set({ results: partial });
+              },
             });
             if (!live()) return;
             const note: ExploreNote = {
@@ -596,6 +606,7 @@ export const useExplore = create<ExploreStore>()(
               countries: res.topCountries,
               forYou: true,
               aiProblem: res.aiProblem,
+              leftOut: mergeLeftOut(res.tracks, [], [...seen.values()]),
             };
             set({
               results: res.tracks,
@@ -639,18 +650,23 @@ export const useExplore = create<ExploreStore>()(
             interpretation: 'Otros artistas y otras canciones que van bien con esa lista.',
             chips: [], story: '', storyStatus: 'none', method: '', countries: [], similarTo: title,
           };
+          const seen = new Map<string, LeftOut>();
           useUi.getState().beginResults();
           set({ criteria, base: { title, tracks }, status: 'running', progress: 'Escuchando la lista…', error: null, results: [], note });
           try {
             const res = await similarTo({
               bridge, base: tracks, shown, count: criteria.count, popularity: criteria.popularity, signal: local.signal,
               onProgress: (progress) => live() && set({ progress }),
-              onPartial: (partial) => live() && set({ results: partial }),
+              onPartial: (partial) => {
+                if (!live()) return;
+                for (const track of partial) seen.set(track.id, { track, why: 'spare' });
+                set({ results: partial });
+              },
             });
             if (!live()) return;
             set({
               results: res.tracks, status: 'done', progress: '',
-              note: { ...note, method: res.tracks.length ? `Sale de lo que YouTube Music relaciona con ${res.seeds.length} artistas de la lista (${res.seeds.slice(0, 5).join(', ')}${res.seeds.length > 5 ? '…' : ''}). No repite ninguno de sus artistas.` : '' },
+              note: { ...note, leftOut: mergeLeftOut(res.tracks, [], [...seen.values()]), method: res.tracks.length ? `Sale de lo que YouTube Music relaciona con ${res.seeds.length} artistas de la lista (${res.seeds.slice(0, 5).join(', ')}${res.seeds.length > 5 ? '…' : ''}). No repite ninguno de sus artistas.` : '' },
               error: res.tracks.length ? null : criteria.popularity === 'any' ? 'YouTube Music no relaciona nada con esta lista.' : 'No encontré artistas afines con esa popularidad. Prueba con «Cualquiera».',
             });
             locateArtists(res.tracks);
@@ -666,7 +682,7 @@ export const useExplore = create<ExploreStore>()(
         },
 
         forgetSearch: (key) => set({ searches: get().searches.filter((s) => s.key !== key) }),
-        restoreSearch: (search) => set({ searches: [...get().searches.filter((s) => s.key !== search.key), search].sort((a, b) => b.at - a.at) }),
+        restoreSearch: (search) => set({ searches: [search, ...get().searches.filter((s) => s.key !== search.key)].sort((a, b) => b.at - a.at) }),
         // Las sugerencias del buscador salen de lo mismo: se borra todo.
         clearSearches: () => set({ searches: [], recent: [] }),
 

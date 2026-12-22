@@ -6,7 +6,8 @@ import { LinkClient, type LinkSend } from './linkClient';
 
 export interface DeskOptions {
   send: LinkSend;
-  paired: () => Promise<{ paired: boolean; name?: string }>;
+  /** `online` falta si hay que preguntárselo al computador. */
+  paired: () => Promise<{ paired: boolean; name?: string; online?: boolean }>;
   pair: (url: string, code: string) => Promise<void>;
   forget: () => Promise<void>;
   login?: (user: string, password: string) => Promise<void>;
@@ -33,8 +34,9 @@ export function createDesk(options: DeskOptions): Desk {
   let checking: Promise<DeskState> | null = null;
   const check = () =>
     (checking ??= (async () => {
-      const { paired, name } = await options.paired();
+      const { paired, name, online } = await options.paired();
       if (!paired) return set({ paired: false, online: false, name: undefined });
+      if (online !== undefined) return set({ paired: true, online, name });
       const hello = await client.hello();
       // Lo quitaste desde el computador: el token ya no abre nada.
       if (hello === 'rejected') {

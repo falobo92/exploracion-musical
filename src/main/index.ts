@@ -297,6 +297,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'link.revoke': (id: unknown) => link.revoke(String(id ?? '')),
     'link.setKeepAwake': (on: unknown) => link.setKeepAwake(on === true),
     'link.setLogin': (user: unknown, password: unknown) => link.setLogin(String(user ?? ''), String(password ?? '')),
+    'link.joinWeb': (url: unknown, user: unknown, password: unknown) => link.joinWeb(String(url ?? ''), String(user ?? ''), String(password ?? '')),
+    'link.leaveWeb': () => link.leaveWeb(),
     'link.reply': (id: unknown, ok: unknown, value: unknown) => link.reply(String(id ?? ''), ok === true, value),
 
     'system.openExternal': (url: string) => {

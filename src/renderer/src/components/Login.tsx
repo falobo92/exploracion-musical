@@ -1,15 +1,42 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { ApiError } from '@/platform/api';
+import { isTouch } from '@/platform/device';
 import { useAuth } from '@/stores/auth';
-import { DiscoveryArt } from './atlas/DiscoveryArt';
 import { Button, Spinner } from './ui';
+import './access.css';
+
+/** El globo pesa: primero se ve el formulario y él aparece después. Sin él, la pantalla sirve igual. */
+const LoginGlobe = lazy<ComponentType>(() => import('./LoginGlobe').catch(() => ({ default: () => null })));
+
+/** Lo que se ve antes de entrar: el globo girando y, encima, lo que haya que escribir. */
+export function AccessScreen({ children }: { children: ReactNode }) {
+  return (
+    <div className="access">
+      <div className="access-globe" aria-hidden="true" inert>
+        <Suspense fallback={null}><div className="absolute inset-0 animate-fade"><LoginGlobe /></div></Suspense>
+      </div>
+      <main className="access-body">
+        <h1 className="display access-title">Atlas Sónico</h1>
+        {children}
+      </main>
+    </div>
+  );
+}
+
+const explainLogin = (error: unknown): string => {
+  if (!(error instanceof ApiError)) return 'No pude conectar. Revisa tu internet.';
+  const seconds = Number(error.data.retryAfter);
+  if (error.status !== 429 || !(seconds > 0)) return error.message;
+  const minutes = Math.ceil(seconds / 60);
+  return `Demasiados intentos. Vuelve a probar en ${minutes === 1 ? 'un minuto' : `${minutes} minutos`}.`;
+};
 
 /** Pantalla de acceso de la versión web: un solo usuario, el tuyo. */
 export function LoginScreen() {
   const notice = useAuth((s) => s.notice);
   const login = useAuth((s) => s.login);
-  return <LoginForm login={login} notice={notice} explain={(e) => (e instanceof ApiError ? e.message : 'No pude conectar. Revisa tu internet.')} />;
+  return <LoginForm login={login} notice={notice} explain={explainLogin} />;
 }
 
 export function LoginForm({ login, notice, explain, children }: { login: (user: string, password: string) => Promise<unknown>; notice?: string | null; explain: (error: unknown) => string; children?: ReactNode }) {
@@ -18,6 +45,7 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const secret = useRef<HTMLInputElement>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -30,67 +58,39 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
     try {
       await login(user, password);
     } catch (e) {
+      // Lo escrito se queda, seleccionado: se puede mirar qué tenía mal o escribir encima.
       setError(explain(e));
-      setPassword('');
+      secret.current?.focus();
+      secret.current?.select();
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="grid h-full place-items-center overflow-y-auto bg-paper p-4 text-ink">
-      <form onSubmit={submit} className="w-full max-w-[400px] animate-fade py-6" noValidate>
-        <header className="group">
-          <div className="mix mb-6 w-[clamp(88px,17vh,136px)]"><DiscoveryArt mix="world" /></div>
-          <h1 className="display text-[clamp(40px,12vw,56px)]">Atlas Sónico</h1>
-          <p className="mt-2 text-[14px] text-ink-3">Acceso privado</p>
-        </header>
-
-        {notice && <p className="mt-6 border-l-2 border-line-2 pl-3 text-[14px] text-ink-2">{notice}</p>}
-
-        <label className="mt-6 block">
-          <span className="kicker">Usuario</span>
-          <input
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            autoFocus
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            className="mt-1 block h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-[16px] outline-none transition-colors focus:border-ink"
-          />
-        </label>
-        <label className="mt-5 block">
-          <span className="kicker">Contraseña</span>
-          <span className="relative mt-1 block">
-            <input
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              type={show ? 'text' : 'password'}
-              autoComplete="current-password"
-              className="block h-11 w-full rounded-lg border border-line-2 bg-surface pr-10 pl-3 text-[16px] outline-none transition-colors focus:border-ink"
-            />
-            <button
-              type="button"
-              onClick={() => setShow((v) => !v)}
-              className="absolute top-1/2 right-1 grid size-9 -translate-y-1/2 place-items-center rounded-lg text-ink-3 hover:text-ink"
-              aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-            >
-              {show ? <EyeOff size={16} /> : <Eye size={16} />}
-            </button>
-          </span>
-        </label>
-
-        <p role="alert" className="mt-4 min-h-5 text-[14px] text-danger">
-          {error}
-        </p>
-
-        <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-3 w-full">
-          {busy ? <Spinner size={16} /> : 'Entrar'}
+    <AccessScreen>
+      <form onSubmit={submit} noValidate>
+        {notice && <p className="mb-4 text-[15px] leading-relaxed text-ink-2">{notice}</p>}
+        <div className="access-fields" data-wrong={error ? '' : undefined}>
+          <label>
+            <span>Usuario</span>
+            <input value={user} onChange={(e) => setUser(e.target.value)} autoFocus={!isTouch} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next" />
+          </label>
+          <label>
+            <span>Contraseña</span>
+            <input ref={secret} value={password} onChange={(e) => setPassword(e.target.value)} type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="pr-13!" />
+          </label>
+          <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
+            {show ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
+        </div>
+        <p role="alert" className="text-[14px] leading-relaxed text-danger not-empty:mt-3">{error}</p>
+        <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-4 h-12! w-full">
+          {busy ? <Spinner size={16} className="text-accent-ink" /> : 'Entrar'}
         </Button>
-        {children}
       </form>
-    </div>
+      {children}
+    </AccessScreen>
   );
 }
 

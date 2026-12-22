@@ -14,6 +14,7 @@ vi.mock('@/platform/bridge', () => ({
   get hasAccounts() { return env.hasAccounts; },
 }));
 vi.mock('@/lib/discovery', () => ({ resolveOnYouTube: env.resolve }));
+vi.mock('@/stores/desk', () => ({ musicAccounts: () => env.hasAccounts }));
 
 import { passTo, temporaryList } from '@/lib/passTo';
 

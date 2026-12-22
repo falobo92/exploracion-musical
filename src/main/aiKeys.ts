@@ -81,7 +81,7 @@ export function desktopKv(file: () => string, crypto: () => Promise<KeyCrypto | 
 
 const keyFile = () => path.join(app.getPath('userData'), 'ai-keys.json');
 
-async function keyring(): Promise<KeyCrypto | undefined> {
+export async function keyring(): Promise<KeyCrypto | undefined> {
   try {
     if (!(await safeStorage.isAsyncEncryptionAvailable())) return undefined;
   } catch {

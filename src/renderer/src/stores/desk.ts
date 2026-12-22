@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import { RELAY_ASK_MAX } from '@shared/relay';
 import type { DeskPlay, LinkWindowRequest } from '@shared/link';
-import { bridge, errorMessage } from '@/platform/bridge';
-import { setDevice } from '@/platform/device';
+import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
+import { ownDevice, setDevice } from '@/platform/device';
 import { mergeLibrary, normalizeLibrary, sameLibrary, trimForSync } from '@/lib/librarySync';
 import { useAccounts } from './accounts';
 import { libraryData, useLibrary, type LibraryData } from './library';
@@ -25,9 +26,15 @@ interface DeskStore {
 
 export const useDesk = create<DeskStore>(() => ({ paired: false, online: false, checked: false, syncedAt: 0 }));
 
+/** Tus cuentas de música sirven aquí: porque la app las tiene, o porque las presta el computador. */
+export const useMusicAccounts = (): boolean => useDesk((s) => s.online) || hasAccounts;
+export const musicAccounts = (): boolean => hasAccounts || useDesk.getState().online;
+
+const onWeb = bridge.platform === 'web';
 /** Sin contestar, se vuelve a mirar cada tanto mientras la app está a la vista. */
 const LOOK_AGAIN = 30_000;
-const SYNC_AFTER = 6000;
+// Por la web cada viaje cuenta para el límite gratis, y ahí la biblioteca ya se guarda aparte.
+const SYNC_AFTER = onWeb ? 5 * 60_000 : 6000;
 
 let stop: (() => void) | null = null;
 
@@ -42,7 +49,7 @@ export function startDesk(): () => void {
   const sync = (): Promise<void> =>
     (syncing ??= (async () => {
       try {
-        const sent = trimForSync(libraryData());
+        const sent = trimForSync(libraryData(), onWeb ? RELAY_ASK_MAX - 1000 : undefined);
         const theirs = normalizeLibrary(await desk.syncLibrary<LibraryData>(sent));
         // Mientras viajaba pudiste marcar algo: se mezcla con lo de ahora, no con lo enviado.
         const mine = libraryData();
@@ -67,7 +74,7 @@ export function startDesk(): () => void {
     useDesk.setState({ ...state, name: state.name, checked: true });
     if (state.online === online) return;
     online = state.online;
-    if (bridge.platform === 'phone') setDevice(online ? 'linked' : 'phone');
+    if (bridge.platform !== 'linked') setDevice(online ? 'linked' : ownDevice);
     void useAccounts.getState().refreshAi();
     void useAccounts.getState().refresh();
     if (online) void sync();
@@ -84,7 +91,8 @@ export function startDesk(): () => void {
   const onVisible = () => {
     if (document.visibilityState !== 'visible') return;
     look();
-    if (online) void sync();
+    // Desbloquear el teléfono cada minuto no manda la biblioteca cada vez.
+    if (online && (!onWeb || Date.now() - useDesk.getState().syncedAt > SYNC_AFTER)) void sync();
   };
   document.addEventListener('visibilitychange', onVisible);
   const again = setInterval(() => {

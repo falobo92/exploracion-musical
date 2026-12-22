@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Monitor, QrCode, RefreshCw } from 'lucide-react';
+import { Check, QrCode, RefreshCw } from 'lucide-react';
 import { cleanCode } from '@shared/link';
+import { cx } from '@/lib/cx';
 import { formatAgo } from '@/lib/format';
 import { bridge, errorMessage } from '@/platform/bridge';
 import { readPairing } from '@/platform/desk';
+import { useAuth } from '@/stores/auth';
 import { useDesk } from '@/stores/desk';
 import { useUi } from '@/stores/ui';
-import { DiscoveryArt } from './atlas/DiscoveryArt';
-import { LoginForm } from './Login';
+import { AccessScreen, LoginForm } from './Login';
 import { Button, IconButton, Spinner } from './ui';
 
 const FIELD = 'mt-1 block h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-[16px] outline-none transition-colors focus:border-ink';
@@ -91,12 +92,50 @@ export function PairForm({ code: initial = '', auto = false }: { code?: string; 
   );
 }
 
-/** Ajustes › Tu computador, en el teléfono. */
+/** En la web, lo que falta para que tu computador conteste. */
+function JoinSteps() {
+  const session = useAuth((s) => s.session);
+  const steps: Array<{ title: string; text: ReactNode; done: boolean }> = [
+    { title: 'Conecta la base de datos gratuita', text: 'En vercel.com, abre tu proyecto, entra en Storage y agrega Upstash (Redis). Después vuelve a publicar el proyecto.', done: Boolean(session?.storage) },
+    {
+      title: 'Cambia la contraseña inicial',
+      text: <>Es fácil de adivinar, y esta página está abierta a internet. <button type="button" className="link text-ink" onClick={() => useUi.getState().showSettings('access')}>Cambiarla en Acceso</button></>,
+      done: session?.initialPassword === false,
+    },
+    { title: 'Entra desde el computador', text: 'En la app abre Ajustes › Teléfono y escribe el mismo usuario y contraseña de esta página.', done: false },
+  ];
+  const now = steps.findIndex((s) => !s.done);
+  // Mientras se mira este último paso, la página se entera sola de que el computador ya entró.
+  const waiting = now === steps.length - 1;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void bridge.desk!.check().catch(() => undefined);
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+  return (
+    <ol className="max-w-[560px]">
+      {steps.map(({ title, text, done }, i) => (
+        <li key={title} className="flex gap-3 border-b border-line py-4 last:border-0">
+          <span className={cx('num mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-[13px]', i === now ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-3')}>{done ? <Check size={13} aria-label="Listo" /> : i + 1}</span>
+          <div className="min-w-0">
+            <div className={cx('text-[15px] font-semibold', done ? 'text-ink-3' : 'text-ink')}>{title}</div>
+            {!done && <p className="mt-0.5 text-[14px] leading-relaxed text-ink-3">{text}</p>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Ajustes › Tu computador, en el teléfono y en la web. */
 export function DeskSettings() {
   const { paired, online, name, checked, syncedAt, syncError } = useDesk();
   const [looking, setLooking] = useState(false);
   const desk = bridge.desk!;
   if (!checked) return <div className="flex items-center gap-2 py-4 text-[14px] text-ink-3"><Spinner /> Buscando tu computador…</div>;
+  if (!paired && bridge.platform === 'web') return <JoinSteps />;
   if (!paired) {
     return (
       <div className="max-w-[440px]">
@@ -124,7 +163,7 @@ export function DeskSettings() {
         name ?? 'Tu computador',
         <span className="flex items-baseline gap-2">
           <span className={`size-1.5 shrink-0 -translate-y-0.5 rounded-full ${online ? 'bg-ok' : 'bg-line-2'}`} />
-          {online ? 'Conectado: puedes usar sus IA, los discos de Discogs y Spotify.' : 'No contesta. Revisa que esté encendido, con Atlas abierto, y que Tailscale esté activo en los dos. Lo demás sigue funcionando en el teléfono.'}
+          {online ? 'Conectado: puedes usar sus IA, los discos de Discogs y Spotify.' : bridge.platform === 'web' ? 'No contesta. Revisa que esté encendido y con Atlas abierto. Lo demás sigue funcionando aquí.' : 'No contesta. Revisa que esté encendido, con Atlas abierto, y que Tailscale esté activo en los dos. Lo demás sigue funcionando en el teléfono.'}
         </span>,
         <IconButton label="Buscar de nuevo" disabled={looking} onClick={() => {
           setLooking(true);
@@ -134,7 +173,7 @@ export function DeskSettings() {
         </IconButton>,
       )}
       {row('Biblioteca compartida', syncError && online ? `No se pudo sincronizar: ${syncError}` : syncedAt ? `Al día, ${formatAgo(syncedAt)}. Favoritas, historial y listas son las mismas en los dos.` : 'Favoritas, historial y listas se juntan cuando el computador contesta.', null)}
-      {row('Desconectar', 'Este teléfono deja de tener acceso. Tu biblioteca se queda en los dos.', <Button size="sm" variant="ghost" onClick={() => void desk.forget().catch((e) => useUi.getState().toast(errorMessage(e), 'error'))}>Desconectar</Button>)}
+      {row('Desconectar', bridge.platform === 'web' ? 'La web deja de usar ese computador. Para volver a unirlo, entra de nuevo desde él.' : 'Este teléfono deja de tener acceso. Tu biblioteca se queda en los dos.', <Button size="sm" variant="ghost" onClick={() => void desk.forget().catch((e) => useUi.getState().toast(errorMessage(e), 'error'))}>Desconectar</Button>)}
     </div>
   );
 }
@@ -156,17 +195,10 @@ export function PairScreen() {
     );
   }
   return (
-    <div className="grid h-full place-items-center overflow-y-auto bg-paper p-5 text-ink">
-      <div className="w-full max-w-[400px] animate-fade py-6">
-        <div className="mix mb-6 w-[clamp(88px,17vh,136px)]"><DiscoveryArt mix="world" /></div>
-        <h1 className="display text-[clamp(40px,12vw,56px)]">Atlas Sónico</h1>
-        <p className="mt-3 mb-6 text-[15px] leading-relaxed text-ink-2">
-          <Monitor size={16} aria-hidden className="mr-1.5 inline -translate-y-px" />
-          Escribe el código que muestra tu computador en Ajustes › Teléfono.
-        </p>
-        <PairForm code={code} auto />
-        <button type="button" className="link min-h-9 text-[14px] text-ink-2" onClick={() => setByCode(false)}>Entrar con usuario y contraseña</button>
-      </div>
-    </div>
+    <AccessScreen>
+      <p className="mb-5 text-[15px] leading-relaxed text-ink-2">Escribe el código que muestra tu computador en Ajustes › Teléfono.</p>
+      <PairForm code={code} auto />
+      <button type="button" className="link min-h-9 text-[14px] text-ink-2" onClick={() => setByCode(false)}>Entrar con usuario y contraseña</button>
+    </AccessScreen>
   );
 }

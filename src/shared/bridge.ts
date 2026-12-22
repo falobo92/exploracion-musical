@@ -237,6 +237,9 @@ export interface AtlasBridge {
     setKeepAwake(on: boolean): Promise<LinkStatus>;
     /** Cambia el usuario y la contraseña de la página; los teléfonos vuelven a entrar. */
     setLogin(user: string, password: string): Promise<LinkStatus>;
+    /** Une este computador a la web de Vercel, con el usuario y la contraseña de allá. */
+    joinWeb(url: string, user: string, password: string): Promise<LinkStatus>;
+    leaveWeb(): Promise<LinkStatus>;
     onChange(listener: (status: LinkStatus) => void): () => void;
     /** El teléfono pide algo que vive en la ventana (biblioteca, cola). */
     onRequest(listener: (request: LinkWindowRequest) => void): () => void;
@@ -365,6 +368,8 @@ export type InvokeChannel =
   | 'link.revoke'
   | 'link.setKeepAwake'
   | 'link.setLogin'
+  | 'link.joinWeb'
+  | 'link.leaveWeb'
   | 'link.reply'
   | 'system.openExternal'
   | 'system.version'

@@ -49,6 +49,7 @@ await writeFile(
       handler: 'index.mjs',
       launcherType: 'Nodejs',
       shouldAddHelpers: false,
+      supportsResponseStreaming: true,
       maxDuration: 60,
       regions: [region],
     },

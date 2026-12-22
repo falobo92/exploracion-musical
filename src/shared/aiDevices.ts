@@ -5,7 +5,7 @@ import type { AiProviderId, AiProviderStatus } from './types';
  * Qué IA puede usar cada aparato y cuál conviene. Las herramientas con cuenta (Claude Code, Codex,
  * Antigravity) son programas del computador; las que van con clave funcionan en cualquier parte.
  */
-/** `linked`: un teléfono con tu computador a mano, que le presta sus programas. */
+/** `linked`: un teléfono, o la web, con tu computador a mano, que le presta sus programas. */
 export type AiDevice = 'desktop' | 'web' | 'phone' | 'linked';
 
 const withComputer = (device: AiDevice) => device === 'desktop' || device === 'linked';
@@ -15,9 +15,9 @@ export const isCli = (id: string): boolean => (CLIS as string[]).includes(id);
 
 /** Por qué no se puede usar aquí (null = sí se puede). */
 export function lockedOn(device: AiDevice, id: AiProviderId): string | null {
-  if (isCli(id)) return withComputer(device) ? null : device === 'phone' ? 'Con tu computador conectado' : 'Solo en la app de escritorio';
+  if (isCli(id)) return withComputer(device) ? null : 'Con tu computador conectado';
   if (id === 'ollama') return device === 'phone' ? 'Con tu computador conectado' : null;
-  if (id === 'gateway') return withComputer(device) ? 'Solo en la web' : null;
+  if (id === 'gateway') return device === 'desktop' ? 'Solo en la web' : null;
   return null;
 }
 

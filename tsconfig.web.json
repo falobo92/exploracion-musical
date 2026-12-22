@@ -19,6 +19,6 @@
       "@shared/*": ["./src/shared/*"]
     }
   },
-  "include": ["src/renderer/src/**/*", "src/shared/**/*", "src/phone/**/*", "src/preload/*.d.ts", "vite.phone.config.ts", "server/ai.ts", "server/cache.ts", "server/compat.ts", "server/gemini.ts", "server/keys.ts", "server/store.ts", "server/indie.ts", "tests/**/*", "vitest.config.ts"],
+  "include": ["src/renderer/src/**/*", "src/shared/**/*", "src/phone/**/*", "src/preload/*.d.ts", "vite.phone.config.ts", "server/ai.ts", "server/cache.ts", "server/compat.ts", "server/gemini.ts", "server/keys.ts", "server/handler.ts", "server/state.ts", "server/youtube.ts", "server/relay.ts", "server/relayStore.ts", "server/auth.ts", "server/store.ts", "server/indie.ts", "src/main/linkCalls.ts", "src/main/relay.ts", "tests/**/*", "vitest.config.ts"],
   "exclude": ["tests/server.test.ts", "tests/upstashRest.test.ts", "tests/desktop/**/*"]
 }

@@ -1,5 +1,6 @@
 import type { CreatedPlaylist, Track } from '@shared/types';
-import { bridge, hasAccounts } from '@/platform/bridge';
+import { bridge } from '@/platform/bridge';
+import { musicAccounts } from '@/stores/desk';
 import { resolveOnYouTube } from './discovery';
 
 /** Pasar una lista a la app de YouTube Music o de Spotify, que siguen sonando con la pantalla apagada. */
@@ -39,7 +40,7 @@ export async function passTo(service: PassService, title: string, tracks: Track[
   else {
     const ids = await ensureVideoIds(tracks, onProgress);
     if (!ids.length) throw new Error('No encontré estas canciones en YouTube Music.');
-    list = hasAccounts
+    list = musicAccounts()
       ? { ...(await bridge.ytm.createPlaylist(title, description, ids)), total: tracks.length }
       : { id: '', url: temporaryList(ids), added: Math.min(ids.length, LINK_MAX), total: tracks.length };
   }

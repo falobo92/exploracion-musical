@@ -1,4 +1,5 @@
 import type { InvokeChannel } from './bridge';
+import type { RelayStatus } from './relay';
 import type { Track } from './types';
 
 /**
@@ -74,6 +75,8 @@ export interface LinkStatus {
   devices: LinkDevice[];
   /** Usuario con el que se entra a la página. Falta mientras sigan los iniciales. */
   user?: string;
+  /** La unión con la web, si la hay. */
+  relay?: RelayStatus;
 }
 
 export interface LinkPairing {

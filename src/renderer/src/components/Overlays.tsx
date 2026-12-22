@@ -6,7 +6,8 @@ import { ensureVideoIds } from '@/lib/passTo';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { plural } from '@/lib/format';
-import { bridge, errorMessage, hasAccounts, isPhone } from '@/platform/bridge';
+import { bridge, errorMessage, isPhone } from '@/platform/bridge';
+import { useMusicAccounts } from '@/stores/desk';
 import { limitedLabel, useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
@@ -59,6 +60,7 @@ export function Toasts({ mobile }: { mobile: boolean }) {
 type Destination = 'local' | 'youtube' | 'spotify';
 
 function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
+  const linked = useMusicAccounts();
   const accounts = useAccounts((s) => s.accounts);
   const [name, setName] = useState(title);
   const [dest, setDest] = useState<Destination>('local');
@@ -71,13 +73,13 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
       id: 'youtube',
       title: 'Lista privada en YouTube Music',
       text: 'Se crea en tu cuenta; las pistas sin vídeo se buscan antes.',
-      disabled: !hasAccounts ? 'Solo en las apps, con tu cuenta' : !accounts.youtube.connected ? 'Conecta YouTube Music en Ajustes' : undefined,
+      disabled: !linked ? 'Con tu computador conectado' : !accounts.youtube.connected ? 'Conecta YouTube Music en Ajustes' : undefined,
     },
     {
       id: 'spotify',
       title: 'Lista en Spotify',
       text: 'Se crea en tu cuenta buscando cada canción en Spotify.',
-      disabled: !hasAccounts ? 'Solo en las apps, con tu cuenta' : !accounts.spotify.connected ? (isPhone ? 'Con tu computador conectado y Spotify abierto en él' : 'Conecta Spotify en Ajustes') : undefined,
+      disabled: !linked ? 'Con tu computador conectado' : !accounts.spotify.connected ? (isPhone ? 'Con tu computador conectado y Spotify abierto en él' : 'Conecta Spotify en Ajustes') : undefined,
     },
   ];
 
