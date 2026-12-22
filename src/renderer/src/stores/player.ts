@@ -83,6 +83,7 @@ let resumeAt = 0;
 const agentic = Boolean(bridge.player.queue);
 /** Con el reproductor incrustado de YouTube, el navegador puede impedir que algo empiece solo. */
 const embedded = () => !agentic && bridge.platform !== 'desktop';
+const inBackground = () => embedded() && typeof document !== 'undefined' && document.visibilityState === 'hidden';
 /** Cambia en cada elección de canción: un avance del teléfono anterior a ella no cuenta. */
 let rev = 0;
 /** La radio que seguirá a la lista, ya buscada, por si termina con el teléfono dormido. */
@@ -91,7 +92,7 @@ let tailFor: string | null = null;
 /** Cuántas canciones se dejan listas para que suenen sin la interfaz. */
 const AHEAD = 15;
 
-type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number; tail?: Track[] };
+type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number; tail?: Track[]; finished?: boolean };
 
 function readSaved(): Saved | null {
   try {
@@ -108,7 +109,7 @@ function save(s: PlayerStore): void {
     // De una cola enorme se guarda lo que rodea a la que suena.
     const from = Math.max(0, Math.min(s.index - 50, s.queue.length - MAX_SAVED));
     const at = Math.floor(s.state.position || resumeAt);
-    localStorage.setItem(PLAYER_KEY, JSON.stringify({ queue: s.queue.slice(from, from + MAX_SAVED), index: s.index - from, mine: s.mine, label: s.label, shuffle: s.shuffle, repeat: s.repeat, at, ...(tail.length ? { tail } : {}) } satisfies Saved));
+    localStorage.setItem(PLAYER_KEY, JSON.stringify({ queue: s.queue.slice(from, from + MAX_SAVED), index: s.index - from, mine: s.mine, label: s.label, shuffle: s.shuffle, repeat: s.repeat, at, ...(tail.length ? { tail } : {}), ...(embedded() && s.state.status === 'ended' ? { finished: true } : {}) } satisfies Saved));
   } catch {
     // Sin espacio o sin almacenamiento: la cola vive solo en esta sesión.
   }
@@ -124,6 +125,15 @@ function propagate(id: string, patch: Partial<Track>) {
 }
 
 export const usePlayer = create<PlayerStore>((set, get) => {
+  let backgrounded = false;
+  let deferredEnd: number | null = null;
+
+  /** Una pista acabó con Safari dormido. Se deja para preparar al volver. */
+  function deferEnd() {
+    deferredEnd = loadToken;
+    set({ wants: false });
+  }
+
   function prefetchNext(): void {
     const nextTrack = upNext(get(), false).track;
     if (!nextTrack) return;
@@ -239,14 +249,15 @@ export const usePlayer = create<PlayerStore>((set, get) => {
   async function loadCurrent(autoplay = true, options: { manual?: boolean; start?: number } = {}): Promise<void> {
     const token = ++loadToken;
     rev++;
-    resumeAt = 0;
+    deferredEnd = null;
+    resumeAt = embedded() ? options.start ?? 0 : 0;
     sendQueue();
     const track = get().current();
     settled = null;
     earlyEnd = false;
     recoveredFor = null;
     // Desde ya se habla de esta canción, no de la anterior (y una búsqueda que aún no vuelve ya no cuenta).
-    set({ resolving: false, wants: autoplay && Boolean(track), state: { ...get().state, videoId: track?.videoId ?? null, status: track ? 'loading' : 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: undefined, hasVideo: undefined } });
+    set({ resolving: false, wants: autoplay && !inBackground() && Boolean(track), state: { ...get().state, videoId: track?.videoId ?? null, status: track ? 'loading' : 'idle', position: resumeAt, duration: 0, isAd: false, error: undefined, verifying: undefined, hasVideo: undefined } });
     if (!track) {
       await bridge.player.stop();
       return;
@@ -295,9 +306,14 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     set({ state: { ...get().state, videoId } });
     // Pudiste pausar mientras se buscaba.
     try {
+      if (inBackground()) set({ wants: false });
       await bridge.player.load(videoId, { autoplay: get().wants, kind: get().current()?.kind, ...(options.start ? { start: options.start } : {}) });
     } catch (error) {
       if (token !== loadToken) return;
+      if (inBackground() || backgrounded) {
+        set({ wants: false, state: { ...get().state, status: 'error', error: errorMessage(error) } });
+        return;
+      }
       // El transporte también puede fallar antes de emitir un estado (p. ej. Electron al recargar).
       if (recoveredFor !== `${track.id}:${videoId}`) {
         const message = errorMessage(error);
@@ -362,6 +378,10 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (failed.size <= 2) {
       const alternative = await resolveOnYouTube(bridge, track.artist, track.title, failed).catch(() => null);
       if (token !== loadToken || get().current()?.id !== track.id) return;
+      if (inBackground() || backgrounded) {
+        set({ wants: false });
+        return;
+      }
       if (alternative?.videoId) {
         useUi.getState().toast(`“${track.title}” no se pudo reproducir${why}. Pruebo otra versión.`, 'info');
         const patch: Partial<Track> = { videoId: alternative.videoId, kind: alternative.kind };
@@ -376,14 +396,19 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     else giveUp();
   }
 
-  async function advance(auto = false, fromError = false): Promise<void> {
+  async function advance(auto = false, fromError = false, autoplay = true): Promise<void> {
+    if (auto && (inBackground() || backgrounded)) {
+      if (fromError) set({ wants: false });
+      else deferEnd();
+      return;
+    }
     // Repetir una: solo si terminó bien (si falla, se pasa a otra).
     const again = auto && !fromError && get().state.status !== 'error' && consecutiveErrors === 0;
     const next = upNext(get(), radioFollows(), !again);
     if (next.track) {
       if (next.why === 'repeat-all') set({ index: 0 });
       else if (next.why !== 'repeat-one') goTo(get().index + 1);
-      void loadCurrent(true, { manual: !auto });
+      void loadCurrent(autoplay, { manual: !auto });
       return;
     }
     const last = get().current();
@@ -392,9 +417,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       try {
         const radio = await bridge.ytm.radio(last.videoId, 20);
         if (token !== loadToken) return;
+        if (auto && (inBackground() || backgrounded)) {
+          deferEnd();
+          return;
+        }
         // Mientras llegaba la radio, pudiste añadir canciones o cambiar la repetición.
         const latest = upNext(get(), radioFollows(), !again);
-        if (latest.track) return advance(auto, fromError);
+        if (latest.track) return advance(auto, fromError, autoplay);
         if (latest.why !== 'radio') return;
         const currentQueue = get().queue;
         const known = new Set(currentQueue.map((t) => t.videoId));
@@ -402,7 +431,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         if (fresh.length) {
           set({ queue: [...currentQueue, ...fresh], index: get().index + 1 });
           useUi.getState().toast('La lista terminó: sigo con la radio de YouTube Music', 'info');
-          void loadCurrent();
+          void loadCurrent(autoplay);
           return;
         }
       } catch {
@@ -426,14 +455,25 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     wants: false,
 
     init: () => {
+      backgrounded = inBackground();
       const { volume, muted } = useSettings.getState();
       // Lo que sonaba antes de recargar o cerrar. Si el reproductor sigue con ella, se retoma en marcha.
       const saved = get().queue.length ? null : readSaved();
       if (saved) {
+        // Si Safari descartó la pestaña después del fin de una pista, se abre
+        // con la siguiente lista para tocar Reproducir, sin arrancarla sola.
+        const finished = embedded() && saved.finished;
+        if (finished) {
+          saved.mine ??= [];
+          const next = upNext(saved, false);
+          if (next.why === 'repeat-all') saved.index = 0;
+          else if (next.track && next.why !== 'repeat-one') saved.index++;
+          saved.mine = saved.mine.filter((id) => id !== saved.queue[saved.index].id);
+          saved.at = 0;
+        }
         const track = saved.queue[saved.index];
         tail = saved.tail ?? [];
-        // Casi terminada: mejor desde el principio.
-        resumeAt = saved.at && (!track.durationSec || saved.at < track.durationSec - 15) ? saved.at : 0;
+        resumeAt = saved.at && (!track.durationSec || saved.at < track.durationSec - (embedded() ? 0 : 15)) ? saved.at : 0;
         if (saved.at >= 30) recordedFor = track.id;
         settled = 'paused';
         set({ queue: saved.queue, index: saved.index, mine: saved.mine ?? [], label: saved.label ?? '', shuffle: Boolean(saved.shuffle), repeat: saved.repeat ?? 'off', wants: false, state: { ...IDLE, volume, muted, videoId: track.videoId ?? null, position: resumeAt, duration: track.durationSec ?? 0 } });
@@ -454,6 +494,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         }
         let { wants } = get();
         if (state.status === 'playing' && !state.isAd) {
+          if (embedded()) resumeAt = 0;
           consecutiveErrors = 0;
           if (!wants && settled === 'paused') wants = true;
           if (wants) settled = 'playing';
@@ -462,11 +503,14 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           else if (wants && settled === null && embedded()) {
             wants = false;
             // El vídeo queda a la vista: el primer toque tiene que ser sobre él.
-            if (state.needsTap) useUi.getState().setPanel('now');
-            else useUi.getState().toast('El navegador bloqueó el inicio automático. Pulsa reproducir para volver a intentarlo.', 'info');
+            if (!inBackground() && !backgrounded) {
+              if (state.needsTap) useUi.getState().setPanel('now');
+              else useUi.getState().toast('El navegador bloqueó el inicio automático. Pulsa reproducir para volver a intentarlo.', 'info');
+            }
           }
           if (!wants) settled = 'paused';
         }
+        if (embedded() && resumeAt && !state.position && (state.status === 'loading' || state.status === 'paused')) state = { ...state, position: resumeAt };
         set({ state, wants });
         if (state.status === 'ended' && earlyEnd) {
           earlyEnd = false;
@@ -484,6 +528,10 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         }
         if (!state.verifying) verifyNotified = false;
         if (state.status === 'error' && recoveredFor !== `${current.id}:${state.videoId}`) {
+          if (inBackground() || backgrounded) {
+            set({ wants: false });
+            return;
+          }
           recoveredFor = `${current.id}:${state.videoId}`;
           void recover(current, state.error);
         }
@@ -533,12 +581,45 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       };
       const offSave = usePlayer.subscribe((s, before) => {
         const changed = s.queue !== before.queue || s.index !== before.index || s.mine !== before.mine || s.repeat !== before.repeat || s.shuffle !== before.shuffle;
-        if (changed || Math.abs(s.state.position - kept) >= 5) saving ??= setTimeout(saveNow, 400);
+        const statusChanged = embedded() && s.state.status !== before.state.status;
+        if (changed || statusChanged || Math.abs(s.state.position - kept) >= 5) {
+          if (inBackground() || backgrounded) saveNow();
+          else saving ??= setTimeout(saveNow, 400);
+        }
       });
-      if (typeof window !== 'undefined') window.addEventListener?.('pagehide', saveNow);
+      const hideEmbedded = () => {
+        backgrounded = true;
+        // Si todavía no había sonado, puede quedar preparada, pero no debe
+        // empezar automáticamente mientras la página está fuera de vista.
+        if (get().wants && settled === null) {
+          set({ wants: false });
+          void bridge.player.pause().catch(() => undefined);
+        }
+        saveNow();
+      };
+      const showEmbedded = () => {
+        if (inBackground()) return;
+        backgrounded = false;
+        if (deferredEnd === loadToken) {
+          deferredEnd = null;
+          void advance(true, false, false);
+        }
+        saveNow();
+      };
+      const visibility = () => inBackground() ? hideEmbedded() : showEmbedded();
+      const pagehide = () => embedded() ? hideEmbedded() : saveNow();
+      if (typeof window !== 'undefined') {
+        window.addEventListener?.('pagehide', pagehide);
+        if (embedded()) window.addEventListener?.('pageshow', showEmbedded);
+      }
+      if (embedded()) document.addEventListener?.('visibilitychange', visibility);
       return () => {
         if (saving) saveNow();
-        if (typeof window !== 'undefined') window.removeEventListener?.('pagehide', saveNow);
+        if (typeof window !== 'undefined') {
+          window.removeEventListener?.('pagehide', pagehide);
+          window.removeEventListener?.('pageshow', showEmbedded);
+        }
+        if (embedded()) document.removeEventListener?.('visibilitychange', visibility);
         offSave();
         offState();
         offCommand();
@@ -695,6 +776,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     },
 
     toggle: () => {
+      if (inBackground() && !get().wants) return;
       if (!get().current()) {
         const results = useExplore.getState().results;
         if (results.length) get().playList(results, 0, useExplore.getState().note?.title ?? 'Exploración');
@@ -718,14 +800,21 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     previous: () => {
       const { index, state } = get();
       if (state.position > 4 || index <= 0) {
-        void bridge.player.seek(0);
+        get().seek(0);
         return;
       }
       goTo(index - 1);
       void loadCurrent(true, { manual: true });
     },
 
-    seek: (seconds) => void bridge.player.seek(seconds),
+    seek: (seconds) => {
+      if (embedded()) {
+        resumeAt = 0;
+        const { state } = get();
+        set({ state: { ...state, position: Math.max(0, Math.min(state.duration || seconds, seconds)) } });
+      }
+      void bridge.player.seek(seconds);
+    },
 
     setVolume: (volume) => {
       useSettings.getState().set({ volume, muted: volume === 0 ? true : false });

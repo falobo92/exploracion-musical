@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookMarked, Compass, Earth, Moon, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookMarked, ChevronDown, ChevronUp, Compass, Earth, Map, Moon, Settings, Sun } from 'lucide-react';
 import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
@@ -87,7 +87,7 @@ function TrailButtons() {
   );
 }
 
-export function TitleBar() {
+export function TitleBar({ mapVisible, onToggleMap }: { mapVisible: boolean; onToggleMap?: () => void }) {
   const view = useUi((s) => s.view);
   const [version, setVersion] = useState('');
   useEffect(() => {
@@ -96,23 +96,49 @@ export function TitleBar() {
   const mobile = useIsMobile();
   // En el inicio el buscador va grande en la columna: aquí arriba sobraría.
   const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
+  const results = useUi((s) => s.view === 'explore' && s.pane === 'results');
+  const place = useUi((s) => Boolean(s.mapCountry || s.mapContinent));
+  const goHome = () => {
+    const ui = useUi.getState();
+    ui.setView('explore');
+    ui.setPane('places');
+    ui.setMapContinent(null);
+    document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
+  };
+  if (mobile) {
+    const action = mapVisible ? 'Ocultar mapa' : 'Mostrar mapa';
+    const Fold = mapVisible ? ChevronUp : ChevronDown;
+    return (
+      <header className="phone-header absolute inset-x-0 top-0 z-30 flex items-center gap-2 bg-paper">
+        {results ? (
+          <button type="button" onClick={() => useUi.getState().setPane('places')} aria-label={place ? 'Volver al lugar' : 'Volver al atlas'}
+            className="grid size-11 shrink-0 place-items-center"><ArrowLeft size={21} /></button>
+        ) : <button type="button" onClick={goHome} aria-label="Atlas Sónico, ir al inicio"
+          className={cx('flex h-11 shrink-0 items-center gap-2', home ? 'mr-auto pl-2' : 'w-11 justify-center')}>
+          <Logo size={27} />
+          {home && <span className="text-[17px] font-[660] tracking-[-0.04em]">Atlas Sónico</span>}
+        </button>}
+        {!home && <SearchBox />}
+        {onToggleMap && <button type="button" className="map-switch flex h-11 shrink-0 items-center gap-1.5 px-2 text-sm font-medium text-ink-2"
+          onClick={onToggleMap} aria-label={action} aria-expanded={mapVisible}>
+          <Map size={17} aria-hidden />
+          {home && <span>Mapa</span>}
+          <Fold size={15} aria-hidden />
+        </button>}
+      </header>
+    );
+  }
   return (
     <header
-      className={cx('drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-1.5 pl-5 md:pl-9', isDesktop && mobile && !home && 'max-[470px]:gap-1 max-[470px]:pl-2', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
+      className={cx('drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-1.5 pl-5 md:pl-9', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
       style={{
         paddingLeft: isDesktop && isMac ? 92 : undefined,
-        paddingRight: `calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + ${mobile ? 12 : 28}px)`,
+        paddingRight: `calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 28px)`,
       }}
     >
       <button
         type="button"
-        onClick={() => {
-          const ui = useUi.getState();
-          // Vuelve al inicio sin tirar los resultados: ahí mismo hay cómo volver a ellos.
-          ui.setView('explore');
-          ui.setPane('places');
-          ui.setMapContinent(null);
-        }}
+        onClick={goHome}
         className={cx('no-drag flex shrink-0 items-center gap-2.5 text-ink', !home && 'max-[530px]:[&>span]:hidden md:max-lg:[&>span]:hidden')}
         aria-label="Atlas Sónico, ir al inicio"
         title={version ? `Versión ${version}` : undefined}
@@ -140,7 +166,7 @@ export function TitleBar() {
       <div className={cx('min-w-3 flex-1', isDesktop && !home && 'max-[480px]:hidden')} />
       {!home && <div className="no-drag w-full max-w-[380px] min-w-0 shrink animate-fade md:mr-2"><SearchBox /></div>}
       <AiBadge />
-      {!mobile && <ThemeToggle />}
+      <ThemeToggle />
       <IconButton className="no-drag" label="Ajustes (4)" active={view === 'settings'} onClick={() => useUi.getState().setView('settings')}>
         <Settings size={18} />
       </IconButton>
@@ -151,20 +177,26 @@ export function TitleBar() {
 export function MobileTabs() {
   const view = useUi((s) => s.view);
   return (
-    <nav className="relative z-30 grid shrink-0 grid-cols-3 border-t border-line bg-paper pb-[env(safe-area-inset-bottom)]" aria-label="Secciones">
-      {NAV.filter((n) => n.id !== 'settings').map((item) => {
+    <nav className="phone-tabs relative z-30 grid shrink-0 grid-cols-4 border-t border-line bg-paper pb-[var(--safe-bottom)]" aria-label="Secciones">
+      {NAV.map((item) => {
         const Icon = item.icon;
         const active = view === item.id;
+        const label = item.id === 'profile' ? 'Mi mapa' : item.label;
         return (
           <button
             key={item.id}
             type="button"
-            onClick={() => useUi.getState().setView(item.id)}
+            onClick={() => {
+              const ui = useUi.getState();
+              if (ui.panel) ui.setPanel(null);
+              if (active) document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
+              else ui.setView(item.id);
+            }}
             aria-current={active ? 'page' : undefined}
-            className={cx('flex flex-col items-center gap-0.5 py-2 text-[12.5px]', active ? 'font-semibold text-accent-text' : 'text-ink-3')}
+            aria-label={label} className={cx('flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11.5px]', active ? 'font-semibold text-accent-text' : 'text-ink-3')}
           >
             <Icon size={20} strokeWidth={active ? 2.2 : 1.7} aria-hidden />
-            {item.label}
+            {label}
           </button>
         );
       })}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileText, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { ChevronUp, FileText, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -70,6 +70,7 @@ export function Progress({ className }: { className?: string }) {
         disabled={!duration || isAd || waiting}
         onChange={(e) => setScrub(Number(e.target.value))}
         onPointerUp={commit}
+        onPointerCancel={() => setScrub(null)}
         onKeyUp={commit}
         onBlur={() => setScrub(null)}
         className="range w-full"
@@ -246,20 +247,21 @@ export function MiniPlayer() {
   const duration = usePlayer((s) => s.state.duration);
   if (!current) return null;
   const waiting = phase === 'finding' || phase === 'loading';
-  const pct = duration > 0 && !waiting ? (position / duration) * 100 : 0;
+  const pct = duration > 0 && !waiting ? Math.min(100, (position / duration) * 100) : 0;
   return (
     <div className="relative z-30 shrink-0 border-t border-line bg-paper">
       <Glow src={current.thumbnail} videoId={current.videoId} at="300px 90px at 40px 50%" />
       <div className={cx('absolute inset-x-0 -top-px h-0.5', waiting && 'loading-line')}>
         <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
-      <div className="relative flex items-center gap-3 px-4 py-2">
-        <button type="button" onClick={() => useUi.getState().setPanel('now')} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+      <div className="mini-controls relative flex items-center gap-2 px-3 py-2">
+        <button type="button" aria-label={`Abrir reproductor, ${current.title} de ${current.artist}`} onClick={() => useUi.getState().setPanel('now')} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left">
           <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={42} out={phase === 'playing' || phase === 'paused' ? 0.42 : 0.1} spinning={phase === 'playing'} flight="bar" className="mr-4" />
           <div className="min-w-0">
             <div className="truncate text-[14.5px] font-semibold">{splitTitle(current.title)[0]}</div>
             <div className="truncate text-[13px] text-ink-2">{current.artist}</div>
           </div>
+          <ChevronUp size={17} aria-hidden className="ml-auto shrink-0 text-ink-3 min-[560px]:hidden" />
           {/* Lo que sigue, solo si cabe. */}
           <div className="ml-auto max-w-[44%] truncate pl-3 text-[12.5px] text-ink-3 max-[559px]:hidden">{nextSentence(next)}</div>
         </button>

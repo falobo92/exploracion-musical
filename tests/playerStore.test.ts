@@ -616,6 +616,136 @@ describe('usePlayer store', () => {
     });
   });
 
+  describe('volver a Safari', () => {
+    function webBrowser() {
+      mockIsDesktop = false;
+      bridgeMock.platform = 'web';
+      const page: EventTarget & { title: string; visibilityState: 'visible' | 'hidden' } = Object.assign(new EventTarget(), { title: '', visibilityState: 'visible' as const });
+      const browser = new EventTarget();
+      const disk = new Map<string, string>();
+      vi.stubGlobal('document', page);
+      vi.stubGlobal('window', browser);
+      vi.stubGlobal('localStorage', { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, value: string) => disk.set(key, value), removeItem: (key: string) => disk.delete(key) });
+      return {
+        disk,
+        hide() {
+          page.visibilityState = 'hidden';
+          page.dispatchEvent(new Event('visibilitychange'));
+        },
+        show() {
+          page.visibilityState = 'visible';
+          page.dispatchEvent(new Event('visibilitychange'));
+          browser.dispatchEvent(new Event('pageshow'));
+        },
+        page,
+      };
+    }
+    const seen = (status: PlayerState['status'], position: number, videoId = 'vid-a'): PlayerState => ({ videoId, status, position, duration: 100, volume: 80, muted: false, isAd: false });
+    const songs = [track('a', 'Uno', 'A', 'vid-a'), track('b', 'Dos', 'B', 'vid-b')];
+
+    it('guarda al ocultarse sin esperar al temporizador y respeta la pausa del navegador al volver', async () => {
+      const browser = webBrowser();
+      const { usePlayer, PLAYER_KEY } = await import('@/stores/player');
+      const close = usePlayer.getState().init();
+      usePlayer.getState().playList(songs);
+      stateListener!(seen('playing', 3));
+      browser.hide();
+      expect(JSON.parse(browser.disk.get(PLAYER_KEY)!).at).toBe(3);
+      stateListener!(seen('paused', 4));
+      browser.show();
+      expect(JSON.parse(browser.disk.get(PLAYER_KEY)!).at).toBe(4);
+      expect(usePlayer.getState().wants).toBe(false);
+      expect(bridgeMock.player.load).toHaveBeenCalledTimes(1);
+      expect(bridgeMock.player.play).not.toHaveBeenCalled();
+      close();
+    });
+
+    it('al terminar fuera de vista, deja la siguiente pendiente de un toque en el regreso', async () => {
+      const browser = webBrowser();
+      const { usePlayer, PLAYER_KEY } = await import('@/stores/player');
+      const close = usePlayer.getState().init();
+      usePlayer.getState().playList(songs);
+      stateListener!(seen('playing', 80));
+      browser.hide();
+      stateListener!(seen('ended', 100));
+      commandListener!('ended');
+      expect(usePlayer.getState().index).toBe(0);
+      expect(bridgeMock.player.load).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(browser.disk.get(PLAYER_KEY)!).finished).toBe(true);
+      browser.show();
+      await flush();
+      expect(usePlayer.getState().index).toBe(1);
+      expect(bridgeMock.player.load).toHaveBeenCalledTimes(2);
+      expect(bridgeMock.player.load).toHaveBeenLastCalledWith('vid-b', expect.objectContaining({ autoplay: false }));
+      expect(bridgeMock.player.play).not.toHaveBeenCalled();
+      stateListener!(seen('paused', 0, 'vid-b'));
+      usePlayer.getState().toggle();
+      expect(bridgeMock.player.play).toHaveBeenCalledTimes(1);
+      close();
+    });
+
+    it('si el fin llega en la transición de vuelta, tampoco arranca la siguiente sola', async () => {
+      const browser = webBrowser();
+      const { usePlayer } = await import('@/stores/player');
+      const close = usePlayer.getState().init();
+      usePlayer.getState().playList(songs);
+      stateListener!(seen('playing', 80));
+      browser.hide();
+      // El IframePlayer se entera del fin antes de que la tienda reciba
+      // su evento de visibilidad.
+      browser.page.visibilityState = 'visible';
+      stateListener!(seen('ended', 100));
+      commandListener!('ended');
+      expect(bridgeMock.player.load).toHaveBeenCalledTimes(1);
+      browser.show();
+      expect(bridgeMock.player.load).toHaveBeenLastCalledWith('vid-b', expect.objectContaining({ autoplay: false }));
+      close();
+    });
+
+    it('si una búsqueda acaba con Safari dormido, la pista se prepara en pausa', async () => {
+      const browser = webBrowser();
+      const { usePlayer } = await import('@/stores/player');
+      const close = usePlayer.getState().init();
+      let answer!: (tracks: Track[]) => void;
+      bridgeMock.ytm.search.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      usePlayer.getState().playList([track('a', 'Uno', 'A')]);
+      await flush();
+      browser.hide();
+      answer(songs);
+      await flush(30);
+      expect(bridgeMock.player.load).toHaveBeenLastCalledWith('vid-a', expect.objectContaining({ autoplay: false }));
+      browser.show();
+      expect(usePlayer.getState().wants).toBe(false);
+      expect(bridgeMock.player.play).not.toHaveBeenCalled();
+      close();
+    });
+
+    it('conserva el segundo de restauración mientras el iframe tarda en llegar', async () => {
+      const browser = webBrowser();
+      const { usePlayer, PLAYER_KEY } = await import('@/stores/player');
+      browser.disk.set(PLAYER_KEY, JSON.stringify({ queue: songs, index: 0, mine: [], label: 'Lista', shuffle: false, repeat: 'off', at: 42 }));
+      const close = usePlayer.getState().init();
+      usePlayer.getState().toggle();
+      expect(bridgeMock.player.load).toHaveBeenLastCalledWith('vid-a', expect.objectContaining({ start: 42 }));
+      browser.hide();
+      expect(JSON.parse(browser.disk.get(PLAYER_KEY)!).at).toBe(42);
+      expect(usePlayer.getState().wants).toBe(false);
+      close();
+    });
+
+    it('si Safari descargó la página tras el fin, restaura la siguiente sin reproducir', async () => {
+      const browser = webBrowser();
+      const { usePlayer, PLAYER_KEY } = await import('@/stores/player');
+      browser.disk.set(PLAYER_KEY, JSON.stringify({ queue: songs, index: 0, mine: ['b'], label: 'Lista', shuffle: false, repeat: 'off', at: 100, finished: true }));
+      const close = usePlayer.getState().init();
+      expect(usePlayer.getState().current()?.id).toBe('b');
+      expect(usePlayer.getState().mine).toEqual([]);
+      expect(usePlayer.getState().wants).toBe(false);
+      expect(bridgeMock.player.load).not.toHaveBeenCalled();
+      close();
+    });
+  });
+
   it('clearUpcoming actualiza unshuffled para que al quitar el aleatorio no reaparezcan pistas borradas', async () => {
     const { usePlayer } = await import('@/stores/player');
     const list = [

@@ -19,6 +19,9 @@ abres Atlas. La opción de no dejar que el equipo se duerma está en la misma p�
 
 Abre la web en Safari, entra, y elige *Compartir › Agregar a inicio*. En *Ajustes › Tu computador* se ve si está conectado.
 
+La barra inferior reúne **Atlas**, **Biblioteca**, **Mi mapa** y **Ajustes**. Toca el botón del mapa para plegarlo o recuperarlo.
+En horizontal, el globo ocupa la izquierda y la lista queda a la derecha. Si tienes poco alto disponible, la lista aprovecha toda la pantalla.
+
 ## Qué funciona
 
 | | Con tu computador | Sin él |
@@ -33,10 +36,10 @@ Abre la web en Safari, entra, y elige *Compartir › Agregar a inicio*. En *Ajus
 
 ## Escuchar
 
-- **En la página.** La primera vez, el iPhone puede pedir que toques el vídeo o el botón de reproducir. Después las canciones pasan solas
-  mientras la pantalla siga encendida. Puede mostrar anuncios aunque tengas Premium.
-- **Con la pantalla apagada.** En los resultados, en la cola o en Biblioteca, usa «Pasar a YouTube o Spotify»: *Crear lista* y después *Abrir*. Que
-  siga sonando depende de tu plan: YouTube Music lo permite con Premium.
+- En Safari, toca la portada del minirreproductor para abrir **Suena ahora**. Ahí puedes adelantar, pausar, marcar una favorita y ver la **Cola**. La primera vez, el navegador puede pedir que toques el vídeo para empezar.
+- Para escuchar en segundo plano o bloquear la pantalla, toca **YouTube Music** o **Spotify** en *Suena ahora*. Si Atlas desconoce el identificador de la grabación, el botón indica que buscará por artista y título. Elige la canción en la otra app y comprueba que esté sonando antes de bloquear. Depende de la app, de tu cuenta y de tu plan.
+- Para enviar varias canciones, toca **Pasar cola**. Incluye la que suena y las que vienen después. En los resultados, la opción está en el menú de tres puntos de la lista.
+- El [reproductor de YouTube integrado](https://developers.google.com/youtube/terms/developer-policies) requiere la página visible. Atlas guarda en el teléfono la posición y hasta 300 canciones alrededor de la actual, si hay espacio. Al volver, pulsa **Reproducir** para continuar donde dejaste Atlas. La posición de la otra app se gestiona por separado.
 
 ## Seguridad
 

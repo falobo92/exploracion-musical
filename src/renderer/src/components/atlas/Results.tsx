@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
@@ -16,6 +16,7 @@ import { WHY_OUT, type LeftOut } from '@/lib/leftOut';
 import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks';
 import { trackTrust } from '@/lib/trust';
 import { bridge, isDesktop } from '@/platform/bridge';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useActiveAi } from '@/stores/accounts';
 import { shownQuery, useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
@@ -176,7 +177,7 @@ function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: numb
     </button>
   );
   return (
-    <div role="group" aria-label="Ver solo las canciones de un lugar" className="mt-5 flex flex-wrap gap-1.5">
+    <div role="group" aria-label="Ver solo las canciones de un lugar" className="place-chips mt-5 flex flex-wrap gap-1.5">
       {chip(null, 'Todo', all)}
       {shown.map((p) => chip(p.id, p.name, p.tracks.length))}
       {places.length > shown.length && <button type="button" className="h-9 px-2 text-[14px] text-ink-3 hover:text-ink" onClick={() => setMore(true)}>{places.length - shown.length} más</button>}
@@ -187,7 +188,7 @@ function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: numb
 const REACH: Record<Popularity, string> = { hidden: 'hasta 50 mil', cult: '50 mil a 1 M', any: 'sin filtro', known: 'más de 1 M' };
 
 /** Qué tan conocida se quiere la música. Se cambia aquí mismo y la búsqueda (o la lista parecida) se rehace. */
-function PopularityPick({ running }: { running: boolean }) {
+function PopularityPick({ running, compact }: { running: boolean; compact?: boolean }) {
   const popularity = useExplore((s) => s.criteria.popularity);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -201,16 +202,19 @@ function PopularityPick({ running }: { running: boolean }) {
   };
   return (
     <div className="text-[14px]">
-      <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
+      {compact ? <IconButton ref={anchor} label={`Popularidad: ${popularityInfo(popularity).label}`} active={open || popularity !== 'any'} aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)}>
+        <SlidersHorizontal size={17} />
+      </IconButton> : <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
         Popularidad: <span className="font-medium text-ink">{popularityInfo(popularity).label}</span>
         <ChevronDown size={14} aria-hidden />
-      </button>
-      <Menu anchor={anchor.current} open={open} align="start" onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
+      </button>}
+      <Menu anchor={anchor.current} open={open} align={compact ? 'end' : 'start'} onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
     </div>
   );
 }
 
 export function Results() {
+  const mobile = useIsMobile();
   const results = useExplore((s) => s.results);
   const note = useExplore((s) => s.note);
   const status = useExplore((s) => s.status);
@@ -264,12 +268,20 @@ export function Results() {
   const story = note && <Note key={note.title} note={note} />;
   const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones';
 
+  const another: MenuItem | null = note?.list && base
+    ? { label: 'Crear una parecida', icon: <Sparkles size={15} />, disabled: running, onSelect: () => void useExplore.getState().similar(base.tracks, base.title) }
+    : note?.forYou || note?.novelty || note?.city || canRepeat
+      ? { label: again, icon: <RefreshCw size={15} />, disabled: running, onSelect: repeat }
+      : null;
+  const pass = { label: PASS_LABEL, icon: <ExternalLink size={15} />, onSelect: () => useUi.getState().openDialog('pass', title, displayed) };
+  const popularityPick = !note?.forYou && !note?.city;
+  const shortcuts = [another, !isDesktop ? pass : null].filter((item): item is MenuItem => item !== null);
   return (
     <>
-      <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-[14px] text-ink-2 hover:text-accent-text" onClick={returnToMap}>
+      {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-[14px] text-ink-2 hover:text-accent-text" onClick={returnToMap}>
         <ArrowLeft size={16} aria-hidden />{home ? 'Volver al atlas' : 'Volver al lugar'}
-      </button>
-      <h1 className={cx('display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{running && !note ? capitalize(text) || 'Buscando' : title}</h1>
+      </button>}
+      <h1 className={cx('results-title display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{running && !note ? capitalize(text) || 'Buscando' : title}</h1>
       <div className="mt-4">
         {results.length > 0 && <Standing tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
         {leftOut.length > 0 && (
@@ -299,28 +311,25 @@ export function Results() {
 
       {displayed.length > 0 ? (
         <>
-          <div className="mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
+          <div className="results-actions mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
             <Button size="lg" onClick={() => useUi.getState().openDialog('save', title, displayed)}>Guardar</Button>
-            <IconButton ref={more} label="Ordenar y exportar" active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
+            {mobile && popularityPick && <PopularityPick running={running} compact />}
+            <IconButton ref={more} label={mobile ? 'Más opciones de la lista' : 'Ordenar y exportar'} active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
             <Menu anchor={more.current} open={menu} onClose={() => setMenu(false)} items={[
+              ...(mobile ? shortcuts : []),
               ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
               { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
             ]} />
           </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-            {note?.list && base ? (
-              <Button icon={<Sparkles size={15} />} disabled={running} onClick={() => void useExplore.getState().similar(base.tracks, base.title)}>Crear una parecida</Button>
-            ) : (note?.forYou || note?.novelty || note?.city || canRepeat) && (
-              <Button icon={<RefreshCw size={15} />} disabled={running} onClick={repeat}>{again}</Button>
-            )}
-            {!isDesktop && <Button icon={<ExternalLink size={15} />} onClick={() => useUi.getState().openDialog('pass', title, displayed)}>{PASS_LABEL}</Button>}
-            {!note?.forYou && !note?.city && <PopularityPick running={running} />}
-          </div>
+          {!mobile && <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+            {shortcuts.map((item) => <Button key={item.label} icon={item.icon} disabled={item.disabled} onClick={item.onSelect}>{item.label}</Button>)}
+            {popularityPick && <PopularityPick running={running} />}
+          </div>}
           {story}
           <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
           {!running && <MissingData key={title} tracks={results} />}
-          <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
+          <TrackList tracks={displayed} label={title} asked={asked} className={mobile ? 'mt-2' : 'mt-5'} menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
           {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
           {places.length > 0 && !region && (
             <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">

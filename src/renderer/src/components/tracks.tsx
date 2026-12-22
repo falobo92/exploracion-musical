@@ -227,7 +227,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
       className={cx('group relative -mx-2 rounded-xl px-2', active ? 'bg-sunken' : 'hover:bg-sunken/80', doubt && 'doubt')}
       style={{ '--n': Math.min(position, 14) } as CSSProperties}
     >
-      <div className="grid grid-cols-[56px_minmax(0,1fr)_72px] items-center gap-3.5 py-[7px] @min-[640px]/list:grid-cols-[56px_minmax(0,1fr)_minmax(90px,150px)_44px_60px_72px]">
+      <div className="track-row grid grid-cols-[56px_minmax(0,1fr)_72px] items-center gap-3.5 py-[7px] @min-[640px]/list:grid-cols-[56px_minmax(0,1fr)_minmax(90px,150px)_44px_60px_72px]">
         <button ref={sleeve} type="button" onClick={play} disabled={!resolvable} aria-label={`Escuchar ${track.title}`} className="crate relative size-14 rounded-md">
           <span className="tilt block">
             <Record src={track.thumbnail} videoId={track.videoId} alt={`${track.artist} ${track.title}`} size={56} out={playing ? 0.34 : waiting || active ? 0.2 : next ? 0.14 : 0} spinning={playing}>
@@ -240,16 +240,18 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
           {doubt && <span aria-hidden className="stamp">?</span>}
         </button>
         <div className="crate-text min-w-0 pl-2">
-          <button type="button" className={cx('block max-w-full truncate text-left text-[16.5px] leading-snug font-[560] tracking-[-0.01em]', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')} title={track.title} onClick={play} disabled={!resolvable}>
-            {name}
-            {rest && <span className="font-normal text-ink-3"> {rest}</span>}
+          <button type="button" className="block w-full min-w-0 text-left" title={track.title} onClick={play} disabled={!resolvable}>
+            <span className={cx('block truncate text-[16.5px] leading-snug font-[560] tracking-[-0.01em]', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')}>
+              {name}
+              {rest && <span className="font-normal text-ink-3"> {rest}</span>}
+            </span>
+            <span className="block truncate text-[14.5px] text-ink-3">
+              {next && <span className="text-accent-text">Sigue · </span>}
+              {track.artist}
+              {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
+              {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
+            </span>
           </button>
-          <div className="truncate text-[14.5px] text-ink-3">
-            {next && <span className="text-accent-text">Sigue · </span>}
-            {track.artist}
-            {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
-            {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
-          </div>
           {gap && why}
           {meta}
         </div>

@@ -24,7 +24,7 @@ import { Globe, type GlobeHandle, type Pin, type Sounding } from './globe/Globe'
 import type { Spot } from './globe/paint';
 import jetUrl from '@/assets/globe/avion.webp?url';
 import { widthOf, FONT } from './globe/labels';
-import { columnWidth, phoneGlobe } from '@/lib/atlasLayout';
+import { columnWidth } from '@/lib/atlasLayout';
 
 interface Focus {
   key: string;
@@ -180,7 +180,7 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean): Soundi
 }
 
 /** El globo, siempre detrás: en el atlas con los estilos escritos; en «Lo que escucho», encendido por tus escuchas. */
-export function Stage() {
+export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: boolean }) {
   const view = useUi((s) => s.view);
   const pane = useUi((s) => s.pane);
   const panel = useUi((s) => s.panel);
@@ -192,14 +192,14 @@ export function Stage() {
   const passport = usePassport();
   const { stats } = useListening();
   const mobile = useIsMobile();
-  const { width, height } = useWindowSize();
+  const { width } = useWindowSize();
   const globe = useRef<GlobeHandle>(null);
   const flat = useSettings((s) => s.globeStyle === 'flat');
   const toggleFlat = () => useSettings.getState().set({ globeStyle: flat ? 'relief' : 'flat' });
   const [touched, setTouched] = useState(false);
 
   const profile = view === 'profile';
-  const active = profile || view === 'explore';
+  const active = !hidden && (profile || view === 'explore');
   const showing = !profile && pane === 'results';
   const picked = useUi((s) => Boolean(s.mapCountry));
   const citiesReady = useCities(active && (picked || results.length > 0));
@@ -215,9 +215,8 @@ export function Stage() {
     return city ? cityKey(city) : null;
   }, [pointed, results, cityOf]);
 
-  const mapHeight = mobile ? phoneGlobe(height, showing) : undefined;
   const inset = useMemo(() => (mobile
-    ? { left: 0, right: 0, top: 58, bottom: 4 }
+    ? { left: 0, right: 0, top: 0, bottom: 4 }
     : { left: columnWidth(width) + 28, right: panel && width >= 1100 ? 412 : 0, top: 70, bottom: hasPlayer ? 112 : 60 }),
   [mobile, width, panel, hasPlayer]);
   const pins = usePins(focus, markers, mobile, showing);
@@ -347,7 +346,7 @@ export function Stage() {
           title={following ? 'Dejar de seguir el avión' : 'Seguir el vuelo entre canciones (G)'}
           className="follow-flight absolute z-20 grid size-11 place-items-center rounded-full border shadow-card backdrop-blur-lg transition-colors"
           style={mapHeight
-            ? { left: '50%', top: mapHeight - 45, transform: 'translateX(-50%)' }
+            ? { right: 12, top: (inset.top + mapHeight) / 2 + 24 }
             : { right: inset.right + 28, bottom: inset.bottom + 206 }}
           onClick={toggleFollow}
         >

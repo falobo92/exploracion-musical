@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
@@ -13,6 +13,7 @@ import { listenTo, openPlaceId } from '@/lib/go';
 import { interpret } from '@/lib/interpret';
 import { describeFilter, filterChip, filterFrom, patchFrom } from '@/lib/placeFilter';
 import { bridge, isDesktop } from '@/platform/bridge';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { COUNT_CHOICES, DEFAULT_COUNT, snapCount, useExplore, type RecentSearch } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
 import { PlacePicker } from './PlacePicker';
@@ -165,7 +166,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   };
 
   return (
-    <div className="relative w-full">
+    <div className="relative w-full min-w-0">
       <form
         role="search"
         onSubmit={(e) => {
@@ -182,7 +183,13 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4',
         )}
       >
-        <Search size={hero ? 19 : 16} aria-hidden className={cx('mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />
+        {focused && (
+          <button type="button" className="phone-search-end -ml-3 hidden size-11 shrink-0 items-center justify-center"
+            aria-label="Cerrar búsqueda" onMouseDown={(e) => e.preventDefault()} onClick={() => input()?.blur()}>
+            <ArrowLeft size={20} />
+          </button>
+        )}
+        <Search size={hero ? 19 : 16} aria-hidden className={cx('search-glass mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />
         <input
           id="search-input"
           value={draft}
@@ -191,6 +198,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             setOpen(true);
           }}
           onFocus={(e) => {
+            if (hero) e.currentTarget.closest('[data-mobile] [data-scroll]')?.scrollTo({ top: 0 });
             setFocused(true);
             setOpen(true);
             if (!hero) e.target.select();
@@ -238,7 +246,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         {!hero && <PlaceChip compact className="mr-1 max-w-[46%] !shrink max-lg:hidden" />}
         <FilterButton hero={hero} text={draft} />
         {hero && (
-          <button type="submit" title="Buscar (Enter)" aria-label="Buscar" className="ml-1 grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors hover:bg-accent-strong">
+          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className="ml-1 grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors hover:bg-accent-strong">
             {running ? <Spinner size={16} /> : <ArrowRight size={19} aria-hidden />}
           </button>
         )}
@@ -338,6 +346,7 @@ function Field({ label, aside, quiet, children }: { label: string; aside?: strin
 
 /** Cuántas, qué tan conocidas, de dónde y de cuándo. Con resultados a la vista, cambiar algo busca de nuevo. */
 function FilterButton({ hero, text }: { hero: boolean; text: string }) {
+  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -369,13 +378,23 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
         aria-haspopup="dialog"
         aria-label={active ? `Filtros, ${active} en uso` : 'Filtros'}
         title="Cantidad, popularidad, lugar y época"
-        onClick={() => setOpen(!open)}
+        // Espera al clic para recoger el teclado. Si cambia la altura antes,
+        // el botón se aparta del dedo y Safari pierde el toque.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          document.getElementById('search-input')?.blur();
+          setOpen(!open);
+        }}
         className={cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-accent-text' : 'text-ink-3')}
       >
         <SlidersHorizontal size={hero ? 18 : 16} aria-hidden />
         {active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-accent', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
       </button>
-      <Floating focusInside anchor={anchor.current} open={open} onClose={() => setOpen(false)} align="end" width={416} className="rounded-2xl p-5 max-md:shadow-2xl">
+      <Floating focusInside anchor={anchor.current} open={open} onClose={() => setOpen(false)} align="end" width={416} className="search-filters rounded-2xl p-5 max-md:shadow-2xl">
+        {mobile && <div className="-mt-2 -mr-2 flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Filtros</h2>
+          <IconButton size="lg" label="Cerrar filtros" onClick={() => setOpen(false)}><X size={20} /></IconButton>
+        </div>}
         <Field label="Cuántas canciones">
           {COUNT_CHOICES.map((n) => <Choice key={n} on={count === n} onClick={() => change({ count: n })}>{n}</Choice>)}
         </Field>

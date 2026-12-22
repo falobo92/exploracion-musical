@@ -1,10 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { cx } from '@/lib/cx';
-import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useExplore } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
-import { phoneGlobe } from '@/lib/atlasLayout';
 import { Places } from '@/components/atlas/Places';
 import { Results } from '@/components/atlas/Results';
 
@@ -15,7 +14,7 @@ function BackToResults() {
   const running = useExplore((s) => s.status === 'running');
   if (!running && !found) return null;
   return (
-    <button type="button" onClick={() => useUi.getState().setPane('results')} className="mb-5 flex max-w-full items-center gap-2 text-[14.5px] text-ink-2 hover:text-ink">
+    <button type="button" data-back-results onClick={() => useUi.getState().setPane('results')} className="mb-5 flex max-w-full items-center gap-2 text-[14.5px] text-ink-2 hover:text-ink">
       <ArrowLeft size={16} aria-hidden className="shrink-0" />
       <span className="truncate">{title || 'Volver a la búsqueda'}</span>
       {found > 0 && <span className="num shrink-0 text-ink-3">{found}</span>}
@@ -30,7 +29,6 @@ export function AtlasView() {
   const status = useExplore((s) => s.status);
   const found = useExplore((s) => s.results.length);
   const mobile = useIsMobile();
-  const { height } = useWindowSize();
   const showing = (status !== 'idle' || found > 0) && pane === 'results';
   const scroller = useRef<HTMLElement>(null);
 
@@ -45,7 +43,6 @@ export function AtlasView() {
   return (
     <div
       className={cx('atlas-column pointer-events-none flex h-full flex-col', !mobile && 'w-[calc(var(--column)+48px)]')}
-      style={mobile ? { paddingTop: phoneGlobe(height, showing) - 72 } : undefined}
     >
       <section
         ref={scroller}

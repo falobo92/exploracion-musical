@@ -104,17 +104,22 @@ export class IframePlayer {
   /** El navegador impidió que empezara solo: sigue así hasta que suene. */
   #blocked = false;
   #askedAt = 0;
+  /** Tras quedar suspendido, el iframe puede olvidar el vídeo que llevaba. */
+  #reloadOnPlay = false;
   /** El vídeo pedido que ya llegó a sonar: un «terminó» sin eso es del anterior. */
   #played: string | null = null;
   #stateListeners = new Set<(s: PlayerState) => void>();
   #commandListeners = new Set<(c: PlayerCommand) => void>();
   #state: PlayerState = { videoId: null, status: 'idle', position: 0, duration: 0, volume: 80, muted: false, isAd: false };
+  #refresh = () => this.#poll(undefined, document.visibilityState !== 'hidden');
 
   constructor() {
     this.#host = document.createElement('div');
-    Object.assign(this.#host.style, { position: 'fixed', left: '-10000px', top: '0', width: '320px', height: '180px', zIndex: '40', borderRadius: '14px', overflow: 'hidden' });
+    Object.assign(this.#host.style, { position: 'fixed', left: '-10000px', top: '0', width: '356px', height: '200px', zIndex: '40', borderRadius: '14px', overflow: 'hidden' });
     document.body.appendChild(this.#host);
     this.#pollTimer = setInterval(() => this.#poll(), 500);
+    document.addEventListener?.('visibilitychange', this.#refresh);
+    window.addEventListener?.('pageshow', this.#refresh);
   }
 
   #ensure(): Promise<YTPlayer> {
@@ -165,15 +170,7 @@ export class IframePlayer {
                       resolve(player);
                     },
                     onStateChange: (e: { data: number }) => {
-                      if (this.#player !== player || !this.#state.videoId || !this.#current(player)) return;
-                      if (e.data === 1) {
-                        this.#played = this.#state.videoId;
-                        this.#awaitingPlayback = false;
-                      }
-                      if (e.data === 0 && this.#played === this.#state.videoId) {
-                        this.#played = null;
-                        this.#commandListeners.forEach((l) => l('ended'));
-                      }
+                      if (this.#player === player) this.#poll(e.data);
                     },
                     onAutoplayBlocked: () => {
                       if (this.#player !== player || !this.#state.videoId || !this.#current(player) || !this.#awaitingPlayback) return;
@@ -218,33 +215,59 @@ export class IframePlayer {
     return !id || id === this.#state.videoId;
   }
 
-  #poll(): void {
+  #poll(eventState?: number, returning = false): void {
     const p = this.#player;
-    if (this.#destroyed || !p || !this.#state.videoId || typeof p.getPlayerState !== 'function') return;
-    if (this.#state.status === 'error' || !this.#current(p)) return;
-    const raw = p.getPlayerState();
+    if (this.#destroyed || !p || !this.#state.videoId) return;
+    if (this.#state.status === 'error') return;
+    const raw = eventState ?? p.getPlayerState?.();
+    if (raw === undefined) return;
+    const current = this.#current(p);
+    const heard = this.#played === this.#state.videoId;
+    if (returning && heard && (!current || raw === -1 || raw === 5)) {
+      // Safari conservó la página, pero el vídeo dejó de estar disponible
+      // en ella. Conserva su segundo y espera a que vuelvan a pulsar reproducir.
+      this.#reloadOnPlay = true;
+      this.#awaitingPlayback = false;
+      this.#blocked = false;
+      this.#played = null;
+      this.#emit({ status: 'paused', needsTap: undefined });
+      return;
+    }
+    if (!current || (this.#reloadOnPlay && raw !== 1)) return;
     // Bloqueado, el reproductor dice «sin empezar» para siempre: eso no es estar cargando.
     if (this.#blocked && raw !== 1) return;
     this.#blocked = false;
-    if (this.#awaitingPlayback && (raw === -1 || raw === 5) && Date.now() - this.#askedAt > STUCK_MS) return this.#block();
+    if (this.#awaitingPlayback && (raw === -1 || raw === 2 || raw === 5) && Date.now() - this.#askedAt > STUCK_MS) return this.#block();
     let status = STATUS[raw] ?? 'loading';
-    if (status === 'playing') this.#awaitingPlayback = false;
+    if (status === 'playing') {
+      this.#awaitingPlayback = false;
+      this.#played = this.#state.videoId;
+      this.#reloadOnPlay = false;
+    }
     if (this.#awaitingPlayback && status === 'paused') status = 'loading';
-    this.#emit({ status, needsTap: undefined, position: p.getCurrentTime() || 0, duration: p.getDuration() || 0 });
+    const ended = status === 'ended' && this.#played === this.#state.videoId;
+    if (status === 'ended' && !ended) return;
+    if (ended) this.#played = null;
+    const request = this.#request;
+    const position = p.getCurrentTime?.() || 0;
+    this.#emit({ status, needsTap: undefined, position: status === 'loading' && !position ? this.#state.position : position, duration: p.getDuration?.() || 0 });
+    if (ended && request === this.#request) this.#commandListeners.forEach((l) => l('ended'));
   }
 
   async load(videoId: string, options: { autoplay?: boolean; start?: number } = {}): Promise<void> {
     if (this.#destroyed) return;
     const request = ++this.#request;
     this.#played = null;
-    this.#awaitingPlayback = options.autoplay !== false;
+    this.#reloadOnPlay = false;
+    this.#awaitingPlayback = options.autoplay !== false && document.visibilityState !== 'hidden';
     this.#blocked = false;
     this.#askedAt = Date.now();
-    this.#emit({ videoId, status: 'loading', position: 0, duration: 0, error: undefined, needsTap: undefined });
+    this.#emit({ videoId, status: 'loading', position: options.start ?? 0, duration: 0, error: undefined, needsTap: undefined });
     try {
       const p = await this.#ensure();
       if (this.#destroyed || request !== this.#request) return;
       this.#askedAt = Date.now();
+      if (document.visibilityState === 'hidden') this.#awaitingPlayback = false;
       if (this.#awaitingPlayback) p.loadVideoById({ videoId, startSeconds: options.start });
       else p.cueVideoById({ videoId, startSeconds: options.start });
     } catch (error) {
@@ -263,9 +286,18 @@ export class IframePlayer {
     if (p && !this.#destroyed && request === this.#request) action(p);
   }
   async play() {
+    if (document.visibilityState === 'hidden') return;
+    if (this.#reloadOnPlay && this.#state.videoId) {
+      // load ya comunica el fallo a los oyentes.
+      await this.load(this.#state.videoId, { start: this.#state.position }).catch(() => undefined);
+      return;
+    }
     this.#awaitingPlayback = !this.#blocked;
     this.#askedAt = Date.now();
-    await this.#control((p) => p.playVideo());
+    await this.#control((p) => {
+      if (document.visibilityState !== 'hidden') p.playVideo();
+      else this.#awaitingPlayback = false;
+    });
   }
   async pause() {
     this.#awaitingPlayback = false;
@@ -274,6 +306,7 @@ export class IframePlayer {
   async stop() {
     ++this.#request;
     this.#played = null;
+    this.#reloadOnPlay = false;
     this.#awaitingPlayback = false;
     this.#blocked = false;
     this.#player?.stopVideo?.();
@@ -285,13 +318,15 @@ export class IframePlayer {
   async setMuted(muted: boolean) { if (muted) this.#player?.mute?.(); else this.#player?.unMute?.(); this.#emit({ muted }); }
   async setVideoRect(rect: Rect | null) {
     if (rect && rect.width > 40) Object.assign(this.#host.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-    else Object.assign(this.#host.style, { left: '-10000px', width: '320px', height: '180px' });
+    else Object.assign(this.#host.style, { left: '-10000px', width: '356px', height: '200px' });
   }
   onState(listener: (s: PlayerState) => void) { this.#stateListeners.add(listener); return () => this.#stateListeners.delete(listener); }
   onCommand(listener: (c: PlayerCommand) => void) { this.#commandListeners.add(listener); return () => this.#commandListeners.delete(listener); }
 
   destroy(): void {
     this.#destroyed = true;
+    document.removeEventListener?.('visibilitychange', this.#refresh);
+    window.removeEventListener?.('pageshow', this.#refresh);
     ++this.#request;
     this.#cancelReady?.();
     if (this.#pollTimer) {

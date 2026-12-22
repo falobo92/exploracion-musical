@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
+import { ChevronRight, Dices, ExternalLink, GripVertical, ListMusic, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
+import { listeningLinks } from '@/lib/listenOutside';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
 import { isLiked, toggleLike } from '@/lib/likes';
@@ -24,6 +25,7 @@ import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Glow, PlayButton, Progress } from './PlayerBar';
 import { Record, Turntable } from './Record';
 import { Artwork, Button, IconButton, Spinner } from './ui';
+import { HeartButton } from './HeartButton';
 import { PASS_LABEL } from './PassTo';
 import { TrackInfo } from './TrackInfo';
 
@@ -70,7 +72,7 @@ function VideoSlot({ videoId, thumbnail }: { videoId?: string; thumbnail?: strin
   }, [hasTrack, overlays]);
 
   return (
-    <div ref={ref} className="relative aspect-video w-full overflow-hidden rounded-xl bg-sunken">
+    <div ref={ref} className="video-slot relative aspect-video w-full overflow-hidden rounded-xl bg-sunken">
       <Artwork src={thumbnail} videoId={videoId} className="size-full object-cover" />
       {!hasTrack && <div className="absolute inset-0 grid place-items-center text-[13.5px] text-ink-3">Sin vídeo</div>}
     </div>
@@ -166,7 +168,7 @@ function Queue() {
   return (
     <>
       {index > 0 && <Past tracks={queue.slice(0, index)} />}
-      <section aria-label="Cola">
+      <section id="play-queue" tabIndex={-1} aria-label="Cola">
         <div className="flex items-end justify-between gap-2 border-b border-line-2 pb-1.5">
           <div className="min-w-0">
             <div className="kicker">Cola</div>
@@ -224,7 +226,7 @@ function StageFoot({ current, video }: { current: Track; video: boolean }) {
   const kbps = usePlayer((s) => s.state.kbps);
   const needsTap = usePlayer((s) => s.state.needsTap === true);
   return (
-    <div className="mt-2 flex min-h-9 items-center justify-between gap-3 text-[13.5px]">
+    <div className="deck-switch mt-2 flex min-h-9 items-center justify-between gap-3 text-[13.5px]">
       <span className="flex min-w-0 items-center gap-2 text-ink-3" aria-live="polite">
         {waiting && <Spinner size={12} className="text-accent-text" />}
         <span className="truncate">{needsTap ? <span className="text-ink">Toca el vídeo o reproducir para empezar</span> : phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
@@ -251,6 +253,52 @@ function Deck({ current }: { current: Track | null }) {
   return <Turntable src={current?.thumbnail} videoId={current?.videoId} alt={current ? `${current.artist} ${current.title}` : ''} phase={phase} progress={progress} />;
 }
 
+function Transport() {
+  const shuffle = usePlayer((s) => s.shuffle);
+  const repeat = usePlayer((s) => s.repeat);
+  return (
+    <div className="playback flex flex-col items-center">
+      <Progress />
+      <div className="flex w-full max-w-[340px] items-center justify-between">
+        <IconButton label={shuffle ? 'Aleatorio activado' : 'Aleatorio'} active={shuffle} onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle size={18} /></IconButton>
+        <IconButton size="lg" label="Anterior" onClick={() => usePlayer.getState().previous()}>
+          <SkipBack size={23} className="fill-current" />
+        </IconButton>
+        <PlayButton />
+        <IconButton size="lg" label="Siguiente" onClick={() => void usePlayer.getState().next()}>
+          <SkipForward size={23} className="fill-current" />
+        </IconButton>
+        <IconButton label={repeat === 'off' ? 'Repetir' : repeat === 'all' ? 'Repetir todo' : 'Repetir una'} active={repeat !== 'off'} onClick={() => usePlayer.getState().cycleRepeat()}>
+          {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+function ListenOutside({ track }: { track: Track }) {
+  return (
+    <section className="listen-outside" aria-label="Escuchar en otra app">
+      <div className="flex items-center justify-between gap-1">
+        <h4 className="text-[15px] font-semibold">Con la pantalla bloqueada</h4>
+        <button type="button" className="min-h-11 shrink-0 text-[13px] font-medium text-accent-text" onClick={passQueue}>Pasar cola</button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {listeningLinks(track).map(({ label, href }) => (
+          <a key={href} href={href} target="_blank" rel="noopener noreferrer"
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-line-2 px-2 py-1 text-center text-[14px] leading-tight font-medium active:bg-sunken"
+            onClick={() => {
+              if (usePlayer.getState().wants) usePlayer.getState().toggle();
+            }}>
+            {label}<ExternalLink aria-hidden size={14} className="shrink-0 text-ink-3" />
+          </a>
+        ))}
+      </div>
+      <p className="mt-2 text-[13px] leading-snug text-ink-3">Abre la canción en tu app si tu plan lo permite. Atlas conserva tu cola.</p>
+    </section>
+  );
+}
+
 function NowPlaying({ video }: { video: boolean }) {
   const current = usePlayer((s) => s.queue[s.index] ?? null);
   const hasQueue = usePlayer((s) => s.queue.length > 0);
@@ -259,88 +307,88 @@ function NowPlaying({ video }: { video: boolean }) {
   const yt = useAccounts((s) => s.accounts.youtube);
   const liked = useExternal((s) => (current ? isLiked(s.liked, current) : false));
   const isMobile = useIsMobile();
-  const shuffle = usePlayer((s) => s.shuffle);
-  const repeat = usePlayer((s) => s.repeat);
+  const favorite = useLibrary((s) => current ? s.favorites.some((f) => f.id === current.id) : false);
+  const outside = isMobile && !isDesktop;
   const deskOnline = useDesk((s) => s.online);
   const country = current ? countryByCode(countryOfTrack(current, cache)) : undefined;
   const [name, rest] = current ? splitTitle(current.title) : ['', ''];
 
+  const metadata = current && (
+    <>
+      {label && <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-3">Desde: <span className="text-ink-2">{label}</span></div>}
+      <div className="mt-1 text-[13.5px] text-ink-3">
+        {[
+          current.year,
+          current.album,
+          current.bpm ? `${current.bpm} BPM${current.bpmSource === 'ai' ? ' (est.)' : ''}` : undefined,
+          current.views !== undefined ? `${formatViews(current.views)} reproducciones` : undefined,
+          current.audience ? `artista con ${formatAudience(current.audience)}` : undefined,
+        ]
+          .filter(Boolean)
+          .join(', ')}
+      </div>
+      {current.instruments && current.instruments.length > 0 && (
+        <p className="mt-1 text-[13.5px] text-ink-3">{current.instruments.join(', ')} ({current.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</p>
+      )}
+      {current.note && <p className="prose-note mt-3">{current.note}</p>}
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[14px] text-ink-2">
+        {country && (
+          <button
+            type="button"
+            className="link hover:text-ink"
+            onClick={() => {
+              if (window.innerWidth < 1100) useUi.getState().setPanel(null);
+              useUi.getState().openPlace(country.code);
+            }}
+          >
+            {country.name}{current.countryUnchecked ? '?' : ''}
+          </button>
+        )}
+        {yt.connected && current.videoId && (
+          <button
+            type="button"
+            className="link hover:text-ink"
+            aria-pressed={liked}
+            onClick={() => void toggleLike(current)}
+          >
+            {liked ? 'Te gusta' : 'Me gusta'}
+          </button>
+        )}
+        {!outside && <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>}
+        {!isDesktop && !outside && <button type="button" className="link hover:text-ink" onClick={() => passQueue()}>{PASS_LABEL}</button>}
+        {isMobile && hasAccounts && <button type="button" className="link hover:text-ink" onClick={() => void usePlayer.getState().startRadio(current)}>Radio parecida</button>}
+        {deskOnline && <button type="button" className="link hover:text-ink" onClick={() => void playOnDesk()}>Seguir en el computador</button>}
+      </div>
+    </>
+  );
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="now-playing flex flex-col gap-5">
       {/* Con vídeo, el hueco va fijo arriba, fuera de lo que se desplaza. */}
       {!video && (
-        <div>
+        <div className="now-deck">
           <Deck current={current} />
           {current && <StageFoot current={current} video={false} />}
         </div>
       )}
       {current ? (
         <div className={video ? undefined : '-mt-3'}>
-          <h3 className="display line-clamp-3 text-[34px] text-ink" title={current.title}>{name}</h3>
-          {rest && <p className="mt-1.5 line-clamp-2 text-[14px] text-ink-3" title={rest}>{rest}</p>}
-          <div className="mt-1.5 text-[16px] text-ink-2">{current.artist}</div>
-          {label && <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-3">Desde: <span className="text-ink-2">{label}</span></div>}
-          <div className="mt-1 text-[13.5px] text-ink-3">
-            {[
-              current.year,
-              current.album,
-              current.bpm ? `${current.bpm} BPM${current.bpmSource === 'ai' ? ' (est.)' : ''}` : undefined,
-              current.views !== undefined ? `${formatViews(current.views)} reproducciones` : undefined,
-              current.audience ? `artista con ${formatAudience(current.audience)}` : undefined,
-            ]
-              .filter(Boolean)
-              .join(', ')}
-          </div>
-          {current.instruments && current.instruments.length > 0 && (
-            <p className="mt-1 text-[13.5px] text-ink-3">{current.instruments.join(', ')} ({current.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</p>
-          )}
-          {current.note && <p className="prose-note mt-3">{current.note}</p>}
-          <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[14px] text-ink-2">
-            {country && (
-              <button
-                type="button"
-                className="link hover:text-ink"
-                onClick={() => {
-                  if (window.innerWidth < 1100) useUi.getState().setPanel(null);
-                  useUi.getState().openPlace(country.code);
-                }}
-              >
-                {country.name}{current.countryUnchecked ? '?' : ''}
-              </button>
-            )}
-            {yt.connected && current.videoId && (
-              <button
-                type="button"
-                className="link hover:text-ink"
-                aria-pressed={liked}
-                onClick={() => void toggleLike(current)}
-              >
-                {liked ? 'Te gusta' : 'Me gusta'}
-              </button>
-            )}
-            <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>
-            {!isDesktop && <button type="button" className="link hover:text-ink" onClick={() => passQueue()}>{PASS_LABEL}</button>}
-            {isMobile && hasAccounts && <button type="button" className="link hover:text-ink" onClick={() => void usePlayer.getState().startRadio(current)}>Radio parecida</button>}
-            {deskOnline && <button type="button" className="link hover:text-ink" onClick={() => void playOnDesk()}>Seguir en el computador</button>}
-          </div>
-          {isMobile && (
-            <div className="mt-5 flex flex-col items-center gap-3">
-              <Progress />
-              <div className="flex items-center gap-3">
-                <IconButton label={shuffle ? 'Aleatorio activado' : 'Aleatorio'} active={shuffle} onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle size={18} /></IconButton>
-                <IconButton size="lg" label="Anterior" onClick={() => usePlayer.getState().previous()}>
-                  <SkipBack size={20} className="fill-current" />
-                </IconButton>
-                <PlayButton />
-                <IconButton size="lg" label="Siguiente" onClick={() => void usePlayer.getState().next()}>
-                  <SkipForward size={20} className="fill-current" />
-                </IconButton>
-                <IconButton label={repeat === 'off' ? 'Repetir' : repeat === 'all' ? 'Repetir todo' : 'Repetir una'} active={repeat !== 'off'} onClick={() => usePlayer.getState().cycleRepeat()}>
-                  {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
-                </IconButton>
-              </div>
+          <div className={isMobile ? 'song-heading flex items-center gap-2' : undefined}>
+            <div className="min-w-0 flex-1">
+              <h3 className="display line-clamp-3 text-[34px] text-ink" title={current.title}>{name}</h3>
+              {rest && <p className="mt-1.5 line-clamp-2 text-[14px] text-ink-3" title={rest}>{rest}</p>}
+              <div className="mt-1.5 text-[16px] text-ink-2">{current.artist}</div>
             </div>
-          )}
+            {isMobile && <HeartButton key={current.id} track={current} favorite={favorite} size={21} />}
+          </div>
+          {isMobile && <Transport />}
+          {outside && <ListenOutside track={current} />}
+          {isMobile ? (
+            <details key={current.id} className="song-details text-[14px]">
+              <summary className="cursor-pointer py-3 font-medium text-ink-2">Detalles de la canción</summary>
+              {metadata}
+            </details>
+          ) : metadata}
         </div>
       ) : (
         <div>
@@ -400,12 +448,13 @@ export function SidePanel({ floating }: { floating: boolean }) {
       <aside
         ref={aside}
         data-slide
+        data-video={panel === 'now' && video || undefined}
         aria-label="Reproduciendo"
         className="absolute inset-0 z-40 flex min-h-0 animate-slide-in flex-col bg-surface shadow-float md:top-[72px] md:right-7 md:left-auto md:w-[388px] md:rounded-2xl md:border md:border-line"
         style={{ bottom: mobile ? 0 : hasPlayer ? 112 : 28 }}
       >
         <Glow src={current?.thumbnail} videoId={current?.videoId} at="460px 340px at 50% 90px" />
-        <div className="relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
+        <div className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
           <div role="tablist" onKeyDown={choiceKeys} aria-label="Panel" className="flex min-w-0 gap-5">
             {(
               [
@@ -421,19 +470,30 @@ export function SidePanel({ floating }: { floating: boolean }) {
                 aria-controls={panel === id ? 'side-content' : undefined}
                 aria-selected={panel === id}
                 tabIndex={panel === id ? 0 : -1}
-                onClick={() => (id === 'info' ? useUi.getState().showInfo(useUi.getState().infoTrack) : useUi.getState().setPanel('now'))}
+                onClick={() => {
+                  if (panel === id) document.getElementById('side-content')?.scrollTo({ top: 0 });
+                  else if (id === 'info') useUi.getState().showInfo(useUi.getState().infoTrack);
+                  else useUi.getState().setPanel('now');
+                }}
                 className={cx('h-9 text-[15.5px] transition-colors', panel === id ? 'font-[580] text-ink' : 'text-ink-3 hover:text-ink')}
               >
-                {label}
+                {mobile && id === 'info' ? 'Información' : label}
               </button>
             ))}
           </div>
-          <IconButton label="Cerrar (Esc)" onClick={() => useUi.getState().setPanel(null)}>
+          {mobile && panel === 'now' && hasPlayer && (
+            <button type="button" className="jump-queue flex min-h-11 items-center gap-1.5 text-sm font-medium text-ink-2" onClick={() => {
+              const queue = document.getElementById('play-queue');
+              queue?.focus({ preventScroll: true });
+              queue?.scrollIntoView({ block: 'start' });
+            }}><ListMusic size={18} aria-hidden />Cola</button>
+          )}
+          <IconButton label={mobile ? 'Cerrar reproductor' : 'Cerrar (Esc)'} onClick={() => useUi.getState().setPanel(null)}>
             <X size={18} />
           </IconButton>
         </div>
         {panel === 'now' && video && current && (
-          <div className="relative shrink-0 px-5 pt-2">
+          <div className="now-video relative shrink-0 px-5 pt-2">
             <VideoSlot videoId={current.videoId} thumbnail={current.thumbnail} />
             <StageFoot current={current} video />
           </div>

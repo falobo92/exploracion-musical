@@ -14,8 +14,7 @@ import { useExternal } from '@/stores/external';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { useListening } from '@/hooks/useAtlas';
-import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
-import { phoneGlobe } from '@/lib/atlasLayout';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Sleeve } from '@/components/Record';
 import { Button, IconButton, Spinner } from '@/components/ui';
 
@@ -216,7 +215,6 @@ export function ProfileView() {
   const destinations = useMemo(() => nextDestinations(stats, 3, seeded(seed)), [stats, seed]);
   const continents = cov.byContinent.filter((c) => c.heard > 0).length;
   const mobile = useIsMobile();
-  const { height } = useWindowSize();
   const tracks = useMemo(() => [...input.favorites, ...input.history.map((h) => h.track), ...input.saved.flatMap((s) => s.tracks)], [input]);
   const covers = useCovers(tracks);
 
@@ -233,10 +231,9 @@ export function ProfileView() {
     <section
       aria-label="Lo que escucho"
       className={cx('pointer-events-none flex h-full flex-col', !mobile && 'w-[calc(var(--column)+48px)]')}
-      style={mobile ? { paddingTop: phoneGlobe(height, false) - 72 } : undefined}
     >
       <div data-scroll
-        className={cx('fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto pb-12', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}>
+        className={cx('phone-profile fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto pb-12', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}>
         <h1 className="display text-[clamp(38px,4vw,64px)] text-ink">{cov.heard ? `Has escuchado ${plural(cov.heard, 'país', 'países')}` : 'Tu mapa musical'}</h1>
         <p className="mt-4 text-[15.5px] text-ink-2">
           {cov.heard

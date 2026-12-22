@@ -19,12 +19,12 @@ import { removeItem, TrackList } from '@/components/tracks';
 import { Record, Sleeve } from '@/components/Record';
 import { DiscoveryArt, type Mix } from '@/components/atlas/DiscoveryArt';
 import { PASS_LABEL } from '@/components/PassTo';
-import { Button, EmptyState, IconButton, PageTitle, Spinner } from '@/components/ui';
+import { Button, EmptyState, IconButton, Spinner } from '@/components/ui';
 
 /** Desde un cajón vacío: buscar, o dejar que salga cualquier cosa. */
 function ExploreButtons() {
   return (
-    <div className="flex flex-wrap gap-2.5">
+    <div className="flex flex-wrap gap-2.5 max-md:[&>button]:min-h-11">
       <Button variant="primary" onClick={() => {
         useUi.getState().setView('explore');
         useUi.getState().setPane('places');
@@ -48,12 +48,12 @@ const collection = (mix: Mix) => <div className="w-36 [transform:rotate(-6deg)]"
 function ListHeader({ title, subtitle, tracks, label, children }: { title: string; subtitle?: string; tracks: Track[]; label: string; children?: React.ReactNode }) {
   const player = usePlayer.getState();
   return (
-    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3 max-md:gap-2">
       <div className="min-w-0">
         <h2 className="kicker text-[15px]">{title}</h2>
         {subtitle && <p className="num text-[13.5px] text-ink-3">{subtitle}</p>}
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-2 max-md:[&>button]:min-h-11 max-md:[&>button[aria-label]]:min-w-11">
         {children}
         {!isDesktop && (
           <IconButton size="sm" label={PASS_LABEL} disabled={!tracks.length} onClick={() => useUi.getState().openDialog('pass', label, tracks)}>
@@ -112,7 +112,7 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
     useUi.getState().setView('explore');
   };
   return (
-    <div className="group flex items-center gap-2 border-b border-line py-3 sm:gap-4">
+    <div className="group flex flex-wrap items-center gap-2 border-b border-line py-3 sm:gap-4 max-md:[&>div:last-child>button]:size-11">
       <button type="button" onClick={open} className="fan mr-3 size-11 sm:mr-10 sm:size-14" aria-label={`Abrir ${entry.name}`}>
         {entry.tracks.slice(0, 3).map((t) => <Sleeve key={t.id} src={t.thumbnail} videoId={t.videoId} alt={`${t.artist} ${t.title}`} />)}
       </button>
@@ -128,7 +128,7 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
               if (e.key === 'Enter') commit();
               if (e.key === 'Escape') setEditing(false);
             }}
-            className="w-full rounded-md border border-ink bg-surface px-2 py-0.5 text-[15px] text-ink outline-none"
+            className="w-full rounded-md border border-ink bg-surface px-2 py-0.5 text-[15px] text-ink outline-none max-md:text-[16px]"
           />
         ) : (
           <button type="button" onClick={open} className="display block max-w-full truncate pb-0.5 text-left text-[18px] text-ink hover:underline sm:text-[23px]">
@@ -215,9 +215,9 @@ function History() {
   const [part, setPart] = useState<'heard' | 'searches'>(!heard && searches ? 'searches' : 'heard');
   return (
     <>
-      <div role="group" aria-label="Qué historial ver" className="mb-5 flex gap-1.5">
+      <div role="group" aria-label="Qué historial ver" className="mb-5 flex flex-wrap gap-1.5">
         {([['heard', 'Canciones escuchadas', heard], ['searches', 'Búsquedas', searches]] as const).map(([id, label, count]) => (
-          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-9 rounded-full border px-3.5 text-[14px] transition-colors', part === id ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
+          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-9 rounded-full border px-3.5 text-[14px] transition-colors max-md:h-11', part === id ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
             {label} <span className="num opacity-60">{count}</span>
           </button>
         ))}
@@ -273,7 +273,7 @@ function Searches() {
                   </span>
                 </button>
                 <span className="num shrink-0 text-[13px] text-ink-3">{new Date(s.at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
-                <IconButton size="sm" label={`Olvidar «${s.title}»`} onClick={() => forget(s)}><X size={14} /></IconButton>
+                <IconButton size="sm" className="max-md:size-11" label={`Olvidar «${s.title}»`} onClick={() => forget(s)}><X size={14} /></IconButton>
               </li>
             ))}
           </ul>
@@ -503,7 +503,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
         </div>
       )}
       {/* El disco asoma poco: que no pise la carpeta de al lado. */}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-7 gap-y-7 [--peek:15%]">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-7 gap-y-7 [--peek:15%] max-md:grid-cols-2 max-md:gap-4">
         {cards.map((c) => (
           <button key={c.key} type="button" onClick={c.onOpen} className="group flex flex-col gap-2.5 text-left">
             <Record src={c.thumb} alt={c.title} blank={c.thumb ? undefined : <Heart size={26} aria-hidden />} />
@@ -532,10 +532,12 @@ export function LibraryView() {
     { id: 'spotify', label: 'Spotify' },
   ];
   return (
-    <div data-scroll className="lamp h-full overflow-y-auto [container:library/size]">
-      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9">
-        <PageTitle title="Biblioteca" />
-        <div role="tablist" onKeyDown={choiceKeys} aria-label="Biblioteca" className="flex flex-wrap gap-x-2 gap-y-1 border-b border-line pb-3">
+    <div data-scroll className="lamp h-full min-h-0 overflow-y-auto overscroll-y-contain [container:library/size]">
+      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
+        <header className="pb-6 max-md:pb-3">
+          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[30px]">Biblioteca</h1>
+        </header>
+        <div role="tablist" onKeyDown={choiceKeys} aria-label="Biblioteca" className="flex flex-wrap gap-x-2 gap-y-1 border-b border-line pb-3 max-md:grid max-md:grid-cols-6 max-md:gap-1.5 max-md:pb-2">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -546,14 +548,14 @@ export function LibraryView() {
               aria-selected={tab === t.id}
               tabIndex={tab === t.id ? 0 : -1}
               onClick={() => setTab(t.id)}
-              className={cx('inline-flex h-10 shrink-0 items-center rounded-full px-3 text-[14px] tracking-[-0.01em] transition-colors md:px-4 md:text-[15px]', tab === t.id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink')}
+              className={cx('inline-flex h-10 shrink-0 items-center rounded-full px-3 text-[14px] tracking-[-0.01em] transition-colors md:px-4 md:text-[15px] max-md:col-span-2 max-md:justify-center max-md:h-11 max-md:px-1.5 max-md:nth-[4]:col-span-3 max-md:last:col-span-3', tab === t.id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink')}
             >
               {t.label}
-              {t.count ? <span className="num ml-2 text-[14px] font-normal text-ink-3">{t.count}</span> : null}
+              {t.count ? <span className="num ml-2 text-[14px] font-normal text-ink-3 max-md:ml-1 max-md:text-[12px]">{t.count}</span> : null}
             </button>
           ))}
         </div>
-        <div role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`} className="mt-6 animate-fade" key={tab}>
+        <div role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`} className="mt-6 animate-fade max-md:mt-4" key={tab}>
           {tab === 'favorites' && <Favorites />}
           {tab === 'saved' && <Saved />}
           {tab === 'history' && <History />}

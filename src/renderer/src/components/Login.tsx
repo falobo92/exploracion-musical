@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { ApiError } from '@/platform/api';
 import { isTouch } from '@/platform/device';
@@ -45,10 +45,12 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
   const secret = useRef<HTMLInputElement>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     if (!user.trim() || !password) {
       setError('Escribe tu usuario y tu contraseña.');
       return;
@@ -74,17 +76,31 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
         <div className="access-fields" data-wrong={error ? '' : undefined}>
           <label>
             <span>Usuario</span>
-            <input value={user} onChange={(e) => setUser(e.target.value)} autoFocus={!isTouch} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next" />
+            <input
+              name="username" value={user} onChange={(e) => setUser(e.target.value)}
+              autoFocus={!isTouch} autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              enterKeyHint="next" aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+              onKeyDown={(e) => {
+                if (isTouch && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  secret.current?.focus();
+                }
+              }}
+            />
           </label>
           <label>
             <span>Contraseña</span>
-            <input ref={secret} value={password} onChange={(e) => setPassword(e.target.value)} type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="pr-13!" />
+            <input
+              ref={secret} name="password" value={password} onChange={(e) => setPassword(e.target.value)}
+              type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              enterKeyHint="go" className="pr-13!" aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+            />
           </label>
           <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? 'Ocultar contraseña' : 'Mostrar contraseña'}>
             {show ? <EyeOff size={18} /> : <Eye size={18} />}
           </button>
         </div>
-        <p role="alert" className="text-[14px] leading-relaxed text-danger not-empty:mt-3">{error}</p>
+        <p id={errorId} role="alert" className="text-[14px] leading-relaxed text-danger not-empty:mt-3">{error}</p>
         <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-4 h-12! w-full">
           {busy ? <Spinner size={16} className="text-accent-ink" /> : 'Entrar'}
         </Button>

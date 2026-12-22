@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { isTouch } from '@/platform/device';
 
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
@@ -13,7 +14,10 @@ export function useMediaQuery(query: string): boolean {
 }
 
 /** Pantallas de teléfono: navegación inferior, hojas a pantalla completa. */
-export const useIsMobile = () => useMediaQuery('(max-width: 767px)');
+export const PHONE_QUERY = isTouch
+  ? '(max-width: 767px), (max-width: 960px) and (max-height: 500px)'
+  : '(max-width: 767px)';
+export const useIsMobile = () => useMediaQuery(PHONE_QUERY);
 
 const onResize = (notify: () => void) => {
   window.addEventListener('resize', notify);

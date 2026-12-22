@@ -141,7 +141,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
           />
           {query && <button type="button" aria-label="Borrar" onClick={() => setQuery('')} className="grid size-8 place-items-center text-ink-3 hover:text-ink"><X size={15} /></button>}
         </div>
-        <div role="group" aria-label={except ? 'Países que no quieres' : 'Países que quieres'} className="min-h-24 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 py-2 md:max-h-[336px]">
+        <div role="group" aria-label={except ? 'Países que no quieres' : 'Países que quieres'} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 py-2 md:max-h-[336px]">
           {matches ? (
             <>
               {matches.zones.map((z) => <Row key={z.label} name={z.label} state={stateOf(z.codes)} except={except} onToggle={() => toggle(z.codes)} hint={`${z.codes.length} países`} />)}
@@ -175,7 +175,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
           <span className="line-clamp-2">{summary}</span>
           {codes.size > 0 && <button type="button" className="link text-[13px] text-ink-3 hover:text-ink" onClick={() => setCodes(new Set())}>Quitar todo</button>}
         </p>
-        <Button variant="primary" size="sm" disabled={(everything && except) || (!commitOnClose && !filter)} onClick={done}>{action}</Button>
+        <Button variant="primary" size="sm" className="max-md:min-h-11 max-md:px-5" disabled={(everything && except) || (!commitOnClose && !filter)} onClick={done}>{action}</Button>
       </div>
     </Floating>
   );

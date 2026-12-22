@@ -173,7 +173,7 @@ Claude, ChatGPT o Gemini (instala antes su herramienta, ver la tabla de arriba).
 ## En el iPhone
 
 Se abre en Safari la web de Vercel y queda en la pantalla de inicio. Si tu computador está encendido y unido a la web (*Ajustes › Teléfono*), el
-teléfono usa también tus IA, los discos de Discogs y tus cuentas de música. Para la pantalla apagada, pasa la lista a YouTube Music o Spotify.
+teléfono usa también tus IA, los discos de Discogs y tus cuentas de música. Para bloquear la pantalla, abre la canción en YouTube Music o Spotify desde *Suena ahora*. También puedes pasar la cola. La reproducción en segundo plano depende de la otra app y de tu plan.
 [Guía paso a paso](docs/iphone.md).
 
 ## Uso (desarrollo)

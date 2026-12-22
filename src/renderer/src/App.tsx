@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNo
 import { AuthChecking, LoginScreen } from '@/components/Login';
 import { bridge } from '@/platform/bridge';
 import { useAuth } from '@/stores/auth';
+import { useViewport } from './hooks/useViewport';
 import { useSettings } from '@/stores/settings';
 
 const PairScreen = lazy(() => import('@/components/DeskSettings').then((m) => ({ default: m.PairScreen })));
@@ -21,6 +22,7 @@ function DeskGate({ children }: { children: ReactNode }) {
 
 /** En la web, nada se muestra (ni se pide al servidor) sin iniciar sesión. */
 export function App() {
+  useViewport();
   const status = useAuth((s) => s.status);
   const theme = useSettings((s) => s.theme);
   useEffect(() => {

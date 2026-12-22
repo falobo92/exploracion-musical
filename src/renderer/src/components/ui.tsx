@@ -1,9 +1,10 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { normalize } from '@shared/text';
 import { coverSources } from '@/lib/cover';
 import { cx } from '@/lib/cx';
+import { PHONE_QUERY } from '@/hooks/useMediaQuery';
 import { useUi } from '@/stores/ui';
 
 /* ─────────────── Botones ─────────────── */
@@ -201,7 +202,7 @@ interface FloatingProps {
 }
 
 /** Lo que ocupa la muesca o la barra de inicio del teléfono, en píxeles. */
-const safeInset = (side: 'top' | 'bottom') => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--safe-${side}`)) || 0;
+const safeInset = (side: 'top' | 'bottom' | 'left' | 'right') => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--safe-${side}`)) || 0;
 
 /** Los paneles abiertos, del primero al último: un selector dentro de otro panel no lo cierra. */
 const layers: HTMLElement[] = [];
@@ -214,30 +215,38 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
 
   useLayoutEffect(() => {
     if (!open || !anchor) return;
+    const viewport = window.visualViewport;
     const place = () => {
+      const mobile = window.matchMedia(PHONE_QUERY).matches;
+      const offset = mobile ? viewport?.offsetTop ?? 0 : 0;
+      const topEdge = offset + Math.max(8, safeInset('top'));
+      const bottomEdge = offset + (mobile && viewport ? viewport.height : window.innerHeight) - Math.max(8, safeInset('bottom'));
       // En el teléfono los filtros necesitan toda la altura, incluso si el buscador está en el centro.
-      if (focusInside && window.innerWidth < 768) {
+      if (focusInside && mobile) {
         const left = Math.max(8, (window.innerWidth - (width ?? 416)) / 2);
-        const bottom = Math.max(8, safeInset('bottom'));
-        setPos({ top: window.innerHeight - bottom, left, maxHeight: window.innerHeight - bottom - Math.max(8, safeInset('top')), up: true });
+        setPos({ top: bottomEdge, left, maxHeight: Math.max(0, bottomEdge - topEdge), up: true });
         return;
       }
       const r = anchor.getBoundingClientRect();
       const w = width ?? ref.current?.offsetWidth ?? 220;
       const h = ref.current?.offsetHeight ?? 260;
-      const below = window.innerHeight - r.bottom - 12;
-      const above = r.top - 12;
+      const below = bottomEdge - r.bottom - 6;
+      const above = r.top - topEdge - 6;
       const up = below < Math.min(h, 320) && above > below;
       let left = align === 'end' ? r.right - w : r.left;
-      left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+      left = Math.max(8 + safeInset('left'), Math.min(left, window.innerWidth - w - 8 - safeInset('right')));
       setPos({ top: up ? r.top - 6 : r.bottom + 6, left, maxHeight: Math.max(160, up ? above : below), up });
     };
     place();
     window.addEventListener('resize', place);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
     const scroller = anchor.closest('[data-scroll]');
     scroller?.addEventListener('scroll', place);
     return () => {
       window.removeEventListener('resize', place);
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
       scroller?.removeEventListener('scroll', place);
     };
   }, [open, anchor, align, width, focusInside]);
@@ -567,7 +576,8 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
       }
       // El tabulador da la vuelta dentro del diálogo.
       if (e.key === 'Tab' && dialog.current) {
-        const all = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])')];
+        const all = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])')]
+          .filter((element) => element.getClientRects().length > 0);
         const edge = e.shiftKey ? all[0] : all[all.length - 1];
         const at = document.activeElement;
         if (!all.length || at === edge || at === dialog.current || !dialog.current.contains(at)) {
@@ -582,7 +592,7 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-black/45 sm:place-items-center"
+      className="modal-layer fixed inset-x-0 top-0 z-50 grid h-[var(--app-height,100dvh)] animate-fade place-items-end bg-black/45 sm:inset-0 sm:h-auto sm:place-items-center max-sm:pl-[var(--safe-left,0px)] max-sm:pr-[var(--safe-right,0px)]"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
@@ -591,11 +601,16 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
         role="dialog"
         aria-modal
         aria-label={title}
-        className="max-h-[calc(95dvh-var(--safe-top))] w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:rounded-2xl sm:p-7 max-sm:pb-[max(20px,var(--safe-bottom))]"
+        className="w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:max-h-[calc(95dvh-var(--safe-top))] sm:rounded-2xl sm:p-7 max-sm:flex max-sm:max-h-[min(95dvh,calc(var(--app-height,100dvh)-var(--safe-top,0px)))] max-sm:min-h-0 max-sm:flex-col max-sm:overflow-hidden max-sm:pt-3 max-sm:pb-[max(16px,var(--safe-bottom,0px))]"
         style={{ maxWidth: width }}
       >
-        <h2 className="title mb-4 text-[26px] text-ink">{title}</h2>
-        {children}
+        <div className="mb-4 max-sm:mb-2 max-sm:flex max-sm:shrink-0 max-sm:items-center max-sm:justify-between max-sm:gap-2">
+          <h2 className="title text-[26px] text-ink">{title}</h2>
+          <IconButton label="Cerrar" size="lg" className="sm:hidden" onClick={onClose}><X size={20} /></IconButton>
+        </div>
+        <div className="max-sm:min-h-0 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:[&_input]:text-base! max-sm:[&_textarea]:text-base! max-sm:[&_select]:text-base! max-sm:[&_button]:min-h-11">
+          {children}
+        </div>
       </div>
     </div>,
     document.body,

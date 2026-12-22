@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { CrateInfo } from '@shared/crates';
-import { Check, Copy, Lock, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, Copy, Lock, RefreshCw } from 'lucide-react';
 import { SPOTIFY_PKCE_REDIRECT_URI, isValidSpotifyClientId } from '@shared/spotifyPkce';
 import { isCli, lockedOn } from '@shared/aiDevices';
 import type { AccountStatus, AiProviderId, AiProviderStatus, ServiceId } from '@shared/types';
@@ -13,7 +13,7 @@ import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type SettingsSection } from '@/stores/ui';
 import { useUpdates } from '@/stores/updates';
-import { Button, IconButton, Kbd, PageTitle, Spinner, Toggle } from '@/components/ui';
+import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
 import { AiBench } from '@/components/AiBench';
@@ -52,15 +52,15 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
 
 function Section({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="min-w-0 border-t border-line pt-8 first:border-0 first:pt-0">
+    <section className="min-w-0 border-t border-line pt-8 first:border-0 first:pt-0 max-md:pt-5">
       <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="display text-[32px] text-ink">{title}</h2>
-          {description && <p className="mt-2.5 max-w-[560px] text-[15px] leading-relaxed text-ink-2">{description}</p>}
+        <div className="min-w-0">
+          <h2 className="display text-[32px] text-ink max-md:text-[25px]">{title}</h2>
+          {description && <p className="mt-2.5 max-w-[560px] text-[15px] leading-relaxed text-ink-2 max-md:mt-1.5">{description}</p>}
         </div>
         {aside}
       </div>
-      <div className="mt-4">{children}</div>
+      <div className="mt-4 min-w-0 max-md:mt-3">{children}</div>
     </section>
   );
 }
@@ -137,7 +137,7 @@ function Radio({ on, label, disabled, onSelect }: { on: boolean; label: string; 
       aria-label={label}
       disabled={disabled}
       onClick={onSelect}
-      className={cx("relative mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-[7px] after:content-[''] disabled:opacity-30", on ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
+      className={cx("relative mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-[7px] after:content-[''] disabled:opacity-30 max-md:after:-inset-[12px]", on ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
     >
       {on && <span className="size-2.5 rounded-full bg-ink" />}
     </button>
@@ -521,9 +521,9 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
   };
   return (
     <div className="border-b border-line py-3.5 last:border-0">
-      <div className="flex items-center gap-4">
+      <div className="flex items-center gap-4 max-md:flex-wrap max-md:gap-2">
         {account.avatar && <img src={account.avatar} alt="" className="size-9 shrink-0 rounded-full object-cover max-sm:hidden" />}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 max-md:basis-full">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[15px] font-semibold text-ink">{name}</span>
             <span className="flex min-w-0 items-center gap-1.5 text-[14px] text-ink-3">
@@ -660,9 +660,11 @@ export function SettingsView() {
   ];
 
   return (
-    <div data-scroll ref={scroll} className="lamp @container h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9">
-        <PageTitle title="Ajustes">
+    <div data-scroll ref={scroll} className="lamp @container h-full min-h-0 overflow-y-auto overscroll-y-contain">
+      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
+        <header className="flex flex-wrap items-end justify-between gap-4 pb-6 max-md:items-center max-md:gap-2 max-md:pb-2">
+          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[30px]">Ajustes</h1>
+          <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Tema de apariencia" className="flex rounded-full border border-line bg-surface p-1">
             {themeOptions.map(({ id, label }) => {
               const active = theme === id;
@@ -674,24 +676,28 @@ export function SettingsView() {
                   aria-checked={active}
                   tabIndex={active ? 0 : -1}
                   onClick={() => useSettings.getState().set({ theme: id })}
-                  className={cx('h-9 rounded-full px-4 text-[14px] transition-colors', active ? 'bg-ink font-semibold text-paper' : 'text-ink-2 hover:text-ink')}
+                  className={cx('h-9 rounded-full px-4 text-[14px] transition-colors max-md:h-11 max-md:px-2.5', active ? 'bg-ink font-semibold text-paper' : 'text-ink-2 hover:text-ink')}
                 >
                   {label}
                 </button>
               );
             })}
           </div>
-        </PageTitle>
-        <div className="grid grid-cols-1 items-start gap-4 md:mt-4 md:gap-6 @min-[800px]:grid-cols-[230px_minmax(0,780px)] @min-[800px]:gap-16">
+          </div>
+        </header>
+        <div className="grid grid-cols-1 items-start gap-4 md:mt-4 md:gap-6 @min-[800px]:grid-cols-[230px_minmax(0,780px)] @min-[800px]:gap-16 max-md:gap-2">
           <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-4 @min-[800px]:bg-transparent @min-[800px]:py-0">
-            <select
-              className="h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-[15px] @min-[800px]:hidden"
-              aria-label="Sección de ajustes"
-              value={section}
-              onChange={(e) => useUi.getState().showSettings(e.target.value as SettingsSection)}
-            >
-              {SETTINGS_SECTIONS.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
-            </select>
+            <div className="relative @min-[800px]:hidden">
+              <select
+                className="h-11 w-full appearance-none rounded-xl border border-line-2 bg-surface pr-10 pl-3.5 text-[16px] font-medium"
+                aria-label="Sección de ajustes"
+                value={section}
+                onChange={(e) => useUi.getState().showSettings(e.target.value as SettingsSection)}
+              >
+                {SETTINGS_SECTIONS.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+              </select>
+              <ChevronDown size={17} aria-hidden className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-2" />
+            </div>
             <div className="hidden flex-col @min-[800px]:flex">
               {SETTINGS_SECTIONS.map(({ id, title }) => (
                 <button
@@ -709,7 +715,7 @@ export function SettingsView() {
               ))}
             </div>
           </nav>
-          <div className="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-8">
+          <div className="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-8 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:[&_input]:text-[16px] max-md:[&_select]:text-[16px] max-md:[&_textarea]:text-[16px]">
             {/* Lo que consulta datos al montarse (IA, uso, caché, acceso) se monta solo al verlo. */}
             {!hasAccounts && section === 'access' && (
               <div>

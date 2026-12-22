@@ -491,8 +491,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     ];
     if (p.mapHeight) {
       const mid = (p.inset.top + p.mapHeight) / 2;
-      blocked.push([0, mid - 46, 56, mid + 46], [width - 56, mid - 46, width, mid + 46]);
-      if (p.sounding) blocked.push([width / 2 - 28, height - 49, width / 2 + 28, height]);
+      // El botón de seguimiento completa la columna derecha de controles.
+      const reach = p.sounding || p.following ? 70 : 46;
+      blocked.push([0, mid - 46, 58, mid + 46], [width - 58, mid - reach, width, mid + reach]);
     } else {
       const right = width - p.inset.right;
       blocked.push([right - 80, height - p.inset.bottom - 194, width, height]);
