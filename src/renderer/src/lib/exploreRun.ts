@@ -54,6 +54,8 @@ export interface ExploreNote {
   forYou?: boolean;
   /** La escena la eligió tu IA al azar. */
   surprise?: boolean;
+  /** Es un recorrido por los músicos de una ciudad (su nombre en el catálogo). */
+  city?: { code: string; name: string };
 }
 
 export interface ExploreHooks {

@@ -21,6 +21,9 @@ import { usePlayer } from '@/stores/player';
 import { setAiChoice, useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { AiLine } from '@/components/atlas/AiLine';
+import { placesOf, tracksIn, useCityOf, type ResultPlace } from '@/hooks/useSpots';
+import { listenToCity } from '@/lib/cityMusic';
+import { useLibrary } from '@/stores/library';
 import { TrackList, byTrust, type Asked } from '@/components/tracks';
 import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
 
@@ -128,6 +131,33 @@ function Method({ note }: { note: ExploreNote }) {
   );
 }
 
+/** De dónde son las canciones: el mismo reparto que se ve en el globo, para quedarse con un lugar. */
+function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: number; chosen: string | null }) {
+  const [more, setMore] = useState(false);
+  if (places.length < 2) return null;
+  const shown = more ? places : places.slice(0, 7);
+  const chip = (id: string | null, name: string, count: number) => (
+    <button
+      key={id ?? 'todo'}
+      type="button"
+      aria-pressed={chosen === id}
+      onClick={() => useUi.getState().setResultPlace(chosen === id ? null : id)}
+      onPointerEnter={() => id && useUi.getState().setHoverPlace(id.split('|')[0])}
+      onPointerLeave={() => useUi.getState().setHoverPlace(null)}
+      className={cx('flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[14px] transition-colors', chosen === id ? 'border-ink bg-ink font-medium text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}
+    >
+      {name}<span className="num opacity-65">{count}</span>
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Ver solo las canciones de un lugar" className="mt-5 flex flex-wrap gap-1.5">
+      {chip(null, 'Todo', all)}
+      {shown.map((p) => chip(p.id, p.name, p.tracks.length))}
+      {places.length > shown.length && <button type="button" className="h-9 px-2 text-[14px] text-ink-3 hover:text-ink" onClick={() => setMore(true)}>{places.length - shown.length} más</button>}
+    </div>
+  );
+}
+
 export function Results() {
   const results = useExplore((s) => s.results);
   const note = useExplore((s) => s.note);
@@ -144,7 +174,11 @@ export function Results() {
   const [menu, setMenu] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   useEffect(() => setSort('relevance'), [note?.title]);
-  const displayed = useMemo(() => sortTracks(results, sort), [results, sort]);
+  const cityOf = useCityOf(results);
+  const cache = useLibrary((s) => s.artistCountry);
+  const only = useUi((s) => s.resultPlace);
+  const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
+  const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
   const asked = useMemo<Asked>(
     () => ({ strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, popularity }),
     [note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, popularity],
@@ -153,6 +187,7 @@ export function Results() {
   const sorts = useMemo(() => TRACK_SORT_OPTIONS.filter((o) => !o.value.startsWith('bpm') || results.filter((t) => t.bpm).length >= 3), [results]);
   const repeat = () => {
     const store = useExplore.getState();
+    if (note?.city) return void listenToCity(note.city.code, note.city.name, false);
     return void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
   };
   const places = (note?.countries ?? []).map((c) => countryByCode(c)).filter((c) => c !== undefined);
@@ -201,7 +236,7 @@ export function Results() {
           <div className="mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
             <Button size="lg" onClick={() => useUi.getState().openDialog('save', title, displayed)}>Guardar</Button>
-            {!running && (note?.forYou || note?.novelty || canRepeat) && (
+            {!running && (note?.forYou || note?.novelty || note?.city || canRepeat) && (
               <IconButton label={again} onClick={repeat}><RefreshCw size={17} /></IconButton>
             )}
             <IconButton ref={more} label="Ordenar y exportar" active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
@@ -211,6 +246,7 @@ export function Results() {
             ]} />
           </div>
           {story}
+          <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
           <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" />
           {places.length > 0 && !region && (
             <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">
@@ -235,7 +271,7 @@ export function Results() {
           <p>{error || (status === 'error' ? 'La búsqueda no terminó.' : 'Prueba con menos palabras o cambia los filtros.')}</p>
           <div className="mt-5 flex flex-wrap gap-2">
             {status === 'error' ? (
-              <Button variant="primary" onClick={() => void (personal ? useExplore.getState().forYou() : useExplore.getState().run())}>Reintentar</Button>
+              <Button variant="primary" onClick={() => void (note?.city ? listenToCity(note.city.code, note.city.name) : personal ? useExplore.getState().forYou() : useExplore.getState().run())}>Reintentar</Button>
             ) : personal ? (
               <Button variant="primary" onClick={() => void useExplore.getState().discoverNew()}>Descubrir un país nuevo</Button>
             ) : popularity !== 'any' ? (

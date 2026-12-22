@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { goAhead, goBack, startTrail } from '@/lib/trail';
 import { arrowVolume } from '@/lib/volume';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
@@ -39,7 +40,11 @@ export function useShortcuts() {
         focusSearch(true);
         return;
       }
-      if (typing(e.target) || e.altKey) return;
+      if (typing(e.target)) return;
+      if (e.altKey) {
+        if (!mod && (e.key === 'ArrowLeft' ? goBack() : e.key === 'ArrowRight' && goAhead())) e.preventDefault();
+        return;
+      }
       if (e.key.startsWith('Arrow') && (e.target as HTMLElement | null)?.closest?.('[data-globe]')) return;
       // Deja que los botones y filas enfocados respondan a Espacio/Enter.
       const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, [role="row"], a, summary');
@@ -72,6 +77,7 @@ export function useShortcuts() {
         case 'Escape':
           if (ui.panel) ui.setPanel(null);
           else if (ui.view === 'explore' && ui.pane === 'places') ui.mapUp();
+          else if (ui.view === 'explore' && ui.resultPlace) ui.setResultPlace(null);
           break;
         case '/':
           e.preventDefault();
@@ -81,6 +87,7 @@ export function useShortcuts() {
           if (mod) return;
           const key = e.key.toLowerCase();
           if (key === 'm') player.toggleMute();
+          else if (key === 'g') ui.showSounding();
           else if (key === 'l' && current) {
             const added = useLibrary.getState().toggleFavorite(current);
             ui.toast(added ? `“${current.title}” en favoritas` : 'Quitada de favoritas', 'success');
@@ -95,7 +102,18 @@ export function useShortcuts() {
         }
       }
     };
+    // Los botones laterales del ratón, como en un navegador.
+    const onMouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      if (!useUi.getState().dialog && (e.button === 3 ? goBack() : goAhead())) e.preventDefault();
+    };
+    const stopTrail = startTrail();
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('mouseup', onMouse);
+    return () => {
+      stopTrail();
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mouseup', onMouse);
+    };
   }, []);
 }

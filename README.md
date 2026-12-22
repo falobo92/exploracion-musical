@@ -119,7 +119,7 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
   prepara en segundo plano lo que dejas marcado o bajo el cursor.
 - **Biblioteca**: favoritas, exploraciones guardadas, historial, tus listas de YouTube Music y Spotify.
 - **Guardar** en la app, como lista privada de YouTube Music o como lista de Spotify. **Exportar** a texto, CSV, JSON o M3U.
-- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita (lista completa en Ajustes).
+- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita, `G` ir en el globo a donde suena, `Alt ←/→` volver o avanzar (lista completa en Ajustes).
 - **Empezar de cero** (Ajustes → Datos): elige qué borrar (ajustes, caché, exploraciones, uso de la IA, biblioteca
   y, en el escritorio, las sesiones de YouTube Music y Spotify) y la app vuelve a su estado inicial.
 - Tema oscuro de fábrica; el claro y el del sistema se eligen en Ajustes.

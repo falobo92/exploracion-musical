@@ -86,6 +86,10 @@ export default function Shell() {
   useEffect(() => {
     if (!roomForPanel) useUi.getState().setPanel(null);
   }, [view, roomForPanel]);
+  // Una búsqueda nueva se muestra entera, no con el filtro de lugar de la anterior.
+  useEffect(() => useExplore.subscribe((s, previous) => {
+    if (useUi.getState().resultPlace && (s.note?.title !== previous.note?.title || (s.status === 'running' && previous.status !== 'running'))) useUi.getState().setResultPlace(null);
+  }), []);
   useShortcuts();
 
   // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.

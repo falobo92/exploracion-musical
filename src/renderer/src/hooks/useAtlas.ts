@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { regionById } from '@shared/regions';
 import type { Track } from '@shared/types';
 import { countryOfTrack, passportCounts, useLibrary } from '@/stores/library';
-import { usePlayer } from '@/stores/player';
 import { useExternal } from '@/stores/external';
 import { countryListening, type CountryListening, type ListeningInput } from '@/lib/listening';
 
@@ -32,13 +31,6 @@ export function usePassport() {
   const history = useLibrary((s) => s.history);
   const cache = useLibrary((s) => s.artistCountry);
   return useMemo(() => passportCounts(history, cache), [history, cache]);
-}
-
-/** País de lo que suena ahora, si se conoce. */
-export function usePlayingCode(): string | undefined {
-  const current = usePlayer((s) => s.queue[s.index]);
-  const cache = useLibrary((s) => s.artistCountry);
-  return current ? countryOfTrack(current, cache) : undefined;
 }
 
 /** Todo lo que escuchas (para el mapa de calor y para saber qué ya conoces). */

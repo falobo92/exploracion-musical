@@ -16,6 +16,8 @@ import { program, target, texture, type Program, type Uniforms } from './webgl';
 const RAD = Math.PI / 180;
 const shapeIndex = new Map(SHAPES.flatMap((shape, i) => (shape.code ? [[shape.code, i + 1] as const] : [])));
 /** La unidad de cada textura. */
+/** Cuánto se enciende un país con resultados: menos que el elegido. */
+const FOUND = 0.6;
 const UNITS = { uLandTex: 0, uSeaTex: 1, uTerrain: 2, uState: 3, uTintTex: 4, uHigh: 5, uMask: 6, uLines: 7 };
 
 /* ─────────────── Lo que se calcula una sola vez ─────────────── */
@@ -105,6 +107,8 @@ export const reliefFor = (radius: number) => {
 export interface Countries {
   /** País o región encendidos. */
   lit: Set<string>;
+  /** Países con resultados: encendidos a medias. */
+  found: Set<string>;
   heat: Map<string, number>;
   hover: string | null;
   /** En «Lo que escucho» las ciudades de lo no escuchado se apagan. */
@@ -315,7 +319,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     return found && !found.region ? shapeIndex.get(found.country) : undefined;
   };
 
-  function countries({ lit, heat, hover, quiet: hush }: Countries, instant: boolean) {
+  function countries({ lit, found, heat, hover, quiet: hush }: Countries, instant: boolean) {
     goals.fill(0);
     for (const [code, value] of heat) {
       const i = shapeIndex.get(code);
@@ -324,7 +328,11 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     const over = ownerOf(hover);
     if (over !== undefined) goals[over * 4 + 2] = 1;
     spot = [0, 0, 0, 2];
-    focused = lit.size > 0;
+    focused = lit.size + found.size > 0;
+    for (const id of found) {
+      const i = shapeIndex.get(id);
+      if (i !== undefined) goals[i * 4] = FOUND;
+    }
     for (const id of lit) {
       const place = placeById(id);
       if (!place) continue;
@@ -393,7 +401,11 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.MAX);
     outlines.stroke([borders], Math.max(0.8, Math.min(1.1, radius / 900)) * dpr, [1, 0, 0, 1]);
-    const chosen = seen.filter((o) => stateData[(o.shape + 1) * 4] > 0.01).map((o) => o.line);
+    const marked = seen.filter((o) => stateData[(o.shape + 1) * 4] > 0.01);
+    const isChosen = (o: Outline) => stateData[(o.shape + 1) * 4] > FOUND + 0.02;
+    const others = marked.filter((o) => !isChosen(o)).map((o) => o.line);
+    const chosen = marked.filter(isChosen).map((o) => o.line);
+    if (others.length) outlines.stroke(others, 1.1 * dpr, [0, focus * 0.5, 0, 1]);
     if (chosen.length) outlines.stroke(chosen, 1.6 * dpr, [0, focus, 0, 1]);
     gl.blendEquation(gl.FUNC_ADD);
     lines.close(w, h);

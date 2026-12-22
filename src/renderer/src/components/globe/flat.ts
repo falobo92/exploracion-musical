@@ -15,6 +15,7 @@ export interface FlatPicture {
   palette: Palette;
   heat: Map<string, number>;
   lit: Set<string>;
+  found: Set<string>;
   hover: string | null;
 }
 
@@ -112,13 +113,15 @@ function line(ctx: CanvasRenderingContext2D, points: Float32Array, view: Lens) {
 }
 
 /** Cómo se rellena un país marcado: el elegido se aclara, lo escuchado se entibia. */
-export function markOf(palette: Palette, on: boolean, warm: number, over: boolean): [tone: string, alpha: number] {
+export function markOf(palette: Palette, on: boolean, warm: number, over: boolean, some = false): [tone: string, alpha: number] {
   if (on) return [palette.ink, 0.2];
+  // Lo que suena ahora manda sobre los demás resultados.
+  if (some && warm < 0.33) return [palette.ink, over ? 0.2 : 0.13];
   if (warm) return [palette.accent, Math.min(0.55, warm * 0.55) + (over ? 0.1 : 0)];
   return [palette.ink, 0.08];
 }
 
-export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height, palette, heat, lit, hover }: FlatPicture) {
+export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height, palette, heat, lit, found, hover }: FlatPicture) {
   const view = lens(camera, axesOf(camera));
   // Con dos píxeles de error basta para un mapa esquemático, y son la mitad de puntos.
   const detail = detailFor(camera.radius * 0.5);
@@ -167,13 +170,13 @@ export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height
   }
 
   /* Lo escuchado, lo señalado y lo elegido, que va al final para que mande. */
-  const marked = SHAPES.map((shape, i) => ({ i, on: lit.has(shape.code ?? ''), warm: heat.get(shape.code ?? '') ?? 0, over: hover === shape.code }))
-    .filter((m) => SHAPES[m.i].code && visible[m.i].length && (m.on || m.warm || m.over))
+  const marked = SHAPES.map((shape, i) => ({ i, on: lit.has(shape.code ?? ''), some: found.has(shape.code ?? ''), warm: heat.get(shape.code ?? '') ?? 0, over: hover === shape.code }))
+    .filter((m) => SHAPES[m.i].code && visible[m.i].length && (m.on || m.some || m.warm || m.over))
     .sort((a, b) => Number(a.on) - Number(b.on));
-  for (const { i, on, warm, over } of marked) {
+  for (const { i, on, some, warm, over } of marked) {
     ctx.beginPath();
     for (const t of visible[i]) outline(ctx, t, view);
-    [ctx.fillStyle, ctx.globalAlpha] = markOf(palette, on, warm, over);
+    [ctx.fillStyle, ctx.globalAlpha] = markOf(palette, on, warm, over, some);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
@@ -181,11 +184,11 @@ export function paintFlat(ctx: CanvasRenderingContext2D, { camera, width, height
   ctx.beginPath();
   for (const t of detail.borders) if (seen(t)) line(ctx, t.points, view);
   stroke(palette.border, 0.9);
-  for (const { i, on } of marked) {
-    if (!on) continue;
+  for (const { i, on, some } of marked) {
+    if (!on && !some) continue;
     ctx.beginPath();
     for (const t of visible[i]) outline(ctx, t, view);
-    stroke(palette.ink, 1.7);
+    stroke(palette.ink, on ? 1.7 : 1, on ? 1 : 0.55);
   }
 
   view.disc(ctx);

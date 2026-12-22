@@ -1,21 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Earth, Hand, Map as FlatMap, Minus, Mountain, Plus } from 'lucide-react';
+import { AudioLines, Earth, Hand, LocateFixed, Map as FlatMap, Minus, Mountain, Plus } from 'lucide-react';
+import { cityName } from '@shared/cities';
 import { regionById } from '@shared/regions';
+import type { Track } from '@shared/types';
 import { continentInfo, type ContinentCode } from '@/data/countries';
 import { REGION_SCENES, SCENES } from '@/data/scenes';
 import { cx } from '@/lib/cx';
 import { plural } from '@/lib/format';
 import { listenTo, openPlaceId } from '@/lib/go';
+import { splitTitle } from '@/lib/title';
 import { describeListening, heatLevel } from '@/lib/listening';
 import { CONTINENT_VIEWS, placeById, shapeOf, viewOf, type View } from '@/lib/worldGeometry';
-import { useListening, usePassport, usePlayingCode, useResultMarkers } from '@/hooks/useAtlas';
+import { useListening, usePassport, useResultMarkers } from '@/hooks/useAtlas';
+import { useCities, useCityOf, useSoundingPlace, type CityOf } from '@/hooks/useSpots';
 import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { Globe, type GlobeHandle, type Pin } from './globe/Globe';
+import { citiesAround, citiesOf, cityKey, findCity, musicians, type City } from './globe/cities';
+import { Globe, type GlobeHandle, type Pin, type Sounding } from './globe/Globe';
+import type { Spot } from './globe/paint';
 import { widthOf, FONT } from './globe/labels';
 import { columnWidth, phoneGlobe } from '@/lib/atlasLayout';
 
@@ -24,6 +30,8 @@ interface Focus {
   view: View | null;
   /** País o región encendidos. */
   place: string | null;
+  /** Ciudad elegida. */
+  city?: City;
 }
 
 const WORLD: Focus = { key: 'world', view: null, place: null };
@@ -35,16 +43,26 @@ function focusOn(continent: ContinentCode | null, country: string | null, region
   return WORLD;
 }
 
+/** Una ciudad se mira con lo que la rodea. */
+const focusCity = (city: City): Focus => ({ key: cityKey(city), view: { center: city.at, radius: 0.1 }, place: city.code, city });
+
 /** Con resultados delante, el globo mira de dónde son; si no, el lugar elegido. */
-function useFocus(markers: Array<{ code: string; count: number }>): Focus {
+function useFocus(markers: Array<{ code: string; count: number }>, citiesReady: boolean): Focus {
   const results = useUi((s) => s.pane === 'results');
   const continent = useUi((s) => s.mapContinent);
   const country = useUi((s) => s.mapCountry);
   const region = useUi((s) => s.mapRegion);
   const countries = useExplore((s) => s.note?.strictCountries);
   const asked = useExplore((s) => s.note?.strictRegion);
+  const only = useUi((s) => s.resultPlace);
+  const toured = useExplore((s) => s.note?.city);
+  const mapCity = useUi((s) => s.mapCity);
   return useMemo(() => {
+    const [code, name] = results ? only?.split('|') ?? (toured ? [toured.code, toured.name] : []) : [country, mapCity];
+    const city = citiesReady && code && name ? findCity(name, code) : undefined;
+    if (city) return focusCity(city);
     if (!results) return focusOn(continent, country, region);
+    if (only && !only.includes('|') && !asked) return focusOn(null, only, null);
     if (asked) return focusOn(null, null, asked);
     if (countries?.length === 1) return focusOn(null, countries[0], null);
     const codes = countries?.length ? countries : markers.map((m) => m.code);
@@ -56,16 +74,16 @@ function useFocus(markers: Array<{ code: string; count: number }>): Focus {
     const m = Math.hypot(sum[0], sum[1], sum[2]);
     const center: View['center'] = m > 0.2 ? [sum[0] / m, sum[1] / m, sum[2] / m] : places[0].at;
     return { key: `${codes.slice().sort().join()}`, view: { center, radius: 0.95 }, place: null };
-  }, [results, continent, country, region, countries, asked, markers]);
+  }, [results, continent, country, region, mapCity, only, toured, countries, asked, markers, citiesReady]);
 }
 
 /** El nombre del lugar pedido, en su sitio; con varios países, el de cada uno con cuántas canciones trae. */
+/** Un país de los resultados: se tocan para ver solo lo suyo. */
 function usePins(focus: Focus, markers: Array<{ code: string; count: number }>, phone: boolean, on: boolean): Pin[] {
   const results = useExplore((s) => s.results);
-  const title = useExplore((s) => s.note?.title ?? 'Exploración');
   const cache = useLibrary((s) => s.artistCountry);
   return useMemo(() => {
-    if (!on || !results.length) return [];
+    if (!on || !results.length || focus.city) return [];
     const pin = (id: string, name: string, size: number, count: number, reach: number | undefined, label: string, onClick: () => void): Pin => {
       const said = plural(count, 'canción', 'canciones');
       const [width, height] = [Math.ceil(Math.max(widthOf(name, `600 ${size}px ${FONT}`), widthOf(said, `500 13px ${FONT}`))) + 12, Math.round(size * 1.15) + 20];
@@ -90,10 +108,73 @@ function usePins(focus: Focus, markers: Array<{ code: string; count: number }>, 
       // Dos vecinos muy juntos se taparían: queda el que tiene más.
       if (!spot || placed.length >= 12 || placed.some((p) => p[0] * spot.at[0] + p[1] * spot.at[1] + p[2] * spot.at[2] > 0.994)) return [];
       placed.push(spot.at);
-      const mine = results.filter((t) => countryOfTrack(t, cache) === code);
-      return [pin(code, spot.name, phone ? 14 : 16, count, undefined, `Escuchar ${plural(count, 'canción', 'canciones')} de ${spot.name}`, () => usePlayer.getState().playList(mine, 0, title))];
+      return [pin(code, spot.name, phone ? 14 : 16, count, undefined, `Ver ${count === 1 ? 'la canción' : `las ${count} canciones`} de ${spot.name}`, () => useUi.getState().setResultPlace(code))];
     });
-  }, [on, results, title, cache, focus.place, markers, phone]);
+  }, [on, results, cache, focus.place, focus.city, markers, phone]);
+}
+
+/** Las canciones de una ciudad van delante y el resto las sigue. Si ya suena una de ella, pasa a la siguiente. */
+function playSpot(mine: Track[], all: Track[], title: string) {
+  const player = usePlayer.getState();
+  const at = mine.findIndex((t) => t.id === player.current()?.id);
+  const turn = [...mine.slice(at + 1), ...mine.slice(0, at + 1)];
+  const own = new Set(mine);
+  player.playList([...turn, ...all.filter((t) => !own.has(t))], 0, title);
+}
+
+/** Las ciudades que se tocan: las de los resultados o, en la página de un lugar, las que tienen músicos. */
+function useSpots(focus: Focus, results: Track[], showing: boolean, cityOf: CityOf, ready: boolean): { spots: Spot[]; tracks: Map<string, Track[]> } {
+  const country = useUi((s) => (s.mapRegion ? null : s.mapCountry));
+  return useMemo(() => {
+    const tracks = new Map<string, Track[]>();
+    const spotOf = (city: City, count: number): Spot => ({ id: cityKey(city), name: cityName(city.name)!, place: city.code, at: city.at, count, size: focus.city === city ? 21 : undefined });
+    if (!ready) return { spots: [], tracks };
+    if (!showing) {
+      const cities = focus.city ? [focus.city, ...citiesAround(focus.city)] : country ? citiesOf(country, 9).filter((c) => c.count > 1) : [];
+      return { spots: cities.map((c) => spotOf(c, Math.sqrt(c.count))), tracks };
+    }
+    const cities = new Map<string, City>();
+    for (const track of results) {
+      const city = cityOf(track);
+      if (!city) continue;
+      const id = cityKey(city);
+      cities.set(id, city);
+      tracks.set(id, [...(tracks.get(id) ?? []), track]);
+    }
+    if (focus.city) cities.set(cityKey(focus.city), focus.city);
+    const spots = [...cities].map(([id, city]) => spotOf(city, tracks.get(id)?.length ?? 0));
+    return { spots: spots.sort((a, b) => Number(Boolean(b.size)) - Number(Boolean(a.size)) || b.count - a.count), tracks };
+  }, [focus.city, results, showing, cityOf, ready, country]);
+}
+
+/** Lo que suena, con su etiqueta: el lugar y la canción. */
+function useSounding(region: ReturnType<typeof regionById>, on: boolean): Sounding | undefined {
+  const here = useSoundingPlace();
+  const active = usePlayer((s) => s.state.status === 'playing' || s.state.status === 'buffering');
+  return useMemo(() => {
+    if (!on || !here) return undefined;
+    const { track, code, country, city, sure } = here;
+    const id = region?.country === code ? region.id : code;
+    const place = placeById(id);
+    if (!place) return undefined;
+    const title = splitTitle(track.title)[0];
+    const name = city ? `${cityName(city.name)}, ${country}` : `${place.name}${sure ? '' : '?'}`;
+    const width = Math.min(250, Math.ceil(Math.max(widthOf(name, `600 14px ${FONT}`), widthOf(title, `480 13px ${FONT}`))) + 54);
+    const said = city ? `Artista de ${name}` : sure ? `Artista de ${name}; su ciudad no consta` : `${place.name}, sin confirmar`;
+    return {
+      place: id, at: city?.at ?? place.at, exact: Boolean(city), key: track.id, active, width, height: 48,
+      content: (
+        <button type="button" className="sound-tag" title={said} aria-label={`Suena ${title}, de ${track.artist}. Abrir ${city ? cityName(city.name) : place.name}`}
+          onClick={() => (city ? useUi.getState().openCity(city.code, city.name) : openPlaceId(id))}>
+          <AudioLines size={17} aria-hidden className="shrink-0 text-accent-text" />
+          <span className="min-w-0 leading-[1.3]">
+            <span className="block truncate text-[14px] font-semibold">{name}</span>
+            <span className="block truncate text-[13px] text-ink-2">{title}</span>
+          </span>
+        </button>
+      ),
+    };
+  }, [here, region, active, on]);
 }
 
 /** El globo, siempre detrás: en el atlas con los estilos escritos; en «Lo que escucho», encendido por tus escuchas. */
@@ -108,9 +189,6 @@ export function Stage() {
   const markers = useResultMarkers(results, asked?.id);
   const passport = usePassport();
   const { stats } = useListening();
-  const sounding = usePlayingCode();
-  const playingKey = usePlayer((s) => s.queue[s.index]?.id);
-  const playingActive = usePlayer((s) => s.state.status === 'playing' || s.state.status === 'buffering');
   const mobile = useIsMobile();
   const { width, height } = useWindowSize();
   const globe = useRef<GlobeHandle>(null);
@@ -121,8 +199,19 @@ export function Stage() {
   const profile = view === 'profile';
   const active = profile || view === 'explore';
   const showing = !profile && pane === 'results';
-  const found = useFocus(markers);
-  const focus = profile ? WORLD : found;
+  const picked = useUi((s) => Boolean(s.mapCountry));
+  const citiesReady = useCities(active && (picked || results.length > 0));
+  const cityOf = useCityOf(results);
+  const looked = useFocus(markers, citiesReady);
+  const focus = profile ? WORLD : looked;
+  const { spots, tracks } = useSpots(focus, results, showing, cityOf, citiesReady && !profile);
+  const sounding = useSounding(asked, active);
+  const pointed = useUi((s) => s.hoverTrack);
+  const hoverSpot = useMemo(() => {
+    const track = pointed ? results.find((t) => t.id === pointed) : undefined;
+    const city = track && cityOf(track);
+    return city ? cityKey(city) : null;
+  }, [pointed, results, cityOf]);
 
   const mapHeight = mobile ? phoneGlobe(height, showing) : undefined;
   const inset = useMemo(() => (mobile
@@ -131,13 +220,18 @@ export function Stage() {
   [mobile, width, panel, hasPlayer]);
   const pins = usePins(focus, markers, mobile, showing);
 
+  const soundCode = placeById(sounding?.place)?.country;
   const heat = useMemo(() => {
     const source = profile ? new Map([...stats].map(([code, row]) => [code, row.score])) : passport;
     const most = Math.max(1, ...source.values());
     // En el atlas es un rescoldo, para no competir con el país elegido.
     const strength = profile ? [0, 0.26, 0.42, 0.6, 0.8, 1] : [0, 0.1, 0.15, 0.2, 0.26, 0.32];
-    return new Map([...source].map(([code, score]) => [code, strength[heatLevel(score, most)]]));
-  }, [profile, stats, passport]);
+    const warm = new Map([...source].map(([code, score]) => [code, strength[heatLevel(score, most)]]));
+    // El país que suena se distingue de un vistazo.
+    if (!profile && soundCode) warm.set(soundCode, 0.34);
+    return warm;
+  }, [profile, stats, passport, soundCode]);
+  const found = useMemo(() => new Set(showing ? markers.map((m) => m.code) : []), [showing, markers]);
   const lit = useMemo(() => new Set(focus.place ? [focus.place] : []), [focus.place]);
   const named = useMemo(() => {
     const ids = new Set<string>();
@@ -151,15 +245,51 @@ export function Stage() {
     if (view !== 'explore' || pane === 'results') setTouched(true);
   }, [view, pane]);
 
+  const focusKey = `${view === 'profile'}|${showing}|${focus.key}`;
+  // «Ir a donde suena» sigue a la música hasta que mueves el globo o eliges otro lugar.
+  const [following, setFollowing] = useState(false);
+  const locate = useUi((s) => s.locate);
+  const asks = useRef(locate);
+  useEffect(() => setFollowing(false), [focusKey]);
+  useEffect(() => {
+    if (asks.current === locate) return;
+    asks.current = locate;
+    if (sounding) setFollowing(true);
+    else if (usePlayer.getState().current()) useUi.getState().toast('Ningún catálogo dice de dónde es esta canción', 'info');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locate]);
+  const soundAt = sounding?.at;
+  useEffect(() => {
+    if (following && soundAt) globe.current?.goTo(soundAt);
+  }, [following, locate, soundAt, inset]);
+
+  const goToSound = () => useUi.getState().showSounding();
+  const describeSpot = (id: string) => {
+    const spot = spots.find((s) => s.id === id);
+    if (!spot) return undefined;
+    const mine = tracks.get(id);
+    if (!showing) return { title: spot.name, detail: musicians(findCity(id.split('|')[1], spot.place)?.count ?? 1) };
+    if (!mine?.length) return { title: spot.name };
+    const detail = mine.length === 1 ? `Escuchar ${splitTitle(mine[0].title)[0]}, de ${mine[0].artist}` : `Escuchar ${mine.length} canciones: ${[...new Set(mine.map((t) => t.artist.split(',')[0]))].slice(0, 3).join(', ')}`;
+    return { title: spot.name, detail };
+  };
+  const onSpot = (id: string) => {
+    const mine = tracks.get(id);
+    if (showing && mine?.length) return playSpot(mine, results, useExplore.getState().note?.title ?? 'Exploración');
+    const [code, name] = id.split('|');
+    useUi.getState().openCity(code, name);
+  };
+
   const describe = (id: string) => {
     const place = placeById(id)!;
     if (profile) return { title: place.name, detail: describeListening(stats.get(place.country)) || 'Todavía no lo has escuchado' };
     const styles = place.region ? REGION_SCENES[place.region] : SCENES[place.country]?.map((s) => s.label);
     return { title: place.name, detail: styles?.slice(0, 3).join(', ') ?? continentInfo(place.continent)?.label };
   };
-  const single = showing && focus.place && !placeById(focus.place)?.region && shapeOf(focus.place)?.main.radius;
+  const single = showing && !focus.city && focus.place && !placeById(focus.place)?.region && shapeOf(focus.place)?.main.radius;
 
   const controls = [
+    ...(sounding && !mobile ? [{ label: following ? 'Siguiendo a la música' : 'Ir a donde suena (G)', icon: LocateFixed, action: goToSound }] : []),
     { label: 'Acercar (+)', icon: Plus, action: () => globe.current?.zoom(1.7) },
     { label: 'Alejar (−)', icon: Minus, action: () => globe.current?.zoom(1 / 1.7) },
     { label: 'Ver el mundo (0)', icon: Earth, action: () => globe.current?.home() },
@@ -174,20 +304,25 @@ export function Stage() {
         inset={inset}
         mapHeight={mapHeight}
         focus={focus.view}
-        focusKey={`${view === 'profile'}|${showing}|${focus.key}`}
+        focusKey={focusKey}
         closest={single ? (mobile ? 70 : 150) / single : undefined}
         heat={heat}
         lit={lit}
+        found={found}
         named={named}
         hover={hover}
-        playing={active ? (asked && sounding === asked.country ? asked.id : sounding) : undefined}
-        playingKey={playingKey}
-        playingActive={active && playingActive}
+        sounding={sounding}
         pins={pins}
+        spots={spots}
+        hoverSpot={hoverSpot}
         plain={profile}
         flat={flat}
         spin={!touched && !focus.view}
         describe={describe}
+        describeSpot={describeSpot}
+        onSpot={onSpot}
+        onCity={(city) => useUi.getState().openCity(city.code, city.name)}
+        onMoved={() => setFollowing(false)}
         onPlace={openPlaceId}
         onStyle={(id, style) => void listenTo(id, style)}
         onSea={() => !profile && !showing && useUi.getState().mapUp()}
@@ -198,11 +333,11 @@ export function Stage() {
         <div role="group" aria-label="Controles del globo" className="map-controls pointer-events-none absolute z-10 flex"
           style={mapHeight ? { insetInline: 12, top: (inset.top + mapHeight) / 2, transform: 'translateY(-50%)', justifyContent: 'space-between' }
             : { right: inset.right + 28, bottom: inset.bottom, flexDirection: 'column', gap: 10 }}>
-          {[controls.slice(0, 2), controls.slice(2)].map((group, i) => (
+          {[...(controls.length > 4 ? [controls.slice(0, 1)] : []), controls.slice(-4, -2), controls.slice(-2)].map((group, i) => (
             <div key={i} className="pointer-events-auto flex flex-col overflow-hidden rounded-full border border-line-2/80 bg-surface/85 shadow-card backdrop-blur-md">
               {group.map(({ label, icon: Icon, action }, n) => (
-                <button key={n} type="button" title={label} aria-label={action === toggleFlat ? 'Vista plana' : label} aria-pressed={action === toggleFlat ? flat : undefined} onClick={action}
-                  className={cx('grid size-10 place-items-center text-ink-2 transition-colors hover:bg-sunken hover:text-ink focus-visible:bg-sunken focus-visible:outline-offset-[-3px] md:size-11', n > 0 && 'border-t border-line-2/60')}>
+                <button key={n} type="button" title={label} aria-label={action === toggleFlat ? 'Vista plana' : label} aria-pressed={action === toggleFlat ? flat : action === goToSound ? following : undefined} onClick={action}
+                  className={cx('grid size-10 place-items-center transition-colors hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-offset-[-3px] md:size-11', action === goToSound && following ? 'text-accent-text' : 'text-ink-2 hover:text-ink', n > 0 && 'border-t border-line-2/60')}>
                   <Icon size={18} aria-hidden />
                 </button>
               ))}
@@ -213,8 +348,8 @@ export function Stage() {
       {active && !mobile && !hasPlayer && width - inset.left - inset.right > 430 && (
         <div className="pointer-events-none absolute bottom-4 z-10 flex justify-center" style={{ left: inset.left, right: inset.right }}>
           <p className="flex items-center gap-2.5 rounded-full bg-paper/80 px-4 py-2 text-[13.5px] text-ink-2">
-            <Hand size={15} aria-hidden /> Arrastra para girar
-            {!profile && <><span aria-hidden className="map-signal mx-1" />Toca un estilo para escuchar</>}
+            <Hand size={15} aria-hidden /> {showing ? 'Toca un punto para escucharlo o un país para ver solo lo suyo' : 'Arrastra para girar'}
+            {!profile && !showing && <><span aria-hidden className="map-signal mx-1" />{picked ? 'Toca una ciudad para conocer a sus músicos' : 'Toca un estilo para escuchar'}</>}
           </p>
         </div>
       )}

@@ -63,6 +63,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
   let draw: ReturnType<typeof setup> | undefined;
   let palette: Palette | undefined;
   let lit = new Set<string>();
+  let found = new Set<string>();
   let heat = new Map<string, number>();
   let hover: string | null = null;
   let size = { width: 1, height: 1, dpr: 1 };
@@ -103,7 +104,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       onDirty();
     },
     countries(next: Countries) {
-      ({ lit, heat, hover } = next);
+      ({ lit, found, heat, hover } = next);
     },
     settle: () => false,
     set reveal(_: number) {},
@@ -141,17 +142,17 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       outlines.fill(visible, [...rgb(palette.land), 1]);
 
       /* Lo escuchado, lo señalado y lo elegido, que va al final para que mande. */
-      const marked = SHAPES.map((shape, i) => ({ i, on: lit.has(shape.code ?? ''), warm: heat.get(shape.code ?? '') ?? 0, over: hover === shape.code }))
-        .filter((m) => SHAPES[m.i].code && (m.on || m.warm || m.over))
+      const marked = SHAPES.map((shape, i) => ({ i, on: lit.has(shape.code ?? ''), some: found.has(shape.code ?? ''), warm: heat.get(shape.code ?? '') ?? 0, over: hover === shape.code }))
+        .filter((m) => SHAPES[m.i].code && (m.on || m.some || m.warm || m.over))
         .sort((a, b) => Number(a.on) - Number(b.on))
         .map((m) => ({ ...m, own: visible.filter((o) => o.shape === m.i) }));
-      for (const { own, on, warm, over } of marked) {
-        const [tone, alpha] = markOf(palette, on, warm, over);
+      for (const { own, on, some, warm, over } of marked) {
+        const [tone, alpha] = markOf(palette, on, warm, over, some);
         outlines.fill(own, [...rgb(tone), alpha]);
       }
       outlines.stroke(visible.map((o) => o.line), 0.9 * dpr, [...rgb(palette.coast), 1]);
       outlines.stroke([borders], 0.9 * dpr, [...rgb(palette.border), 1]);
-      for (const { own, on } of marked) if (on) outlines.stroke(own.map((o) => o.line), 1.7 * dpr, [...rgb(palette.ink), 1]);
+      for (const { own, on, some } of marked) if (on || some) outlines.stroke(own.map((o) => o.line), (on ? 1.7 : 1) * dpr, [...rgb(palette.ink), on ? 1 : 0.55]);
     },
     dispose() {
       dead = true;

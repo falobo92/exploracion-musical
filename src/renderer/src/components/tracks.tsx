@@ -205,8 +205,14 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
       tabIndex={0}
       data-track-id={track.id}
       onPointerMove={point}
-      onPointerEnter={() => home && useUi.getState().setHoverPlace(place === region?.label ? region!.id : home.code)}
-      onPointerLeave={() => useUi.getState().setHoverPlace(null)}
+      onPointerEnter={() => {
+        useUi.getState().setHoverTrack(track.id);
+        if (home) useUi.getState().setHoverPlace(place === region?.label ? region!.id : home.code);
+      }}
+      onPointerLeave={() => {
+        useUi.getState().setHoverTrack(null);
+        useUi.getState().setHoverPlace(null);
+      }}
       onDoubleClick={(event) => {
         if (resolvable && !(event.target as HTMLElement).closest('button')) play();
       }}

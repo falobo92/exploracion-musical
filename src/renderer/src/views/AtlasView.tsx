@@ -26,7 +26,7 @@ function BackToResults() {
 /** El atlas: la columna que flota a la izquierda del globo (en el teléfono, debajo). */
 export function AtlasView() {
   const pane = useUi((s) => s.pane);
-  const place = useUi((s) => `${s.mapContinent}·${s.mapCountry}·${s.mapRegion}`);
+  const place = useUi((s) => `${s.mapContinent}·${s.mapCountry}·${s.mapRegion}·${s.mapCity}`);
   const status = useExplore((s) => s.status);
   const found = useExplore((s) => s.results.length);
   const mobile = useIsMobile();

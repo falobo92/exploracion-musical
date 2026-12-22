@@ -1,11 +1,12 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { clampLat, drag, ease, flight, radiusFor, radiusForDisc, tiltFor, unproject, zoomAt, axesOf, project, type Camera } from '@/lib/globe';
 import { PLACES, angle, placeById, shapeAt, toLatLng, toVec, type Vec, type View } from '@/lib/worldGeometry';
+import { cityName } from '@shared/cities';
 import { cx } from '@/lib/cx';
 import { cityNear, loadCities, musicians, type City } from './cities';
 import { createFx } from './fx';
-import { clash, forgetWidths, lineAt, placeLabels, FONT, type Line, type Placed } from './labels';
-import { paint, readPalette, type Palette } from './paint';
+import { clash, forgetWidths, lineAt, placeLabels, styleFont, widthOf, FONT, type Line, type Placed } from './labels';
+import { paint, readPalette, spotSize, type Palette, type ShownSpot, type Spot } from './paint';
 import type { GlobeScene } from './scene';
 import './globe.css';
 
@@ -30,8 +31,27 @@ export interface Pin {
   content: ReactNode;
 }
 
+/** De dónde es lo que suena. */
+export interface Sounding {
+  /** País o región. */
+  place: string;
+  at: Vec;
+  /** Se conoce la ciudad; si no, `at` es el centro del país. */
+  exact: boolean;
+  /** Cambia con la canción: lanza el aro y el arco. */
+  key: string;
+  /** Sonando o cargando; en pausa nada se mueve. */
+  active: boolean;
+  /** Su etiqueta, junto al punto. */
+  width: number;
+  height: number;
+  content: ReactNode;
+}
+
 export interface GlobeHandle {
   zoom(factor: number): void;
+  /** Vuela a un punto sin alejarse de lo que se está mirando. */
+  goTo(at: Vec): void;
   home(): void;
 }
 
@@ -48,15 +68,16 @@ export interface GlobeProps {
   closest?: number;
   heat: Map<string, number>;
   lit: Set<string>;
+  /** Países con resultados. */
+  found: Set<string>;
   /** Lugares que siempre llevan nombre. */
   named: Set<string>;
   hover?: string | null;
-  playing?: string;
-  /** Identificador de la pista que suena (para lanzar onda y arco al cambiar). */
-  playingKey?: string;
-  /** Verdadero mientras está reproduciendo o cargando; en pausa nada se mueve. */
-  playingActive?: boolean;
+  sounding?: Sounding;
   pins: Pin[];
+  /** Ciudades que se tocan, primero las que más tienen. */
+  spots: Spot[];
+  hoverSpot?: string | null;
   /** Solo nombres, sin estilos. */
   plain?: boolean;
   /** Gira despacio mientras nadie lo toca. */
@@ -65,9 +86,14 @@ export interface GlobeProps {
   flat?: boolean;
   active: boolean;
   describe: (id: string) => { title: string; detail?: string };
+  describeSpot: (id: string) => { title: string; detail?: string } | undefined;
   onPlace: (id: string) => void;
   onStyle: (placeId: string, style: string) => void;
+  onSpot: (id: string) => void;
+  onCity: (city: City) => void;
   onSea?: () => void;
+  /** Lo movió la persona: deja de seguir a la música. */
+  onMoved?: () => void;
   className?: string;
 }
 
@@ -78,23 +104,25 @@ const focalFor = (h: number) => Math.max(400, h * 1.5);
 const worldRadius = (w: number, h: number, focal: number) => radiusForDisc(Math.max(72, Math.min(w, h) * 0.475), focal);
 
 export function Globe(props: GlobeProps) {
-  const { inset, focus, focusKey, closest, heat, lit, named, hover, playing, playingKey, playingActive, pins, plain, spin, flat, active, className } = props;
+  const { inset, focus, focusKey, closest, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, spin, flat, active, className } = props;
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const effects = useRef<HTMLCanvasElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const pinEls = useRef(new Map<string, HTMLElement>());
+  const tag = useRef<HTMLDivElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
   const live = useRef(props);
   live.current = props;
-  const [engine] = useState(() => createEngine(live, { box, canvas, effects, tip, pinEls }));
+  const [engine] = useState(() => createEngine(live, { box, canvas, effects, tip, pinEls, tag, glow }));
 
-  useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home }), [engine]);
+  useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home, goTo: engine.goTo }), [engine]);
   useLayoutEffect(() => engine.start(), [engine]);
   // Todo lo que cambia lo que se ve pide un cuadro; el encuadre, un viaje.
-  useEffect(() => engine.refresh(), [engine, heat, lit, named, hover, playing, playingActive, pins, plain, active]);
+  useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active]);
   useEffect(() => engine.look(), [engine, focusKey, closest, focus === null, inset.left, inset.right, inset.top, inset.bottom]);
   useEffect(() => engine.idle(Boolean(spin && active)), [engine, spin, active]);
-  useEffect(() => engine.song(), [engine, playing, playingKey, playingActive, active]);
+  useEffect(() => engine.song(), [engine, sounding, active]);
   useEffect(() => engine.mode(), [engine, flat]);
 
   return (
@@ -122,6 +150,13 @@ export function Globe(props: GlobeProps) {
           {pin.content}
         </div>
       ))}
+      {sounding && (
+        <>
+          {/* El resplandor lo mueve el navegador: no obliga a pintar el globo. */}
+          <div key={sounding.key} ref={glow} aria-hidden data-on={sounding.active || undefined} className="sound-glow" />
+          <div ref={tag} className="absolute top-0 left-0 z-[4] will-change-transform" style={{ width: sounding.width, height: sounding.height }}>{sounding.content}</div>
+        </>
+      )}
       <div ref={tip} role="tooltip" className="globe-tip" hidden />
     </div>
   );
@@ -133,12 +168,15 @@ interface Parts {
   effects: React.RefObject<HTMLCanvasElement | null>;
   tip: React.RefObject<HTMLDivElement | null>;
   pinEls: React.RefObject<Map<string, HTMLElement>>;
+  tag: React.RefObject<HTMLDivElement | null>;
+  glow: React.RefObject<HTMLDivElement | null>;
 }
 
 type Hit =
   | { kind: 'style'; id: string; line: Line }
   | { kind: 'place'; id: string; line?: Line }
   | { kind: 'city'; id: string; city: City }
+  | { kind: 'spot'; id: string; spot: Spot }
   | null;
 
 /** El motor vive fuera de React: gira a la velocidad de la pantalla sin volver a dibujar la interfaz. */
@@ -161,7 +199,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   /** Desde cuándo crece el relieve: empieza liso, igual que el dibujo que reemplaza. */
   let riseAt = 0;
   let lastPlayingKey = '';
-  let lastPlayingPlace = '';
+  let lastPlayingAt: Vec | undefined;
+  /** De qué lado del punto va la etiqueta de lo que suena: no cambia mientras quepa. */
+  let side = 0;
+  let shownSpots: ShownSpot[] = [];
   let trip: { path: (t: number) => Camera; from: number; ms: number } | null = null;
   let glide: { dx: number; dy: number } | null = null;
   let held: { x: number; y: number; at: number; moved: number } | null = null;
@@ -213,31 +254,33 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     revealed = true;
     if (gl) gl.reveal = 1;
   };
+  /** El país bajo el puntero, sea por su nombre, por una ciudad o por él mismo. */
+  const overPlace = () => (hit?.kind === 'city' ? hit.city.code : hit?.kind === 'spot' ? hit.spot.place : hit?.id ?? null);
   const syncCountries = (instant = false) => {
     if (!glReady || !gl) return;
     const p = live.current;
-    const over = hit?.kind === 'city' ? hit.city.code : hit?.id ?? null;
-    gl.countries({ lit: p.lit, heat: p.heat, hover: over ?? p.hover ?? null, quiet: Boolean(p.plain) }, instant);
+    gl.countries({ lit: p.lit, found: p.found, heat: p.heat, hover: overPlace() ?? p.hover ?? null, quiet: Boolean(p.plain) }, instant);
   };
   const song = () => {
     const p = live.current;
     fxDirty = true;
     schedule();
-    if (!p.playingActive || !p.playing || !p.active) {
+    const { sounding } = p;
+    if (!sounding?.active || !p.active) {
       fx.still();
-      if (!p.playing) lastPlayingKey = lastPlayingPlace = '';
+      if (!sounding) {
+        lastPlayingKey = '';
+        lastPlayingAt = undefined;
+      }
       return;
     }
-    if (calm() || document.hidden) return;
-    const id = `${p.playingKey ?? ''}|${p.playing}`;
-    const place = placeById(p.playing);
-    if (id !== lastPlayingKey && place && camera.radius > 0) {
-      const prev = lastPlayingPlace !== p.playing ? placeById(lastPlayingPlace) : undefined;
-      if (prev) fx.arc(prev.at, place.at, performance.now());
-      fx.wave(place.at, camera.radius, performance.now());
-      lastPlayingKey = id;
-      lastPlayingPlace = p.playing;
+    if (calm() || document.hidden || !camera.radius) return;
+    if (sounding.key !== lastPlayingKey) {
+      if (lastPlayingAt) fx.arc(lastPlayingAt, sounding.at, performance.now());
+      fx.wave(sounding.at, camera.radius, performance.now());
+      lastPlayingKey = sounding.key;
     }
+    lastPlayingAt = sounding.at;
   };
 
   /** Pinta ya, sin esperar al próximo cuadro. */
@@ -331,10 +374,11 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     if (!ctx) return;
     palette ??= readPalette(parts.box.current!);
     const raise = raiser();
-    const sounding = placeById(live.current.playing);
+    const { sounding, pins } = live.current;
     fx.draw(ctx, {
-      camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, core: palette.ink, shade: palette.shade, // Con su nombre clavado ya se sabe cuál es: el punto lo taparía.
-      place: live.current.pins.some((pin) => pin.place === sounding?.id) ? undefined : sounding?.at,
+      camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, core: palette.ink, shade: palette.shade,
+      // Sin ciudad, el punto caería sobre el nombre del país: ya lo señala la etiqueta.
+      place: sounding && (sounding.exact || !pins.some((pin) => pin.place === sounding.place)) ? sounding.at : undefined,
     });
     fxDirty = false;
     lastFx = now;
@@ -418,8 +462,20 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const mid = (p.inset.top + p.mapHeight) / 2;
       blocked.push([0, mid - 46, 56, mid + 46], [width - 56, mid - 46, width, mid + 46]);
     } else {
-      blocked.push([width - p.inset.right - 80, height - p.inset.bottom - 194, width, height]);
+      blocked.push([width - p.inset.right - 80, height - p.inset.bottom - (p.sounding ? 252 : 194), width, height]);
     }
+    // El punto que suena no se tapa con ningún nombre; los demás, solo si no queda otro sitio.
+    const { sounding } = p;
+    if (sounding && (sounding.exact || !p.pins.some((pin) => pin.place === sounding.place))) {
+      const at = project(camera, axes, raise ? raise(sounding.at) : sounding.at);
+      if (at.depth > 0.1) blocked.push([at.x - 10, at.y - 10, at.x + 10, at.y + 10]);
+    }
+    const near = camera.radius > worldNow() * 1.3;
+    const dots = !near ? [] : p.spots.flatMap((spot): Array<[number, number, number, number]> => {
+      const at = project(camera, axes, raise ? raise(spot.at) : spot.at);
+      const r = spotSize(spot.count) + 2;
+      return at.depth < 0.1 ? [] : [[at.x - r, at.y - r, at.x + r, at.y + r]];
+    });
     for (const pin of p.pins) {
       const el = parts.pinEls.current.get(pin.key);
       const place = placeById(pin.place);
@@ -434,7 +490,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const boxAt = (top: number): [number, number, number, number] => [x - 4, top - 4, x + pin.width + 4, top + pin.height + 4];
       // Los países próximos compiten por la misma zona: el que aporta menos canciones se corre un poco y, si no cabe, cede.
       const nudge = pin.height * 0.3;
-      const free = [base, base - nudge, base + nudge].find((top) => !blocked.some((area) => clash(area, boxAt(top))));
+      const open = [base, base - nudge, base + nudge, ...(near ? [base - pin.height * 0.8, base + pin.height * 0.8] : [])].filter((top) => !blocked.some((area) => clash(area, boxAt(top))));
+      const free = open.find((top) => !dots.some((area) => clash(area, boxAt(top)))) ?? open[0];
       const y = free ?? base;
       const box = boxAt(y);
       if (free === undefined) alpha = 0;
@@ -446,8 +503,11 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       blocked.push(box);
     }
 
+    placeSound(axes, blocked);
+    placeSpots(axes, blocked);
+
     labels = placeLabels(camera, axes, {
-      blocked, width, height, world: worldNow(), forced: p.named, names: p.plain, raise,
+      blocked, width, height, world: worldNow(), forced: p.named, results: p.found.size > 0, names: p.plain, raise,
       hidden: new Set(p.pins.map((pin) => pin.place)),
       shown: new Set([...alphas].filter(([, v]) => v.alpha > 0.3).map(([id]) => id)),
     });
@@ -471,16 +531,89 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     }
 
     if (glReady && gl) gl.render({ camera, width, height, world: worldNow(), scale });
-    const over = hit?.kind === 'city' ? hit.city.code : hit?.id ?? null;
     paint(ctx, {
-      camera, width, height, palette, heat: p.heat, lit: p.lit, hover: over ?? p.hover ?? null,
-      quiet: p.plain, labels: [...alphas.values()], hoverLine: hit?.kind === 'city' ? null : hit?.line ?? null,
+      camera, width, height, palette, heat: p.heat, lit: p.lit, found: p.found, hover: overPlace() ?? p.hover ?? null,
+      spots: shownSpots, hoverSpot: hit?.kind === 'spot' ? hit.id : p.hoverSpot ?? null,
+      quiet: p.plain, labels: [...alphas.values()], hoverLine: hit && 'line' in hit ? hit.line ?? null : null,
       overlay: glReady, lights: lights(), raise,
     });
   }
 
-  /** Lo que hay bajo el puntero: un estilo, un nombre, una ciudad (de cerca), una luz o un país. */
+  /** La etiqueta de lo que suena, junto a su punto y sin tapar los nombres. Se va con él al otro lado del globo. */
+  function placeSound(axes: ReturnType<typeof axesOf>, blocked: Array<[number, number, number, number]>) {
+    const p = live.current;
+    const el = parts.tag.current;
+    if (!p.sounding || !el) return;
+    const { at, width: w, height: h, exact, place } = p.sounding;
+    const raise = raiser();
+    const spot = project(camera, axes, raise ? raise(at) : at);
+    const { inset } = p;
+    const inside = spot.x > inset.left && spot.x < width - inset.right && spot.y > inset.top && spot.y < (p.mapHeight ?? height) - inset.bottom;
+    const alpha = inside ? Math.max(0, Math.min(1, (spot.depth - 0.1) / 0.16)) : 0;
+    // El nombre del país está sobre el punto: la etiqueta va por debajo o por encima de él.
+    const pin = exact ? undefined : p.pins.find((x) => x.place === place);
+    const gap = pin ? pin.height / 2 + 4 : 15;
+    const sides: Array<[number, number]> = pin
+      ? [[-w / 2, gap], [-w / 2, -h - gap]]
+      : [[gap, -h / 2], [-w - gap, -h / 2], [-w / 2, gap], [-w / 2, -h - gap]];
+    const boxAt = ([dx, dy]: [number, number]): [number, number, number, number] => [spot.x + dx - 3, spot.y + dy - 3, spot.x + dx + w + 3, spot.y + dy + h + 3];
+    const fits = (i: number, areas: typeof blocked) => i < sides.length && !areas.some((area) => clash(area, boxAt(sides[i])));
+    const order = [side, 0, 1, 2, 3];
+    // Primero, donde no tape nada; si no hay, al menos fuera de los paneles.
+    side = order.find((i) => fits(i, blocked)) ?? order.find((i) => fits(i, blocked.slice(0, 4))) ?? 0;
+    const [dx, dy] = sides[side] ?? sides[0];
+    el.style.transform = `translate3d(${spot.x + dx}px, ${spot.y + dy}px, 0)`;
+    el.style.opacity = String(alpha);
+    el.style.visibility = alpha ? '' : 'hidden';
+    const halo = parts.glow.current;
+    if (halo) {
+      halo.style.translate = `${spot.x}px ${spot.y}px`;
+      halo.style.visibility = alpha > 0.5 && !pin ? '' : 'hidden';
+    }
+    if (!alpha) return;
+    blocked.push(boxAt([dx, dy]));
+  }
+
+  /** Dónde cae cada ciudad en la pantalla y cuáles llevan su nombre escrito. */
+  function placeSpots(axes: ReturnType<typeof axesOf>, blocked: Array<[number, number, number, number]>) {
+    const p = live.current;
+    const raise = raiser();
+    const near = camera.radius > worldNow() * 1.3;
+    shownSpots = [];
+    for (const spot of p.spots) {
+      // De lejos ya están los nombres de los países, con su cuenta: los puntos llegan al acercarse.
+      if (!near && !spot.size && p.pins.length > 1 && p.pins.some((pin) => pin.place === spot.place)) continue;
+      const at = project(camera, axes, raise ? raise(spot.at) : spot.at);
+      if (at.depth < 0.16 || at.x < p.inset.left - 20 || at.x > width - p.inset.right || at.y < p.inset.top - 10 || at.y > height) continue;
+      const shown: ShownSpot = { spot, x: at.x, y: at.y, r: spotSize(spot.count), sounding: p.sounding?.exact && p.sounding.at === spot.at };
+      shownSpots.push(shown);
+      if ((!near && !spot.size) || shown.sounding) continue;
+      const size = spot.size ?? 13.5;
+      const wide = widthOf(spot.name, styleFont(size));
+      const reach = shown.r + 6;
+      const x = [at.x + reach, at.x - reach - wide].find((left) => !blocked.some((area) => clash(area, [left - 3, at.y - size * 0.7, left + wide + 3, at.y + size * 0.7])));
+      if (x === undefined) continue;
+      shown.name = { x, size, width: wide };
+      blocked.push([Math.min(x, at.x - shown.r) - 3, at.y - size * 0.75, Math.max(x + wide, at.x + shown.r) + 3, at.y + size * 0.75]);
+    }
+  }
+
+  /** La ciudad marcada bajo el puntero, por su punto o por su nombre. */
+  function spotAt(x: number, y: number): Spot | undefined {
+    let best: ShownSpot | undefined;
+    let least = Infinity;
+    for (const s of shownSpots) {
+      const gap = Math.hypot(s.x - x, s.y - y) - s.r;
+      if (gap < 6 && gap < least) [best, least] = [s, gap];
+      if (s.name && Math.abs(y - s.y) < s.name.size * 0.8 && x > s.name.x - 4 && x < s.name.x + s.name.width + 4 && least > 0) [best, least] = [s, 0];
+    }
+    return best?.spot;
+  }
+
+  /** Lo que hay bajo el puntero: una ciudad marcada, un estilo, un nombre, una ciudad (de cerca), una luz o un país. */
   function find(x: number, y: number): Hit {
+    const marked = spotAt(x, y);
+    if (marked) return { kind: 'spot', id: marked.id, spot: marked };
     const text = lineAt(labels, x, y);
     if (text) return { kind: text.line.style ? 'style' : 'place', id: text.placed.label.place.id, line: text.line };
     const spot = unproject(camera, x, y);
@@ -502,12 +635,13 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     return code && code !== 'AQ' ? { kind: 'place', id: code } : null;
   }
 
+  const textOf = (what: Hit) => (what && 'line' in what ? what.line?.text : undefined);
   function hoverAt(x: number, y: number) {
     const next = find(x, y);
     const tip = parts.tip.current!;
     const changed = next?.id !== hit?.id
       || next?.kind !== hit?.kind
-      || (next?.kind === 'city' && hit?.kind === 'city' ? next.city.name !== hit.city.name : next?.kind !== 'city' && hit?.kind !== 'city' ? next?.line?.text !== hit?.line?.text : true);
+      || (next?.kind === 'city' && hit?.kind === 'city' ? next.city.name !== hit.city.name : textOf(next) !== textOf(hit));
     hit = next;
     if (changed) {
       parts.box.current!.style.cursor = next ? 'pointer' : '';
@@ -515,8 +649,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
         next.kind === 'style'
           ? { title: `Escuchar ${next.line.text}`, detail: placeById(next.id)?.name }
           : next.kind === 'city'
-            ? { title: next.city.name, detail: musicians(next.city.count) }
-            : live.current.describe(next.id)
+            ? { title: cityName(next.city.name)!, detail: musicians(next.city.count) }
+            : next.kind === 'spot' ? live.current.describeSpot(next.id) : live.current.describe(next.id)
       );
       tip.hidden = !said;
       if (said) tip.replaceChildren(Object.assign(document.createElement('b'), { textContent: said.title }), ...(said.detail ? [Object.assign(document.createElement('span'), { textContent: said.detail })] : []));
@@ -570,6 +704,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     trip = null;
     spinning = false;
     moved = true;
+    live.current.onMoved?.();
     finishReveal();
     if (at) {
       camera = zoomAt(camera, radius, x, y, tilt);
@@ -692,6 +827,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       held.at = e.timeStamp;
       speed = { dx: speed.dx * 0.6 + (dx / dt) * 0.4, dy: speed.dy * 0.6 + (dy / dt) * 0.4 };
       camera = drag(camera, dx, dy);
+      if (!moved || held.moved - Math.hypot(dx, dy) < 4) live.current.onMoved?.();
       moved = true;
       ask();
     };
@@ -711,6 +847,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
         // El globo va a volar: la etiqueta flotante ya no señala lo que hay debajo.
         if (found) leave();
         if (found?.kind === 'style') live.current.onStyle(found.id, found.line.text);
+        else if (found?.kind === 'spot') live.current.onSpot(found.id);
+        else if (found?.kind === 'city') live.current.onCity(found.city);
         else if (found) live.current.onPlace(found.id);
         else live.current.onSea?.();
       } else if (!still && !calm()) {
@@ -768,6 +906,19 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     };
   }
 
+  /** Lleva un punto al centro, lo bastante cerca para saber dónde está. */
+  function goTo(at: Vec) {
+    if (!width) return;
+    leave();
+    spinning = false;
+    moved = true;
+    finishReveal();
+    const area = free();
+    const { lat, lng } = toLatLng(at);
+    const radius = Math.max(worldNow() * 1.9, Math.min(worldNow() * 5, camera.radius));
+    fly({ lat: clampLat(lat), lng, radius, x: area.x, y: area.y, tilt: tiltForRadius(radius), focal: focalFor(height) });
+  }
+
   function home() {
     spinning = moved = false;
     const area = free();
@@ -779,6 +930,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     start,
     zoom: (factor: number) => zoom(factor),
     home,
+    goTo,
     song,
     mode,
     refresh: () => {

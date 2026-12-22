@@ -17,7 +17,11 @@ import { useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { EXAMPLES, SearchBox, submitExplore } from '@/components/Search';
 import { AiLine } from '@/components/atlas/AiLine';
+import { CityPage } from './CityPage';
 import { DiscoveryArt } from './DiscoveryArt';
+import { cityName } from '@shared/cities';
+import { citiesOf } from '@/components/globe/cities';
+import { useCities } from '@/hooks/useSpots';
 import { Button, IconButton, Menu } from '@/components/ui';
 
 const LANDS = COUNTRIES.filter((c) => c.continent !== 'AN');
@@ -25,14 +29,14 @@ const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompar
 const regionContinent = (r: Region): ContinentCode => r.continent ?? countryByCode(r.country)!.continent;
 
 /** Resalta el lugar en el globo mientras el puntero o el foco están en su fila. */
-const point = (id: string) => ({
+export const point = (id: string) => ({
   onPointerEnter: () => useUi.getState().setHoverPlace(id),
   onPointerLeave: () => useUi.getState().setHoverPlace(null),
   onFocus: () => useUi.getState().setHoverPlace(id),
   onBlur: () => useUi.getState().setHoverPlace(null),
 });
 
-function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="mt-10">
       <div className="divider mb-3">
@@ -67,11 +71,12 @@ function Trail() {
   const continent = useUi((s) => s.mapContinent);
   const country = countryByCode(useUi((s) => s.mapCountry));
   const region = regionById(useUi((s) => s.mapRegion) ?? undefined);
+  const city = useUi((s) => s.mapCity);
   const ui = useUi.getState();
   const home = country?.continent ?? continent;
   const steps: Array<{ label: string; go: () => void }> = [{ label: 'Mundo', go: () => ui.setMapContinent(null) }];
   if (home && country) steps.push({ label: continentInfo(home)!.label, go: () => ui.setMapContinent(home) });
-  if (country && region) steps.push({ label: country.name, go: () => ui.setMapCountry(country.code) });
+  if (country && (region || city)) steps.push({ label: country.name, go: () => ui.setMapCountry(country.code) });
   return (
     <nav aria-label="Dónde estás" className="mb-3 flex flex-wrap items-center gap-x-2 text-[14.5px] text-ink-3">
       {steps.map((step, i) => (
@@ -237,6 +242,8 @@ function PlacePage({ id }: { id: string }) {
   const styles = region ? REGION_SCENES[region.id] ?? [] : (SCENES[code] ?? []).map((s) => s.label);
   const inside = region ? [] : REGIONS.filter((r) => r.country === code);
   const running = useExplore((s) => s.status === 'running');
+  const ready = useCities(!region);
+  const cities = useMemo(() => (ready && !region ? citiesOf(code, 10).filter((c) => c.count > 1) : []), [ready, region, code]);
   const heard = usePassport().get(code) ?? 0;
   const [neighbors, setNeighbors] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
@@ -274,6 +281,17 @@ function PlacePage({ id }: { id: string }) {
           {styles.map((label) => <StyleRow key={label} place={id} label={label} disabled={running} />)}
         </Section>
       )}
+      {cities.length > 0 && (
+        <Section title="Ciudades con música">
+          <p className="flex flex-wrap gap-x-5 gap-y-2 text-[17px] tracking-[-0.01em]">
+            {cities.map((c) => (
+              <button key={c.name} type="button" className="text-ink-2 hover:text-accent-text" title={plural(c.count, 'músico', 'músicos')} onClick={() => useUi.getState().openCity(c.code, c.name)}>
+                {cityName(c.name)} <span className="num text-[13.5px] text-ink-3">{c.count}</span>
+              </button>
+            ))}
+          </p>
+        </Section>
+      )}
       <About name={name} />
       {inside.length > 0 && (
         <Section title={`Dentro de ${country.name}, con música propia`}>
@@ -296,17 +314,18 @@ export function Places() {
   const continent = useUi((s) => s.mapContinent);
   const country = useUi((s) => s.mapCountry);
   const region = useUi((s) => s.mapRegion);
+  const city = useUi((s) => s.mapCity);
   // Al cambiar de lugar no queda ninguno resaltado en el globo.
-  useEffect(() => () => useUi.getState().setHoverPlace(null), [continent, country, region]);
+  useEffect(() => () => useUi.getState().setHoverPlace(null), [continent, country, region, city]);
   const id = region ?? (countryByCode(country) ? country : null);
   // Mundo, continente, país, región: bajar entra por un lado y subir por el otro.
-  const enter = useEnter(region ? 3 : id ? 2 : continent ? 1 : 0);
+  const enter = useEnter(region || city ? 3 : id ? 2 : continent ? 1 : 0);
   return (
-    <div key={id ?? continent ?? 'mundo'} className={enter}>
+    <div key={city ? `${id}|${city}` : id ?? continent ?? 'mundo'} className={enter}>
       {!id && !continent ? <World /> : (
         <>
           <Trail />
-          {id ? <PlacePage id={id} /> : <Continent code={continent!} />}
+          {id && city ? <CityPage code={id} name={city} /> : id ? <PlacePage id={id} /> : <Continent code={continent!} />}
         </>
       )}
     </div>

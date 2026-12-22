@@ -40,6 +40,18 @@ interface UiState {
   mapContinent: ContinentCode | null;
   mapCountry: string | null;
   mapRegion: string | null;
+  /** Ciudad abierta dentro del país, con su nombre del catálogo. */
+  mapCity: string | null;
+  openCity(code: string, name: string): void;
+  /** De los resultados, solo los de este lugar: un país, una región o una ciudad («PE|Lima»). */
+  resultPlace: string | null;
+  setResultPlace(id: string | null): void;
+  /** Canción señalada en la lista, para encender su punto en el globo. */
+  hoverTrack: string | null;
+  setHoverTrack(id: string | null): void;
+  /** Cambia cada vez que pides ir a donde suena la música. */
+  locate: number;
+  showSounding(): void;
   /** Lugar señalado desde una lista, para resaltarlo en el mapa. */
   hoverPlace: string | null;
   setHoverPlace(id: string | null): void;
@@ -62,7 +74,7 @@ interface UiState {
   setMapContinent(continent: ContinentCode | null): void;
   /** Elegir un país también fija su continente: al cerrarlo vuelves a él, no al mundo entero. */
   setMapCountry(code: string | null): void;
-  /** Sube un nivel (región → país → continente → mundo). Devuelve false si ya se veía el mundo. */
+  /** Sube un nivel (ciudad o región → país → continente → mundo). Devuelve false si ya se veía el mundo. */
   mapUp(): boolean;
   openDialog(type: DialogState['type'], title: string, tracks: Track[], search?: ExportSearch): void;
   closeDialog(): void;
@@ -84,6 +96,17 @@ export const useUi = create<UiState>((set, get) => ({
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
+  mapCity: null,
+  openCity: (code, name) => {
+    get().setMapCountry(code);
+    set({ view: 'explore', pane: 'places', mapCity: name });
+  },
+  resultPlace: null,
+  setResultPlace: (resultPlace) => set({ resultPlace }),
+  hoverTrack: null,
+  setHoverTrack: (hoverTrack) => get().hoverTrack !== hoverTrack && set({ hoverTrack }),
+  locate: 0,
+  showSounding: () => set({ locate: get().locate + 1, view: get().view === 'profile' ? 'profile' : 'explore' }),
   hoverPlace: null,
   setHoverPlace: (hoverPlace) => get().hoverPlace !== hoverPlace && set({ hoverPlace }),
   openPlace: (code, region = null) => {
@@ -102,12 +125,12 @@ export const useUi = create<UiState>((set, get) => ({
   showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
   setPanel: (panel) => set({ panel }),
   togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
-  setMapContinent: (mapContinent) => set({ mapContinent, mapCountry: null, mapRegion: null }),
-  setMapCountry: (code) => set({ mapCountry: code, mapRegion: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
+  setMapContinent: (mapContinent) => set({ mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
+  setMapCountry: (code) => set({ mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
   mapUp: () => {
-    const { mapCountry, mapContinent, mapRegion } = get();
+    const { mapCountry, mapContinent, mapRegion, mapCity } = get();
     if (!mapCountry && !mapContinent) return false;
-    if (mapRegion) get().setMapCountry(mapCountry);
+    if (mapRegion || mapCity) get().setMapCountry(mapCountry);
     else set(mapCountry ? { mapCountry: null } : { mapContinent: null });
     return true;
   },

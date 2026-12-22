@@ -153,6 +153,47 @@
   font-size: 13px;
   color: var(--ink-2);
 }
+/* Donde suena la música: un resplandor que respira despacio. En pausa se queda quieto. */
+.sound-glow {
+  position: absolute;
+  top: -34px;
+  left: -34px;
+  z-index: 2;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 62%, transparent), transparent);
+  opacity: 0.45;
+  pointer-events: none;
+}
+.sound-glow[data-on] {
+  animation: sound-glow 2.8s ease-in-out infinite alternate;
+}
+@keyframes sound-glow {
+  from { opacity: 0.35; transform: scale(0.72); }
+  to { opacity: 0.85; transform: scale(1.08); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sound-glow[data-on] { animation: none; }
+}
+.sound-tag {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: 9px;
+  padding: 0 13px 0 11px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  text-align: left;
+  white-space: nowrap;
+}
+.sound-tag:hover {
+  border-color: var(--accent);
+}
 .globe-name {
   text-shadow:
     0 0 2px var(--globe-halo),

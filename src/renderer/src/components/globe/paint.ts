@@ -32,6 +32,30 @@ export function readPalette(el: Element): Palette {
   };
 }
 
+/** Una ciudad que se puede tocar: con canciones de la búsqueda o con músicos de su país. */
+export interface Spot {
+  id: string;
+  name: string;
+  /** País, para encenderlo al pasar por encima. */
+  place: string;
+  at: Vec;
+  count: number;
+  /** Tamaño del nombre, si es la ciudad elegida. */
+  size?: number;
+}
+export interface ShownSpot {
+  spot: Spot;
+  x: number;
+  y: number;
+  r: number;
+  /** Es de donde viene lo que suena. */
+  sounding?: boolean;
+  /** Dónde va su nombre, si cabe. */
+  name?: { x: number; size: number; width: number };
+}
+/** El punto crece con lo que hay en la ciudad, pero poco: el dato exacto lo da la etiqueta. */
+export const spotSize = (count: number) => Math.min(8.5, 3.6 + Math.sqrt(Math.max(0, count - 1)) * 1.15);
+
 export interface Picture {
   camera: Camera;
   width: number;
@@ -41,10 +65,14 @@ export interface Picture {
   heat: Map<string, number>;
   /** Encendidos: el elegido o los de los resultados. */
   lit: Set<string>;
+  found: Set<string>;
   hover: string | null;
   /** En «Lo que escucho» solo brillan los lugares escuchados. */
   quiet?: boolean;
   labels: Array<{ placed: Placed; alpha: number }>;
+  /** Ciudades con canciones o músicos: se tocan. */
+  spots: ShownSpot[];
+  hoverSpot: string | null;
   hoverLine: Line | null;
   /** Solo la capa superior (puntos y etiquetas): debajo ya pinta una escena WebGL. */
   overlay?: boolean;
@@ -55,12 +83,12 @@ export interface Picture {
 }
 
 export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
-  const { camera, width, height, palette, heat, lit, hover, quiet, labels, hoverLine, overlay, lights, raise } = picture;
+  const { camera, width, height, palette, heat, lit, found, hover, quiet, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
   const { radius } = camera;
   const axes = axesOf(camera);
   const whole = Math.PI * 2;
   ctx.clearRect(0, 0, width, height);
-  if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, hover });
+  if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, found, hover });
 
   // Un punto por lugar. En el relieve las ciudades ya brillan solas: solo quedan regiones e islas sin ciudad.
   const glow = Math.min(1, 0.45 + radius / 900);
@@ -93,6 +121,33 @@ export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
 
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
+  // De menor a mayor: donde se juntan, manda la que más tiene.
+  for (let i = spots.length - 1; i >= 0; i--) {
+    const { spot, x, y, r, sounding } = spots[i];
+    // La que suena ya lleva su propio punto, en la capa de abajo.
+    if (sounding) continue;
+    const over = hoverSpot === spot.id;
+    ctx.fillStyle = palette.shade;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 2, 0, whole);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = over ? palette.accent : palette.ink;
+    ctx.beginPath();
+    ctx.arc(x, y, over ? r + 1.5 : r, 0, whole);
+    ctx.fill();
+  }
+  ctx.textAlign = 'left';
+  for (const { spot, y, name } of spots) {
+    if (!name) continue;
+    ctx.font = styleFont(name.size);
+    ctx.strokeStyle = palette.halo;
+    ctx.lineWidth = 3.4;
+    ctx.strokeText(spot.name, name.x, y);
+    ctx.fillStyle = hoverSpot === spot.id ? palette.accent : palette.ink;
+    ctx.fillText(spot.name, name.x, y);
+  }
   for (const { placed, alpha } of labels) {
     if (alpha < 0.02 || placed.box[0] < 2 || placed.box[2] > width - 2) continue;
     ctx.textAlign = placed.align;

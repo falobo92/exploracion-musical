@@ -26,7 +26,7 @@ export interface Scene2d {
   color: string;
   core: string;
   shade: string;
-  /** El lugar que suena: queda marcado, quieto, aunque esté en pausa. */
+  /** El punto exacto de lo que suena: queda marcado, quieto, aunque esté en pausa. */
   place?: Vec;
 }
 
@@ -139,7 +139,7 @@ export function createFx() {
 
       const mark = place && at(raise(place));
       if (mark && mark.depth > 0.1) {
-        for (const [size, tone] of [[6, shade], [4.2, color]] as const) {
+        for (const [size, tone] of [[8.5, shade], [6.5, core], [4.8, color]] as const) {
           ctx.fillStyle = tone;
           ctx.globalAlpha = 1;
           ctx.beginPath();

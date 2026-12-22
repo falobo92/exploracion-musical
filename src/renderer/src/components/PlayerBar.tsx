@@ -199,7 +199,7 @@ export function PlayerBar() {
               <div className="truncate text-[16px] font-[580] tracking-[-0.01em] text-ink" title={current.title}>{splitTitle(current.title)[0]}</div>
               <div className="flex min-w-0 items-baseline text-[14.5px] text-ink-3">
                 <span className="truncate">{current.artist}</span>
-                {country && <button type="button" onClick={() => useUi.getState().openPlace(country.code)} title={`Ver ${country.name} en el globo`} className="shrink-0 whitespace-nowrap hover:text-ink max-xl:hidden">, {country.name}{current.countryUnchecked ? '?' : ''}</button>}
+                {country && <button type="button" onClick={() => useUi.getState().showSounding()} title={`Ir a ${country.name} en el globo (G)`} className="shrink-0 whitespace-nowrap hover:text-ink max-xl:hidden">, {country.name}{current.countryUnchecked ? '?' : ''}</button>}
                 <Status />
               </div>
             </div>

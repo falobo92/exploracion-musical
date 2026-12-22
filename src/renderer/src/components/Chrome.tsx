@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { BookMarked, Compass, Earth, Moon, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookMarked, Compass, Earth, Moon, Settings, Sun } from 'lucide-react';
 import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
+import { goAhead, goBack, useTrail } from '@/lib/trail';
 import { useActiveAi } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type View } from '@/stores/ui';
@@ -72,6 +73,20 @@ function ThemeToggle() {
   );
 }
 
+/** Volver por donde se vino: explorar es entrar y salir de muchos lugares. */
+function TrailButtons() {
+  const back = useTrail((s) => s.back.length > 0);
+  const ahead = useTrail((s) => s.ahead.length > 0);
+  if (!back && !ahead) return null;
+  const alt = isMac ? '⌥' : 'Alt';
+  return (
+    <div className="no-drag ml-3 hidden animate-fade items-center lg:flex">
+      <IconButton label={`Atrás (${alt} ←)`} disabled={!back} onClick={goBack}><ArrowLeft size={17} /></IconButton>
+      <IconButton label={`Adelante (${alt} →)`} disabled={!ahead} onClick={goAhead}><ArrowRight size={17} /></IconButton>
+    </div>
+  );
+}
+
 export function TitleBar() {
   const view = useUi((s) => s.view);
   const [version, setVersion] = useState('');
@@ -120,6 +135,7 @@ export function TitleBar() {
           </button>
         ))}
       </nav>
+      <TrailButtons />
       <div className="min-w-3 flex-1" />
       {!home && <div className="no-drag w-full max-w-[380px] min-w-0 shrink animate-fade md:mr-2"><SearchBox /></div>}
       <AiBadge />

@@ -56,6 +56,12 @@ function shuffled<T>(list: T[], random: () => number): T[] {
   return out;
 }
 
+/**
+ * Sin canal y con un nombre que lleva otro, YouTube traería las canciones del otro. Uno corto pero
+ * único en Wikidata acierta casi siempre, si además se sabe que tiene música publicada.
+ */
+const findable = (row: Row) => Boolean(row.channel) || !(row.flags & SHARED || (!(row.flags & STREAMS) && !distinctiveName(row.name)));
+
 export class LocalCatalog {
   readonly date: string;
   readonly size: number;
@@ -155,9 +161,7 @@ export class LocalCatalog {
         if (families.length && !own) continue;
         // «Cumbia psicodélica»: primero quien hace las dos cosas.
         const missing = families.filter((f) => !row.genres.some((g) => f.has(g))).length;
-        // Sin canal y con un nombre que lleva otro, YouTube traería las canciones del otro. Uno corto pero
-        // único en Wikidata acierta casi siempre, si además se sabe que tiene música publicada.
-        if (!row.channel && (row.flags & SHARED || (!(row.flags & STREAMS) && !distinctiveName(row.name)))) continue;
+        if (!findable(row)) continue;
         const focus = families.length ? own / row.genres.length : row.genres.length ? 1 : 0.5;
         found.push({ row, tier: (focus >= 0.6 ? 0 : focus >= 0.34 ? 1 : 2) + missing * 3 + (row.flags & STREAMS ? 0 : 1.5) });
       }
@@ -172,6 +176,26 @@ export class LocalCatalog {
       if (root && !artist.tags.some((tag) => artistLookupKey(tag).includes(artistLookupKey(root)))) artist.tags.push(root);
       return artist;
     });
+  }
+
+  /**
+   * Los músicos de una ciudad: quienes tienen perfil en Spotify o YouTube y quienes quizá no publicaron
+   * nada a su nombre. No entran los que se confundirían con otro que se llama igual.
+   */
+  from(code: string, area: string): { artists: ArtistIdentity[]; others: ArtistIdentity[]; total: number } {
+    const [from, to] = this.#countries.get(code) ?? [0, 0];
+    const rows: Row[] = [];
+    let total = 0;
+    for (let i = from; i < to; i++) {
+      const place = this.#lines[i].split('|')[4];
+      if (!place || this.#places[parseInt(place, 36)].split('~')[0] !== area) continue;
+      total++;
+      const row = this.#row(i, code);
+      if (findable(row)) rows.push(row);
+    }
+    // Vienen del más conocido al menos.
+    const known = (row: Row) => Boolean(row.flags & STREAMS || row.channel);
+    return { artists: rows.filter(known).map((row) => row.identity()), others: rows.filter((row) => !known(row)).map((row) => row.identity()), total };
   }
 
   #lookup() {
