@@ -22,3 +22,10 @@ export function formatAgo(at: number, now = Date.now()): string {
   const d = Math.round(h / 24);
   return d === 1 ? 'ayer' : `hace ${d} días`;
 }
+
+/** 1.284 · 12,9 mil · 1,2 M (tokens). */
+export function formatTokens(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace('.', ',').replace(/,0$/, '')} mil`;
+  return `${(n / 1_000_000).toFixed(1).replace('.', ',').replace(/,0$/, '')} M`;
+}

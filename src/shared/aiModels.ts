@@ -14,7 +14,6 @@ export interface Choice {
   hint?: string;
 }
 
-export const AUTO = '';
 
 /** Niveles de razonamiento, con el mismo nombre en todas las IA. */
 const EFFORT_INFO: Record<string, Choice> = {
@@ -34,7 +33,7 @@ export function effortInfo(id: string | undefined): Choice {
 }
 
 const CLAUDE_MODELS: Choice[] = [
-  { id: '', label: 'Automático', hint: 'El que tengas por defecto en Claude Code' },
+  { id: '', label: 'Automático', hint: 'Sonnet con razonamiento bajo: rápido y gasta poco' },
   { id: 'fable', label: 'Fable', hint: 'El más avanzado: escribe mejor, tarda más y gasta tu límite más rápido' },
   { id: 'opus', label: 'Opus', hint: 'Muy capaz y más lento' },
   { id: 'sonnet', label: 'Sonnet', hint: 'Rápido y con buen conocimiento musical (recomendado)' },
@@ -130,13 +129,6 @@ export function resolveChoice(provider: ProviderModels, saved: AiChoice | undefi
   return { model, effort };
 }
 
-/** «Sonnet · razonamiento bajo», «Automático». */
-export function choiceSummary(provider: ProviderModels, choice: AiChoice): string {
-  const resolved = resolveChoice(provider, choice);
-  const model = modelChoices(provider).find((m) => m.id === resolved.model)?.label ?? 'Automático';
-  return resolved.effort ? `${model} · razonamiento ${effortInfo(resolved.effort).label.toLowerCase()}` : model;
-}
-
 const CLAUDE_ALIASES = new Set(['fable', 'opus', 'sonnet', 'haiku']);
 
 /** Argumentos de modelo y razonamiento para Claude Code o Codex (solo valores conocidos). */
@@ -177,14 +169,6 @@ export function agyModelId(choice: AiChoice | undefined, catalog: string[]): str
 export function parseAgyModels(text: string): string[] {
   const found = text.match(/\b(?:gemini|claude|gpt)(?:[-.][a-z0-9]+)+\b/g) ?? [];
   return [...new Set(found)].slice(0, 24);
-}
-
-const AGY_EFFORTS: Record<string, string> = { none: 'sin pensar', minimal: 'mínimo', low: 'rápido', medium: 'normal', high: 'a fondo', xhigh: 'muy a fondo', max: 'máximo' };
-
-/** El nivel de esfuerzo al final de un identificador de Antigravity («…-high» → «a fondo»). */
-export function effortLabel(id: string): string | undefined {
-  const level = id.match(/-(none|minimal|low|medium|high|xhigh|max)$/)?.[1];
-  return level ? AGY_EFFORTS[level] : undefined;
 }
 
 export type ModelTier = 'best' | 'balanced' | 'fast';

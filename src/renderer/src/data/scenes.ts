@@ -15,12 +15,12 @@ const s = (label: string, query: string, tags: string[] = []): Scene => ({ label
 
 export const SCENES: Record<string, Scene[]> = {
   // ── Sudamérica ──
-  AR: [s('Tango nuevo', 'tango electrónico argentino', ['tango', 'electrotango']), s('Chamamé', 'chamamé', ['chamamé']), s('Rock nacional', 'rock nacional argentino 80s', ['rock nacional']), s('Cumbia villera', 'cumbia villera', ['cumbia villera']), s('Folklore experimental', 'folklore argentino experimental', ['folk', 'experimental'])],
+  AR: [s('Tango', 'tango argentino orquesta típica', ['tango']), s('Tango electrónico', 'tango electrónico argentino', ['electrotango']), s('Chamamé', 'chamamé', ['chamamé']), s('Rock nacional', 'rock nacional argentino 80s', ['rock nacional']), s('Cumbia villera', 'cumbia villera', ['cumbia villera']), s('Folklore experimental', 'folklore argentino experimental', ['folk', 'experimental'])],
   BO: [s('Morenada', 'morenada bolivia', ['morenada']), s('Música andina', 'música andina boliviana charango', ['andean']), s('Cumbia boliviana', 'cumbia boliviana', ['cumbia'])],
-  BR: [s('Tropicália', 'tropicália', ['tropicália']), s('Baile funk', 'funk carioca mandelão', ['baile funk', 'funk carioca']), s('Forró', 'forró pé de serra', ['forró']), s('MPB setentera', 'mpb anos 70', ['mpb']), s('Manguebeat', 'manguebeat', ['manguebeat']), s('Samba-rock', 'samba rock', ['samba-rock'])],
-  CL: [s('Nueva canción', 'nueva canción chilena', ['nueva canción']), s('Cumbia chilena', 'cumbia chilena', ['cumbia']), s('Post-punk chileno', 'post punk chileno', ['post-punk', 'new wave']), s('Electrónica mínima', 'minimal techno chile', ['minimal techno', 'electronic']), s('Rock chileno 80s', 'rock chileno ochentas', ['rock'])],
-  CO: [s('Champeta', 'champeta', ['champeta']), s('Cumbia colombiana', 'cumbia colombiana clásica', ['cumbia']), s('Vallenato', 'vallenato', ['vallenato']), s('Currulao', 'currulao marimba pacífico', ['currulao']), s('Salsa caleña', 'salsa caleña', ['salsa'])],
-  EC: [s('Pasillo', 'pasillo ecuatoriano', ['pasillo']), s('Bomba del Chota', 'bomba del chota', ['bomba']), s('Rockola', 'música rockolera ecuador', [])],
+  BR: [s('Samba', 'samba clássico', ['samba']), s('Bossa nova', 'bossa nova', ['bossa nova']), s('Tropicália', 'tropicália', ['tropicália', 'tropicalismo']), s('Baile funk', 'funk carioca mandelão', ['baile funk', 'funk carioca']), s('Forró', 'forró pé de serra', ['forró']), s('MPB setentera', 'mpb anos 70', ['mpb']), s('Manguebeat', 'manguebeat', ['manguebeat']), s('Samba-rock', 'samba rock', ['samba-rock'])],
+  CL: [s('Cueca', 'cueca chilena', ['cueca']), s('Nueva canción', 'nueva canción chilena', ['nueva canción']), s('Cumbia chilena', 'cumbia chilena', ['cumbia']), s('Post-punk chileno', 'post punk chileno', ['post-punk', 'new wave']), s('Electrónica mínima', 'minimal techno chile', ['minimal techno', 'electronic']), s('Rock chileno 80s', 'rock chileno ochentas', ['rock'])],
+  CO: [s('Cumbia colombiana', 'cumbia colombiana clásica', ['cumbia']), s('Champeta', 'champeta', ['champeta']), s('Vallenato', 'vallenato', ['vallenato']), s('Currulao', 'currulao marimba pacífico', ['currulao']), s('Salsa caleña', 'salsa caleña', ['salsa'])],
+  EC: [s('Pasillo', 'pasillo ecuatoriano', ['pasillo']), s('Bomba del Chota', 'bomba del chota', ['bomba']), s('Música rocolera', 'música rocolera ecuador', [])],
   PY: [s('Polca paraguaya', 'polca paraguaya arpa', ['polka']), s('Guarania', 'guarania', ['guarania'])],
   PE: [s('Chicha', 'chicha peruana', ['chicha', 'cumbia']), s('Cumbia amazónica', 'cumbia amazónica psicodélica', ['cumbia', 'psychedelic']), s('Huayno', 'huayno', ['huayno']), s('Música criolla', 'vals criollo peruano', ['música criolla']), s('Rock peruano 60s', 'rock peruano años 60 garage', ['garage rock'])],
   UY: [s('Candombe', 'candombe', ['candombe']), s('Murga', 'murga uruguaya', ['murga']), s('Rock uruguayo', 'rock uruguayo 60s', ['rock'])],
@@ -30,15 +30,15 @@ export const SCENES: Record<string, Scene[]> = {
   CU: [s('Son cubano', 'son cubano', ['son cubano']), s('Timba', 'timba cubana', ['timba']), s('Filin', 'filin cubano', ['filin']), s('Rumba', 'rumba guaguancó', ['rumba'])],
   DO: [s('Bachata', 'bachata clásica', ['bachata']), s('Merengue típico', 'merengue típico perico ripiao', ['merengue']), s('Dembow', 'dembow dominicano', ['dembow'])],
   HT: [s('Kompa', 'kompa haitiano', ['kompa']), s('Rara', 'rara haiti', ['rara']), s('Twoubadou', 'twoubadou', [])],
-  JM: [s('Rocksteady', 'rocksteady', ['rocksteady']), s('Dub', 'dub jamaica', ['dub']), s('Mento', 'mento jamaica', ['mento']), s('Dancehall 80s', 'dancehall 80s', ['dancehall'])],
-  MX: [s('Son jarocho', 'son jarocho', ['son jarocho']), s('Cumbia sonidera', 'cumbia sonidera', ['cumbia']), s('Rock rupestre', 'rock rupestre', ['rock']), s('Nortec', 'nortec collective', ['electronic']), s('Corridos tumbados', 'corridos tumbados', ['corridos'])],
-  PA: [s('Típico panameño', 'música típica panameña acordeón', []), s('Reggae en español', 'reggae en español panamá', ['reggae'])],
+  JM: [s('Reggae', 'roots reggae', ['reggae']), s('Ska', 'ska jamaica', ['ska']), s('Rocksteady', 'rocksteady', ['rocksteady']), s('Dub', 'dub jamaica', ['dub']), s('Mento', 'mento jamaica', ['mento']), s('Dancehall 80s', 'dancehall 80s', ['dancehall'])],
+  MX: [s('Ranchera', 'ranchera mariachi', ['ranchera', 'mariachi']), s('Son jarocho', 'son jarocho', ['son jarocho']), s('Cumbia sonidera', 'cumbia sonidera', ['cumbia']), s('Rock rupestre', 'rock rupestre', ['rock']), s('Nortec', 'nortec collective', ['electronic']), s('Corridos tumbados', 'corridos tumbados', ['corridos'])],
+  PA: [s('Tamborito', 'tamborito panameño', []), s('Típico panameño', 'música típica panameña acordeón', []), s('Reggae en español', 'reggae en español panamá', ['reggae'])],
   PR: [s('Bomba y plena', 'bomba plena puerto rico', ['plena']), s('Salsa brava', 'salsa brava', ['salsa']), s('Reggaetón temprano', 'underground reggaeton 90s', ['reggaeton'])],
-  TT: [s('Calypso', 'calypso trinidad', ['calypso']), s('Soca', 'soca', ['soca']), s('Steelpan', 'steelpan', ['steelpan'])],
-  GT: [s('Marimba', 'marimba guatemala', ['marimba'])],
+  TT: [s('Calypso', 'calypso trinidad', ['calypso']), s('Soca', 'soca', ['soca']), s('Steelband', 'steelpan', ['steelpan'])],
+  GT: [s('Música de marimba', 'marimba guatemala', ['marimba'])],
   NI: [s('Palo de mayo', 'palo de mayo nicaragua', [])],
   CA: [s('Indie de Montreal', 'montreal indie rock', ['indie rock']), s('Música inuit', 'inuit throat singing', ['inuit']), s('Folk acadiano', 'acadian folk', ['folk'])],
-  US: [s('Delta blues', 'delta blues', ['delta blues']), s('Zydeco', 'zydeco', ['zydeco']), s('Footwork', 'chicago footwork', ['footwork']), s('Appalachian folk', 'appalachian folk', ['appalachian']), s('Spiritual jazz', 'spiritual jazz', ['spiritual jazz']), s('Chicano soul', 'chicano soul', ['chicano soul'])],
+  US: [s('Jazz', 'new orleans jazz', ['jazz']), s('Hip hop', 'golden age hip hop', ['hip hop']), s('Country', 'classic country', ['country']), s('Delta blues', 'delta blues', ['delta blues']), s('Zydeco', 'zydeco', ['zydeco']), s('Footwork', 'chicago footwork', ['footwork']), s('Appalachian folk', 'appalachian folk', ['appalachian']), s('Spiritual jazz', 'spiritual jazz', ['spiritual jazz']), s('Chicano soul', 'chicano soul', ['chicano soul'])],
 
   // ── Europa ──
   AL: [s('Iso-polifonía', 'albanian iso polyphony', ['polyphony'])],
@@ -49,7 +49,7 @@ export const SCENES: Record<string, Scene[]> = {
   CZ: [s('Underground checo', 'czech underground plastic people', ['psychedelic rock'])],
   DK: [s('Rock danés 70s', 'danish prog rock 70s', ['progressive rock'])],
   EE: [s('Regilaul', 'estonian runo song', ['folk'])],
-  FI: [s('Humppa', 'humppa', ['humppa']), s('Iskelmä', 'iskelmä', ['iskelmä']), s('Jazz finlandés', 'finnish jazz 70s', ['jazz'])],
+  FI: [s('Metal finlandés', 'finnish metal', ['heavy metal']), s('Tango finlandés', 'finnish tango', ['tango']), s('Humppa', 'humppa', ['humppa']), s('Iskelmä', 'iskelmä', ['iskelmä']), s('Jazz finlandés', 'finnish jazz 70s', ['jazz'])],
   FR: [s('Yé-yé', 'yé-yé', ['yé-yé']), s('Chanson', 'chanson française 60s', ['chanson']), s('French touch', 'french touch house', ['french house']), s('Cold wave', 'cold wave française', ['cold wave'])],
   DE: [s('Krautrock', 'krautrock', ['krautrock']), s('Neue Deutsche Welle', 'neue deutsche welle', ['neue deutsche welle']), s('Techno berlinés', 'berlin techno', ['techno']), s('Schlager raro', 'schlager 70s', ['schlager'])],
   GR: [s('Rebetiko', 'rebetiko', ['rebetiko']), s('Laïko', 'laiko', ['laïko']), s('Psicodelia griega', 'greek psych rock 70s', ['psychedelic rock'])],
@@ -62,34 +62,34 @@ export const SCENES: Record<string, Scene[]> = {
   NO: [s('Black metal', 'norwegian black metal', ['black metal']), s('Joik', 'sami joik', ['joik']), s('Jazz nórdico', 'ECM norwegian jazz', ['jazz'])],
   PL: [s('Jazz polaco', 'polish jazz 60s', ['jazz']), s('Disco polo', 'disco polo', ['disco polo'])],
   PT: [s('Fado', 'fado', ['fado']), s('Música de intervención', 'música de intervenção portugal', ['folk']), s('Kuduro lisboeta', 'príncipe discos batida', ['kuduro'])],
-  RO: [s('Manele', 'manele', ['manele']), s('Lăutari', 'lautari taraf', ['romani'])],
+  RO: [s('Manele', 'manele', ['manele']), s('Música lăutărească', 'lautari taraf', ['romani'])],
   RS: [s('Turbo-folk', 'turbo folk', ['turbo-folk']), s('Trompetas balcánicas', 'serbian brass band guča', ['balkan brass'])],
   RU: [s('Canto difónico (Tuvá)', 'tuvan throat singing', ['throat singing']), s('Post-punk ruso', 'russian post punk', ['post-punk']), s('Bard', 'soviet bard songs', ['bard']), s('Synth soviético', 'soviet synth 80s', ['synthpop'])],
-  ES: [s('Flamenco nuevo', 'nuevo flamenco', ['flamenco']), s('Movida madrileña', 'movida madrileña', ['new wave']), s('Rumba catalana', 'rumba catalana', ['rumba']), s('Bakalao', 'ruta del bakalao', ['techno'])],
-  SE: [s('Proggg sueco', 'swedish progg 70s', ['progressive rock']), s('Nyckelharpa', 'nyckelharpa', ['folk'])],
+  ES: [s('Flamenco', 'flamenco cante', ['flamenco']), s('Flamenco nuevo', 'nuevo flamenco', ['flamenco']), s('Movida madrileña', 'movida madrileña', ['new wave']), s('Rumba catalana', 'rumba catalana', ['rumba']), s('Bakalao', 'ruta del bakalao', ['techno'])],
+  SE: [s('Progg sueco', 'swedish progg 70s', ['progressive rock']), s('Folk con nyckelharpa', 'nyckelharpa', ['folk'])],
   CH: [s('Yodel', 'swiss yodel', ['yodel'])],
   TR: [s('Anatolian rock', 'anadolu rock', ['anatolian rock']), s('Arabesk', 'arabesk', ['arabesk']), s('Saz psicodélico', 'turkish psych 70s', ['psychedelic rock'])],
   UA: [s('Polifonía ucraniana', 'ukrainian polyphonic folk', ['folk']), s('Electrónica de Kiev', 'kyiv techno', ['techno'])],
-  GB: [s('Northern soul', 'northern soul', ['northern soul']), s('Jungle', 'jungle 94', ['jungle']), s('Folk británico', 'british folk 70s', ['folk']), s('Grime', 'grime', ['grime']), s('Post-punk', 'post punk 1980', ['post-punk'])],
+  GB: [s('Rock británico', 'british rock 60s', ['british rock']), s('Jungle', 'jungle 94', ['jungle']), s('Folk británico', 'british folk 70s', ['folk']), s('Grime', 'grime', ['grime']), s('Post-punk', 'post punk 1980', ['post-punk']), s('Northern soul', 'northern soul', ['northern soul'])],
   GE: [s('Polifonía georgiana', 'georgian polyphony', ['polyphony'])],
-  AM: [s('Duduk', 'armenian duduk', ['folk']), s('Jazz armenio', 'armenian jazz', ['jazz'])],
+  AM: [s('Música de duduk', 'armenian duduk', ['folk']), s('Jazz armenio', 'armenian jazz', ['jazz'])],
   AZ: [s('Mugam', 'azerbaijani mugham', ['mugham'])],
 
   // ── África ──
   DZ: [s('Raï', 'raï', ['raï']), s('Chaâbi', 'chaabi algérien', ['chaabi'])],
   AO: [s('Semba', 'semba angola', ['semba']), s('Kuduro', 'kuduro', ['kuduro'])],
   BJ: [s('Vodún funk', 'benin vodun funk 70s orchestre poly rythmo', ['afro-funk'])],
-  BF: [s('Música mandinga', 'burkina faso balafon', ['folk'])],
+  BF: [s('Música de balafón', 'burkina faso balafon', ['folk'])],
   CM: [s('Makossa', 'makossa', ['makossa']), s('Bikutsi', 'bikutsi', ['bikutsi'])],
   CV: [s('Morna', 'morna', ['morna']), s('Funaná', 'funaná', ['funaná'])],
   CD: [s('Rumba congoleña', 'rumba congolaise', ['soukous']), s('Soukous', 'soukous', ['soukous'])],
   CI: [s('Coupé-décalé', 'coupé décalé', ['coupé-décalé']), s('Zouglou', 'zouglou', ['zouglou'])],
   EG: [s('Mahraganat', 'mahraganat', ['mahraganat']), s('Tarab', 'egyptian tarab', ['arabic classical'])],
-  ET: [s('Ethio-jazz', 'ethio jazz', ['ethio-jazz']), s('Éthiopiques', 'ethiopiques', ['ethiopian'])],
+  ET: [s('Ethio-jazz', 'ethio jazz', ['ethio-jazz']), s('Pop etíope de los 60 y 70', 'ethiopian music 70s', ['ethiopian'])],
   GH: [s('Highlife', 'highlife', ['highlife']), s('Burger-highlife', 'burger highlife', ['highlife']), s('Hiplife', 'hiplife', ['hiplife'])],
   GN: [s('Orquestas de Guinea', 'bembeya jazz national', ['afro-cuban'])],
   KE: [s('Benga', 'benga kenya', ['benga']), s('Gengetone', 'gengetone', ['gengetone'])],
-  MG: [s('Salegy', 'salegy', ['salegy']), s('Valiha', 'valiha', ['folk'])],
+  MG: [s('Salegy', 'salegy', ['salegy']), s('Música de valiha', 'valiha', ['folk'])],
   ML: [s('Blues del desierto', 'desert blues mali', ['desert blues']), s('Wassoulou', 'wassoulou', ['wassoulou'])],
   MA: [s('Gnawa', 'gnawa', ['gnawa']), s('Chaabi marroquí', 'chaabi marocain', ['chaabi'])],
   MZ: [s('Marrabenta', 'marrabenta', ['marrabenta'])],
@@ -109,18 +109,18 @@ export const SCENES: Record<string, Scene[]> = {
   BD: [s('Baul', 'baul gaan', ['baul'])],
   KH: [s('Rock jemer 60s', 'cambodian rock 60s', ['cambodian rock'])],
   CN: [s('Shidaiqu', 'shanghai jazz 1930s', ['c-pop']), s('Rock chino 90s', 'chinese rock 90s', ['rock']), s('Música del Tíbet', 'tibetan folk songs', ['tibetan'])],
-  IN: [s('Qawwali', 'qawwali', ['qawwali']), s('Bollywood funk', 'bollywood funk 70s', ['filmi']), s('Carnática', 'carnatic', ['carnatic']), s('Baile de Goa', 'goa trance', ['goa trance'])],
+  IN: [s('Qawwali', 'qawwali', ['qawwali']), s('Bollywood funk', 'bollywood funk 70s', ['filmi']), s('Carnática', 'carnatic', ['carnatic']), s('Goa trance', 'goa trance', ['goa trance'])],
   ID: [s('Dangdut', 'dangdut', ['dangdut']), s('Gamelan', 'gamelan', ['gamelan']), s('Funkot', 'funkot', ['funkot']), s('Pop indonesio 70s', 'indonesian pop 70s', [])],
-  IR: [s('Pop persa pre-1979', 'persian pop 70s googoosh era', ['persian pop']), s('Música clásica persa', 'persian classical setar', ['persian classical'])],
+  IR: [s('Pop persa anterior a 1979', 'persian pop 70s googoosh era', ['persian pop']), s('Música clásica persa', 'persian classical setar', ['persian classical'])],
   IQ: [s('Maqam iraquí', 'iraqi maqam', ['maqam'])],
   IL: [s('Mizrahi', 'mizrahi music', ['mizrahi'])],
   JP: [s('City pop', 'city pop', ['city pop']), s('Enka', 'enka', ['enka']), s('Shibuya-kei', 'shibuya-kei', ['shibuya-kei']), s('Noise japonés', 'japanoise', ['noise']), s('Kankyō ongaku', 'kankyō ongaku', ['ambient'])],
-  KZ: [s('Dombra', 'kazakh dombra', ['folk'])],
-  KG: [s('Komuz', 'kyrgyz komuz', ['folk'])],
+  KZ: [s('Música de dombra', 'kazakh dombra', ['folk'])],
+  KG: [s('Música de komuz', 'kyrgyz komuz', ['folk'])],
   LB: [s('Pop árabe clásico', 'lebanese music 60s', ['arabic'])],
   MY: [s('Pop yeh-yeh', 'pop yeh yeh malaysia', ['pop'])],
-  MN: [s('Canto difónico', 'khöömii mongolia', ['throat singing']), s('Rock mongol', 'mongolian folk metal', ['folk metal']), s('Hip hop mongol', 'mongolian hip hop', ['hip hop'])],
-  MM: [s('Saung gauk', 'burmese harp saung', ['folk'])],
+  MN: [s('Canto difónico', 'khöömii mongolia', ['throat singing']), s('Folk metal mongol', 'mongolian folk metal', ['folk metal']), s('Hip hop mongol', 'mongolian hip hop', ['hip hop'])],
+  MM: [s('Arpa birmana', 'burmese harp saung', ['folk'])],
   NP: [s('Folk nepalí', 'nepali folk song', ['folk'])],
   KP: [s('Pop norcoreano', 'moranbong band', [])],
   KR: [s('Psicodelia coreana', 'shin jung hyun psychedelic', ['psychedelic rock']), s('Trot', 'trot', ['trot']), s('Pansori', 'pansori', ['pansori']), s('Indie coreano', 'korean indie', ['indie'])],
@@ -142,17 +142,29 @@ export const SCENES: Record<string, Scene[]> = {
   WS: [s('Pop samoano', 'samoan music', [])],
 };
 
-/** Escenas sorpresa para cuando no eliges nada: rarezas de todas partes. */
-export function randomSceneSeeds(count: number, random: () => number = Math.random): Array<{ countryCode: string; scene: Scene }> {
-  const pairs = Object.entries(SCENES).flatMap(([countryCode, scenes]) => scenes.map((scene) => ({ countryCode, scene })));
-  const picked: Array<{ countryCode: string; scene: Scene }> = [];
-  const usedCountries = new Set<string>();
-  let guard = 0;
-  while (picked.length < count && guard++ < 500) {
-    const pair = pairs[Math.floor(random() * pairs.length)];
-    if (usedCountries.has(pair.countryCode)) continue;
-    usedCountries.add(pair.countryCode);
-    picked.push(pair);
-  }
-  return picked;
-}
+/** Lo propio de cada región o isla. Se busca como frase: «taarab de Zanzíbar». */
+export const REGION_SCENES: Record<string, string[]> = {
+  scotland: ['Folk escocés', 'Música de gaita', 'Punk', 'Indie pop', 'Post-punk'],
+  wales: ['Coros masculinos', 'Rock en galés', 'Arpa', 'Post-punk'],
+  'northern-ireland': ['Punk', 'Folk', 'Indie rock'],
+  basque: ['Rock radical', 'Trikitixa', 'Txalaparta', 'Hardcore punk'],
+  catalonia: ['Nova cançó', 'Rumba', 'Rock progresivo', 'Sardana'],
+  galicia: ['Folk con gaita', 'Bravú', 'Post-punk'],
+  andalusia: ['Flamenco', 'Rock andaluz', 'Copla'],
+  canaries: ['Timple', 'Isa y folía', 'Salsa'],
+  hawaii: ['Guitarra slack-key', 'Steel guitar', 'Ukelele', 'Jawaiian'],
+  quebec: ['Chanson', 'Rock progresivo', 'Folk'],
+  brittany: ['Kan ha diskan', 'Folk', 'Bombarda y gaita'],
+  corsica: ['Canto polifónico', 'Paghjella'],
+  sicily: ['Canto popular', 'Música de banda'],
+  sardinia: ['Canto a tenore', 'Launeddas'],
+  naples: ['Canción napolitana', 'Neomelódica', 'Tarantela'],
+  'rapa-nui': ['Sau sau', 'Canto tradicional', 'Ukelele'],
+  chiloe: ['Vals chilote', 'Cueca chilota', 'Acordeón'],
+  okinawa: ['Sanshin', 'Min’yō', 'Rock'],
+  zanzibar: ['Taarab', 'Kidumbak'],
+  bali: ['Gamelán', 'Kecak'],
+  azores: ['Viola da terra', 'Chamarrita'],
+  madeira: ['Bailinho', 'Braguinha'],
+  tuva: ['Canto difónico', 'Folk'],
+};

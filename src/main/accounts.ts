@@ -1,5 +1,5 @@
 import { BrowserWindow, type Session } from 'electron';
-import type { AccountsState, ServiceId } from '@shared/types';
+import type { AccountsState, AccountStatus, ServiceId } from '@shared/types';
 import { clearDomains } from './session';
 import type { SpotifyService } from './spotify';
 import type { YouTubeService } from './youtube';
@@ -29,6 +29,8 @@ const DOMAINS: Record<ServiceId, string[]> = {
 export class AccountsManager {
   #loginWindow: BrowserWindow | null = null;
   #cache: AccountsState | null = null;
+  #hydrating = new Set<ServiceId>();
+  #limitTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly parent: BrowserWindow,
@@ -36,13 +38,96 @@ export class AccountsManager {
     private readonly youtube: YouTubeService,
     private readonly spotify: SpotifyService,
     private readonly onChange: (state: AccountsState) => void,
-  ) {}
+  ) {
+    // Pausas de Spotify y avance de una exportación llegan a la interfaz por el mismo aviso de cuentas.
+    spotify.onEvent = (event) => {
+      if (!this.#cache) return;
+      const current = this.#cache.spotify;
+      if (event.type === 'limited') {
+        this.#publish({ ...current, issue: 'limited', retryAt: event.retryAt });
+        this.#scheduleLimitEnd(event.retryAt);
+      } else {
+        const { exportProgress: _old, ...rest } = current;
+        this.#publish(event.progress ? { ...rest, exportProgress: event.progress } : rest);
+      }
+    };
+  }
 
+  #publish(spotify: AccountStatus): void {
+    if (!this.#cache) return;
+    this.#cache = { ...this.#cache, spotify };
+    this.onChange(this.#cache);
+  }
+
+  /** Al terminar la pausa, el estado «limitado» se quita solo (sin gastar red). */
+  #scheduleLimitEnd(retryAt: number): void {
+    if (this.#limitTimer) clearTimeout(this.#limitTimer);
+    this.#limitTimer = setTimeout(() => {
+      this.#limitTimer = null;
+      void this.spotify.quickAccount().then((spotify) => {
+        const progress = this.#cache?.spotify.exportProgress;
+        this.#publish(progress ? { ...spotify, exportProgress: progress } : spotify);
+      });
+    }, Math.max(0, retryAt - Date.now()) + 500);
+    this.#limitTimer.unref?.();
+  }
+
+  /** ¿El estado guardado ya no vale (fallo, o pausa de Spotify que terminó)? */
+  #stale(): boolean {
+    const sp = this.#cache?.spotify;
+    if (!sp) return true;
+    if (sp.error) return true;
+    if (sp.issue) return sp.issue !== 'limited' || (sp.retryAt ?? 0) <= Date.now();
+    return false;
+  }
+
+  /**
+   * Sin `refresh` (arranque) la respuesta es inmediata: solo se mira si hay sesión (cookies). Nombre y
+   * foto de YouTube llegan después por el aviso de cambios; Spotify no abre su reproductor oculto ni
+   * consulta /me hasta que alguien lo necesita (Ajustes vuelve a pedir el estado).
+   */
   async get(refresh = false): Promise<AccountsState> {
-    if (this.#cache && !refresh && !this.#cache.spotify.error) return this.#cache;
-    const [youtube, spotify] = await Promise.all([this.youtube.account(), this.spotify.account()]);
-    this.#cache = { youtube, spotify };
+    if (refresh) {
+      const [youtube, spotify] = await Promise.all([this.youtube.account(), this.spotify.account()]);
+      this.#cache = { youtube, spotify };
+      return this.#cache;
+    }
+    if (this.#cache) {
+      const { youtube, spotify } = this.#cache;
+      if (this.#stale()) {
+        // Un error o un fallo pasajero NO se levanta sin verificarlo: quickAccount() no usa la red y diría
+        // «Conectado». Se conserva el estado y se verifica de verdad en segundo plano (account()).
+        const unverified = spotify.error || (spotify.issue && spotify.issue !== 'limited');
+        if (unverified) void this.#hydrate('spotify');
+        else {
+          // Terminó una pausa 429: se quita sin red y se completa el perfil.
+          const quick = await this.spotify.quickAccount();
+          this.#cache = { ...this.#cache, spotify: quick };
+          if (quick.connected && !quick.name) void this.#hydrate('spotify');
+        }
+      } else if (spotify.connected && !spotify.name) void this.#hydrate('spotify');
+      // Ajustes también completa YouTube si no llegó al arrancar.
+      if (youtube.connected && !youtube.name && !youtube.error) void this.#hydrate('youtube');
+      return this.#cache;
+    }
+    const [ytLoggedIn, spotify] = await Promise.all([this.youtube.isLoggedIn(), this.spotify.quickAccount()]);
+    this.#cache = { youtube: { connected: ytLoggedIn }, spotify };
+    if (ytLoggedIn) void this.#hydrate('youtube');
     return this.#cache;
+  }
+
+  /** Completa el perfil de un servicio en segundo plano y avisa a la interfaz cuando llega. */
+  async #hydrate(service: ServiceId): Promise<void> {
+    if (this.#hydrating.has(service)) return;
+    this.#hydrating.add(service);
+    try {
+      const status = await (service === 'youtube' ? this.youtube.account() : this.spotify.account());
+      if (!this.#cache) return;
+      this.#cache = { ...this.#cache, [service]: status };
+      this.onChange(this.#cache);
+    } finally {
+      this.#hydrating.delete(service);
+    }
   }
 
   async #refreshAndNotify(): Promise<AccountsState> {
@@ -58,8 +143,9 @@ export class AccountsManager {
     }
 
     return new Promise((resolve) => {
+      // En Linux/Wayland una ventana hija con `parent` puede dejar la ventana principal en negro al cerrarse o fallar.
       const win = new BrowserWindow({
-        parent: this.parent,
+        parent: process.platform === 'linux' ? undefined : this.parent,
         modal: false,
         width: 520,
         height: 760,
@@ -116,7 +202,7 @@ export class AccountsManager {
       const probe =
         service === 'spotify'
           ? setInterval(() => {
-              if (win.isDestroyed() || closingSoon || blocked) return;
+              if (win.isDestroyed() || win.webContents.isDestroyed() || closingSoon || blocked) return;
               if (!/^https:\/\/accounts\.spotify\.com\//.test(win.webContents.getURL())) return;
               void win.webContents
                 .executeJavaScript('document.body ? document.body.innerText.slice(0, 4000) : ""', true)
@@ -129,11 +215,19 @@ export class AccountsManager {
             }, 1500)
           : null;
 
+      win.webContents.on?.('render-process-gone', () => {
+        if (!win.isDestroyed()) win.close();
+      });
+
       win.on('closed', () => {
         if (probe) clearInterval(probe);
         this.#loginWindow = null;
         if (service === 'youtube') this.youtube.invalidate();
         else this.spotify.forgetToken();
+        if (!this.parent.isDestroyed()) {
+          this.parent.focus();
+          this.parent.webContents?.invalidate?.();
+        }
         void this.#refreshAndNotify().then((state) => {
           if (blocked && !state.spotify.connected) {
             resolve({ ...state, spotify: { ...state.spotify, error: 'Spotify no dejó iniciar sesión dentro de la app.' } });
@@ -150,10 +244,20 @@ export class AccountsManager {
     return this.#refreshAndNotify();
   }
 
+  /** Conectar Spotify con app propia vía OAuth 2.0 + PKCE en loopback 127.0.0.1. */
+  async spotifyPkce(clientId: string): Promise<AccountsState> {
+    await this.spotify.connectWithPkce(clientId);
+    return this.#refreshAndNotify();
+  }
+
+  spotifyPkceStatus() {
+    return this.spotify.pkceStatus();
+  }
+
   async logout(service: ServiceId): Promise<AccountsState> {
     await clearDomains(this.ses, DOMAINS[service]);
     if (service === 'youtube') this.youtube.invalidate();
-    else this.spotify.forgetToken();
+    else this.spotify.clearPkce();
     return this.#refreshAndNotify();
   }
 }

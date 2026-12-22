@@ -1,19 +1,19 @@
-import { AI_PROMPT_VERSION, jobKey, type AiJob } from '@shared/aiTasks';
+import { AI_PROMPT_VERSION, PicksReader, SceneReader, cacheableAnswer, jobKey, type AiJob, type AiResult } from '@shared/aiTasks';
 import { modelLabel, resolveChoice } from '@shared/aiModels';
-import { reportsLimits } from '@shared/aiUsage';
+import { picksBudget, reportsLimits, sceneBudget, type AiFailureKind } from '@shared/aiUsage';
 import type { AiProviderStatus, AiRunResult } from '@shared/types';
 import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useAiUsage } from '@/stores/aiUsage';
-import { cacheDelete, cacheGet, cacheSet } from './cache';
+import { cacheGet, cacheSet } from './cache';
 
 /**
  * Todas las llamadas a la IA pasan por aquí: elige la IA y el modelo de Ajustes, recibe el texto
  * mientras se escribe, guarda en caché lo que no cambia (notas y fichas) y anota el uso.
  */
 
-export interface AiRun extends AiRunResult {
+export interface AiRun extends AiResult {
   provider: AiProviderStatus;
   /** Vino de la caché (no gastó nada). */
   cached?: boolean;
@@ -63,10 +63,38 @@ function listen(id: string, onChunk: (text: string) => void): () => void {
   return () => listeners.delete(id);
 }
 
-/** Elegir canciones: primera palabra, silencio entre partes y tope máximo. */
-const PICKS_FIRST_MS = 28_000;
-const PICKS_IDLE_MS = 12_000;
-const PICKS_MAX_MS = 50_000;
+/** Un fallo con su tipo (para el monitor de uso y para el mensaje que ve la persona). */
+export class AiRunError extends Error {
+  constructor(readonly kind: AiFailureKind, message: string) {
+    super(message);
+  }
+}
+
+/** Qué tipo de fallo fue (lo que no es nuestro es un error del proveedor). */
+export function failureKind(error: unknown): AiFailureKind {
+  return error instanceof AiRunError ? error.kind : 'error';
+}
+
+/**
+ * Una selección sin canciones válidas no es un éxito aunque el texto no esté en blanco:
+ * `{"picks":[]}` es respuesta vacía; prosa o un JSON que no se entiende, formato inválido.
+ */
+export function picksProblem(text: string): AiFailureKind | null {
+  if (!text.trim()) return 'empty';
+  const reader = new PicksReader();
+  reader.push(text);
+  if (reader.picks.length) return null;
+  return reader.meta || reader.description ? 'empty' : 'invalid';
+}
+
+export function sceneProblem(text: string): AiFailureKind | null {
+  if (!text.trim()) return 'empty';
+  const reader = new SceneReader();
+  reader.push(text);
+  return reader.artists.length ? null : 'invalid';
+}
+
+const SCENE_CLIS = new Set(['claude', 'chatgpt', 'gemini']);
 
 let counter = 0;
 const newStreamId = () => `s${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -80,22 +108,20 @@ function cacheKeyFor(job: AiJob, provider: AiProviderStatus): string {
 export async function cachedAi(job: AiJob): Promise<AiRun | null> {
   const provider = activeAi();
   if (!provider) return null;
-  const hit = await cacheGet<AiRunResult>(cacheKeyFor(job, provider));
+  const hit = await cacheGet<AiResult>(cacheKeyFor(job, provider));
   return hit ? { ...hit.v, provider, cached: true, at: hit.at } : null;
-}
-
-export async function forgetAi(job: AiJob): Promise<void> {
-  const provider = activeAi();
-  if (provider) await cacheDelete(cacheKeyFor(job, provider));
 }
 
 export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun> {
   options.signal?.throwIfAborted();
   const provider = activeAi();
   if (!provider) throw new NoAiError();
+  if (job.task === 'scene' && !SCENE_CLIS.has(provider.id)) {
+    throw new AiRunError('error', `${provider.label} no admite investigación web de escenas.`);
+  }
   const key = options.cacheMs ? cacheKeyFor(job, provider) : '';
   if (key && !options.fresh) {
-    const hit = await cacheGet<AiRunResult>(key);
+    const hit = await cacheGet<AiResult>(key);
     if (hit) {
       options.onText?.(hit.v.text);
       return { ...hit.v, provider, cached: true, at: hit.at };
@@ -106,16 +132,35 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
   options.signal?.throwIfAborted();
   const id = newStreamId();
   let text = '';
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Para elegir canciones: un plazo que se renueva mientras la IA sigue escribiendo. */
-  const watch = (ms: number) => {
-    if (job.task !== 'picks' || Date.now() + ms > deadline) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), ms);
-  };
+  const started = Date.now();
+  let firstMs: number | undefined;
+  /** Para elegir canciones: tres plazos independientes. Para escena web: solo el plazo total absoluto (300 s). */
+  const budget =
+    job.task === 'picks'
+      ? picksBudget(provider.id, job.input.count, choice.effort)
+      : job.task === 'scene'
+        ? sceneBudget()
+        : null;
+  let firstTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let totalTimer: ReturnType<typeof setTimeout> | undefined;
+  const slowEffort = choice.effort && ['high', 'xhigh', 'max'].includes(choice.effort);
+  const giveUp = (kind: AiFailureKind, what: string) =>
+    cancel(
+      new AiRunError(
+        kind,
+        `${provider.label} ${what}${slowEffort ? ' (el razonamiento está en nivel alto)' : ''}. Continué con los catálogos musicales.`,
+      ),
+    );
   const stop = listen(id, (chunk) => {
     text += chunk;
-    watch(PICKS_IDLE_MS);
+    firstMs ??= Date.now() - started;
+    // Mientras llega texto solo corre el plazo de silencio: nunca se corta un flujo activo antes del total.
+    clearTimeout(firstTimer);
+    if (budget?.idleMs) {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => giveUp('idle', 'dejó de responder'), budget.idleMs);
+    }
     if (!options.signal?.aborted) options.onText?.(text);
   });
   let interrupt: (error: Error) => void;
@@ -125,35 +170,52 @@ export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun
     void bridge.ai.cancel(id).catch(() => undefined);
   };
   const onAbort = () => cancel(new DOMException('cancelado', 'AbortError'));
-  // Todos los proveedores soportan streaming (con respaldo automático si una CLI no lo entrega).
-  const deadline = Date.now() + PICKS_MAX_MS;
-  if (job.task === 'picks') {
-    timer = setTimeout(() => cancel(new Error(`${provider.label} tardó demasiado. Continué con los catálogos musicales.`)), PICKS_FIRST_MS);
+  if (budget) {
+    if (budget.firstMs) firstTimer = setTimeout(() => giveUp('first', 'no empezó a responder a tiempo'), budget.firstMs);
+    totalTimer = setTimeout(() => giveUp('total', 'tardó demasiado'), budget.totalMs);
   }
   options.signal?.addEventListener('abort', onAbort, { once: true });
-  const started = Date.now();
   try {
-    const result = await Promise.race([bridge.ai.run(job, provider.id, choice, id), interrupted]);
-    if (!result.text.trim()) throw new Error(`${provider.label} terminó sin devolver texto.`);
+    const result: AiResult = await Promise.race([bridge.ai.run(job, provider.id, choice, id), interrupted]);
+    // Una respuesta entregada de una vez también tiene tiempo al primer texto.
+    if (result.text.trim()) firstMs ??= Date.now() - started;
+    const problem =
+      job.task === 'picks'
+        ? picksProblem(result.text)
+        : job.task === 'scene'
+          ? sceneProblem(result.text)
+          : result.text.trim()
+            ? null
+            : 'empty';
+    if (problem) {
+      if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
+      throw new AiRunError(problem, problem === 'invalid'
+        ? `${provider.label} respondió en un formato que no pude leer.`
+        : job.task === 'picks' || job.task === 'scene'
+          ? `${provider.label} devolvió una lista vacía.`
+          : `${provider.label} terminó sin devolver texto.`);
+    }
     if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
-    record(provider, job, result, true);
-    if (key && result.text.trim()) void cacheSet(key, { ...result, limits: undefined }, options.cacheMs!);
+    record(provider, job, result, true, { firstMs });
+    if (key && cacheableAnswer(job.task, result)) void cacheSet(key, { ...result, limits: undefined }, options.cacheMs!);
     return { ...result, provider };
   } catch (error) {
     if (!options.signal?.aborted) {
-      record(provider, job, { text: '', ms: Date.now() - started }, false);
+      record(provider, job, { text: '', model: choice.model || undefined, ms: Date.now() - started }, false, { firstMs, failure: failureKind(error) });
       // Sesión caducada: se vuelve a mirar el estado de la IA para que Ajustes lo muestre.
       if (isLoginError(error) && provider.id !== 'gateway' && provider.id !== 'geminiKey') void useAccounts.getState().refreshAi();
     }
     throw error;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(firstTimer);
+    clearTimeout(idleTimer);
+    clearTimeout(totalTimer);
     stop();
     options.signal?.removeEventListener('abort', onAbort);
   }
 }
 
-function record(provider: AiProviderStatus, job: AiJob, result: AiRunResult, ok: boolean): void {
+function record(provider: AiProviderStatus, job: AiJob, result: AiRunResult, ok: boolean, extra: { firstMs?: number; failure?: AiFailureKind } = {}): void {
   const usage = useAiUsage.getState();
   usage.record({
     at: Date.now(),
@@ -166,6 +228,8 @@ function record(provider: AiProviderStatus, job: AiJob, result: AiRunResult, ok:
     costUsd: result.usage?.costUsd,
     ms: result.ms,
     ok,
+    firstMs: extra.firstMs,
+    failure: ok ? undefined : extra.failure ?? 'error',
   });
   if (result.limits) usage.setLimits(result.limits);
 }

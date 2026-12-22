@@ -1,6 +1,6 @@
 import { Innertube } from 'youtubei.js';
 import type { PlaylistSummary, Track } from '../src/shared/types';
-import { ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions, type SearchOptions } from '../src/shared/ytCore';
+import { ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions, type SearchOptions } from '../src/shared/ytCore';
 import { cached, cacheKey } from './cache';
 
 /**
@@ -11,7 +11,11 @@ import { cached, cacheKey } from './cache';
 let client: Promise<Innertube> | null = null;
 
 /** YouTube a veces tarda o bloquea por IP: mejor fallar pronto y con un mensaje claro. */
-const timedFetch: typeof fetch = (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(8000) });
+const timedFetch: typeof fetch = (input, init) => {
+  const timeout = AbortSignal.timeout(8000);
+  const supplied = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  return fetch(input, { ...init, signal: supplied ? AbortSignal.any([supplied, timeout]) : timeout });
+};
 
 export class BlockedError extends Error {}
 
@@ -71,6 +75,13 @@ export function playlistTracks(id: string, limit = 100): Promise<Track[]> {
 
 export function radio(videoId: string, limit = 25): Promise<Track[]> {
   return cached(cacheKey('radio', videoId, limit), DAY, async () => ytRadio(await youtube(), videoId, limit).catch(explain), { keep: nonEmpty });
+}
+
+export function artistSongs(artistName: string, limit = 20, artistId?: string): Promise<Track[]> {
+  const artist = artistName.trim();
+  if (!artist) return Promise.resolve([]);
+  const capped = Math.min(Math.max(limit, 1), 50);
+  return cached(cacheKey('artist-songs', artist.toLowerCase(), capped, ...(artistId ? [artistId] : [])), DAY, async () => ytArtistSongs(await youtube(), artist, { limit: capped, artistId }).catch(explain), { keep: nonEmpty });
 }
 
 export function suggestions(input: string): Promise<string[]> {

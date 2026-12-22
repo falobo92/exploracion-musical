@@ -1,6 +1,7 @@
-import type { MusicBrainzQuery } from './bridge';
+import type { MusicBrainzQuery, MusicBrainzStatus } from './bridge';
 import type { ArtistIdentity, ArtistLocation, MusicBrainzArtist, MusicBrainzRecording } from './types';
 import { inYears, type Years } from './searchIntent';
+import { regionById } from './regions';
 import { normalize, overlap } from './text';
 
 /**
@@ -10,18 +11,48 @@ import { normalize, overlap } from './text';
 type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
+  headers?: Pick<Headers, 'get'>;
   json(): Promise<unknown>;
 }>;
 
 const BASE = 'https://musicbrainz.org/ws/2';
 const MIN_INTERVAL_MS = 1050;
 const MAX_ACTIVE = 3;
+const REQUEST_TIMEOUT_MS = 6000;
+const INITIAL_COOLDOWN_MS = 15_000;
+const MAX_COOLDOWN_MS = 3 * 60_000;
+
+/** El servidor puede pedir segundos o una fecha HTTP. La cabecera puede faltar en el navegador. */
+function retryAfterMs(header: string | null | undefined): number {
+  if (!header) return 0;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(delay) ? Math.max(0, Math.min(delay, 24 * 3600_000)) : 0;
+}
+
+/**
+ * Con mucha carga, MusicBrainz rechaza al azar más de la mitad de las consultas y pide volver en un segundo.
+ * No es una caída: se insiste a ese ritmo unas pocas veces antes de darlo por ocupado.
+ */
+const MAX_BRIEF_FAILURES = 6;
+const brief = (delay: number) => delay > 0 && delay <= 2000;
+
+/** El mensaje también conserva la fecha de reintento al cruzar el IPC de Electron. */
+function circuitError(retryAt: number): Error {
+  return new Error(`MusicBrainz está ocupado, reintenta después de ${new Date(retryAt).toISOString()}.`);
+}
+
+export function musicBrainzRetryAt(error: unknown): number | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  const match = message.match(/MusicBrainz está ocupado, reintenta después de (\d{4}-\d\d-\d\dT[\d:.]+Z)\./);
+  return match ? Date.parse(match[1]) : undefined;
+}
 
 /** `now`: lo que espera una búsqueda; `later`: tareas de fondo, solo cuando no hay nada urgente. */
 type Lane = 'now' | 'later';
 interface Job {
   lane: Lane;
   start(): Promise<void>;
+  reject(error: unknown): void;
 }
 
 interface RawArea {
@@ -80,13 +111,15 @@ function toIdentity(raw: RawArtist): ArtistIdentity {
   const place = raw.area?.id ? raw.area : raw['begin-area'];
   return {
     name: a.name,
+    musicBrainzId: a.id,
     countryCode: a.countryCode,
     area: a.area,
     areaId: a.countryCode ? undefined : place?.id,
     type: raw.type,
     begin: a.begin,
     end: a.end,
-    tags: a.tags.slice(0, 5),
+    tags: a.tags,
+    places: a.places,
     disambiguation: a.disambiguation,
     score: a.score,
   };
@@ -101,7 +134,12 @@ function escapeLucene(value: string): string {
 
 export function buildArtistQuery(query: MusicBrainzQuery): string {
   const parts: string[] = [];
-  if (query.countryCode) parts.push(`country:${query.countryCode.toUpperCase()}`);
+  const region = regionById(query.region);
+  // Un artista de Glasgow consta con su ciudad, a menudo sin país: la región sustituye al filtro de país.
+  if (region) {
+    const places = region.places.slice(0, 12).map((p) => `"${escapeLucene(p)}"`).join(' OR ');
+    parts.push(`(area:(${places}) OR beginarea:(${places}) OR tag:"${region.en}")`);
+  } else if (query.countryCode) parts.push(`country:${query.countryCode.toUpperCase()}`);
   const tags = (query.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean);
   if (tags.length === 1) parts.push(`tag:"${escapeLucene(tags[0])}"`);
   if (tags.length > 1) parts.push(`(${tags.map((t) => `tag:"${escapeLucene(t)}"`).join(' OR ')})`);
@@ -114,11 +152,16 @@ export function buildArtistQuery(query: MusicBrainzQuery): string {
 }
 
 function toArtist(raw: RawArtist): MusicBrainzArtist {
+  // El área principal a menudo repite el país. «begin-area» puede aportar la ciudad de origen.
+  const place = raw.area?.type === 'Country' || raw.area?.['iso-3166-1-codes']?.length
+    ? raw['begin-area'] ?? raw.area
+    : raw.area ?? raw['begin-area'];
   return {
     id: raw.id,
     name: raw.name,
     countryCode: raw.country ?? areaCode(raw.area) ?? areaCode(raw['begin-area']),
-    area: raw.area?.name ?? raw['begin-area']?.name,
+    area: place?.type === 'Country' ? undefined : place?.name,
+    places: [raw.area, raw['begin-area']].flatMap((p) => (p?.name && p.type !== 'Country' ? [p.name] : [])),
     begin: raw['life-span']?.begin,
     end: raw['life-span']?.end ?? undefined,
     tags: (raw.tags ?? [])
@@ -192,11 +235,67 @@ export class MusicBrainzClient {
   #active = 0;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #locateCache = new Map<string, ArtistLocation | null>();
+  #failures = 0;
+  #open = false;
+  #since = Date.now();
+  #retryAt = 0;
+  #cooldown = INITIAL_COOLDOWN_MS;
+  #probing = false;
+  #probeDeadline = 0;
+  #reason?: string;
+  #generation = 0;
 
   constructor(
     private readonly fetchFn: FetchLike,
     private readonly userAgent?: string,
   ) {}
+
+  /** Sigue abierto durante la única petición de prueba, hasta que esta responda. */
+  get circuitState(): MusicBrainzStatus {
+    return {
+      open: this.#open,
+      since: this.#since,
+      retryAt: this.#open ? (this.#probing ? this.#probeDeadline : this.#retryAt) : undefined,
+      ...(this.#probing ? { probing: true } : {}),
+      ...(this.#open ? { reason: this.#reason } : {}),
+    };
+  }
+
+  #openCircuit(delay: number, reason: string): void {
+    this.#open = true;
+    this.#since = Date.now();
+    this.#retryAt = Math.max(this.#next, this.#since + Math.max(delay, this.#cooldown));
+    this.#cooldown = Math.min(MAX_COOLDOWN_MS, this.#cooldown * 2);
+    this.#probing = false;
+    this.#reason = reason;
+    this.#generation++;
+    if (this.#timer) clearTimeout(this.#timer);
+    this.#timer = null;
+    this.#lanes = { now: [], later: [] };
+    const error = circuitError(this.#retryAt);
+    for (const { job } of this.#inflight.values()) job.reject(error);
+  }
+
+  #failed(unavailable: boolean, reason: string, delay = 0): void {
+    // Un 4xx o JSON inválido demuestra que el servidor respondió: no reabre ni mantiene abierto el circuito.
+    if (!unavailable) {
+      this.#succeeded();
+      return;
+    }
+    this.#failures++;
+    // Si la espera solicitada excede el presupuesto de una consulta, liberar la cola ya.
+    if (this.#probing || this.#failures >= (brief(delay) ? MAX_BRIEF_FAILURES : 3) || delay > REQUEST_TIMEOUT_MS) this.#openCircuit(delay, reason);
+  }
+
+  #succeeded(): void {
+    this.#failures = 0;
+    this.#cooldown = INITIAL_COOLDOWN_MS;
+    if (this.#probing) {
+      this.#probing = false;
+      this.#open = false;
+      this.#since = Date.now();
+    }
+  }
 
   /**
    * MusicBrainz limita a una petición por segundo y por IP. Se espacian los inicios (no las
@@ -237,28 +336,65 @@ export class MusicBrainzClient {
       }
       return running.promise as Promise<T>;
     }
+    if (this.#open) {
+      if (Date.now() < this.#retryAt || this.#probing) {
+        throw circuitError(this.#probing ? this.#probeDeadline : this.#retryAt);
+      }
+      this.#probing = true;
+      this.#probeDeadline = Math.max(Date.now(), this.#next) + REQUEST_TIMEOUT_MS;
+    }
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.userAgent) headers['User-Agent'] = this.userAgent;
     let attempt = 0;
     const promise = new Promise<T>((resolve, reject) => {
       const job: Job = {
         lane,
+        reject,
         start: async () => {
+          const generation = this.#generation;
+          const controller = new AbortController();
+          let received = false;
+          const timeoutError = new DOMException('MusicBrainz no respondió en 6 segundos.', 'TimeoutError');
+          let timer: ReturnType<typeof setTimeout>;
+          const timeout = new Promise<never>((_, fail) => {
+            timer = setTimeout(() => {
+              fail(timeoutError);
+              controller.abort(timeoutError);
+            }, REQUEST_TIMEOUT_MS);
+          });
           try {
             // Un servidor que no responde tampoco debe congelar las siguientes exploraciones.
-            const res = await this.fetchFn(url, { headers, signal: AbortSignal.timeout(6000) });
-            // 503 = límite superado: pausa toda la cola y reintenta esta misma al frente (dos veces).
-            if (res.status === 503 && attempt < 2) {
-              attempt++;
-              this.#next = Math.max(this.#next, Date.now() + 1500 * attempt);
-              this.#lanes[job.lane].unshift(job);
+            const res = await Promise.race([this.fetchFn(url, { headers, signal: controller.signal }), timeout]);
+            if (generation !== this.#generation) return;
+            received = true;
+            // Se pausa toda la cola. Otra consulta pendiente del mismo carril tiene prioridad
+            // sobre repetir la que falló, por si solo se está rechazando la búsqueda más costosa.
+            if (res.status === 429 || res.status >= 500) {
+              const delay = retryAfterMs(res.headers?.get('retry-after'));
+              this.#failed(true, `HTTP ${res.status}`, delay);
+              if (this.#open) return;
+              const backoff = brief(delay) ? delay : 1500 * 2 ** Math.max(attempt, this.#failures - 1);
+              this.#next = Math.max(this.#next, Date.now() + Math.max(delay, backoff));
+              if (attempt < (brief(delay) ? MAX_BRIEF_FAILURES : 2)) {
+                attempt++;
+                this.#lanes[job.lane].push(job);
+              } else {
+                reject(circuitError(this.#next));
+              }
               return;
             }
-            if (res.status === 503) throw new Error('MusicBrainz está ocupado, reintenta en unos segundos.');
             if (!res.ok) throw new Error(`MusicBrainz respondió ${res.status}`);
-            resolve((await res.json()) as T);
+            const data = await Promise.race([res.json(), timeout]);
+            if (generation !== this.#generation) return;
+            this.#succeeded();
+            resolve(data as T);
           } catch (error) {
+            if (generation !== this.#generation) return;
+            const timedOut = controller.signal.aborted || (error instanceof Error && error.name === 'TimeoutError');
+            this.#failed(!received || timedOut, timedOut ? 'tiempo de espera agotado' : 'error de conexión');
             reject(error);
+          } finally {
+            clearTimeout(timer!);
           }
         },
       };
@@ -327,11 +463,19 @@ export class MusicBrainzClient {
       else if (!todo.has(key)) todo.set(key, wanted(key, name));
     }
 
-    const settle = (w: Wanted, list: ArtistIdentity[], remember = true) => {
+    const settle = (w: Wanted, list: ArtistIdentity[]) => {
       out[w.key] = list;
-      if (remember) this.#identityCache.set(w.key, list);
+      // La interfaz da una caducidad corta a los vacíos. No fijarlos aquí toda la sesión.
+      if (list.length) this.#identityCache.set(w.key, list);
     };
     const chunks = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
+    // Una caída a mitad de la consulta solo deja sin clave a los artistas pendientes.
+    // Esperar TODOS los lotes evita descartar la respuesta válida que llega después del fallo.
+    let failure: PromiseRejectedResult | undefined;
+    const collect = async (batches: Promise<void>[]) => {
+      const results = await Promise.allSettled(batches);
+      failure ??= results.find((r) => r.status === 'rejected');
+    };
 
     // 1) Por nombre.
     const crowdedOut: Wanted[] = [];
@@ -345,29 +489,26 @@ export class MusicBrainzClient {
         else missing.push(w);
       }
     };
-    await Promise.all(chunks([...todo.values()], IDENTIFY_BATCH).map((batch) => byName(batch, false)));
+    await collect(chunks([...todo.values()], IDENTIFY_BATCH).map((batch) => byName(batch, false)));
     // 2) Lotes repletos: los que no salieron, en grupos pequeños.
     if (crowdedOut.length) {
-      await Promise.all(chunks(crowdedOut.splice(0), 3).map((batch) => byName(batch, true).catch(() => missing.push(...batch))));
+      await collect(chunks(crowdedOut, 3).map((batch) => byName(batch, true)));
     }
     // 3) Alias y primer artista de una colaboración.
     if (missing.length) {
-      await Promise.all(chunks(missing, IDENTIFY_BATCH).map(async (batch) => {
-        try {
-          const { found } = await this.#lookup(batch.flatMap(aliasClauses), lane);
-          for (const w of batch) settle(w, matchesFor(found, w, true));
-        } catch {
-          // Sin respuesta: no consta, pero no se recuerda (la próxima vez se vuelve a preguntar).
-          for (const w of batch) settle(w, [], false);
-        }
+      await collect(chunks(missing, IDENTIFY_BATCH).map(async (batch) => {
+        const { found } = await this.#lookup(batch.flatMap(aliasClauses), lane);
+        for (const w of batch) settle(w, matchesFor(found, w, true));
       }));
     }
+    if (failure && !Object.keys(out).length) throw failure.reason;
     return out;
   }
 
   async #lookup(clauses: string[], lane: Lane): Promise<{ found: Found[]; crowded: boolean }> {
     const data = await this.#get<{ artists?: RawArtist[]; count?: number }>('artist', { query: clauses.join(' OR '), limit: '100' }, lane);
-    const artists = data.artists ?? [];
+    if (!Array.isArray(data.artists)) throw new Error('MusicBrainz no devolvió la lista de artistas.');
+    const artists = data.artists;
     return {
       found: artists.map((raw) => ({ raw, identity: toIdentity(raw), name: catalogKey(raw.name), aliases: (raw.aliases ?? []).map((a) => catalogKey(a.name ?? '')).filter(Boolean) })),
       crowded: artists.length >= 100,
@@ -436,5 +577,45 @@ export class MusicBrainzClient {
       : null;
     this.#locateCache.set(key, location);
     return location;
+  }
+
+  #creditsCache = new Map<string, string[]>();
+
+  /**
+   * Créditos de instrumentos verificados en MusicBrainz para una grabación concreta.
+   * Corre en el carril lento ('later') para no retrasar nunca una búsqueda activa.
+   */
+  async recordingCredits(artist: string, title: string): Promise<string[]> {
+    const cleanArtist = artistQueryName(artist);
+    const cleanTitle = title.trim();
+    const key = `${artistLookupKey(cleanArtist)}::${normalize(cleanTitle)}`;
+    if (!cleanArtist || !cleanTitle) return [];
+    if (this.#creditsCache.has(key)) return this.#creditsCache.get(key)!;
+    const found = await this.#get<{ recordings?: Array<{ id?: string; score?: number }> }>(
+      'recording',
+      { query: `recording:"${escapeLucene(cleanTitle)}" AND artist:"${escapeLucene(cleanArtist)}"`, limit: '3' },
+      'later',
+    );
+    const best = (found.recordings ?? []).find((r) => r.id && (r.score ?? 0) >= 85);
+    if (!best?.id) {
+      this.#creditsCache.set(key, []);
+      return [];
+    }
+    const detail = await this.#get<{ relations?: Array<{ type?: string; attributes?: string[] }> }>(
+      `recording/${best.id}`,
+      { inc: 'artist-rels' },
+      'later',
+    );
+    const instruments = [
+      ...new Set(
+        (detail.relations ?? [])
+          .filter((r) => r.type === 'instrument' && Array.isArray(r.attributes))
+          .flatMap((r) => r.attributes ?? [])
+          .map((a) => a.trim().toLowerCase())
+          .filter((a) => a.length >= 2 && a.length <= 40),
+      ),
+    ].slice(0, 4);
+    this.#creditsCache.set(key, instruments);
+    return instruments;
   }
 }

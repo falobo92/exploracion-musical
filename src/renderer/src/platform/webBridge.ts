@@ -1,9 +1,11 @@
 import { encodeBridgeError, type AtlasBridge } from '@shared/bridge';
 import type { AccountsState, AiProviderStatus, AiRunResult, PlaylistSummary, Track } from '@shared/types';
 import { MusicBrainzClient } from '@shared/musicbrainz';
+import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { SYSTEM_PROMPT, buildPrompt, schemaFor } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
+import { wikiScene } from '@shared/wikiScene';
 import { call, callStream } from './api';
 import { IframePlayer } from './iframePlayer';
 
@@ -37,6 +39,7 @@ interface WebAiStatus {
 
 export function createWebBridge(): AtlasBridge {
   const mb = new MusicBrainzClient((url, init) => fetch(url, init));
+  const wikidata = new WikidataClient((url, init) => fetch(url, init));
   let player: IframePlayer | null = null;
   const getPlayer = () => (player ??= new IframePlayer());
 
@@ -87,6 +90,7 @@ export function createWebBridge(): AtlasBridge {
       searchPlaylists: (q, limit) => call<PlaylistSummary[]>('yt/playlists', { query: { q, limit } }),
       playlistTracks: (id, limit) => call<Track[]>('yt/playlist', { query: { id, limit } }),
       radio: (v, limit) => call<Track[]>('yt/radio', { query: { v, limit } }),
+      artistSongs: (artist, limit, artistId) => call<Track[]>('yt/artist-songs', { query: { artist, limit, artistId } }),
       suggestions: (q) => (q.trim() ? call<string[]>('yt/suggest', { query: { q } }).catch(() => []) : Promise.resolve([])),
       myPlaylists: desktopOnly('Tus listas de YouTube Music'),
       likedSongs: desktopOnly('Tus Me gusta de YouTube Music'),
@@ -111,6 +115,12 @@ export function createWebBridge(): AtlasBridge {
       locate: (name) => mb.locate(name),
       identify: (names, options) => mb.identify(names, options),
       areaCountries: (ids) => mb.areaCountries(ids),
+      status: async () => mb.circuitState,
+      credits: (artist, title) => mb.recordingCredits(artist, title),
+    },
+    wikidata: {
+      artists: (query) => wikidata.artists(query),
+      identify: (artists) => wikidata.identify(artists),
     },
     ai: {
       status: async () => {
@@ -161,6 +171,7 @@ export function createWebBridge(): AtlasBridge {
     },
     knowledge: {
       summary: (topic, options) => wikipediaSummary((url, init) => fetch(url, init), topic, options).catch(() => null),
+      scene: (options) => wikiScene((url, init) => fetch(url, init), options),
     },
     player: {
       load: (id, o) => getPlayer().load(id, o),

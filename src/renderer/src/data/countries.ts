@@ -18,18 +18,17 @@ export interface ContinentInfo {
   code: ContinentCode;
   label: string;
   short: string;
-  color: string;
 }
 
-/** Continentes (el color ya no se usa en la interfaz; se conserva por compatibilidad). */
+/** Continentes. */
 export const CONTINENTS: ContinentInfo[] = [
-  { code: 'AF', label: 'África', short: 'AF', color: '#ffb547' },
-  { code: 'EU', label: 'Europa', short: 'EU', color: '#7aa2ff' },
-  { code: 'AS', label: 'Asia', short: 'AS', color: '#ff6b8b' },
-  { code: 'NA', label: 'Norte, Centroamérica y Caribe', short: 'NA', color: '#b48cff' },
-  { code: 'SA', label: 'Sudamérica', short: 'SA', color: '#3cf0a6' },
-  { code: 'OC', label: 'Oceanía', short: 'OC', color: '#4fd8ff' },
-  { code: 'AN', label: 'Antártida', short: 'AN', color: '#cbd5e1' },
+  { code: 'AF', label: 'África', short: 'AF' },
+  { code: 'EU', label: 'Europa', short: 'EU' },
+  { code: 'AS', label: 'Asia', short: 'AS' },
+  { code: 'NA', label: 'Norteamérica y Caribe', short: 'NA' },
+  { code: 'SA', label: 'Sudamérica', short: 'SA' },
+  { code: 'OC', label: 'Oceanía', short: 'OC' },
+  { code: 'AN', label: 'Antártida', short: 'AN' },
 ];
 
 export const COUNTRIES: Country[] = COUNTRY_ROWS.map(([code, numeric, name, nameEn, flag, lat, lng, continent]) => ({
@@ -77,27 +76,4 @@ export function countryByName(name?: string | null): Country | undefined {
 
 export function continentInfo(code?: ContinentCode | null): ContinentInfo | undefined {
   return CONTINENTS.find((c) => c.code === code);
-}
-
-export function countriesIn(continent?: ContinentCode | ''): Country[] {
-  const list = continent ? COUNTRIES.filter((c) => c.continent === continent) : COUNTRIES;
-  return list.filter((c) => c.continent !== 'AN');
-}
-
-/** Coordenadas legibles: 33.4°S 70.6°O */
-export function formatCoords(lat: number, lng: number): string {
-  const ns = lat >= 0 ? 'N' : 'S';
-  const eo = lng >= 0 ? 'E' : 'O';
-  return `${Math.abs(lat).toFixed(1)}°${ns} ${Math.abs(lng).toFixed(1)}°${eo}`;
-}
-
-/** Desplazamiento determinista para que pistas del mismo país no se encimen en el mapa. */
-export function jitterFor(id: string, spread = 1.6): [number, number] {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  const a = ((hash >>> 0) % 1000) / 1000;
-  const b = (((hash >>> 10) >>> 0) % 1000) / 1000;
-  const angle = a * Math.PI * 2;
-  const radius = Math.sqrt(b) * spread;
-  return [Math.sin(angle) * radius, Math.cos(angle) * radius];
 }

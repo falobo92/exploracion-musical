@@ -1,13 +1,19 @@
-import { PicksReader, randomAngle, type AiJob } from '@shared/aiTasks';
+import { PicksReader, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
 import type { WikiKind } from '@shared/wikipedia';
 import type { Track } from '@shared/types';
+import { regionById } from '@shared/regions';
 import { normalize } from '@shared/text';
 import { bridge, errorMessage } from '@/platform/bridge';
 import { countryByCode } from '@/data/countries';
 import { useAccounts } from '@/stores/accounts';
+import { useSettings } from '@/stores/settings';
 import { activeAi, authorLine, runAi } from './ai';
 import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
+import { searchedArtist } from './relevance';
+import { enforceUncheckedCap } from './sceneEvidence';
+import { sceneIntent } from './sceneIntent';
+import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
 /** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
 export interface ExploreNote {
@@ -24,10 +30,28 @@ export interface ExploreNote {
   /** Quiénes suenan: ciudades, estilos y épocas, con datos comprobados. */
   selection?: string;
   countries: string[];
+  /** Países exigidos de forma estricta (se conservan para descartar hallazgos tardíos). */
+  strictCountries?: string[];
+  /** Región concreta exigida («scotland»): no basta con el país. */
+  strictRegion?: string;
+  /** Géneros exigidos por una escena, incluidos sus nombres equivalentes. */
+  strictGenres?: string[];
+  /** Período explícito exigido (se conserva para descartar años fuera de rango y marcar «sin año»). */
+  strictPeriod?: { from: number; to: number };
+  /** Artistas descartados por ser de otro país (incluidos los detectados en segundo plano). */
+  droppedOtherCountry?: number;
+  /** Ejemplos «Artista (País)» descartados por país. */
+  droppedExamples?: string[];
+  /** Fuentes que participaron en el flujo «escena primero», si se activó. */
+  sceneSources?: string[];
   /** Si vino de la caché: cuándo se armó. */
   cachedAt?: number;
+  /** Se armó al instante con canciones ya comprobadas en búsquedas anteriores (sin buscar de nuevo). */
+  knowledge?: boolean;
   /** Exploración «Absolutamente nuevo». */
   novelty?: boolean;
+  /** Playlist «Para mí» basada en gustos y escuchas (sin repetir conocidos). */
+  forYou?: boolean;
   /** La escena la eligió tu IA al azar. */
   surprise?: boolean;
 }
@@ -45,6 +69,8 @@ export interface ExploreHooks {
   avoidArtists?: string[];
   /** Al azar: la IA elige una escena rara del mundo. */
   surprise?: boolean;
+  /** Ignorar la caché de escena (actualización manual). */
+  fresh?: boolean;
 }
 
 const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -80,54 +106,80 @@ export function baseNote(c: Criteria, interp: Interpretation | null): ExploreNot
   };
 }
 
-/** Tema y tipo de artículo que se busca en Wikipedia cuando no hay IA (null si es frase abierta sin tema enciclopédico). */
-export function wikiTopic(c: Criteria, interp: Interpretation | null): { topic: string; kind: WikiKind; hint?: string } | null {
+export interface WikiTarget {
+  topic: string;
+  kind: WikiKind;
+  hint?: string;
+}
+
+/**
+ * Artículos que podrían explicar la búsqueda, del más preciso al más general. Se prueban en orden y
+ * Wikipedia solo devuelve uno cuyo título corresponda: mejor ninguno que «Cumbia mexicana» para
+ * «cumbia villera» o «Punk» para «Daft Punk». Vacío si la frase no tiene un tema enciclopédico.
+ */
+export function wikiTopics(c: Criteria, interp: Interpretation | null): WikiTarget[] {
   const country = countryByCode(c.countryCode || interp?.countries[0]);
+  const region = regionById(interp?.regionId);
+  const place = region?.label ?? country?.name;
+  const text = c.text.trim();
+  const out: WikiTarget[] = [];
+  const add = (topic: string, kind: WikiKind, hint?: string) => {
+    if (topic && !out.some((t) => t.kind === kind && normalize(t.topic) === normalize(topic))) out.push({ topic, kind, ...(hint ? { hint } : {}) });
+  };
+
   if (c.scene && country) {
-    const sceneNorm = normalize(c.scene);
-    const countryNorm = normalize(country.name);
-    const stem = countryNorm.slice(0, Math.max(4, countryNorm.length - 1));
-    const hasCountry = sceneNorm.includes(countryNorm) || (stem.length >= 4 && sceneNorm.includes(stem));
-    return { topic: hasCountry ? c.scene : `${c.scene} ${country.name}`, kind: 'music', hint: country.name };
+    const scene = normalize(c.scene);
+    const name = normalize(country.name);
+    const stem = name.slice(0, Math.max(4, name.length - 1));
+    const hasCountry = scene.includes(name) || (stem.length >= 4 && scene.includes(stem));
+    add(hasCountry ? c.scene : `${c.scene} ${country.name}`, 'music', country.name);
+    add(country.name, 'country');
+    return out;
   }
-  if (interp?.instruments.length) return { topic: interp.instruments[0], kind: 'instrument' };
-  const genres = interp?.genres ?? [];
-  if (genres.length) {
-    if (genres[0] !== 'rock' && genres[0] !== 'pop') {
-      const base = interp?.chips[0] || genres[0];
-      const topic = country && !normalize(base).includes(normalize(country.name)) ? `${base} ${country.name}` : base;
-      return { topic, kind: 'music', hint: country?.name };
-    }
-    if (country) {
-      return { topic: `${interp?.chips[0] || genres[0]} ${country.name}`, kind: 'music', hint: country.name };
-    }
-    return { topic: interp?.chips[0] || genres[0], kind: 'music' };
+  if (interp?.instruments.length) return [{ topic: interp.instruments[0], kind: 'instrument' }];
+  const short = text.split(/\s+/).length <= 4;
+  if (interp?.free) {
+    if (short && !place) add(text, 'artist');
+    else if (place) add(place, 'country');
+    return out;
   }
-  if (country) return { topic: country.name, kind: 'country' };
-  if (interp?.free && c.text.trim().split(/\s+/).length <= 4) {
-    return { topic: c.text.trim(), kind: 'artist' };
+  const genre = interp?.genres?.length ? interp.chips[0] || interp.genres[0] : '';
+  // Palabras que no se reconocen: un nombre («Daft Punk») o un subgénero («cumbia villera»). El
+  // artículo del género a secas hablaría de otra cosa.
+  if (interp?.rest.length && !place) {
+    if (short && !interp.activity) {
+      add(text, 'music');
+      add(text, 'artist');
+    }
+    return out;
+  }
+  if (genre) {
+    if (place) {
+      if (short && text && !interp?.decade) add(text, 'music', place);
+      add(`${genre} ${place}`, 'music', place);
+      // «rap japonés» está en Wikipedia como «Hip hop japonés».
+      const alias = interp!.genres!.find((g) => normalize(g) !== normalize(genre));
+      if (alias) add(`${alias} ${place}`, 'music', place);
+      add(place, 'country');
+    } else add(genre, 'music');
+    return out;
+  }
+  if (place) add(place, 'country');
+  return out;
+}
+
+/** El primer artículo que corresponde de verdad a lo buscado (como mucho, cuatro consultas). */
+export async function wikiStory(c: Criteria, interp: Interpretation | null): Promise<Pick<ExploreNote, 'story' | 'storyStatus' | 'source'> | null> {
+  if (!bridge.knowledge?.summary) return null;
+  for (const { topic, kind, hint } of wikiTopics(c, interp).slice(0, 4)) {
+    const summary = await Promise.resolve().then(() => bridge.knowledge.summary(topic, { kind, hint })).catch(() => null);
+    if (summary) return { story: summary.extract, storyStatus: 'done', source: { kind: 'wikipedia', label: `${summary.title}, en Wikipedia`, url: summary.url } };
   }
   return null;
 }
 
-/** Clave estable de una exploración (para la caché y las predicciones). */
-export function explorationKey(c: Criteria): string {
-  return JSON.stringify([normalize(c.text), c.countryCode, c.scene, c.decade, c.popularity, c.count]);
-}
-
-/** Añade exclusivamente ejemplos que hayan pasado todos los filtros de la selección. */
-function examples(tracks: Track[]): string {
-  const artists = new Set<string>();
-  const choices: string[] = [];
-  for (const t of tracks) {
-    if (artists.has(t.artist)) continue;
-    artists.add(t.artist);
-    const year = t.year && !t.estimatedYear ? ` (${t.year})` : '';
-    choices.push(`«${t.title}» de ${t.artist}${year}`);
-    if (choices.length === 2) break;
-  }
-  return choices.length ? `Para empezar, escucha ${choices.join(' y ')}.` : '';
-}
+/** Las notas guardadas antes de diciembre de 2026 repetían las dos primeras canciones de la lista. */
+export const cleanStory = (story: string): string => story.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p && !p.startsWith('Para empezar, escucha')).join('\n\n');
 
 /**
  * Una exploración completa: nota (tu IA o Wikipedia) + canciones. No toca la interfaz:
@@ -141,19 +193,26 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
   const place = country ?? (interp?.places.length === 1 ? countryByCode(interp.places[0]) : undefined);
   const surprise = Boolean(hooks.surprise) && !criteria.text.trim() && !criteria.scene;
+  const scenePlan = sceneIntent(criteria, interp);
   let note = baseNote(criteria, interp);
   if (surprise) note = { ...note, title: 'Sorpresa', surprise: true };
+  if (scenePlan) {
+    note = {
+      ...note,
+      strictCountries: scenePlan.countryCode ? [scenePlan.countryCode] : undefined,
+      strictGenres: scenePlan.genres.length ? scenePlan.genres : undefined,
+      strictPeriod: scenePlan.released,
+    };
+  }
   const patch = (p: Partial<ExploreNote>) => {
     note = { ...note, ...p };
     if (!hooks.signal?.aborted) hooks.onNote?.(note);
   };
   hooks.onNote?.(note);
 
+  /** Wikipedia: tema sin IA, o respaldo cuando la IA falla (el aviso de la IA se conserva). */
   const fromWikipedia = async (problem?: string) => {
-    const target = wikiTopic(criteria, interp);
-    const summary = target ? await bridge.knowledge.summary(target.topic, { kind: target.kind, hint: target.hint }).catch(() => null) : null;
-    if (summary) patch({ story: summary.extract, storyStatus: 'done', aiProblem: problem, source: { kind: 'wikipedia', label: `Wikipedia · ${summary.title}`, url: summary.url } });
-    else patch({ storyStatus: 'none', aiProblem: problem });
+    patch({ ...((await wikiStory(criteria, interp)) ?? { storyStatus: 'none' }), aiProblem: problem });
   };
 
   const ai = activeAi();
@@ -162,29 +221,45 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   let author: string | undefined;
   // Una ficha general del país no describe una escena de un período concreto.
   const focused = Boolean(interp?.intent?.emerging || interp?.intent?.released || interp?.intent?.formed || interp?.decade || criteria.decade);
-  const wikipedia = !ai && !focused ? fromWikipedia() : undefined;
+  let wikipedia: Promise<void> | undefined = !ai && !focused ? fromWikipedia() : undefined;
+  /** Respaldo con Wikipedia si la IA falla o no trae descripción (salvo en un período concreto). */
+  let wikiFallback = false;
+  let aiStarted = false;
+  /** Lo que ya aportó la escena: a la IA solo se le pide lo que falta, sin repetir artistas. */
+  let missing = criteria.count;
+  let covered: string[] = [];
 
   if (ai) {
-    const fallbackText = criteria.scene && country ? `${criteria.scene} de ${country.name}` : country ? `música poco conocida de ${country.name}` : '';
-    const picks: AiJob = {
+    // El nivel de popularidad ya viaja en su propio campo.
+    const fallbackText = country ? `${criteria.scene || 'Música'} de ${country.name}` : '';
+    const picks = (): AiJob => ({
       task: 'picks',
       input: {
         text: criteria.text.trim() || fallbackText,
         country: place?.code,
-        placeName: place?.name,
+        placeName: regionById(interp?.regionId)?.label ?? place?.name,
         scene: criteria.scene || undefined,
         decade: criteria.decade || interp?.decade || undefined,
         popularity: criteria.popularity,
-        count: criteria.count,
+        // Unas pocas de más: alguna no estará en YouTube Music.
+        count: missing < criteria.count ? Math.min(criteria.count, missing + 3) : criteria.count,
+        // Las coincidencias literales de una escena no son un respaldo fiable para llenar el cupo.
+        catalogCompletion: !interp?.semantic && !surprise && !scenePlan?.genres.length,
         variant: hooks.variant || undefined,
         // Otra selección: un enfoque distinto cada vez, para que no se repita.
         angle: hooks.variant && !interp?.intent?.released && !interp?.intent?.emerging ? randomAngle() : undefined,
-        avoidArtists: [...new Set([...(hooks.avoidArtists ?? []), ...(hooks.known?.names ?? [])])].slice(0, 80),
+        avoidArtists: [...new Set([...(interp?.excludeArtists ?? []), ...covered, ...(hooks.avoidArtists ?? []), ...(hooks.known?.names ?? [])])].slice(0, 80),
         surprise: surprise || undefined,
+        // Datos que solo se piden (y se pagan) si la frase habla de ellos.
+        tempo: Boolean(interp?.activity || interp?.mood) || undefined,
+        instruments: Boolean(interp?.instruments.length) || undefined,
       },
-    };
+    });
+    // Lo que Atlas entendió por su cuenta: vuelve si la IA no entrega canciones (su resumen no es fiable).
+    const ownInterpretation = note.interpretation;
     source = {
       run: async ({ onMeta, onPick }) => {
+        aiStarted = true;
         const seen = new Set<string>();
         let consumed = '';
         const newReader = () => new PicksReader(
@@ -204,9 +279,14 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
           },
           (pick) => {
             const id = normalize(`${pick.artist}::${pick.title}`);
-            if (seen.has(id) || seen.size >= 40) return;
+            if (seen.has(id) || seen.size >= 50) return;
             seen.add(id);
             onPick(pick);
+          },
+          // La descripción va primero: se muestra en cuanto está completa, sin esperar las canciones.
+          (_, story) => {
+            patch({ story, storyStatus: 'done', source: { kind: 'ai', label: authorLine(ai) } });
+            hooks.onProgress?.('Buscando las canciones en YouTube Music…');
           },
         );
         let reader = newReader();
@@ -219,14 +299,34 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
           consumed = text;
         };
         try {
-          const result = await runAi(picks, { signal: hooks.signal, onText: feed });
+          const result = await runAi(picks(), { signal: hooks.signal, onText: feed });
           context = reader.story;
           author = authorLine(result.provider, result.model);
           if (context) patch({ story: context, storyStatus: 'done', source: { kind: 'ai', label: author } });
-          if (!seen.size && !reader.meta) throw new Error(`${ai.label} no devolvió una selección válida. Probé con los catálogos musicales.`);
+          else if (!focused) {
+            wikiFallback = true;
+            wikipedia = fromWikipedia();
+          }
+          if (!seen.size) throw new Error(`${ai.label} no devolvió canciones válidas. Probé con los catálogos musicales.`);
         } catch (error) {
           if (hooks.signal?.aborted) return;
-          patch({ storyStatus: 'none', aiProblem: errorMessage(error) });
+          const problem = errorMessage(error);
+          // Sin canciones, el modelo a veces escribe en «interpretation» por qué no propuso nada: no se muestra.
+          if (!seen.size && note.interpretation !== ownInterpretation) patch({ interpretation: ownInterpretation });
+          // Si el texto se cortó, se conserva la descripción que alcanzó a escribirse.
+          const partial = context || reader.partialStory();
+          if (partial) {
+            context = partial;
+            author ??= authorLine(ai);
+            patch({ story: partial, storyStatus: 'done', aiProblem: problem, source: { kind: 'ai', label: author } });
+          } else if (!focused) {
+            // Sin descripción de la IA: Wikipedia, y el aviso de la IA se mantiene.
+            patch({ aiProblem: problem });
+            wikiFallback = true;
+            wikipedia = fromWikipedia(problem);
+          } else {
+            patch({ storyStatus: 'none', aiProblem: problem });
+          }
           // La búsqueda en catálogos sigue incluso si el proveedor no devolvió canciones.
         }
       },
@@ -235,27 +335,194 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
 
   const known = hooks.known;
   const previous = new Set(hooks.avoidArtists?.map(normalize));
-  const { tracks, log } = await discover(criteria, {
-    bridge,
-    accounts: useAccounts.getState().accounts,
-    signal: hooks.signal,
-    interpretation: interp,
-    ai: source,
-    onProgress: hooks.onProgress,
-    onPartial: hooks.onPartial,
-    exclude: known || previous.size ? (t) => {
-      const artist = normalize(t.artist.split(',')[0]);
-      return previous.has(artist) || Boolean(known && (known.ids.has(t.id) || known.artists.has(artist)));
-    } : undefined,
-  });
+  const sceneCli = ai && ['claude', 'chatgpt', 'gemini'].includes(ai.id) ? ai : null;
+  const aiWebEnabled = Boolean(!known && !surprise && useSettings.getState().aiWebScene && sceneCli && scenePlan?.canUseAiWeb);
+  // «Cumbia psicodélica»: casi ninguna ficha dice las dos cosas, y buscar primero artistas traería cumbia
+  // a secas. Las listas y canciones con esas palabras aciertan más; quién es cada uno se comprueba igual.
+  const mixed = Boolean(interp?.mixed && !scenePlan?.emerging && !scenePlan?.bands && !scenePlan?.formed);
+  const useScene = Boolean(!known && !surprise && !mixed && scenePlan && (bridge.knowledge.scene || aiWebEnabled));
+
+  let sceneTracks: Track[] = [];
+  let sceneMethod = '';
+  let sceneSources: string[] | undefined;
+
+  if (useScene && scenePlan) {
+    const createSceneReader = (seen: Set<string>, onArtist: (artist: SceneAiArtist) => void) =>
+      new SceneReader((artist) => {
+        const key = normalize(artist.name);
+        if (seen.has(key)) return;
+        seen.add(key);
+        onArtist(artist);
+      });
+    const aiWeb: SceneAiSource | undefined = aiWebEnabled && sceneCli
+      ? {
+          provider: sceneCli.id,
+          model: useSettings.getState().aiChoices[sceneCli.id]?.model || undefined,
+          run: async ({ plan, signal, onArtist }) => {
+            const seen = new Set<string>();
+            let consumed = '';
+            let reader = createSceneReader(seen, onArtist);
+            const job: AiJob = {
+              task: 'scene',
+              input: {
+                genre: plan.genre,
+                country: plan.countryCode,
+                placeName: plan.placeName,
+                formedFrom: plan.formed?.from,
+                formedTo: plan.formed?.to,
+                releasedFrom: plan.released?.from,
+                releasedTo: plan.released?.to,
+                emerging: plan.emerging || undefined,
+                bands: plan.bands || undefined,
+                avoidArtists: [...new Set([...(hooks.avoidArtists ?? []), ...(known?.names ?? [])])].slice(0, 40),
+              },
+            };
+            await runAi(job, {
+              signal,
+              onText: (text) => {
+                if (!text.startsWith(consumed)) {
+                  reader = createSceneReader(seen, onArtist);
+                  consumed = '';
+                }
+                reader.push(text.slice(consumed.length));
+                consumed = text;
+              },
+            });
+          },
+        }
+      : undefined;
+
+    const sceneResult = await runScenePipeline({
+      bridge,
+      accounts: useAccounts.getState().accounts,
+      plan: scenePlan,
+      count: criteria.count,
+      popularity: criteria.popularity,
+      avoid: interp?.avoid ?? [],
+      signal: hooks.signal,
+      fresh: hooks.fresh,
+      aiWeb,
+      artistQuery: scenePlan.countryCode || scenePlan.genres.length
+        ? {
+            countryCode: scenePlan.countryCode,
+            tags: scenePlan.genres.slice(0, 2),
+            groupsOnly: scenePlan.bands || Boolean(scenePlan.formed),
+            beginFrom: scenePlan.formed?.from,
+            beginTo: scenePlan.formed?.to ?? scenePlan.released?.to,
+            fame: criteria.popularity === 'hidden' || criteria.popularity === 'cult' ? 'low' : 'high',
+            limit: 60,
+          }
+        : undefined,
+      exclude: known || previous.size
+        ? (t) => {
+            const artist = normalize(t.artist.split(',')[0]);
+            return previous.has(artist) || Boolean(known && (known.ids.has(t.id) || known.artists.has(artist)));
+          }
+        : undefined,
+      onProgress: hooks.onProgress,
+      onUpdate: (partial, meta) => {
+        hooks.onPartial?.(partial);
+        if (meta.investigatingWeb) {
+          hooks.onProgress?.(`${meta.verifiedCount} de ${meta.totalRequested} comprobadas. Busco más artistas…`);
+        }
+      },
+    });
+    sceneTracks = sceneResult.tracks;
+    sceneSources = sceneResult.meta.sources.length ? sceneResult.meta.sources : undefined;
+    if (sceneResult.tracks.length || sceneSources) {
+      const originNote = sceneSources?.length ? sceneSources.join(', ') : 'catálogos';
+      const verifiedCount = sceneResult.tracks.filter((t) => !t.countryUnchecked).length;
+      sceneMethod = `Escena primero (${originNote}): ${verifiedCount} de ${criteria.count} verificadas.`;
+    }
+    if (sceneResult.meta.aiFailed && sceneResult.meta.aiProblem && !note.aiProblem) {
+      patch({ aiProblem: sceneResult.meta.aiProblem });
+    }
+  }
+
+  let tracks = sceneTracks;
+  let method = sceneMethod;
+  let selection: string | undefined;
+  let strictCountries = scenePlan?.countryCode ? [scenePlan.countryCode] : undefined;
+  let droppedOtherCountry: number | undefined;
+  let droppedExamples: string[] | undefined;
+
+  if (sceneTracks.length < criteria.count && !hooks.signal?.aborted) {
+    const sceneArtists = new Set(sceneTracks.map((t) => normalize(t.artist.split(',')[0])));
+    missing = criteria.count - sceneTracks.length;
+    covered = [...new Set(sceneTracks.map((t) => t.artist.split(',')[0].trim()))];
+    const complementCriteria: Criteria = sceneTracks.length
+      ? { ...criteria, count: criteria.count - sceneTracks.length }
+      : criteria;
+    const extra = await discover(complementCriteria, {
+      bridge,
+      accounts: useAccounts.getState().accounts,
+      signal: hooks.signal,
+      interpretation: interp,
+      ai: source,
+      onProgress: hooks.onProgress,
+      onPartial: sceneTracks.length
+        ? (partial) => {
+            const mergedIds = new Set(sceneTracks.map((t) => t.id));
+            hooks.onPartial?.(enforceUncheckedCap([...sceneTracks, ...partial.filter((t) => !mergedIds.has(t.id))], criteria.count));
+          }
+        : hooks.onPartial,
+      exclude: known || previous.size || sceneArtists.size
+        ? (t) => {
+            const artist = normalize(t.artist.split(',')[0]);
+            return sceneArtists.has(artist) || previous.has(artist) || Boolean(known && (known.ids.has(t.id) || known.artists.has(artist)));
+          }
+        : undefined,
+    }).catch((error: unknown) => {
+      if (!sceneTracks.length || hooks.signal?.aborted) throw error;
+      // La segunda búsqueda solo completa el cupo. Conserva lo comprobado de la primera.
+      console.warn('[explorar] No pude completar la selección de la escena', error);
+      return null;
+    });
+    if (extra) {
+      const seenIds = new Set(sceneTracks.map((t) => t.id));
+      tracks = sceneTracks.length
+        ? enforceUncheckedCap([...sceneTracks, ...extra.tracks.filter((t) => !seenIds.has(t.id))], criteria.count)
+        : extra.tracks;
+      method = [sceneMethod, describeMethod(criteria, extra.log)].filter(Boolean).join(' ');
+      selection = extra.log.selection || undefined;
+      strictCountries = extra.log.strict.length ? extra.log.strict : strictCountries;
+      droppedOtherCountry = extra.log.droppedOtherCountry || undefined;
+      droppedExamples = extra.log.droppedExamples.length ? extra.log.droppedExamples : undefined;
+    } else {
+      method = `${sceneMethod} No pude conseguir más canciones en los catálogos.`;
+    }
+  }
+
+  // La escena se completó con los catálogos: la IA no hizo falta y la descripción es la de Wikipedia.
+  if (ai && !aiStarted && !focused && note.storyStatus === 'loading') {
+    wikiFallback = true;
+    wikipedia = fromWikipedia();
+  }
   if (wikipedia && note.storyStatus === 'loading') {
-    // El contexto opcional no retiene las canciones durante seis segundos.
-    await Promise.race([wikipedia, new Promise((r) => setTimeout(r, 600))]);
+    // El contexto opcional no retiene las canciones mucho tiempo; como respaldo de la IA (que arrancó
+    // tarde) se espera algo más, y se espera aquí para que la nota tardía llegue antes de devolver.
+    await Promise.race([wikipedia, new Promise((r) => setTimeout(r, wikiFallback ? 2500 : 600))]);
   }
-  if (ai || note.storyStatus !== 'done') {
-    const story = [context, examples(tracks)].filter(Boolean).join('\n\n');
-    patch({ story, storyStatus: story ? 'done' : 'none', source: context && author ? { kind: 'ai', label: author } : undefined });
+  // Si Wikipedia hizo de respaldo de la IA, su texto se queda tal cual (como cuando no hay IA).
+  const keepWikipedia = !context && note.source?.kind === 'wikipedia' && note.storyStatus === 'done';
+  if (!keepWikipedia && (ai || note.storyStatus !== 'done')) {
+    patch({ story: context, storyStatus: context ? 'done' : 'none', source: context && author ? { kind: 'ai', label: author } : undefined });
   }
-  patch({ method: describeMethod(criteria, log), selection: log.selection || undefined });
+  const artist = searchedArtist(criteria.text, tracks);
+  if (artist) patch({ title: artist, interpretation: `Canciones de ${artist}`, chips: ['Artista'] });
+  const strictGenres = !artist && scenePlan?.genres.length ? scenePlan.genres : undefined;
+  patch({
+    method: [method, strictGenres && tracks.length < criteria.count
+      ? `Encontré ${tracks.length} de ${criteria.count} canciones con evidencia de la escena y compatibles con los filtros elegidos.`
+      : ''].filter(Boolean).join(' '),
+    selection,
+    sceneSources,
+    strictCountries,
+    strictGenres,
+    strictPeriod: scenePlan?.released ?? interp?.intent?.released,
+    strictRegion: interp?.regionId,
+    droppedOtherCountry,
+    droppedExamples,
+  });
   return { tracks, note };
 }

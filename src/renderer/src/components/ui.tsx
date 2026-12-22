@@ -1,7 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import { normalize } from '@shared/text';
+import { coverSources } from '@/lib/cover';
 import { cx } from '@/lib/cx';
 import { useUi } from '@/stores/ui';
 
@@ -10,10 +11,10 @@ import { useUi } from '@/stores/ui';
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-accent-ink font-medium hover:bg-accent-strong disabled:opacity-40',
-  secondary: 'border border-line-2 bg-surface text-ink hover:border-ink-3 disabled:opacity-40',
+  primary: 'bg-accent text-accent-ink hover:bg-accent-strong disabled:opacity-40',
+  secondary: 'border border-line-2 text-ink hover:border-ink-3 hover:bg-sunken disabled:opacity-40',
   ghost: 'text-ink-2 hover:text-ink hover:bg-sunken disabled:opacity-40',
-  danger: 'border border-danger/40 text-danger hover:bg-danger/5 disabled:opacity-40',
+  danger: 'border border-danger/50 text-danger hover:bg-danger/10 disabled:opacity-40',
 };
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -27,10 +28,10 @@ export function Button({ variant = 'secondary', size = 'md', icon, className, ch
     <button
       type={type}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl transition-colors duration-150',
-        size === 'sm' && 'h-8 px-3.5 text-[12.5px]',
-        size === 'md' && 'h-9 px-4 text-[13px]',
-        size === 'lg' && 'h-11 px-6 text-[14px]',
+        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors duration-150',
+        size === 'sm' && 'h-8 px-3 text-[13px]',
+        size === 'md' && 'h-9 px-4 text-[14px]',
+        size === 'lg' && 'h-11 px-5 text-[15px] max-[361px]:px-2',
         VARIANTS[variant],
         className,
       )}
@@ -53,39 +54,22 @@ export function IconButton({ label, active, size = 'md', className, children, ty
     <button
       type={type}
       title={label}
-      aria-label={label}
+      aria-label={rest['aria-label'] ?? label}
       aria-pressed={active}
       className={cx(
         'inline-grid shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:opacity-30',
-        size === 'xs' && 'size-7',
-        size === 'sm' && 'size-8',
+        // Los chicos se ven de 28/32 px, pero responden en 36 px (pseudo-elemento).
+        size === 'xs' && "relative size-7 after:absolute after:-inset-1 after:content-['']",
+        size === 'sm' && "relative size-8 after:absolute after:-inset-0.5 after:content-['']",
         size === 'md' && 'size-9',
         size === 'lg' && 'size-11',
-        active ? 'bg-accent/10 text-accent' : 'text-ink-2 enabled:hover:bg-sunken enabled:hover:text-ink',
+        active ? 'bg-sunken text-ink' : 'text-ink-2 enabled:hover:bg-sunken enabled:hover:text-ink',
         className,
       )}
       {...rest}
     >
       {children}
     </button>
-  );
-}
-
-export function Chip({ children, className, onClick, title }: { children: ReactNode; className?: string; onClick?: () => void; title?: string }) {
-  const Tag = onClick ? 'button' : 'span';
-  return (
-    <Tag
-      type={onClick ? 'button' : undefined}
-      title={title}
-      onClick={onClick}
-      className={cx(
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-line-2 px-2.5 text-[12px] text-ink-2',
-        onClick && 'transition-colors hover:border-ink-3 hover:text-ink',
-        className,
-      )}
-    >
-      {children}
-    </Tag>
   );
 }
 
@@ -97,7 +81,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-line-2')}
+      className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors before:absolute before:-inset-2', checked ? 'bg-ink' : 'bg-line-2')}
     >
       <span className={cx('absolute top-0.5 size-5 rounded-full bg-surface shadow transition-all duration-200', checked ? 'left-[18px]' : 'left-0.5')} />
     </button>
@@ -105,7 +89,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-line-2 bg-surface px-1 text-[10.5px] text-ink-2">{children}</kbd>;
+  return <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-line-2 bg-surface px-1 text-[12px] text-ink-2">{children}</kbd>;
 }
 
 /* ─────────────── Indicadores ─────────────── */
@@ -114,30 +98,32 @@ export function Spinner({ size = 14, className }: { size?: number; className?: s
   return (
     <span
       aria-hidden
-      className={cx('inline-block shrink-0 animate-spin rounded-full border-[1.5px] border-line-2 border-t-accent', className)}
+      className={cx('inline-block shrink-0 animate-spin rounded-full border-[1.5px] border-current/25 border-t-current', className)}
       style={{ width: size, height: size }}
     />
   );
 }
 
-export function Equalizer({ playing = true, className }: { playing?: boolean; className?: string }) {
+/* ─────────────── Imágenes ─────────────── */
+
+type ArtworkProps = { src?: string; videoId?: string; className?: string; fallback?: ReactNode };
+
+export function Artwork(props: ArtworkProps) {
+  // Al cambiar de canción se vuelve a probar su portada original.
+  return <ArtworkImage key={JSON.stringify([props.src, props.videoId])} {...props} />;
+}
+
+function ArtworkImage({ src, videoId, className, fallback }: ArtworkProps) {
+  const [index, setIndex] = useState(0);
+  const url = coverSources(src, videoId)[index];
+  if (!url) return fallback ?? null;
   return (
-    <span className={cx('inline-flex h-3 items-end gap-[2px]', className)} aria-hidden>
-      {[0, 0.25, 0.5].map((delay, i) => (
-        <span
-          key={i}
-          className={cx('w-[2.5px] rounded-sm bg-accent', playing ? 'eq-bar' : 'h-1')}
-          style={{ height: playing ? '100%' : undefined, animationDelay: `${-delay}s`, animationDuration: `${0.8 + i * 0.13}s` }}
-        />
-      ))}
-    </span>
+    <img key={url} src={url} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false}
+      onError={() => setIndex(index + 1)} className={className} />
   );
 }
 
-/* ─────────────── Imágenes ─────────────── */
-
-export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }: { src?: string; alt: string; size?: number; className?: string; rounded?: string }) {
-  const [failed, setFailed] = useState<string>();
+export function Cover({ src, videoId, alt, size = 40, className, rounded = 'rounded-md' }: { src?: string; videoId?: string; alt: string; size?: number; className?: string; rounded?: string }) {
   const initials = alt
     .split(/\s+/)
     .slice(0, 2)
@@ -146,34 +132,30 @@ export function Cover({ src, alt, size = 40, className, rounded = 'rounded-md' }
     .toUpperCase();
   return (
     <div className={cx('relative shrink-0 overflow-hidden bg-sunken', rounded, className)} style={{ width: size, height: size }}>
-      {src && src !== failed ? (
-        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(src)} className="size-full object-cover" />
-      ) : (
-        <div className="grid size-full place-items-center font-display text-[13px] text-ink-3">{initials}</div>
-      )}
+      <Artwork src={src} videoId={videoId} className="size-full object-cover"
+        fallback={<div className="grid size-full place-items-center text-[12.5px] font-medium text-ink-3">{initials}</div>} />
     </div>
   );
 }
 
 /* ─────────────── Estados vacíos y títulos ─────────────── */
 
-export function EmptyState({ title, children, action, icon, className }: { title: string; children?: ReactNode; action?: ReactNode; icon?: ReactNode; className?: string }) {
+export function EmptyState({ title, children, action, art, className }: { title: string; children?: ReactNode; action?: ReactNode; art?: ReactNode; className?: string }) {
   return (
-    <div className={cx('empty-state flex flex-col items-center gap-2 py-12 text-center', className)}>
-      {icon && <div aria-hidden className="empty-state-icon mb-3 grid size-16 place-items-center rounded-full bg-accent/10 text-accent">{icon}</div>}
-      <h3 className="font-display text-[32px] leading-tight text-ink">{title}</h3>
-      {children && <div className="max-w-sm text-[14px] leading-relaxed text-ink-2">{children}</div>}
+    <div className={cx('empty-state group flex flex-col items-start gap-2 py-10', className)}>
+      {art && <div className="mb-5">{art}</div>}
+      <h3 className="display text-[clamp(29px,3vw,38px)] text-ink">{title}</h3>
+      {children && <div className="max-w-md text-[15px] leading-relaxed text-ink-2">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
 
-export function PageTitle({ kicker, title, children }: { kicker?: string; title: ReactNode; children?: ReactNode }) {
+export function PageTitle({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-5">
+    <header className="flex flex-wrap items-end justify-between gap-4 pb-6">
       <div className="min-w-0">
-        {kicker && <div className="kicker mb-2">{kicker}</div>}
-        <h1 className="font-display text-[40px] leading-none tracking-[-0.01em] text-ink">{title}</h1>
+        <h1 className="display text-[clamp(40px,4vw,60px)] text-ink">{title}</h1>
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>
@@ -192,6 +174,7 @@ export function useOverlay(open: boolean) {
 }
 
 interface FloatingProps {
+  focusInside?: boolean;
   anchor: HTMLElement | null;
   open: boolean;
   onClose: () => void;
@@ -201,8 +184,11 @@ interface FloatingProps {
   className?: string;
 }
 
+/** Los paneles abiertos, del primero al último: un selector dentro de otro panel no lo cierra. */
+const layers: HTMLElement[] = [];
+
 /** Panel anclado a un elemento, en un portal, que se cierra con clic fuera o Escape. */
-export function Floating({ anchor, open, onClose, children, align = 'start', width, className }: FloatingProps) {
+export function Floating({ focusInside = false, anchor, open, onClose, children, align = 'start', width, className }: FloatingProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number; up: boolean } | null>(null);
   useOverlay(open);
@@ -210,6 +196,12 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
   useLayoutEffect(() => {
     if (!open || !anchor) return;
     const place = () => {
+      // En el teléfono los filtros necesitan toda la altura, incluso si el buscador está en el centro.
+      if (focusInside && window.innerWidth < 768) {
+        const left = Math.max(8, (window.innerWidth - (width ?? 416)) / 2);
+        setPos({ top: window.innerHeight - 8, left, maxHeight: window.innerHeight - 16, up: true });
+        return;
+      }
       const r = anchor.getBoundingClientRect();
       const w = width ?? ref.current?.offsetWidth ?? 220;
       const h = ref.current?.offsetHeight ?? 260;
@@ -228,36 +220,53 @@ export function Floating({ anchor, open, onClose, children, align = 'start', wid
       window.removeEventListener('resize', place);
       scroller?.removeEventListener('scroll', place);
     };
-  }, [open, anchor, align, width]);
+  }, [open, anchor, align, width, focusInside]);
 
+  // Cambiar una opción no debe reordenar la pila de paneles ni robar el foco.
+  const closeLayer = useEffectEvent(onClose);
   useEffect(() => {
-    if (!open) return;
+    const self = ref.current;
+    if (!open || !self) return;
+    layers.push(self);
+    if (focusInside) self.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true });
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor?.contains(t)) return;
-      onClose();
+      if (self.contains(t) || anchor?.contains(t)) return;
+      if (layers.slice(layers.indexOf(self) + 1).some((above) => above.contains(t))) return;
+      closeLayer();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (layers.at(-1) !== self) return;
+      if (focusInside && e.key === 'Tab') {
+        const options = self.querySelectorAll<HTMLElement>('button:enabled:not([tabindex="-1"]), input:enabled, [href]');
+        const first = options[0], last = options[options.length - 1];
+        if (document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first)?.focus();
+        }
+      }
       if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+        e.stopImmediatePropagation();
+        closeLayer();
         anchor?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('keydown', onKey, true);
     return () => {
+      layers.splice(layers.indexOf(self), 1);
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [open, anchor, onClose]);
+  }, [open, anchor, focusInside]);
 
   if (!open) return null;
   return createPortal(
     <div
       ref={ref}
       role="dialog"
-      className={cx('fixed z-50 animate-fade overflow-auto rounded-xl border border-line bg-surface p-1 shadow-card', className)}
+      aria-label={anchor?.getAttribute('aria-label') || anchor?.getAttribute('title') || 'Opciones'}
+      className={cx('fixed z-50 animate-fade overflow-auto rounded-xl border border-line-2 bg-surface p-1 shadow-card', className)}
       style={{
         top: pos?.top ?? -9999,
         left: pos?.left ?? -9999,
@@ -284,9 +293,34 @@ export interface MenuItem {
 
 /** Menú contextual (botón «más» o clic derecho). */
 export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: HTMLElement | null; open: boolean; onClose: () => void; items: MenuItem[]; align?: 'start' | 'end' }) {
+  const list = useRef<HTMLUListElement>(null);
+  const previous = useRef<HTMLElement | null>(null);
+  const enabled = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  // Al abrir, el foco entra en el menú (teclado y lectores de pantalla).
+  useEffect(() => {
+    if (!open) return;
+    previous.current = document.activeElement as HTMLElement | null;
+    enabled()[0]?.focus({ preventScroll: true });
+  }, [open]);
+  const restore = () => (anchor?.matches('button, a, [tabindex]') ? anchor : previous.current)?.focus({ preventScroll: true });
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      restore();
+      onClose();
+      return;
+    }
+    const all = enabled();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowUp' ? at - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? -1 : null;
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    all.at(next % all.length)?.focus({ preventScroll: true });
+  };
   return (
     <Floating anchor={anchor} open={open} onClose={onClose} align={align} width={240}>
-      <ul role="menu" className="flex flex-col">
+      <ul ref={list} role="menu" onKeyDown={onKey} className="flex flex-col">
         {items.map((item, i) => (
           <li key={`${item.label}-${i}`} role="none">
             {item.divider && <div className="mx-2 my-1 h-px bg-line" />}
@@ -295,17 +329,19 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
               role="menuitem"
               disabled={item.disabled}
               onClick={() => {
+                // Antes de actuar: si la opción abre un diálogo, al cerrarlo el foco vuelve aquí.
+                restore();
                 onClose();
                 item.onSelect();
               }}
               className={cx(
-                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors disabled:opacity-35',
+                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] transition-colors disabled:opacity-35',
                 item.danger ? 'text-danger hover:bg-danger/5' : 'text-ink hover:bg-sunken',
               )}
             >
               <span className="grid w-4 place-items-center text-ink-3">{item.icon}</span>
               <span className="flex-1 truncate">{item.label}</span>
-              {item.hint && <span className="text-[11px] text-ink-3">{item.hint}</span>}
+              {item.hint && <span className="text-[12px] text-ink-3">{item.hint}</span>}
             </button>
           </li>
         ))}
@@ -336,6 +372,9 @@ export function Combobox({
   className,
   width = 280,
   searchable = true,
+  active,
+  inline,
+  display,
 }: {
   value: string;
   options: ComboOption[];
@@ -348,6 +387,12 @@ export function Combobox({
   className?: string;
   width?: number;
   searchable?: boolean;
+  /** Si se indica, controla cuándo el filtro se resalta como activo (por defecto, cuando `value` no está vacío). */
+  active?: boolean;
+  /** Como palabra subrayada dentro de una frase, en vez de botón. */
+  inline?: boolean;
+  /** Lo que se lee en el botón, si no es la etiqueta de la opción. */
+  display?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -409,18 +454,23 @@ export function Combobox({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={selected ? `${label} · ${selected.label}` : placeholder}
+        aria-label={selected ? `${label}: ${selected.label}` : placeholder}
         aria-controls={open ? listId : undefined}
         onClick={() => open ? close() : setOpen(true)}
         className={cx(
-          'inline-flex h-9 max-w-[220px] items-center gap-2 rounded-full border px-3.5 text-[13px] font-medium transition-colors',
-          value ? 'border-accent/35 bg-accent/10 text-accent hover:border-accent/70' : 'border-line-2 bg-surface text-ink-2 hover:border-ink-3 hover:text-ink',
+          inline
+            ? cx('relative border-b pb-px transition-colors after:absolute after:-inset-y-1.5 after:inset-x-0 hover:border-ink hover:text-ink', (active ?? Boolean(value)) ? 'border-ink font-semibold text-ink' : 'border-line-2 text-ink-2')
+            : cx('inline-flex h-9 max-w-[240px] items-center gap-2 rounded-lg border px-3 text-[14px] transition-colors hover:border-ink-3 hover:text-ink', (active ?? Boolean(value)) ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2'),
           className,
         )}
       >
-        {icon ?? selected?.prefix}
-        <span className="truncate">{selected ? selected.label : placeholder}</span>
-        <ChevronDown size={13} className="shrink-0 opacity-60" />
+        {inline ? display ?? selected?.label ?? placeholder : (
+          <>
+            {icon ?? selected?.prefix}
+            <span className="truncate">{display ?? selected?.label ?? placeholder}</span>
+            <ChevronDown size={13} className="shrink-0 opacity-60" />
+          </>
+        )}
       </button>
       <Floating anchor={anchor.current} open={open} onClose={close} width={width} className="!p-0">
         {searchable && (
@@ -437,7 +487,7 @@ export function Combobox({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}
               placeholder={searchPlaceholder}
-              className="h-10 w-full bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              className="h-10 w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
             />
           </div>
         )}
@@ -456,17 +506,17 @@ export function Combobox({
                   data-index={i}
                   onMouseEnter={() => setCursor(i)}
                   onClick={() => choose(o.value)}
-                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[13px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
+                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
                 >
                   {o.prefix && <span className="grid w-5 place-items-center">{o.prefix}</span>}
                   <span className="flex-1 truncate">{o.label}</span>
-                  {o.hint && <span className="max-w-[58%] text-right text-[11.5px] text-ink-3">{o.hint}</span>}
-                  {o.value === value && <Check size={14} className="text-accent" />}
+                  {o.hint && <span className="max-w-[58%] text-right text-[12.5px] text-ink-3">{o.hint}</span>}
+                  {o.value === value && <Check size={14} />}
                 </button>
               </div>
             );
           })}
-          {!filtered.length && <div className="px-3 py-4 text-center text-[12.5px] text-ink-3">Sin coincidencias</div>}
+          {!filtered.length && <div className="px-3 py-4 text-center text-[13px] text-ink-3">Sin coincidencias</div>}
         </div>
       </Floating>
     </>
@@ -477,12 +527,33 @@ export function Combobox({
 
 export function Modal({ open, onClose, title, children, width = 480 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: number }) {
   useOverlay(open);
+  const dialog = useRef<HTMLDivElement>(null);
+  // Se anota al renderizar: después, el `autoFocus` del contenido ya se habría llevado el foco.
+  const previous = useRef<HTMLElement | null>(null);
+  if (!open) previous.current = null;
+  else if (!previous.current && typeof document !== 'undefined') previous.current = document.activeElement as HTMLElement | null;
+  useEffect(() => {
+    if (!open) return;
+    const back = previous.current;
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+    return () => back?.focus({ preventScroll: true });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+      }
+      // El tabulador da la vuelta dentro del diálogo.
+      if (e.key === 'Tab' && dialog.current) {
+        const all = [...dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])')];
+        const edge = e.shiftKey ? all[0] : all[all.length - 1];
+        const at = document.activeElement;
+        if (!all.length || at === edge || at === dialog.current || !dialog.current.contains(at)) {
+          e.preventDefault();
+          (e.shiftKey ? all[all.length - 1] : all[0])?.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -491,17 +562,19 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-black/50 backdrop-blur-sm sm:place-items-center"
+      className="fixed inset-0 z-50 grid animate-fade place-items-end bg-black/45 sm:place-items-center"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
+        ref={dialog}
+        tabIndex={-1}
         role="dialog"
         aria-modal
         aria-label={title}
         className="max-h-[95dvh] w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:rounded-2xl sm:p-7"
         style={{ maxWidth: width }}
       >
-        <h2 className="mb-4 font-display text-[28px] leading-tight text-ink">{title}</h2>
+        <h2 className="title mb-4 text-[26px] text-ink">{title}</h2>
         {children}
       </div>
     </div>,

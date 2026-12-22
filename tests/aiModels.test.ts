@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agyModelId, cliArgs, effortChoices, effortLabel, modelChoices, modelLabel, parseAgyModels, readableDetail, rejectedModel, resolveChoice, splitAgyModel } from '@shared/aiModels';
+import { agyModelId, cliArgs, effortChoices, modelChoices, modelLabel, parseAgyModels, readableDetail, rejectedModel, resolveChoice, splitAgyModel } from '@shared/aiModels';
 
 describe('modelos de IA', () => {
   it('nombra los modelos de forma legible', () => {
@@ -60,12 +60,9 @@ gemini-3.1-pro-high        (repetido)`;
     expect(parseAgyModels('Gemini 3.1 Pro (High)\nPlease sign in')).toEqual([]);
   });
 
-  it('nombra el modelo y su esfuerzo por separado', () => {
+  it('nombra el modelo sin su nivel de esfuerzo', () => {
     expect(modelLabel('gemini-3.1-pro-high')).toBe('Gemini 3.1 Pro');
-    expect(effortLabel('gemini-3.1-pro-high')).toBe('a fondo');
     expect(modelLabel('claude-sonnet-5-5-low')).toBe('Claude Sonnet 5.5');
-    expect(effortLabel('claude-sonnet-5-5-low')).toBe('rápido');
-    expect(effortLabel('gemini-4-argon')).toBeUndefined();
   });
 });
 

@@ -1,38 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Bookmark, Compass, Heart, History as HistoryIcon, ListMusic, Pencil, Play, RefreshCw, Share, Shuffle, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Disc3, Heart, Pencil, Play, RefreshCw, Share, Shuffle, Trash2 } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { EMPTY_CRITERIA, describeCriteria } from '@/lib/discovery';
 import { plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
+import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary, type HistoryEntry, type SavedExploration } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
-import { useUi } from '@/stores/ui';
+import { useUi, type LibraryTab } from '@/stores/ui';
 import { usePassport } from '@/hooks/useAtlas';
 import { removeItem, TrackList } from '@/components/tracks';
-import { Button, Cover, EmptyState, IconButton, Spinner } from '@/components/ui';
+import { Record, Sleeve } from '@/components/Record';
+import { DiscoveryArt, type Mix } from '@/components/atlas/DiscoveryArt';
+import { Button, EmptyState, IconButton, PageTitle, Spinner } from '@/components/ui';
 
-type Tab = 'favorites' | 'saved' | 'history' | 'youtube' | 'spotify';
-
-function ExploreButton() {
+/** Desde un cajón vacío: buscar, o dejar que salga cualquier cosa. */
+function ExploreButtons() {
   return (
-    <Button variant="primary" icon={<Compass size={16} />} onClick={() => useUi.getState().setView('explore')}>
-      Explorar música
-    </Button>
+    <div className="flex flex-wrap gap-2.5">
+      <Button variant="primary" onClick={() => {
+        useUi.getState().setView('explore');
+        useUi.getState().setPane('places');
+        useUi.getState().setMapContinent(null);
+      }}>
+        Buscar música
+      </Button>
+      <Button onClick={() => {
+        useUi.getState().setView('explore');
+        void useExplore.getState().surprise();
+      }}>
+        Al azar
+      </Button>
+    </div>
   );
 }
+
+const emptyArt = (icon: React.ReactNode) => <Record alt="" size={144} out={0.34} blank={icon} />;
+const collection = (mix: Mix) => <div className="w-36 [transform:rotate(-6deg)]"><DiscoveryArt mix={mix} /></div>;
 
 function ListHeader({ title, subtitle, tracks, label, children }: { title: string; subtitle?: string; tracks: Track[]; label: string; children?: React.ReactNode }) {
   const player = usePlayer.getState();
   return (
-    <div className="mb-2 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-[15px] font-medium text-ink">{title}</h2>
-        {subtitle && <p className="text-[12.5px] text-ink-3">{subtitle}</p>}
+        <h2 className="kicker text-[15px]">{title}</h2>
+        {subtitle && <p className="num text-[13.5px] text-ink-3">{subtitle}</p>}
       </div>
       <div className="flex items-center gap-1.5">
         {children}
@@ -43,7 +60,7 @@ function ListHeader({ title, subtitle, tracks, label, children }: { title: strin
           <Shuffle size={15} />
         </IconButton>
         <Button variant="primary" size="sm" disabled={!tracks.length} icon={<Play size={13} className="fill-current" />} onClick={() => player.playList(tracks, 0, label)}>
-          Reproducir
+          Escuchar todo
         </Button>
       </div>
     </div>
@@ -56,7 +73,7 @@ function Favorites() {
   const favorites = useLibrary((s) => s.favorites);
   if (!favorites.length)
     return (
-      <EmptyState title="Aún no hay favoritas" icon={<Heart size={28} />} action={<ExploreButton />}>
+      <EmptyState title="Aún no hay favoritas" art={collection('personal')} action={<ExploreButtons />}>
         Toca el corazón junto al título de una canción para guardarla aquí.
       </EmptyState>
     );
@@ -88,16 +105,15 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
     useUi.getState().setView('explore');
   };
   return (
-    <div className="group flex items-center gap-4 border-b border-line py-3">
-      <button type="button" onClick={open} className="grid shrink-0 grid-cols-2 gap-px overflow-hidden rounded-md" aria-label={`Abrir ${entry.name}`}>
-        {Array.from({ length: 4 }, (_, i) => entry.tracks[i]).map((t, i) =>
-          t ? <Cover key={t.id} src={t.thumbnail} alt="" size={22} rounded="rounded-none" /> : <div key={i} className="size-[22px] bg-sunken" />,
-        )}
+    <div className="group flex items-center gap-2 border-b border-line py-3 sm:gap-4">
+      <button type="button" onClick={open} className="fan mr-3 size-11 sm:mr-10 sm:size-14" aria-label={`Abrir ${entry.name}`}>
+        {entry.tracks.slice(0, 3).map((t) => <Sleeve key={t.id} src={t.thumbnail} videoId={t.videoId} alt={`${t.artist} ${t.title}`} />)}
       </button>
       <div className="min-w-0 flex-1">
         {editing ? (
           <input
             autoFocus
+            aria-label="Nombre de la lista"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
@@ -105,14 +121,14 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
               if (e.key === 'Enter') commit();
               if (e.key === 'Escape') setEditing(false);
             }}
-            className="w-full rounded-md border border-accent bg-surface px-2 py-0.5 text-[14px] text-ink outline-none"
+            className="w-full rounded-md border border-ink bg-surface px-2 py-0.5 text-[15px] text-ink outline-none"
           />
         ) : (
-          <button type="button" onClick={open} className="block max-w-full truncate text-left text-[14px] font-medium text-ink hover:text-accent">
+          <button type="button" onClick={open} className="display block max-w-full truncate pb-0.5 text-left text-[18px] text-ink hover:underline sm:text-[23px]">
             {entry.name}
           </button>
         )}
-        <div className="truncate text-[12.5px] text-ink-3">
+        <div className="truncate text-[13.5px] text-ink-3">
           {[
             plural(entry.tracks.length, 'canción', 'canciones'),
             new Date(entry.createdAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -120,10 +136,10 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
             places.join(', '),
           ]
             .filter(Boolean)
-            .join(' · ')}
+            .join(', ')}
         </div>
       </div>
-      <div className="flex shrink-0 items-center opacity-60 transition-opacity group-hover:opacity-100">
+      <div className="flex shrink-0 items-center text-ink-3">
         <IconButton
           size="sm"
           label="Renombrar"
@@ -159,7 +175,7 @@ function Saved() {
   const saved = useLibrary((s) => s.saved);
   if (!saved.length)
     return (
-      <EmptyState title="Nada guardado todavía" icon={<Bookmark size={28} />} action={<ExploreButton />}>
+      <EmptyState title="Nada guardado todavía" art={collection('world')} action={<ExploreButtons />}>
         Elige «Guardar» y luego «En Atlas Sónico» para volver a una exploración con su nota y sus filtros.
       </EmptyState>
     );
@@ -203,7 +219,7 @@ function History() {
 
   if (!history.length)
     return (
-      <EmptyState title="Sin historial" icon={<HistoryIcon size={28} />} action={<ExploreButton />}>
+      <EmptyState title="Sin historial" art={collection('random')} action={<ExploreButtons />}>
         Lo que escuches más de 30 segundos queda aquí, y su país se marca en el mapa.
       </EmptyState>
     );
@@ -213,7 +229,7 @@ function History() {
     <>
       <ListHeader
         title="Historial"
-        subtitle={`${plural(history.length, 'escucha', 'escuchas')} · música de ${plural(passport.size, 'país', 'países')}`}
+        subtitle={`${plural(history.length, 'escucha', 'escuchas')}, música de ${plural(passport.size, 'país', 'países')}`}
         tracks={all.slice(0, 200)}
         label="Historial"
       >
@@ -238,12 +254,11 @@ function History() {
       <div className="flex flex-col gap-6">
         {groups.map((g) => (
           <section key={g.label + g.entries[0].playedAt}>
-            <div className="kicker mb-1 mt-3 first-letter:uppercase">{g.label}</div>
+            <div className="kicker mb-1.5 mt-3 first-letter:uppercase">{g.label}</div>
             <TrackList
               tracks={g.entries.map((e) => e.track)}
               label="Historial"
-              header={false}
-              meta={(_, i) => <span className="text-[12px] text-ink-3">{new Date(g.entries[i].playedAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>}
+              meta={(_, i) => <span className="num text-[13px] text-ink-3">{new Date(g.entries[i].playedAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>}
             />
           </section>
         ))}
@@ -289,34 +304,53 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     };
   }, [service, account.connected, reload]);
 
+  // Solo vale la respuesta de la última lista abierta: una lenta anterior no puede pisarla.
+  const request = useRef(0);
   const openList = (title: string, load: () => Promise<Track[]>) => {
+    const id = ++request.current;
     setOpen({ title, tracks: null });
     load()
-      .then((tracks) => setOpen({ title, tracks }))
-      .catch((e) => setOpen({ title, tracks: [], error: errorMessage(e) }));
+      .then((tracks) => id === request.current && setOpen({ title, tracks }))
+      .catch((e) => id === request.current && setOpen({ title, tracks: [], error: errorMessage(e) }));
+  };
+  const closeList = () => {
+    request.current++;
+    setOpen(null);
   };
 
   if (!isDesktop)
-    return <EmptyState title={`${name} está en la app de escritorio`}>En el navegador no se usan cuentas. Abre Atlas Sónico en el escritorio para ver tus listas.</EmptyState>;
+    return <EmptyState title={`${name} está en la app de escritorio`} art={emptyArt(<Disc3 size={32} aria-hidden />)}>En el navegador no se usan cuentas. Abre Atlas Sónico en el escritorio para ver tus listas.</EmptyState>;
   if (!account.connected)
     return (
       <EmptyState
         title={`Conecta ${name}`}
-        icon={<ListMusic size={28} />}
+        art={emptyArt(<Disc3 size={32} aria-hidden />)}
         action={
-          <Button variant="primary" disabled={busy === service} onClick={() => void useAccounts.getState().login(service)}>
-            {busy === service ? 'Esperando el inicio de sesión…' : `Iniciar sesión en ${name}`}
+          <Button
+            variant="primary"
+            disabled={busy === service}
+            onClick={() => {
+              // Spotify se conecta con tu propia app (PKCE): el formulario está en Ajustes.
+              if (service === 'spotify') {
+                useAccounts.getState().setSpotifyHelp(true);
+                useUi.getState().showSettings('music');
+              } else void useAccounts.getState().login(service);
+            }}
+          >
+            {busy === service ? 'Esperando el inicio de sesión…' : service === 'spotify' ? 'Conectar Spotify' : `Iniciar sesión en ${name}`}
           </Button>
         }
       >
-        Se abre la página oficial de {name}. La sesión queda guardada solo en este equipo, sin claves de API.
+        {service === 'spotify'
+          ? 'Se conecta con tu propia app de Spotify (gratis de crear; Spotify exige Premium). Los pasos están en Ajustes.'
+          : `Se abre la página oficial de ${name}. La sesión queda guardada solo en este equipo, sin claves de API.`}
       </EmptyState>
     );
 
   if (open) {
     return (
       <>
-        <button type="button" onClick={() => setOpen(null)} className="mb-3 inline-flex items-center gap-1 text-[12.5px] text-ink-3 hover:text-ink">
+        <button type="button" onClick={closeList} className="mb-3 inline-flex items-center gap-1.5 text-[13.5px] text-ink-3 hover:text-ink">
           <ArrowLeft size={14} /> Tus listas de {name}
         </button>
         <ListHeader title={open.title} subtitle={open.tracks ? plural(open.tracks.length, 'canción', 'canciones') : 'Cargando…'} tracks={open.tracks ?? []} label={open.title}>
@@ -329,15 +363,15 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
                 useUi.getState().setView('explore');
               }}
             >
-              Abrir en Explorar
+              Abrir en el atlas
             </Button>
           )}
         </ListHeader>
-        {open.error && <p className="text-[13px] text-danger">{open.error}</p>}
+        {open.error && <p className="text-[14px] text-danger">{open.error}</p>}
         {open.tracks ? (
           <TrackList tracks={open.tracks} label={open.title} />
         ) : (
-          <div className="flex items-center gap-2 py-8 text-[13px] text-ink-3">
+          <div className="flex items-center gap-2 py-8 text-[14px] text-ink-3">
             <Spinner /> Leyendo la lista…
           </div>
         )}
@@ -353,7 +387,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     cards.push({
       key: l.id,
       title: l.title,
-      subtitle: [l.author, l.count].filter(Boolean).join(' · '),
+      subtitle: [l.author, l.count].filter(Boolean).join(', '),
       thumb: l.thumbnail,
       onOpen: () => openList(l.title, () => (service === 'youtube' ? bridge.ytm.playlistTracks(l.id, 300) : bridge.spotify.playlistTracks(l.id, 300))),
     });
@@ -362,30 +396,25 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   return (
     <>
       <div className="mb-4 flex items-center justify-between gap-3">
-        <p className="text-[12.5px] text-ink-3">{account.name ? `Conectado como ${account.name}` : 'Conectado'}</p>
+        <p className="text-[13.5px] text-ink-3">{account.name ? `Conectado como ${account.name}` : 'Conectado'}</p>
         <IconButton size="sm" label="Actualizar" onClick={() => setReload((r) => r + 1)}>
           <RefreshCw size={15} />
         </IconButton>
       </div>
-      {error && <p className="text-[13px] text-danger">{error}</p>}
+      {error && <p className="text-[14px] text-danger">{error}</p>}
       {!lists && !error && (
-        <div className="flex items-center gap-2 py-6 text-[13px] text-ink-3">
+        <div className="flex items-center gap-2 py-6 text-[14px] text-ink-3">
           <Spinner /> Leyendo tu biblioteca…
         </div>
       )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-4 gap-y-6">
+      {/* El disco asoma poco: que no pise la carpeta de al lado. */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-7 gap-y-7 [--peek:15%]">
         {cards.map((c) => (
-          <button key={c.key} type="button" onClick={c.onOpen} className="group flex flex-col gap-2 text-left">
-            <div className="aspect-square w-full overflow-hidden rounded-lg bg-sunken">
-              {c.thumb ? (
-                <img src={c.thumb} alt="" loading="lazy" className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-              ) : (
-                <div className="grid size-full place-items-center bg-accent/10 font-display text-[40px] text-accent">♥</div>
-              )}
-            </div>
+          <button key={c.key} type="button" onClick={c.onOpen} className="group flex flex-col gap-2.5 text-left">
+            <Record src={c.thumb} alt={c.title} blank={c.thumb ? undefined : <Heart size={26} aria-hidden />} />
             <div className="min-w-0">
-              <div className="truncate text-[13px] font-medium text-ink group-hover:text-accent">{c.title}</div>
-              {c.subtitle && <div className="truncate text-[12px] text-ink-3">{c.subtitle}</div>}
+              <div className="truncate text-[14.5px] font-medium text-ink group-hover:underline">{c.title}</div>
+              {c.subtitle && <div className="truncate text-[13px] text-ink-3">{c.subtitle}</div>}
             </div>
           </button>
         ))}
@@ -395,11 +424,12 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
 }
 
 export function LibraryView() {
-  const [tab, setTab] = useState<Tab>('favorites');
+  const tab = useUi((s) => s.libraryTab);
+  const setTab = useUi((s) => s.setLibraryTab);
   const favorites = useLibrary((s) => s.favorites.length);
   const saved = useLibrary((s) => s.saved.length);
   const history = useLibrary((s) => s.history.length);
-  const tabs: Array<{ id: Tab; label: string; count?: number }> = [
+  const tabs: Array<{ id: LibraryTab; label: string; count?: number }> = [
     { id: 'favorites', label: 'Favoritas', count: favorites },
     { id: 'saved', label: 'Guardadas', count: saved },
     { id: 'history', label: 'Historial', count: history },
@@ -407,25 +437,28 @@ export function LibraryView() {
     { id: 'spotify', label: 'Spotify' },
   ];
   return (
-    <div data-scroll className="h-full overflow-y-auto [container:library/size]">
-      <div className="mx-auto max-w-[1100px] px-5 py-6 sm:px-8 sm:pt-8">
-        <h1 className="font-display text-[44px] leading-none text-ink">Biblioteca</h1>
-        <div role="tablist" aria-label="Biblioteca" className="mt-5 flex flex-wrap gap-x-1.5 gap-y-2 border-b border-line pb-4 sm:gap-2">
+    <div data-scroll className="lamp h-full overflow-y-auto [container:library/size]">
+      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9">
+        <PageTitle title="Biblioteca" />
+        <div role="tablist" onKeyDown={choiceKeys} aria-label="Biblioteca" className="flex flex-wrap gap-x-2 gap-y-1 border-b border-line pb-3">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               role="tab"
+              id={`library-tab-${t.id}`}
+              aria-controls={tab === t.id ? 'library-panel' : undefined}
               aria-selected={tab === t.id}
+              tabIndex={tab === t.id ? 0 : -1}
               onClick={() => setTab(t.id)}
-              className={cx('inline-flex h-9 shrink-0 items-center rounded-full border px-3 text-[13px] font-medium transition-colors sm:px-4', tab === t.id ? 'border-accent/30 bg-accent/10 text-accent' : 'border-line bg-surface text-ink-2 hover:border-line-2 hover:text-ink')}
+              className={cx('inline-flex h-10 shrink-0 items-center rounded-full px-3 text-[14px] tracking-[-0.01em] transition-colors md:px-4 md:text-[15px]', tab === t.id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink')}
             >
               {t.label}
-              {t.count ? <span className="ml-1.5 text-[12px] font-normal text-ink-3">{t.count}</span> : null}
+              {t.count ? <span className="num ml-2 text-[14px] font-normal text-ink-3">{t.count}</span> : null}
             </button>
           ))}
         </div>
-        <div role="tabpanel" aria-label={tabs.find((t) => t.id === tab)?.label} className="mt-6 animate-fade" key={tab}>
+        <div role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`} className="mt-6 animate-fade" key={tab}>
           {tab === 'favorites' && <Favorites />}
           {tab === 'saved' && <Saved />}
           {tab === 'history' && <History />}

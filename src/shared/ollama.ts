@@ -62,7 +62,7 @@ export async function ollamaRun(
   fetchFn: FetchLike,
   input: { system: string; prompt: string; choice?: AiChoice; schema?: Record<string, unknown>; temperature?: number; signal?: AbortSignal },
   onDelta?: (text: string) => void,
-): Promise<AiRunResult> {
+): Promise<AiRunResult & { truncated?: boolean }> {
   const started = Date.now();
   const models = await ollamaModels(fetchFn);
   const wanted = input.choice?.model;
@@ -94,15 +94,18 @@ export async function ollamaRun(
 
   let text = '';
   let usage: AiRunResult['usage'];
+  let truncated: true | undefined;
   const take = (line: string) => {
     if (!line.trim()) return;
     try {
-      const data = JSON.parse(line) as { message?: { content?: string }; done?: boolean; prompt_eval_count?: number; eval_count?: number };
+      const data = JSON.parse(line) as { message?: { content?: string }; done?: boolean; done_reason?: string; prompt_eval_count?: number; eval_count?: number };
       const piece = data.message?.content ?? '';
       if (piece) {
         text += piece;
         onDelta?.(piece);
       }
+      // Se acabó el espacio del modelo: la respuesta quedó a medias y no debe guardarse.
+      if (data.done_reason === 'length') truncated = true;
       if (data.done) usage = { input: data.prompt_eval_count ?? 0, output: data.eval_count ?? 0 };
     } catch {
       // línea incompleta o rara: se ignora
@@ -125,5 +128,5 @@ export async function ollamaRun(
     const raw = res.text ? await res.text() : JSON.stringify(await res.json());
     raw.split('\n').forEach(take);
   }
-  return { text, model, usage, ms: Date.now() - started };
+  return { text, model, usage, ...(truncated ? { truncated } : {}), ms: Date.now() - started };
 }

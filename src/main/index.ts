@@ -1,12 +1,14 @@
 import { join } from 'node:path';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, shell, type Rectangle } from 'electron';
-import { IPC, encodeBridgeError, type InvokeChannel, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
-import type { AiProviderId, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import { IPC, decodeBridgeError, encodeBridgeError, type InvokeChannel, type CatalogInvokeResult, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
+import type { AiProviderId, ArtistLookup, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
 import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
-import { MusicBrainzClient } from '@shared/musicbrainz';
+import { MusicBrainzClient, musicBrainzRetryAt } from '@shared/musicbrainz';
+import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikipedia';
+import { wikiScene, type WikiSceneOptions } from '@shared/wikiScene';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { getServicesSession } from './session';
 import { YouTubeService } from './youtube';
@@ -14,6 +16,7 @@ import { SpotifyService } from './spotify';
 import { AccountsManager } from './accounts';
 import { PlayerController } from './player';
 import { Updater } from './updater';
+import { isAppUrl, isSpotifyUri, isWebUrl } from './urls';
 
 app.setName('Atlas Sónico');
 // El reproductor debe poder sonar sin clic previo dentro de su vista.
@@ -43,9 +46,14 @@ function saveWindowState(win: BrowserWindow): void {
 
 let mainWindow: BrowserWindow | null = null;
 
-/** Colores de la ventana nativa: los mismos de la interfaz (papel claro u oscuro). */
-function chromeColors(): { background: string; symbols: string } {
-  return nativeTheme.shouldUseDarkColors ? { background: '#111214', symbols: '#b4b6bb' } : { background: '#f6f5f1', symbols: '#4b5058' };
+/** Alto de la barra de arriba (`h-16` en la interfaz): los botones de la ventana van a su altura. */
+const TITLE_BAR = 63;
+
+/** Colores de la ventana nativa: los mismos de la interfaz. De noche los botones flotan sobre el globo. */
+function chromeColors(): { background: string; bar: string; symbols: string } {
+  return nativeTheme.shouldUseDarkColors
+    ? { background: '#09090a', bar: '#00000000', symbols: '#c9c5bd' }
+    : { background: '#eeedea', bar: '#eeedea', symbols: '#4b4842' };
 }
 
 function createWindow(): BrowserWindow {
@@ -63,8 +71,8 @@ function createWindow(): BrowserWindow {
     title: 'Atlas Sónico',
     backgroundColor: theme.background,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: isMac ? undefined : { color: theme.background, symbolColor: theme.symbols, height: 48 },
-    trafficLightPosition: isMac ? { x: 16, y: 16 } : undefined,
+    titleBarOverlay: isMac ? undefined : { color: theme.bar, symbolColor: theme.symbols, height: TITLE_BAR },
+    trafficLightPosition: isMac ? { x: 20, y: 24 } : undefined,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,
@@ -78,21 +86,40 @@ function createWindow(): BrowserWindow {
   const onTheme = () => {
     const next = chromeColors();
     win.setBackgroundColor(next.background);
-    if (!isMac) win.setTitleBarOverlay({ color: next.background, symbolColor: next.symbols, height: 48 });
+    if (!isMac) win.setTitleBarOverlay({ color: next.bar, symbolColor: next.symbols, height: TITLE_BAR });
   };
   nativeTheme.on('updated', onTheme);
   win.on('closed', () => nativeTheme.off('updated', onTheme));
   win.on('close', () => saveWindowState(win));
 
+  // Si el proceso de renderizado o GPU cae (p. ej. tras cerrar una ventana emergente de OAuth en Wayland),
+  // recargamos automáticamente para que la app nunca se quede en negro.
+  let rendererRecoveries = 0;
+  let lastRecoveryAt = 0;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    console.warn('[atlas:main] render-process-gone:', details.reason, details.exitCode);
+    if (win.isDestroyed() || details.reason === 'clean-exit') return;
+    const now = Date.now();
+    if (now - lastRecoveryAt > 60_000) rendererRecoveries = 0;
+    if (rendererRecoveries >= 3) return;
+    rendererRecoveries++;
+    lastRecoveryAt = now;
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+      else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+    }, 300);
+  });
+
   // Enlaces externos: al navegador del sistema.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:|^spotify:/.test(url)) void shell.openExternal(url);
+    if (isWebUrl(url) || isSpotifyUri(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('http://localhost') && !url.startsWith('file://')) {
+    if (!isAppUrl(url, process.env.ELECTRON_RENDERER_URL, join(import.meta.dirname, '../renderer/index.html'))) {
       event.preventDefault();
-      void shell.openExternal(url);
+      if (isWebUrl(url)) void shell.openExternal(url);
     }
   });
 
@@ -118,11 +145,12 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     (state: PlayerState) => send(IPC.playerState, state),
     (command: PlayerCommand) => send(IPC.playerCommand, command),
   );
-  // YouTube Music se abre en segundo plano poco después de arrancar: la primera canción sale al instante.
-  win.webContents.once('did-finish-load', () => setTimeout(() => !win.isDestroyed() && player.warmUp(), 1500));
+  // YouTube Music se abre en segundo plano al arrancar: la primera canción solo cambia de vídeo.
+  win.webContents.once('did-finish-load', () => !win.isDestroyed() && player.warmUp());
   const updater = new Updater((state) => send(IPC.updateChanged, state));
-  const userAgent = `AtlasSonico/${app.getVersion()} (aplicación personal de escritorio)`;
+  const userAgent = `AtlasSonico/${app.getVersion()} (https://github.com/falobo92/exploracion-musical)`;
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
+  const wikidata = new WikidataClient((url, init) => net.fetch(url, init), userAgent);
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
   const ollama = () => ollamaStatus(nodeFetch);
   const ollamaRunner: OllamaRunner = (system, prompt, choice, signal, onDelta, options) =>
@@ -152,11 +180,14 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'accounts.login': (service: ServiceId) => accounts.login(service),
     'accounts.logout': (service: ServiceId) => accounts.logout(service),
     'accounts.spotifyCookie': (value: string) => accounts.spotifyCookie(typeof value === 'string' ? value.slice(0, 2000) : ''),
+    'accounts.spotifyPkce': (clientId: string) => accounts.spotifyPkce(typeof clientId === 'string' ? clientId.slice(0, 80) : ''),
+    'accounts.spotifyPkceStatus': () => accounts.spotifyPkceStatus(),
 
     'ytm.search': (query: string, options?: YtmSearchOptions) => youtube.search(query, options),
     'ytm.searchPlaylists': (query: string, limit?: number) => youtube.searchPlaylists(query, limit),
     'ytm.playlistTracks': (id: string, limit?: number) => youtube.playlistTracks(id, limit),
     'ytm.radio': (videoId: string, limit?: number) => youtube.radio(videoId, limit),
+    'ytm.artistSongs': (artistName: string, limit?: number, artistId?: string) => youtube.artistSongs(artistName, limit, artistId),
     'ytm.suggestions': (input: string) => youtube.suggestions(input),
     'ytm.myPlaylists': () => youtube.myPlaylists(),
     'ytm.likedSongs': (limit?: number) => youtube.likedSongs(limit),
@@ -179,6 +210,17 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'musicbrainz.identify': (names: string[], options?: { background?: boolean }) =>
       musicbrainz.identify(Array.isArray(names) ? names.slice(0, 200).map(String) : [], { background: options?.background === true }),
     'musicbrainz.areaCountries': (ids: string[]) => musicbrainz.areaCountries(Array.isArray(ids) ? ids.slice(0, 12).map(String) : []),
+    'musicbrainz.status': () => musicbrainz.circuitState,
+    'musicbrainz.credits': (artist: string, title: string) =>
+      musicbrainz.recordingCredits(String(artist ?? '').slice(0, 120), String(title ?? '').slice(0, 160)),
+    'wikidata.artists': (query: MusicBrainzQuery) => wikidata.artists(query),
+    'wikidata.identify': (artists: ArtistLookup[]) => wikidata.identify(
+      Array.isArray(artists) ? artists.filter((a) => typeof a?.name === 'string').slice(0, 20).map((a) => ({
+        name: a.name.slice(0, 160),
+        wikidataId: typeof a.wikidataId === 'string' ? a.wikidataId : undefined,
+        youtubeId: typeof a.youtubeId === 'string' ? a.youtubeId : undefined,
+      })) : [],
+    ),
 
     'ai.status': () => aiStatus(ollama),
     'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
@@ -210,8 +252,10 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       }
       return wikipediaSummary((url, init) => net.fetch(url, init), cleanTopic, opts, userAgent).catch(() => null);
     },
+    'knowledge.scene': (options: WikiSceneOptions) => wikiScene(nodeFetch, options, userAgent),
 
     'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
+    'player.prepare': (videoId: string) => player.prepare(videoId),
     'player.play': () => player.play(),
     'player.pause': () => player.pause(),
     'player.seek': (seconds: number) => player.seek(seconds),
@@ -222,10 +266,15 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'player.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => player.rate(videoId, rating),
 
     'system.openExternal': (url: string) => {
-      if (/^(https?|spotify):/.test(url)) return shell.openExternal(url);
+      if (isWebUrl(url)) return shell.openExternal(url);
       return undefined;
     },
     'system.version': () => app.getVersion(),
+    'system.setTheme': (theme: 'system' | 'light' | 'dark') => {
+      if (theme === 'system' || theme === 'light' || theme === 'dark') {
+        nativeTheme.themeSource = theme;
+      }
+    },
     'system.reset': async (options?: { sessions?: boolean }) => {
       stopAi();
       await player.stop().catch(() => undefined);
@@ -245,14 +294,48 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'system.updateInstall': () => updater.install(),
   };
 
+  let reportedMusicBrainzPause: number | undefined;
+  let reportedWikidataPause: number | undefined;
   ipcMain.handle(IPC.invoke, async (event, channel: InvokeChannel, ...args: unknown[]) => {
-    if (event.sender !== win.webContents) throw new Error(encodeBridgeError('UNSUPPORTED', 'Origen no permitido.'));
-    const handler = handlers[channel] as ((...a: unknown[]) => unknown) | undefined;
-    if (!handler) throw new Error(encodeBridgeError('UNSUPPORTED', `Canal desconocido: ${channel}`));
-    return handler(...args);
+    const frame = event.senderFrame;
+    if (win.isDestroyed() || event.sender !== win.webContents || !frame || frame !== win.webContents.mainFrame ||
+        !isAppUrl(frame.url, process.env.ELECTRON_RENDERER_URL, join(import.meta.dirname, '../renderer/index.html'))) {
+      throw new Error(encodeBridgeError('UNSUPPORTED', 'Origen no permitido.'));
+    }
+    if (typeof channel !== 'string' || !Object.hasOwn(handlers, channel)) {
+      throw new Error(encodeBridgeError('UNSUPPORTED', 'Canal desconocido.'));
+    }
+    const handler = handlers[channel] as (...a: unknown[]) => unknown;
+    const isWikidata = channel.startsWith('wikidata.');
+    // Una tarea de la IA cancelada (otra búsqueda, tiempo agotado) es normal: no es un error que registrar.
+    const isAiRun = channel === 'ai.run';
+    if (!isWikidata && !isAiRun && !channel.startsWith('musicbrainz.')) return handler(...args);
+    try {
+      return { ok: true, value: await handler(...args) } satisfies CatalogInvokeResult<unknown>;
+    } catch (error) {
+      // El cortacircuitos es un estado esperado. Electron registra cada excepción del
+      // handler, incluso cuando la interfaz ya la captura para mostrar resultados parciales.
+      const cancelled = isAiRun && decodeBridgeError(error).message === 'cancelado';
+      if (isWikidata || cancelled || (!isAiRun && musicBrainzRetryAt(error) !== undefined)) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) } satisfies CatalogInvokeResult<unknown>;
+      }
+      throw error;
+    } finally {
+      const status = musicbrainz.circuitState;
+      if (status.open && reportedMusicBrainzPause !== status.since) {
+        reportedMusicBrainzPause = status.since;
+        console.warn(`MusicBrainz: ${status.reason ?? 'servicio no disponible'}. Reintento desde ${new Date(status.retryAt!).toISOString()}.`);
+      }
+      if (isWikidata && wikidata.retryAt && reportedWikidataPause !== wikidata.retryAt) {
+        reportedWikidataPause = wikidata.retryAt;
+        console.warn(`Wikidata: pausa hasta ${new Date(wikidata.retryAt).toISOString()}.`);
+      }
+    }
   });
 
-  ipcMain.on(IPC.playerViewEvent, (_event, payload: { type: string }) => player.handleViewEvent(payload));
+  ipcMain.on(IPC.playerViewEvent, (event, payload: { type: string }) => {
+    if (player.isPlayerFrame(event.senderFrame) && typeof payload?.type === 'string') player.handleViewEvent(payload);
+  });
   return { player, updater };
 }
 
@@ -271,6 +354,15 @@ app.whenReady().then(() => {
     // Las ventanas auxiliares (inicio de sesión, token de Spotify) no deben mantener viva la app.
     app.quit();
   });
+});
+
+app.on('child-process-gone', (_event, details) => {
+  if (details.type === 'GPU' && mainWindow && !mainWindow.isDestroyed()) {
+    console.warn('[atlas:main] GPU child-process-gone:', details.reason, details.exitCode);
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.invalidate();
+    }, 250);
+  }
 });
 
 app.on('second-instance', () => {

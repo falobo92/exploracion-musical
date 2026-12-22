@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Track } from '@shared/types';
 import { SCENES } from '@/data/scenes';
-import { mergeLibrary } from '@/lib/librarySync';
-import { countryListening, coverage, heatBreaks, heatLevel, knownMusic, nextDestinations, type ListeningInput } from '@/lib/listening';
+import { mergeLibrary, normalizeLibrary, sameLibrary } from '@/lib/librarySync';
+import { countryListening, coverage, heatLevel, knownMusic, nextDestinations, type ListeningInput } from '@/lib/listening';
 
 const t = (id: string, artist: string, countryCode?: string): Track => ({ id, title: id, artist, countryCode });
 
@@ -34,9 +34,6 @@ describe('mapa de calor', () => {
     expect(levels).toEqual([...levels].sort((a, b) => a - b));
     expect(levels[0]).toBeGreaterThanOrEqual(1);
     expect(levels.at(-1)).toBe(5);
-    const breaks = heatBreaks(50);
-    expect(breaks).toHaveLength(5);
-    expect(breaks.at(-1)).toBe(50);
   });
 
   it('cuenta países y continentes recorridos (sin la Antártida)', () => {
@@ -68,6 +65,30 @@ describe('absolutamente nuevo', () => {
 });
 
 describe('sincronización de la biblioteca', () => {
+  it('detecta la corrección de un país del artista y las nuevas marcas de modificación', () => {
+    const before = normalizeLibrary({ artistCountry: { 'los jaivas': '' }, stamps: { 'fav:a': 1 } });
+    expect(sameLibrary(before, mergeLibrary(before, { artistCountry: { 'los jaivas': 'CL' } }))).toBe(false);
+    expect(sameLibrary(before, mergeLibrary(before, { stamps: { 'fav:a': 2 } }))).toBe(false);
+  });
+
+  it('detecta cambios en tracks, escuchas y listas aunque se conserven sus IDs y cantidad', () => {
+    const track = t('a', 'A');
+    const saved = { id: 'exp-a', name: 'Viaje', createdAt: 1, criteria: { text: '', countryCode: '', scene: '', decade: '', popularity: 'any' as const, count: 20 }, tracks: [track] };
+    const before = normalizeLibrary({ favorites: [track], history: [{ track, playedAt: 20 }, { track, playedAt: 10 }], saved: [saved] });
+    expect(sameLibrary(before, { ...before, favorites: [{ ...track, videoId: 'video' }] })).toBe(false);
+    expect(sameLibrary(before, { ...before, history: [before.history[0], { track: t('b', 'B'), playedAt: 10 }] })).toBe(false);
+    const remote = { saved: [{ ...saved, tracks: [{ ...track, videoId: 'video' }] }], stamps: { 'saved:exp-a': 2 } };
+    expect(sameLibrary(before, mergeLibrary(before, remote))).toBe(false);
+  });
+
+  it('acepta como equivalentes las copias JSON y las claves en distinto orden', () => {
+    const before = normalizeLibrary({ favorites: [t('a', 'A')], artistCountry: { a: 'CL', b: 'AR' }, removed: { c: 1, d: 2 } });
+    const after = JSON.parse(JSON.stringify(before));
+    after.artistCountry = { b: 'AR', a: 'CL' };
+    after.removed = { d: 2, c: 1 };
+    expect(sameLibrary(before, after)).toBe(true);
+  });
+
   it('une favoritas e historial de dos dispositivos', () => {
     const merged = mergeLibrary(
       { favorites: [t('a', 'A')], stamps: { 'fav:a': 10 }, history: [{ track: t('a', 'A'), playedAt: 5 }] },

@@ -74,14 +74,40 @@ export function mergeLibrary(localInput: Partial<LibraryData>, remoteInput: Part
   return { favorites, history: history.slice(0, MAX_HISTORY), saved, artistCountry, stamps, removed, historyClearedAt };
 }
 
-/** ¿Cambia algo entre dos copias? (comparación barata por contenido). */
+/** Lo que viaja al servidor, que admite 4 MB (se deja un margen para el resto de la petición). */
+export const MAX_SYNC_CHARS = 4 * 1024 * 1024 - 4096;
+const SYNC_HISTORY = 500;
+const SYNC_ARTISTS = 5000;
+
+/**
+ * Recorta solo la copia que se sube (en este dispositivo queda todo): escuchas recientes y países
+ * conocidos. Si aun así no cabe, lo dice claro en vez de fallar para siempre.
+ */
+export function trimForSync(data: LibraryData, max = MAX_SYNC_CHARS): LibraryData {
+  const artists = Object.entries(data.artistCountry).filter(([, code]) => code).slice(-SYNC_ARTISTS);
+  const out = { ...data, history: data.history.slice(0, SYNC_HISTORY), artistCountry: Object.fromEntries(artists) };
+  const size = () => JSON.stringify(out).length;
+  while (size() > max && out.history.length) out.history = out.history.slice(0, Math.floor(out.history.length / 2));
+  if (size() > max) out.artistCountry = {};
+  if (size() > max) throw new Error('Tus favoritas y listas guardadas superan los 4 MB que admite la sincronización. Borra alguna lista guardada.');
+  return out;
+}
+
+/** Compara los datos que se guardan como JSON; el orden de las claves de un objeto no importa. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+  }
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left).filter((key) => left[key] !== undefined);
+  if (keys.length !== Object.keys(right).filter((key) => right[key] !== undefined).length) return false;
+  return keys.every((key) => Object.hasOwn(right, key) && sameValue(left[key], right[key]));
+}
+
+/** Detecta cualquier cambio de contenido, incluso si no cambió el tamaño de la biblioteca. */
 export function sameLibrary(a: LibraryData, b: LibraryData): boolean {
-  return (
-    a.favorites.length === b.favorites.length &&
-    a.history.length === b.history.length &&
-    a.saved.length === b.saved.length &&
-    a.historyClearedAt === b.historyClearedAt &&
-    JSON.stringify([a.favorites.map((t) => t.id), a.history[0]?.playedAt, a.saved.map((s) => [s.id, s.name]), Object.keys(a.artistCountry).length, a.removed]) ===
-      JSON.stringify([b.favorites.map((t) => t.id), b.history[0]?.playedAt, b.saved.map((s) => [s.id, s.name]), Object.keys(b.artistCountry).length, b.removed])
-  );
+  return sameValue(a, b);
 }

@@ -39,10 +39,15 @@ const json = (data: unknown, status = 200, headers: Record<string, string> = {})
 const fail = (status: number, code: ErrorCode, error: string, extra: Record<string, unknown> = {}) => json({ error, code, ...extra }, status);
 
 function cookies(request: Request): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const part of (request.headers.get('cookie') ?? '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // Una cookie vieja o malformada no invalida el resto de la petición.
+    }
   }
   return out;
 }
@@ -72,21 +77,41 @@ function sameOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return true;
   try {
-    const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? new URL(request.url).host;
-    return new URL(origin).host === host;
+    return new URL(origin).origin === new URL(request.url).origin;
   } catch {
     return false;
   }
 }
 
 async function body<T>(request: Request, maxBytes = 64 * 1024): Promise<T | null> {
-  const text = await request.text();
-  if (text.length > maxBytes) return null;
+  if (!request.body || Number(request.headers.get('content-length')) > maxBytes) return null;
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = '';
   try {
-    return JSON.parse(text) as T;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode()) as T;
   } catch {
     return null;
+  } finally {
+    reader.releaseLock();
   }
+}
+
+export function requestBodyLimit(path: string): number {
+  const route = path.replace(/\/+$/, '');
+  if (route === '/api/state') return MAX_LIBRARY_BYTES;
+  return route === '/api/ai/run' ? 16 * 1024 : 4096;
 }
 
 const num = (value: string | null, fallback: number, max: number) => {
@@ -101,7 +126,7 @@ function upstreamError(error: unknown): Response {
   if (error instanceof AiError) return fail(error.code === 'UNSUPPORTED' ? 501 : 502, error.code, error.message);
   const message = error instanceof Error ? error.message : String(error);
   if (/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|timeout|aborted/i.test(message)) return fail(502, 'NETWORK', 'Sin conexión con el servicio. Intenta de nuevo.');
-  return fail(502, 'UPSTREAM', message.slice(0, 240));
+  return fail(502, 'UPSTREAM', 'El servicio no pudo responder. Intenta de nuevo.');
 }
 
 async function sessionInfo(session: Session, ctx: RequestContext) {
@@ -125,35 +150,37 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
   try {
     // ── Entrar / salir ──
     if (path === '/api/login' && method === 'POST') {
-      const data = await body<{ user?: string; password?: string }>(request, 4096);
-      if (!data?.user || !data.password) return fail(400, 'BAD_REQUEST', 'Escribe tu usuario y tu contraseña.');
-      const result = await login(String(data.user), String(data.password), ctx.ip);
+      const data = await body<{ user?: string; password?: string }>(request, requestBodyLimit(path));
+      if (typeof data?.user !== 'string' || !data.user.trim() || typeof data.password !== 'string' || !data.password) return fail(400, 'BAD_REQUEST', 'Escribe tu usuario y tu contraseña.');
+      const result = await login(data.user, data.password, ctx.ip);
       if (!result.ok) {
         if (result.reason === 'locked') {
           return fail(429, 'LOCKED', 'Demasiados intentos. Espera unos minutos y vuelve a probar.', { retryAfter: result.retryAfterSec });
         }
         return fail(401, 'AUTH', 'Usuario o contraseña incorrectos.');
       }
-      const { token, maxAge } = await createSessionToken(result.user);
-      const session = (await readSession(token))!;
+      const { token, maxAge } = await createSessionToken(result.user, result.generation);
+      const session = await readSession(token);
+      if (!session) return fail(401, 'AUTH', 'Vuelve a entrar con la contraseña actual.');
       return withCookies(json(await sessionInfo(session, ctx)), sessionCookies(request, token, maxAge));
     }
     if (path === '/api/logout' && method === 'POST') {
       return withCookies(json({ ok: true }), sessionCookies(request, null, 0));
     }
 
-    const session = await readSession(cookies(request)[SESSION_COOKIE]);
+    const parsedCookies = cookies(request);
+    const session = await readSession(parsedCookies[SESSION_COOKIE]);
     if (!session) {
       const response = fail(401, 'NOT_LOGGED_IN', 'Tu sesión terminó. Vuelve a entrar.');
-      return cookies(request)[HINT_COOKIE] ? withCookies(response, sessionCookies(request, null, 0)) : response;
+      return parsedCookies[HINT_COOKIE] ? withCookies(response, sessionCookies(request, null, 0)) : response;
     }
 
     if (path === '/api/session' && method === 'GET') return json(await sessionInfo(session, ctx));
 
     if (path === '/api/password' && method === 'POST') {
-      const data = await body<{ current?: string; next?: string }>(request, 4096);
-      if (!data?.current || !data.next) return fail(400, 'BAD_REQUEST', 'Faltan datos.');
-      const result = await changePassword(session, String(data.current), String(data.next), ctx.ip);
+      const data = await body<{ current?: string; next?: string }>(request, requestBodyLimit(path));
+      if (typeof data?.current !== 'string' || !data.current || typeof data.next !== 'string' || !data.next) return fail(400, 'BAD_REQUEST', 'Faltan datos.');
+      const result = await changePassword(session, data.current, data.next, ctx.ip);
       if (!result.ok) {
         const messages = {
           'no-storage': 'Para cambiar la contraseña conecta una base Redis (Upstash) al proyecto en Vercel → Storage.',
@@ -165,8 +192,9 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         return fail(status, result.reason === 'no-storage' ? 'UNSUPPORTED' : 'BAD_REQUEST', messages[result.reason]);
       }
       // Las demás sesiones quedan cerradas; esta sigue abierta con una cookie nueva.
-      const { token, maxAge } = await createSessionToken(session.user);
-      const fresh = (await readSession(token))!;
+      const { token, maxAge } = await createSessionToken(session.user, result.generation);
+      const fresh = await readSession(token);
+      if (!fresh) return withCookies(fail(401, 'NOT_LOGGED_IN', 'Tu sesión terminó. Vuelve a entrar.'), sessionCookies(request, null, 0));
       return withCookies(json(await sessionInfo(fresh, ctx)), sessionCookies(request, token, maxAge));
     }
 
@@ -186,6 +214,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             const query = (q.get('q') ?? '').slice(0, 200);
             if (!query.trim()) return json([], 200, browserCache);
             const kinds = (q.get('kinds') ?? 'song,video').split(',').filter((k): k is 'song' | 'video' => k === 'song' || k === 'video');
+            if (!kinds.length) return json([], 200, browserCache);
             return json(await yt.search(query, { limit: num(q.get('limit'), 20, 50), kinds }, fresh), 200, fresh ? {} : browserCache);
           }
           case '/api/yt/playlists':
@@ -199,6 +228,13 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             const id = q.get('v') ?? '';
             if (!/^[\w-]{6,20}$/.test(id)) return fail(400, 'BAD_REQUEST', 'Vídeo inválido.');
             return json(await yt.radio(id, num(q.get('limit'), 25, 50)), 200, browserCache);
+          }
+          case '/api/yt/artist-songs': {
+            const artist = (q.get('artist') ?? '').slice(0, 200);
+            if (!artist.trim()) return json([], 200, browserCache);
+            const artistId = q.get('artistId') ?? undefined;
+            if (artistId && !/^UC[\w-]{22}$/.test(artistId)) return fail(400, 'BAD_REQUEST', 'Canal de artista inválido.');
+            return json(await yt.artistSongs(artist, num(q.get('limit'), 20, 50), artistId), 200, browserCache);
           }
           case '/api/yt/suggest':
             return json(await yt.suggestions((q.get('q') ?? '').slice(0, 120)), 200, browserCache);
@@ -216,7 +252,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
     if (path === '/api/ai/gemini') {
       if (method === 'GET') return json(await geminiStatus());
       if (method === 'POST') {
-        const data = await body<{ action?: string; key?: string }>(request, 4096);
+        const data = await body<{ action?: string; key?: string }>(request, requestBodyLimit(path));
         try {
           if (data?.action === 'remove') return json(await removeGeminiKey());
           if (data?.action === 'save' && typeof data.key === 'string') return json(await saveGeminiKey(data.key));
@@ -228,19 +264,25 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       }
     }
     if (path === '/api/ai/run' && method === 'POST') {
-      const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean; stream?: boolean }>(request, 16 * 1024);
+      const data = await body<{ job?: unknown; provider?: string; choice?: unknown; fresh?: boolean; stream?: boolean }>(request, requestBodyLimit(path));
       const job = sanitizeJob(data?.job);
       if (!job) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+      if (job.task === 'scene') return fail(400, 'UNSUPPORTED', 'La investigación web de escenas solo está disponible en la app de escritorio.');
       const raw = (data?.choice ?? {}) as Record<string, unknown>;
       const choice = {
         model: typeof raw.model === 'string' ? raw.model.slice(0, 80) : undefined,
         effort: typeof raw.effort === 'string' && /^[a-z]{0,10}$/.test(raw.effort) ? raw.effort : undefined,
       };
       if (data?.stream) {
+        // Si el navegador cancela la lectura (o la petición), la IA deja de generar.
+        const gone = new AbortController();
+        const signal = AbortSignal.any([request.signal, gone.signal]);
         const enc = new TextEncoder();
         const stream = new ReadableStream<Uint8Array>({
+          cancel: () => gone.abort(),
           async start(controller) {
             const send = (payload: unknown) => {
+              if (signal.aborted) return;
               try {
                 controller.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
               } catch {
@@ -251,16 +293,14 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             try {
               const result =
                 data.provider === 'gemini'
-                  ? await geminiStream(job, choice, onDelta, Boolean(data.fresh))
-                  : await aiStream(job, choice, ctx, onDelta, Boolean(data.fresh));
+                  ? await geminiStream(job, choice, onDelta, Boolean(data.fresh), signal)
+                  : await aiStream(job, choice, ctx, onDelta, Boolean(data.fresh), signal);
               send({ result });
             } catch (error) {
               if (error instanceof AiError && error.refusal === 'billing') {
                 await kv().set(GATEWAY_BLOCKED, error.message, { ttlSec: 3600 }).catch(() => undefined);
               }
-              const message = error instanceof Error ? error.message : String(error);
-              const code = error instanceof AiError ? error.code : /fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|timeout|aborted/i.test(message) ? 'NETWORK' : 'UPSTREAM';
-              send({ error: message, code });
+              if (!signal.aborted) send(await upstreamError(error).json());
             } finally {
               try {
                 controller.close();
@@ -272,12 +312,12 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
         });
         return new Response(stream, {
           status: 200,
-          headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform' },
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform' },
         });
       }
       try {
-        if (data?.provider === 'gemini') return json(await geminiRun(job, choice, Boolean(data.fresh)));
-        return json(await aiRun(job, choice, ctx, Boolean(data?.fresh)));
+        if (data?.provider === 'gemini') return json(await geminiRun(job, choice, Boolean(data.fresh), request.signal));
+        return json(await aiRun(job, choice, ctx, Boolean(data?.fresh), request.signal));
       } catch (error) {
         // Recordar (1 h) que Vercel pide tarjeta, para avisarlo en Ajustes sin gastar otra petición.
         if (error instanceof AiError && error.refusal === 'billing') await kv().set(GATEWAY_BLOCKED, error.message, { ttlSec: 3600 }).catch(() => undefined);
@@ -290,8 +330,8 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       if (!kv().persistent) return fail(501, 'UNSUPPORTED', 'Conecta Redis para sincronizar tu biblioteca entre dispositivos.');
       if (method === 'GET') return json((await readLibrary()) ?? { rev: 0, updatedAt: 0, data: null });
       if (method === 'PUT') {
-        const data = await body<{ baseRev?: number; data?: unknown }>(request, MAX_LIBRARY_BYTES);
-        if (!data || typeof data.baseRev !== 'number' || !data.data) return fail(400, 'BAD_REQUEST', 'Biblioteca inválida o demasiado grande.');
+        const data = await body<{ baseRev?: number; data?: unknown }>(request, requestBodyLimit(path));
+        if (!data || typeof data.baseRev !== 'number' || !Number.isSafeInteger(data.baseRev) || data.baseRev < 0 || data.baseRev >= Number.MAX_SAFE_INTEGER || !data.data) return fail(400, 'BAD_REQUEST', 'Biblioteca inválida o demasiado grande.');
         const result = await writeLibrary(data.baseRev, data.data);
         if (!result.ok) return json({ code: 'CONFLICT', error: 'La biblioteca cambió en otro dispositivo.', current: result.conflict }, 409);
         return json({ rev: result.rev });
@@ -300,7 +340,7 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
 
     return fail(404, 'NOT_FOUND', 'No existe.');
   } catch (error) {
-    console.error('[api]', path, error);
+    console.error('[api]', path, error instanceof Error ? error.name : 'UnknownError');
     return fail(500, 'UNKNOWN', 'Algo falló en el servidor.');
   }
 }

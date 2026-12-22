@@ -68,19 +68,31 @@ export function shuffle<T>(items: T[], random: () => number = Math.random): T[] 
  */
 export function parseViewCount(raw: string | undefined | null): number | undefined {
   if (!raw) return undefined;
-  const text = raw.toLowerCase().replace(/[    ]/g, ' ').trim();
-  const match = text.match(/\d(?:[\d.,\s]*\d)?/);
-  if (!match) {
-    return /\b(no|sin|0)\b.*(view|vista|visualiz|reproduc|play|просмотр)|^(no|sin)\s/.test(text) ? 0 : undefined;
-  }
-  const rest = text.slice((match.index ?? 0) + match[0].length).trim();
-  const L = '(?![a-zа-яё])';
+  const text = raw.toLowerCase().replace(/[    ]/g, ' ').split('•').at(-1)!.trim();
+  const unit = /^(?:(?:de|d['’])\s*)?(?:views?|vistas?|visualizaciones?|visualizaç(?:ão|ões)|reproducci(?:ón|ones)|plays?|просмотр(?:а|ов)?|wiedergaben?|aufrufe?n?|lectures?|vues?|riproduzioni|回(?:視聴|再生)?|次(?:观看|觀看|播放)?|회|조회수)$/u;
+  const zero = text.match(/^(?:no|sin)\s+(.+)$/);
+  if (zero) return unit.test(zero[1]) ? 0 : undefined;
+  const match = text.match(/^(\d(?:[\d.,\s]*\d)?)\s*(.*)$/);
+  if (!match) return undefined;
+  let rest = match[2];
   let mult = 1;
-  if (new RegExp(`^(?:mil\\s*m${L}|mil\\s+mill|b${L}|bn${L}|bil${L}|mld${L}|mrd${L}|млрд)`).test(rest)) mult = 1e9;
-  else if (new RegExp(`^(?:m${L}|mm${L}|mill|mln${L}|mio${L}|млн)`).test(rest)) mult = 1e6;
-  else if (new RegExp(`^(?:k${L}|mil${L}|тыс|к${L})`).test(rest)) mult = 1e3;
+  const suffixes: Array<[RegExp, number]> = [
+    [/^(?:mil\s*(?:millones|mill\.?|m)|bn|bil|b|mld|mrd|md|млрд)\.?(?!\p{L})/u, 1e9],
+    [/^(?:millones|millón|mill|mln|mio|mi|mm|m|млн)\.?(?!\p{L})/u, 1e6],
+    [/^(?:tsd\.?|mil|тыс\.?|k|к)(?!\p{L})/u, 1e3],
+    [/^[万만]/u, 1e4],
+    [/^[億亿]/u, 1e8],
+  ];
+  for (const [pattern, multiplier] of suffixes) {
+    const suffix = rest.match(pattern);
+    if (!suffix) continue;
+    mult = multiplier;
+    rest = rest.slice(suffix[0].length).trim();
+    break;
+  }
+  if (rest && !unit.test(rest)) return undefined;
 
-  const digits = match[0].replace(/\s+/g, '');
+  const digits = match[1].replace(/\s+/g, '');
   let value: number;
   if (mult === 1) {
     value = Number(digits.replace(/[.,]/g, ''));
@@ -90,6 +102,6 @@ export function parseViewCount(raw: string | undefined | null): number | undefin
     // Varios puntos => miles ("1.234 M" improbable); un único separador => decimal.
     value = parts.length > 2 ? Number(parts.join('')) : Number(normalized);
   }
-  if (!Number.isFinite(value)) return undefined;
-  return Math.round(value * mult);
+  const views = Math.round(value * mult);
+  return Number.isFinite(views) ? views : undefined;
 }

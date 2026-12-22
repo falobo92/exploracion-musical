@@ -5,16 +5,14 @@ import { artistLookupKey } from '@shared/musicbrainz';
 import {
   EMPTY_CRITERIA,
   applyPopularity,
-  avoids,
   describeCriteria,
   describeMethod,
   discover,
-  isSingleTrack,
-  looksLikeChannel,
   mergeResults,
   resolveOnYouTube,
   type AiSource,
 } from '@/lib/discovery';
+import { avoids, isSingleTrack, looksLikeChannel } from '@/lib/quality';
 import { chooseIdentity, describeArtist } from '@/lib/identity';
 import { interpret } from '@/lib/interpret';
 
@@ -48,7 +46,7 @@ describe('isSingleTrack', () => {
 
 describe('describeCriteria', () => {
   it('resume la búsqueda en español', () => {
-    expect(describeCriteria({ ...EMPTY_CRITERIA, countryCode: 'PE', scene: 'Cumbia amazónica', decade: '1970' })).toBe('Cumbia amazónica · Perú · años 70');
+    expect(describeCriteria({ ...EMPTY_CRITERIA, countryCode: 'PE', scene: 'Cumbia amazónica', decade: '1970' })).toBe('Cumbia amazónica, Perú, años 70');
     expect(describeCriteria(EMPTY_CRITERIA)).toBe('Sorpresa del mundo');
   });
 });
@@ -81,6 +79,7 @@ function fakeBridge(
       searchPlaylists: async () => [],
       playlistTracks: async () => [],
       radio: async () => [],
+      artistSongs: async () => [],
       suggestions: async () => [],
       myPlaylists: reject,
       likedSongs: reject,
@@ -123,7 +122,7 @@ describe('applyPopularity', () => {
   });
 
   it('«de culto» y «conocida» usan sus rangos', () => {
-    expect(applyPopularity(pool, 'cult', 1).kept.map((x) => x.id)).toEqual(['2', '4']);
+    expect(applyPopularity(pool, 'cult', 1).kept.map((x) => x.id)).toEqual(['2']);
     expect(applyPopularity(pool, 'known', 1).kept.map((x) => x.id)).toEqual(['3']);
   });
 
@@ -157,7 +156,7 @@ describe('discover', () => {
     const bridge = fakeBridge({
       artists: {
         'Los Mirlos': [who('Los Mirlos', 'PE', { area: 'Moyobamba', type: 'Group', begin: '1972', tags: ['cumbia', 'peruvian'] })],
-        'Juaneco y su Combo': [who('Juaneco y su Combo', 'PE')],
+        'Juaneco y su Combo': [who('Juaneco y su Combo', 'PE', { tags: ['cumbia'] })],
       },
     });
     const partials: number[] = [];
@@ -168,13 +167,48 @@ describe('discover', () => {
     );
     expect(bridge.queries[0]).toBe('cumbia amazónica psicodélica');
     expect(log.queries).toContain('cumbia amazónica psicodélica');
-    // Primero las verificadas; la que MusicBrainz no conoce entra al final, sin afirmar el país.
-    expect(tracks.map((x) => x.videoId)).toEqual(['a', 'b', 'd']);
-    expect(tracks[0]).toMatchObject({ countryCode: 'PE', about: 'Banda de cumbia · Moyobamba · desde 1972' });
-    expect(tracks[2]).toMatchObject({ countryHint: 'PE' });
-    expect(tracks[2].countryCode).toBeUndefined();
-    expect(log).toMatchObject({ verified: 2, unverified: 1 });
+    // La búsqueda literal sola no acredita pertenencia a la escena.
+    expect(tracks.map((x) => x.videoId)).toEqual(['a', 'b']);
+    expect(tracks[0]).toMatchObject({ countryCode: 'PE', about: 'Banda de cumbia, Moyobamba, desde 1972', aboutSource: 'musicbrainz' });
+    expect(log).toMatchObject({ verified: 2, unverified: 0 });
     expect(partials.length).toBeGreaterThan(0);
+  });
+
+  it('un país desde el mapa también busca a sus músicos en Wikidata, y de cada uno una canción poco conocida', async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `Músico ${i}`);
+    const bridge = fakeBridge({
+      search: (q) => names.includes(q)
+        ? [
+            t(`yt:${q}-hit`, q, `El éxito de ${q}`, { videoId: `${q}-hit`, durationSec: 200, kind: 'song', views: 400_000 }),
+            t(`yt:${q}-rara`, q, `Lado B de ${q}`, { videoId: `${q}-rara`, durationSec: 200, kind: 'song', views: 900 }),
+          ]
+        : [],
+    });
+    const artists = vi.fn<NonNullable<AtlasBridge['wikidata']>['artists']>(async ({ tags }) => (tags?.length ? [] : names.map((n) => who(n, 'ML', { source: 'wikidata' }))));
+    bridge.wikidata = { artists, identify: async () => ({}) };
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, countryCode: 'ML', popularity: 'hidden', count: 10 }, { bridge, accounts }, () => 0.3);
+    expect(artists.mock.calls.filter(([q]) => !q.tags?.length)).toHaveLength(1);
+    expect(tracks).toHaveLength(10);
+    expect(tracks.every((x) => x.countryCode === 'ML' && !x.countryUnchecked && x.title.startsWith('Lado B'))).toBe(true);
+    // Si se pide un estilo, no se rellena con músicos del país que hacen otra cosa.
+    artists.mockClear();
+    await discover({ ...EMPTY_CRITERIA, countryCode: 'ML', scene: 'Wassoulou', count: 10 }, { bridge, accounts }, () => 0.3);
+    expect(artists.mock.calls.every(([q]) => q.tags?.length)).toBe(true);
+  });
+
+  it('verifica artistas con Wikidata cuando MusicBrainz está en pausa', async () => {
+    const named = 'Grupo de prueba andino';
+    const channel = 'UC1234567890123456789012';
+    const profile = who(named, 'PE', { source: 'wikidata', wikidataId: 'Q12345678', type: 'Group', tags: ['cumbia'], youtubeIds: [channel] });
+    const bridge = fakeBridge({ search: () => [t('yt:wikidata', named, 'Una canción', { artistId: channel, videoId: 'wikidata', durationSec: 200, kind: 'song' })] });
+    bridge.musicbrainz.status = async () => ({ open: true, since: Date.now(), retryAt: Date.now() + 30_000 });
+    bridge.musicbrainz.identify = vi.fn(async () => { throw new Error('MB 503'); });
+    const identify = vi.fn<NonNullable<AtlasBridge['wikidata']>['identify']>(async (requests) => Object.fromEntries(requests.map((r) => [artistLookupKey(r.name), [profile]])));
+    bridge.wikidata = { artists: async () => [], identify };
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, countryCode: 'PE', scene: 'Cumbia amazónica', count: 10 }, { bridge, accounts }, () => 0.42);
+    expect(bridge.musicbrainz.identify).not.toHaveBeenCalled();
+    expect(identify).toHaveBeenCalledWith([{ name: named, youtubeId: channel }]);
+    expect(tracks).toMatchObject([{ countryCode: 'PE', countrySource: 'wikidata', aboutSource: 'wikidata', aboutUrl: 'https://www.wikidata.org/wiki/Q12345678' }]);
   });
 
   it('«chile» no trae Chili Peppers ni artistas de otros países', async () => {
@@ -206,9 +240,9 @@ describe('discover', () => {
     const { tracks, log } = await discover(criteria, { bridge, accounts, interpretation: interpret(criteria.text) }, () => 0.2);
     expect(bridge.queries.some((q) => /chile music/i.test(q))).toBe(false);
     expect(tracks.map((x) => x.artist).sort()).toEqual(['Kudai', 'Los Prisioneros', 'Santaferia']);
-    expect(tracks.find((x) => x.artist === 'Santaferia')).toMatchObject({ countryCode: 'CL', about: 'Banda · Santiago · desde 2006' });
+    expect(tracks.find((x) => x.artist === 'Santaferia')).toMatchObject({ countryCode: 'CL', about: 'Banda, Santiago, desde 2006' });
     expect(log.unverified).toBe(0);
-    expect(tracks.find((x) => x.artist === 'Los Prisioneros')).toMatchObject({ countryCode: 'CL', about: 'Banda de rock y new wave · Santiago · desde 1982' });
+    expect(tracks.find((x) => x.artist === 'Los Prisioneros')).toMatchObject({ countryCode: 'CL', about: 'Banda de rock y new wave, Santiago, desde 1982' });
     expect(log.droppedOtherCountry).toBe(3);
     expect(log.droppedUnsure).toBe(2);
     expect(log.droppedExamples).toContain('Red Hot Chili Peppers (Estados Unidos)');
@@ -246,10 +280,10 @@ describe('discover', () => {
 
   it('describe al artista con datos de MusicBrainz, en español', () => {
     expect(describeArtist(who('Violeta Parra', 'CL', { type: 'Person', area: 'San Carlos', begin: '1917-10-04', tags: ['folk', 'singer-songwriter', 'chilean'] }))).toBe(
-      'Solista de folk y canción de autor · San Carlos · n. 1917',
+      'Solista de folk y canción de autor, San Carlos, n. 1917',
     );
     expect(describeArtist(who('La Combo Tortuga', 'CL', { type: 'Group', area: 'Valparaíso', tags: ['latín', 'cumbia', 'valparaíso'] }))).toBe(
-      'Banda de cumbia · Valparaíso',
+      'Banda de cumbia, Valparaíso',
     );
     expect(describeArtist(who('Congreso', 'CL', { type: 'Group', tags: ['nueva canción chilena', 'progressive folk'] }))).toBe('Banda de nueva canción chilena y folk progresivo');
     expect(describeArtist(who('X'))).toBeUndefined();
@@ -270,7 +304,7 @@ describe('discover', () => {
     // La IA escribe la línea de datos y luego cada canción (como llega en vivo).
     const ai: AiSource = {
       run: async ({ onMeta, onPick }) => {
-        onMeta({ title: 'Rock con zampoñas', interpretation: '', queries: [], tags: [], countries: ['BO'], avoid: ['guitarra'] });
+        onMeta({ title: 'Rock con zampoñas', interpretation: '', queries: [], countries: ['BO'], avoid: ['guitarra'] });
         onPick({ artist: 'Los Kjarkas', title: 'Llorando se fue', countryCode: 'BO', why: 'Clásico andino' });
         await new Promise((r) => setTimeout(r, 5));
         onPick({ artist: 'Nadie', title: 'Inventada' });
@@ -336,7 +370,7 @@ describe('rock emergente entre 2024 y 2026', () => {
     });
     expect(tracks.map((t) => t.title)).toEqual(['Angel']);
     expect(partials.flat().every((t) => t.title === 'Angel')).toBe(true);
-    expect(log).toMatchObject({ verified: 1, period: '2024–2026', emergingFrom: 2019, atlas: ['Rock · Chile'] });
+    expect(log).toMatchObject({ verified: 1, period: '2024–2026', emergingFrom: 2019, atlas: ['Rock, Chile'] });
   });
 
   it('busca las grabaciones de las bandas verificadas, no su canción más popular', async () => {
@@ -396,6 +430,95 @@ describe('búsquedas que antes fallaban', () => {
   const accounts = { youtube: { connected: false }, spotify: { connected: false } };
   const song = (id: string, artist: string, title: string, extra: Partial<Track> = {}) => t(`yt:${id}`, artist, title, { videoId: id, durationSec: 220, kind: 'song', ...extra });
 
+  it('Irán, 50 desconocidas: verifica dos lotes mientras Gemini piensa y conserva el catálogo al llegar la primera sugerencia', async () => {
+    vi.useFakeTimers();
+    try {
+      const local = Array.from({ length: 25 }, (_, i) => song(`ir${i}`, `Intérprete Persa ${i}`, `Tema ${i}`, { views: 350 }));
+      const aiPick = song('ia-ir', 'Conjunto Persa', 'Tar', { views: 500 });
+      const bridge = fakeBridge({
+        search: (q, opts) => opts?.kinds?.[0] === 'video' ? [] : q === 'Conjunto Persa Tar' ? [aiPick] : [
+          song('famoso', 'Estrella Persa', 'Éxito', { views: 50_000_000 }), ...local,
+        ],
+      });
+      const identify = vi.fn(async (names: string[]) => Object.fromEntries(names.map((n) => [artistLookupKey(n), [who(n, 'IR')]])));
+      bridge.musicbrainz.identify = identify;
+      const partials: Track[][] = [];
+      const run = discover({ ...EMPTY_CRITERIA, countryCode: 'IR', count: 50 }, {
+        bridge, accounts, onPartial: (p) => partials.push(p),
+        ai: { async run({ onPick }) {
+          await new Promise((r) => setTimeout(r, 15_000));
+          onPick({ artist: aiPick.artist, title: aiPick.title, countryCode: 'IR', genre: 'setar' });
+          await new Promise((r) => setTimeout(r, 5000));
+          throw new Error('Gemini se interrumpió');
+        } },
+      });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(identify).toHaveBeenCalledTimes(2);
+      expect(identify.mock.calls.flatMap(([names]) => names)).toEqual(local.slice(0, 20).map((t) => t.artist));
+      expect(partials.at(-1)).toHaveLength(20);
+      expect(partials.at(-1)?.every((t) => t.countryCode === 'IR' && !t.countryUnchecked)).toBe(true);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(partials.at(-1)?.[0]).toMatchObject({ id: aiPick.id, countryCode: 'IR', about: 'setar', aboutSource: 'ai' });
+      expect(partials.at(-1)?.map((t) => t.id)).toContain(local[0].id);
+      await vi.runAllTimersAsync();
+      const { tracks, log } = await run;
+      expect(tracks).toHaveLength(26);
+      expect(log.verified).toBe(26);
+      expect(tracks.some((t) => t.artist === 'Estrella Persa')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('si MusicBrainz falla, descarta éxitos antes de recortar y aprovecha toda la lista ya descargada', async () => {
+    const hits = Array.from({ length: 25 }, (_, i) => song(`hit${i}`, `Famoso ${i}`, `Éxito ${i}`, { views: 900_000 }));
+    const hidden = Array.from({ length: 10 }, (_, i) => song(`rare${i}`, `Setar ${i}`, `Danza ${i}`, { views: 300 }));
+    const bridge = fakeBridge({ search: (_q, opts) => opts?.kinds ? [] : hits });
+    bridge.ytm.searchPlaylists = async (q) => q.endsWith(' underground') ? [{ id: 'raras', service: 'youtube', title: 'Raras' }] : [];
+    bridge.ytm.playlistTracks = vi.fn(async () => [...hits.slice(0, 12), ...hidden]);
+    bridge.musicbrainz.identify = async () => { throw new Error('503'); };
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, countryCode: 'IR', count: 10 }, { bridge, accounts }, () => 0.999);
+    expect(bridge.ytm.playlistTracks).toHaveBeenCalledTimes(1);
+    expect(tracks.map((t) => t.id)).toEqual(hidden.map((t) => t.id));
+    expect(tracks.every((t) => t.countryUnchecked)).toBe(true);
+  });
+
+  it('si MusicBrainz tarda, muestra avances sin confirmar y nunca acredita el país solo por la IA', async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = fakeBridge({
+        search: (q) => q === 'Solista Oriental Setar' ? [song('oriental', 'Solista Oriental', 'Setar')] : [
+          song('ir', 'Trío Pendiente', 'Danza'),
+          song('ext', 'Trío Extranjero', 'Otra', { countryCode: 'ES' }),
+          song('canal', 'Iran Music', 'Lista'),
+        ],
+      });
+      bridge.musicbrainz.identify = async () => {
+        await new Promise((r) => setTimeout(r, 5500));
+        throw new Error('503');
+      };
+      const criteria = { ...EMPTY_CRITERIA, countryCode: 'IR', count: 50, popularity: 'any' as const };
+      const partials: Track[][] = [];
+      const run = discover(criteria, {
+        bridge, accounts, onPartial: (p) => partials.push(p),
+        ai: { async run({ onPick }) {
+          await new Promise((r) => setTimeout(r, 8000));
+          onPick({ artist: 'Solista Oriental', title: 'Setar', countryCode: 'IR' });
+        } },
+      });
+      await vi.advanceTimersByTimeAsync(3600);
+      expect(partials.at(-1)).toMatchObject([{ videoId: 'ir', countryHint: 'IR', countryUnchecked: true }]);
+      await vi.runAllTimersAsync();
+      const { tracks, log } = await run;
+      expect(tracks.map((t) => t.videoId)).toEqual(['oriental', 'ir']);
+      expect([...partials.flat(), ...tracks].every((t) => t.countryUnchecked && !t.countryCode)).toBe(true);
+      expect(log).toMatchObject({ verified: 0, unverified: 2, aiVerified: 1 });
+      expect(describeMethod(criteria, log)).not.toContain('Comprobé en MusicBrainz el país de cada artista');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('una década no exige año: entra el artista que estaba en actividad entonces', async () => {
     const bridge = fakeBridge({
       search: () => [song('a', 'Los Mirlos', 'La Danza del Petrolero'), song('b', 'Grupo Nuevo', 'Cumbia moderna'), song('c', 'Sin Ficha', 'Algo')],
@@ -438,13 +561,14 @@ describe('búsquedas que antes fallaban', () => {
     expect(tracks.filter((x) => x.origin === 'ytm-radio').length).toBeGreaterThan(0);
   });
 
-  it('con años escritos y MusicBrainz caído, no queda vacía', async () => {
+  it('con años escritos y MusicBrainz caído, rescata solo pistas fechadas en el período', async () => {
     const bridge = fakeBridge({
       search: () => [
-        song('e1', 'Banda Emergente Sin Ficha', 'Nueva'),
-        song('e2', 'Otra Emergente Sin Ficha', 'Debut'),
+        song('e1', 'Banda Emergente Sin Ficha', 'Nueva', { year: '2025' }),
+        song('e2', 'Otra Emergente Sin Ficha', 'Debut', { year: '2024' }),
+        song('e4', 'Sin Fecha En Rescate', 'Misterio'),
         // Millones de reproducciones: no es emergente, aunque no se sepa quién es.
-        song('e3', 'Banda Consagrada Sin Ficha', 'Clásico', { views: 40_000_000 }),
+        song('e3', 'Banda Consagrada Sin Ficha', 'Clásico', { year: '2025', views: 40_000_000 }),
       ],
     });
     bridge.musicbrainz.identify = async () => {
@@ -453,23 +577,73 @@ describe('búsquedas que antes fallaban', () => {
     bridge.musicbrainz.artists = async () => {
       throw new Error('503');
     };
-    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', popularity: 'any', count: 5 }, { bridge, accounts });
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', popularity: 'any', count: 10 }, {
+      bridge, accounts, ai: { async run({ onPick }) {
+        for (const [artist, title] of [['Banda Emergente Sin Ficha', 'Nueva'], ['Otra Emergente Sin Ficha', 'Debut'], ['Sin Fecha En Rescate', 'Misterio'], ['Banda Consagrada Sin Ficha', 'Clásico']]) {
+          onPick({ artist, title, countryCode: 'CL', genre: 'rock', debut: '2023' });
+        }
+      } },
+    });
     expect(tracks.map((x) => x.videoId).sort()).toEqual(['e1', 'e2']);
+    expect(tracks.every((x) => x.countryUnchecked)).toBe(true);
     expect(log.unchecked).toBe(2);
+    expect(log.verified).toBe(0);
   });
 
-  it('si MusicBrainz no responde, entrega lo que nadie contradice y lo avisa', async () => {
+  it('si MusicBrainz no responde, admite grabaciones concretas propuestas por su género y avisa del país pendiente', async () => {
     const bridge = fakeBridge({
       // Nombres que ningún otro test identificó (la caché de identidades es compartida).
-      search: () => [song('1', 'Banda Sin Ficha Uno', 'Tren'), song('2', 'Banda Sin Ficha Dos', 'Pared'), song('3', 'Banda Española Sin Ficha', 'Escapar', { countryCode: 'ES' })],
+      search: () => [song('1', 'Banda Sin Ficha Uno', 'Tren'), song('2', 'Banda Sin Ficha Dos', 'Pared'), song('3', 'Banda Española Sin Ficha', 'Escapar', { countryCode: 'ES' }), song('4', 'Otro proyecto', 'Rock Chileno')],
     });
     bridge.musicbrainz.identify = async () => {
       throw new Error('503');
     };
-    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'rock chileno', popularity: 'any', count: 5 }, { bridge, accounts });
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, text: 'rock chileno', popularity: 'any', count: 10 }, {
+      bridge, accounts, ai: { async run({ onPick }) {
+        onPick({ artist: 'Banda Sin Ficha Uno', title: 'Tren', countryCode: 'CL', genre: 'rock' });
+        onPick({ artist: 'Banda Sin Ficha Dos', title: 'Pared', countryCode: 'CL', genre: 'rock' });
+        onPick({ artist: 'Banda Española Sin Ficha', title: 'Escapar', countryCode: 'ES', genre: 'rock' });
+      } },
+    });
     expect(tracks.map((x) => x.videoId).sort()).toEqual(['1', '2']);
     expect(tracks.every((x) => x.countryCode === undefined)).toBe(true);
     expect(log.unchecked + log.unverified).toBeGreaterThan(0);
+  });
+
+  it('Tropicália de Brasil conserva la escena cuando MusicBrainz falla y Gemini aún está pensando', async () => {
+    vi.useFakeTimers();
+    try {
+      const real = song('br-tropicalista', 'Os Brazões', 'Carolina, Carol Bela', { views: 1400 });
+      const jazz = song('br-jazz', 'Jazz Café de Prueba', 'Tropicália Café', { views: 132 });
+      const unrelated = [
+        song('br-false-1', 'Mateo Leal', 'Tropicália Nocturna', { views: 132 }),
+        song('br-false-2', 'Tropicália', 'Granada', { views: 200 }),
+        song('br-false-3', 'Hapiveri Sounds', 'Tropicália Mirage', { views: 0 }),
+      ];
+      const bridge = fakeBridge({
+        search: (q) => q === `${real.artist} ${real.title}` ? [real] : [jazz, ...unrelated, real],
+      });
+      bridge.musicbrainz.artists = async () => { throw new Error('503'); };
+      bridge.musicbrainz.identify = async (names) => Object.fromEntries(
+        names.filter((name) => name === jazz.artist).map((name) => [artistLookupKey(name), [who(name, 'BR', { tags: ['jazz'] })]]),
+      );
+      const partials: Track[][] = [];
+      const run = discover({ ...EMPTY_CRITERIA, countryCode: 'BR', scene: 'Tropicália', count: 50 }, {
+        bridge, accounts, onPartial: (p) => partials.push(p),
+        ai: { async run({ onPick }) {
+          await new Promise((r) => setTimeout(r, 8000));
+          onPick({ artist: real.artist, title: real.title, countryCode: 'BR', genre: 'tropicalismo' });
+        } },
+      });
+      await vi.advanceTimersByTimeAsync(3600);
+      expect(partials.flat()).toEqual([]);
+      await vi.runAllTimersAsync();
+      const { tracks } = await run;
+      expect(tracks).toEqual([expect.objectContaining({ id: real.id, countryHint: 'BR', countryUnchecked: true })]);
+      expect(partials.flat().every((track) => track.id === real.id)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('resolveOnYouTube busca canción y vídeo en una sola llamada', async () => {
@@ -504,6 +678,34 @@ describe('búsquedas que antes fallaban', () => {
       },
     );
     expect(mbIdentify).not.toHaveBeenCalled();
-    expect(tracks[0]).toMatchObject({ countryCode: 'CL', city: 'Valparaíso', style: 'darkwave', about: 'darkwave · Valparaíso' });
+    expect(tracks[0]).toMatchObject({ countryCode: 'CL', countryUnchecked: true, city: 'Valparaíso', style: 'darkwave', about: 'darkwave, Valparaíso', aboutSource: 'ai' });
+  });
+
+  it('en consultas semánticas con artista excluido no lanza búsqueda literal basura ni deja entrar al artista excluido', async () => {
+    const queries: string[] = [];
+    const bridge = fakeBridge({
+      search: (q) => {
+        queries.push(q);
+        if (/clash/i.test(q)) return [song('c1', 'The Clash', 'Washington Bullets')];
+        if (/ska-p/i.test(q)) return [song('s1', 'Ska-P', 'Juan Sin Tierra')];
+        return [song('vj', 'Víctor Jara', 'Deja la Vida Volar')];
+      },
+    });
+    const { tracks } = await discover(
+      { ...EMPTY_CRITERIA, text: 'musica que diga victor jara en su letra, que no sea de Victor Jara', popularity: 'any', count: 5 },
+      {
+        bridge,
+        accounts,
+        ai: {
+          run: async ({ onPick }) => {
+            onPick({ artist: 'Víctor Jara', title: 'Deja la Vida Volar', why: 'Debería descartarse' });
+            onPick({ artist: 'The Clash', title: 'Washington Bullets', why: 'Nombra a Víctor Jara en su letra' });
+            onPick({ artist: 'Ska-P', title: 'Juan Sin Tierra', why: 'Homenaje explícito a Víctor Jara' });
+          },
+        },
+      },
+    );
+    expect(queries.some((q) => q.includes('que no sea'))).toBe(false);
+    expect(tracks.map((t) => t.artist)).toEqual(['The Clash', 'Ska-P']);
   });
 });

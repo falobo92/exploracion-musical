@@ -3,9 +3,9 @@
 Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux)
 y como **página web privada** en Vercel, con usuario y contraseña.
 Escribe lo que quieres escuchar con tus palabras («punk escocés», «rap japonés», «canciones que conoces sin
-saberlo», «música de comerciales de los 90», «rock sin guitarras»), explora desde el **mapa** o **al azar**, y elige
-**qué tan conocida** quieres que sea la música. Cada exploración trae una **nota** sobre el estilo y el lugar,
-escrita por tu IA o basada en las canciones encontradas y, cuando corresponde, en Wikipedia. De cualquier canción puedes pedir una **ficha con
+saberlo», «música de comerciales de los 90», «rock sin guitarras»), toca un estilo en el **globo** o ve **al azar**, y elige
+**qué tan conocida** quieres que sea la música. De cada canción ves de dónde es quien la hace y **qué dato está
+comprobado y cuál no**. Cada exploración trae una **nota** sobre el estilo y el lugar, escrita por tu IA o tomada de Wikipedia. De cualquier canción puedes pedir una **ficha con
 curiosidades** (la canción, el álbum, el artista y qué escuchar después) y hacerle preguntas a la IA.
 
 **No necesita claves de API ni variables de entorno.** En el escritorio no hay servidor: todo corre en tu equipo y
@@ -18,7 +18,7 @@ con tus cuentas. La versión web usa una sola función de Vercel (ver [Versión 
 | Búsqueda, radio, tus listas, «Me gusta», crear listas | **YouTube Music** con tu sesión (la misma API interna que usa music.youtube.com) |
 | Reproducción | El reproductor oficial de YouTube Music, con tu sesión, dentro de la app (sin anuncios si tienes Premium) |
 | Buscar en Spotify, tus listas, crear listas, abrir en la app | **Spotify** con tu sesión (el token del reproductor web oficial) |
-| Artistas reales por país, género y época; de dónde es cada artista | **MusicBrainz**, base de datos musical abierta y gratuita |
+| Artistas reales por país, género y época; de dónde es cada artista | Un **catálogo incluido en la app** (unos 100 mil artistas de 220 países, sacado de Wikidata) y, para lo que falte, **Wikidata**, **MusicBrainz** y categorías musicales de **Wikipedia**, abiertos y gratuitos |
 | Entender frases, elegir canciones y escribir la nota | **Tu IA con tu cuenta**: Claude, ChatGPT o Gemini (ver abajo), u Ollama en tu equipo |
 | Contexto cuando no hay IA | Datos de las canciones y **Wikipedia** en español para temas generales |
 
@@ -31,8 +31,9 @@ Sin iniciar sesión también funciona: YouTube Music se usa de forma anónima.
 Atlas Sónico no pide claves: usa la **herramienta oficial de línea de comandos** de cada servicio, instalada
 en tu equipo y con tu sesión. La app la ejecuta en segundo plano, en una carpeta temporal vacía y sin permiso
 para modificar el proyecto. En una misma solicitud, la IA propone canciones y escribe el contexto de la
-escena. Atlas busca las canciones a medida que el proveedor las entrega y añade a la nota ejemplos de la
-selección final. Si la IA falla o se agota el tiempo de espera, los catálogos siguen aplicando los filtros.
+escena. Atlas busca las canciones a medida que el proveedor las entrega. La respuesta viene en un formato fijo y
+se guarda: repetir una búsqueda no vuelve a gastar. Claude y Codex se ejecutan sin tus ajustes, plugins ni
+servidores MCP, que se pagarían en tokens en cada consulta. Si la IA falla o se agota el tiempo de espera, los catálogos siguen aplicando los filtros.
 La app nunca ve tu contraseña ni tus tokens.
 
 | Servicio | Herramienta | Instalar | Iniciar sesión |
@@ -59,11 +60,23 @@ La app nunca ve tu contraseña ni tus tokens.
 incluidos. Para «emergente», Atlas admite proyectos iniciados en ese período o hasta cinco años antes.
 «Bandas formadas entre 2024 y 2026» aplica el intervalo a la formación del grupo.
 
-Atlas contrasta el país, los estilos y las fechas con MusicBrainz. Para búsquedas por país y período
+Atlas contrasta el país, los estilos y las fechas con MusicBrainz y Wikidata. Para búsquedas por país y período
 solo admite artistas con origen comprobado. También consulta las fechas de primera publicación de las
 grabaciones. Si una canción propuesta por la IA coincide en artista y título pero solo el modelo aporta
 el año, se muestra con «?» y se priorizan las fechas de catálogo. Una selección puede tener menos
 canciones que las solicitadas.
+
+## Qué está comprobado y qué no
+
+Bajo cada canción se lee lo que falta confirmar, y su ficha muestra cada dato con su fuente. La palabra de la IA
+ordena, pero nunca cuenta como comprobación.
+
+- **Origen y estilo**: la ficha del artista en el catálogo de la app, Wikidata o MusicBrainz. Las regiones con música propia (Escocia, País
+  Vasco, Rapa Nui, Chiloé, Okinawa, Zanzíbar, Bali, Tuvá…) se comprueban por ciudad: ser británico no basta para «punk escocés».
+- **Nombres repetidos**: si varios artistas de YouTube se llaman igual y la ficha no enlaza su canal, el origen queda sin confirmar.
+- **Géneros**: un árbol propio (`src/shared/genreTree.ts`) sabe que el oi! es punk o que el ethio-jazz es jazz.
+- **Orden**: primero lo comprobado, sin repetir artista hasta agotar los demás, y antes quienes hacen sobre todo ese estilo.
+- Se descartan karaokes, tutoriales, mezclas, música de catálogo para vídeos y canales que no son un artista.
 
 ## Qué tan conocida
 
@@ -81,29 +94,35 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
 
 - **Explorar** con una frase, con filtros opcionales de lugar, escena y época, o **Al azar** (un país y una
   escena del atlas). Los resultados llegan en vivo y se pueden detener. La nota explica cómo se eligieron las canciones.
-- **Mapa** vectorial (sin teselas externas): toca un país para leer sobre su música, ver sus escenas y explorarlas.
-  «País al azar» elige uno por ti. Los países que has escuchado se marcan en azul.
-- **Reproductor** con panel «Reproduciendo» (vídeo y cola, arrastrar para ordenar), radio al terminar,
-  teclas multimedia e historial (cuenta a los 30 s). Si una versión no se puede reproducir (bloqueada en tu país,
+- **Globo** siempre presente, con los estilos escritos sobre cada lugar (sin teselas ni servicios externos). Toca un estilo y
+  vuela hasta allí, lo busca y empieza a sonar. Toca un país, una región o un continente para abrir su página: resumen de
+  Wikipedia, estilos, regiones y vecinos. Al acercarte aparecen más nombres.
+  Se ve con **relieve** o **plano** y esquemático, más liviano: se cambia con el botón que está bajo el zoom. Costas y fronteras se dibujan como
+  líneas a la resolución de la pantalla, así que siguen nítidas al acercarse. El buscador también encuentra lugares y estilos.
+- **Reproductor**: la barra, el panel «Suena ahora» y las listas dicen siempre lo mismo: qué suena, de dónde viene y qué sigue.
+  Lo que añades tú suena antes que el resto de la lista. El panel muestra el disco o, si la grabación lo tiene, el
+  **vídeo**. La cola se ordena arrastrando y se conserva al cerrar la app. Al terminar puede seguir la radio.
+  Admite teclas multimedia y guarda un historial (cuenta a los 30 s). Si una versión no se puede reproducir (bloqueada en tu país,
   retirada, con verificación de edad), lo detecta al momento y prueba otra versión de la misma canción antes de
   pasar a la siguiente.
-- **Sobre la canción** (`I`, el botón ✦ del reproductor o el menú de cualquier canción): ficha con la historia
+- **Sobre la canción** (`I`, su botón en el reproductor o el menú de cualquier canción): ficha con la historia
   de la canción, el álbum, el artista, curiosidades y canciones parecidas que puedes poner con un clic, más un
-  cuadro para preguntarle lo que quieras a la IA. Las fichas se guardan: la segunda vez salen al instante.
-- **Tú**: mapa de calor de dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
+  cuadro para preguntarle lo que quieras a la IA. Se escribe solo cuando la abres, con el artículo de Wikipedia del
+  artista como referencia, y se guarda: la segunda vez sale al instante.
+- **Lo que escucho**: el mismo globo, iluminado por dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
   tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países
   y **próximos destinos**: países que nunca escuchaste, empezando por los continentes que menos recorres.
-- **Absolutamente nuevo**: un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas
+- **Un país nuevo**: un país que nunca escuchaste y artistas que no están en tu historial, tus favoritas
   ni tus listas. La siguiente queda preparada en segundo plano para que el botón responda al instante.
 - **Rápida**: las exploraciones y búsquedas se guardan en caché (una búsqueda repetida sale al instante;
   «Otra selección» pide canciones distintas, con otro enfoque y sin repetir artistas). El buscador sugiere tus búsquedas y las de YouTube Music, y
   prepara en segundo plano lo que dejas marcado o bajo el cursor.
 - **Biblioteca**: favoritas, exploraciones guardadas, historial, tus listas de YouTube Music y Spotify.
 - **Guardar** en la app, como lista privada de YouTube Music o como lista de Spotify. **Exportar** a texto, CSV, JSON o M3U.
-- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita, `1–5` secciones (lista completa en Ajustes).
+- **Atajos**: `Ctrl/⌘ K` buscar, `Espacio` reproducir, `Q` panel, `I` sobre la canción, `L` favorita (lista completa en Ajustes).
 - **Empezar de cero** (Ajustes → Datos): elige qué borrar (ajustes, caché, exploraciones, uso de la IA, biblioteca
   y, en el escritorio, las sesiones de YouTube Music y Spotify) y la app vuelve a su estado inicial.
-- Tema claro y oscuro según el sistema.
+- Tema oscuro de fábrica; el claro y el del sistema se eligen en Ajustes.
 
 ## Instalar la app de escritorio
 
@@ -160,21 +179,14 @@ O para uno en concreto: `npm run dist:win`, `npm run dist:mac`, `npm run dist:li
 | `npm run dev:web` | Versión web en tu equipo (interfaz + `/api` en el mismo servidor de Vite) |
 | `npm run build:vercel` | Construye `.vercel/output` (lo que publica Vercel) |
 | `npm run data:countries` | Regenera la tabla de países desde `world-countries` |
+| `npm run data:genres` | Regenera el árbol de géneros desde Wikidata |
+| `npm run data:artists` | Regenera el catálogo de artistas desde Wikidata (después del árbol de géneros; el servidor tiene un cupo por hora y el script espera) |
 
 ## Diseño
 
-Minimalista, tipo cuaderno de campo: papel cálido, tinta casi negra, líneas finas y **un solo color de acento**.
-Tipografías: Instrument Serif (títulos), Newsreader (la nota) y Schibsted Grotesk (interfaz).
-El azul vive en una sola variable, al inicio de `src/renderer/src/index.css`:
-
-```css
-:root {
-  --accent: #0057b8;        /* cámbialo por el tono exacto */
-  --accent-strong: #00479a; /* el mismo, algo más oscuro (al pasar el cursor) */
-}
-```
-
-(Y su versión para el tema oscuro, un poco más abajo en el mismo archivo.)
+Un globo oscuro que ocupa toda la ventana y, encima, solo texto: sin tarjetas ni paneles de relleno. Una tipografía,
+Instrument Sans, y **un solo color de acento**, reservado para lo que suena y lo que se puede tocar. Los colores son
+variables al inicio de `src/renderer/src/index.css`, con su versión para el tema claro; el globo usa las mismas.
 
 ## Arquitectura
 
@@ -185,8 +197,12 @@ src/
   preload/     Puente seguro (contextBridge) y el script del reproductor
   shared/      Tipos, contrato del puente (AtlasBridge), tareas y modelos de IA (aiTasks.ts, aiModels.ts),
                uso y límites (aiUsage.ts), búsqueda en YouTube Music (ytCore.ts), Wikipedia y utilidades
-  renderer/    Interfaz React 19 + Tailwind 4 + Zustand + Leaflet
-    src/lib/       interpret.ts (frases sin IA), discovery.ts (motor de búsqueda y popularidad)
+  renderer/    Interfaz React 19 + Tailwind 4 + Zustand
+    src/components/globe/  El globo, en WebGL2 sin librerías: relieve (scene.ts), plano (flatScene.ts), nombres que no
+                   se pisan (labels.ts) y un dibujo 2D para la carga y los equipos sin WebGL (flat.ts)
+    src/stores/player.ts, src/lib/playback.ts  Qué suena y qué sigue, en un solo lugar
+    src/lib/       catalog.ts (catálogo de artistas), interpret.ts (frases sin IA), discovery.ts (motor de búsqueda y popularidad),
+                   ranking.ts (orden), quality.ts (qué es una canción) y trust.ts (qué está comprobado)
     src/platform/  bridge.ts (escritorio o web, con caché delante) y webBridge.ts (web → /api)
 server/        Función de Vercel: acceso (auth.ts), YouTube Music anónimo (youtube.ts), Gemini con tu clave (gemini.ts), IA de Vercel (ai.ts),
                caché en dos niveles (cache.ts), Redis opcional (store.ts) y biblioteca sincronizada (state.ts)
@@ -258,16 +274,19 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
   fallidas no se guardan.
 - Precarga: sugerencias marcadas, ejemplos, búsquedas recientes y próximos destinos se preparan en segundo
   plano al dejar el cursor encima.
-- El mapa (Leaflet y la geometría mundial) se descarga aparte, cuando el navegador está libre.
+- La geometría del mundo se descarga aparte, cuando el navegador está libre.
 - Para buscar una canción concreta, Atlas prueba primero las canciones del catálogo de YouTube Music.
   Si falta una coincidencia de artista y título, amplía la búsqueda a vídeos y, si está conectado, a Spotify.
-- MusicBrainz comprueba hasta diez artistas por consulta. Los límites de espera permiten mostrar
-  resultados parciales sin esperar indefinidamente a las fuentes externas.
+- El catálogo de la app contesta sin red. Para los artistas que no están, se pregunta a la vez a Wikidata y a
+  MusicBrainz, por lotes. A MusicBrainz se le espera poco, porque su servidor rechaza muchas consultas; lo que falte
+  se completa en segundo plano.
+  Los límites de espera permiten mostrar resultados parciales mientras llegan más datos.
 
 ## Limitaciones conocidas
 
 - La popularidad se mide con las reproducciones de YouTube: una subida concreta no siempre refleja la fama de la canción.
-- «Sin guitarras» y similares los resuelve sobre todo la IA; sin IA solo se filtran títulos que nombran lo que no quieres.
+- «Sin guitarras» y similares los resuelve la IA: ningún catálogo dice qué instrumentos suenan. Sin IA se busca lo que
+  suele sonar en su lugar (sintetizadores, piano) y puede colarse alguna.
 - Spotify no permite reproducir fuera de su app sin una clave de desarrollador: todo suena por YouTube Music.
 - Sin YouTube Premium, YouTube Music muestra anuncios; la app lo indica en el reproductor.
 - Spotify en el escritorio reutiliza la sesión del reproductor web. La app comprueba el perfil antes

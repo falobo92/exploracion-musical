@@ -1,23 +1,50 @@
 import { useState } from 'react';
-import { Heart, ListMusic, Music2, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { FileText, Heart, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
+import { useCoverTint } from '@/lib/coverTint';
 import { cx } from '@/lib/cx';
+import { phaseOf, upNext, type Next, type Phase } from '@/lib/playback';
+import { splitTitle } from '@/lib/title';
+import { nextSentence, nextWords } from '@/lib/upNextText';
 import { isDesktop } from '@/platform/bridge';
 import { countryOfTrack, useLibrary } from '@/stores/library';
-import { usePlayer } from '@/stores/player';
+import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { Cover, IconButton, Spinner } from './ui';
+import { Record, Sleeve } from './Record';
+import { IconButton, Spinner } from './ui';
 
 function useCurrent() {
   return usePlayer((s) => s.queue[s.index] ?? null);
 }
 
+export function usePhase(): Phase {
+  return usePlayer(phaseOf);
+}
+
+/** Lo que sonará después; con `skip`, si pulsas «Siguiente». */
+export function useUpNext(skip = false): Next {
+  // La radio al terminar se puede apagar en Ajustes: cambia lo que sigue.
+  useSettings((s) => s.continueWithRadio);
+  const radio = radioFollows();
+  return usePlayer(useShallow((s) => upNext(s, radio, skip)));
+}
+
+/** La luz de la portada que suena, sobre lo que la rodea. */
+export function Glow({ src, videoId, at }: { src?: string; videoId?: string; at: string }) {
+  const tint = useCoverTint(src, videoId);
+  return <span aria-hidden className="glow" data-on={tint ? '' : undefined} style={{ background: `radial-gradient(${at}, color-mix(in srgb, ${tint ?? 'transparent'} var(--tint-mix), transparent), transparent 72%)` }} />;
+}
+
 /** Progreso: se puede arrastrar sin saltos. */
 export function Progress({ className }: { className?: string }) {
+  const phase = usePhase();
+  const waiting = phase === 'finding' || phase === 'loading';
   const position = usePlayer((s) => s.state.position);
-  const duration = usePlayer((s) => s.state.duration);
+  // Mientras carga, se enseña lo que dura según el catálogo.
+  const duration = usePlayer((s) => s.state.duration || (s.queue[s.index]?.durationSec ?? 0));
   const isAd = usePlayer((s) => s.state.isAd);
   const [scrub, setScrub] = useState<number | null>(null);
   const value = scrub ?? position;
@@ -27,47 +54,52 @@ export function Progress({ className }: { className?: string }) {
     setScrub(null);
   };
   return (
-    <div className={cx('num flex w-full items-center gap-3 text-[11px] text-ink-3', className)}>
+    <div className={cx('num flex w-full min-w-0 items-center gap-3 text-[13.5px] text-ink-3', className)}>
       <span className="min-w-8 text-right">{formatDuration(value) || '0:00'}</span>
+      <span className="relative flex min-w-0 flex-1 items-center">
+      {waiting && <span aria-hidden className="loading-line pointer-events-none absolute inset-x-0 h-1 rounded-full" />}
       <input
         type="range"
         aria-label="Posición"
+        aria-valuetext={`${formatDuration(value) || '0:00'} de ${formatDuration(duration) || '0:00'}`}
         min={0}
         max={Math.max(1, duration)}
         step={0.5}
         value={value}
-        disabled={!duration || isAd}
+        disabled={!duration || isAd || waiting}
         onChange={(e) => setScrub(Number(e.target.value))}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={() => setScrub(null)}
-        className="range flex-1 [--range-fill:var(--accent)]"
+        className="range w-full"
         style={{ ['--fill' as string]: `${pct}%` }}
       />
+      </span>
       <span className="min-w-8">{formatDuration(duration) || '0:00'}</span>
     </div>
   );
 }
 
 export function PlayButton({ size = 'lg' }: { size?: 'md' | 'lg' }) {
-  const status = usePlayer((s) => s.state.status);
-  const resolving = usePlayer((s) => s.resolving);
+  const phase = usePhase();
   const hasQueue = usePlayer((s) => s.queue.length > 0);
-  const playing = status === 'playing';
-  const waiting = resolving || status === 'loading' || status === 'buffering';
+  const playing = phase === 'playing';
+  const waiting = phase === 'finding' || phase === 'loading';
+  // Mientras llega, pulsarlo detiene: el nombre dice lo que va a hacer.
+  const stops = playing || waiting;
   return (
     <button
       type="button"
       onClick={() => usePlayer.getState().toggle()}
-      aria-label={playing ? 'Pausar' : 'Reproducir'}
-      title={playing ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
+      aria-label={stops ? 'Pausar' : 'Reproducir'}
+      title={stops ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
       disabled={!hasQueue}
       className={cx(
-        'relative grid shrink-0 place-items-center rounded-full bg-ink text-paper transition-transform duration-150 hover:scale-[1.04] active:scale-95 disabled:opacity-60 disabled:hover:scale-100',
-        size === 'lg' ? 'size-10' : 'size-9',
+        'relative grid shrink-0 place-items-center rounded-full bg-ink text-paper transition-transform hover:scale-105 disabled:opacity-40',
+        size === 'lg' ? 'size-[46px]' : 'size-10',
       )}
     >
-      {waiting ? <Spinner size={16} className="border-paper/30 border-t-paper" /> : playing ? <Pause size={16} className="fill-current" /> : <Play size={16} className="ml-0.5 fill-current" />}
+      {waiting ? <Spinner size={17} /> : playing ? <Pause size={18} className="fill-current" /> : <Play size={18} className="ml-0.5 fill-current" />}
     </button>
   );
 }
@@ -89,19 +121,52 @@ function Volume() {
         max={100}
         value={shown}
         onChange={(e) => usePlayer.getState().setVolume(Number(e.target.value))}
-        className="range w-14 min-[860px]:w-[84px]"
+        className="range w-14 xl:w-[84px]"
         style={{ ['--fill' as string]: `${shown}%` }}
       />
     </div>
   );
 }
 
+/** En lugar del artista mientras no suena: qué se está haciendo. */
 function Status() {
-  const resolving = usePlayer((s) => s.resolving);
+  const phase = usePhase();
   const isAd = usePlayer((s) => s.state.isAd);
-  if (isAd) return <span className="text-[11.5px] text-ink-3" title="Sin YouTube Premium, YouTube Music muestra anuncios">· anuncio</span>;
-  if (resolving) return <span className="text-[11.5px] text-ink-3">· buscando…</span>;
+  if (isAd) return <span className="shrink-0 text-ink-3" title="Sin YouTube Premium, YouTube Music muestra anuncios">, anuncio</span>;
+  if (phase === 'finding') return <span className="truncate text-accent-text">, buscando en YouTube Music…</span>;
+  if (phase === 'loading') return <span className="truncate text-accent-text">, cargando…</span>;
   return null;
+}
+
+/** La cola en una línea: qué disco viene. Al pulsarlo, la lista entera. */
+function QueueButton() {
+  const next = useUpNext();
+  const upcoming = usePlayer((s) => Math.max(0, s.queue.length - s.index - 1));
+  const open = useUi((s) => s.panel === 'now');
+  const { lead, name, artist } = nextWords(next);
+  return (
+    <button
+      type="button"
+      aria-pressed={open}
+      aria-label={`Cola. ${nextSentence(next)}. ${upcoming} por sonar`}
+      title={`${nextSentence(next)}\nLo que suena y la cola (Q)`}
+      onClick={() => useUi.getState().togglePanel('now')}
+      className={cx('flex h-[52px] w-full max-w-[270px] min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors hover:bg-sunken', open && 'bg-sunken')}
+    >
+      <ListMusic size={18} aria-hidden className="shrink-0 text-ink-2 lg:hidden" />
+      {next.track ? (
+        <span key={next.track.id} className="crate size-9 shrink-0 max-xl:hidden">
+          <Sleeve src={next.track.thumbnail} videoId={next.track.videoId} alt={next.track.artist} />
+        </span>
+      ) : (
+        <ListMusic size={18} aria-hidden className="mx-[9px] shrink-0 text-ink-3 max-xl:hidden" />
+      )}
+      <span className="min-w-0 flex-1 leading-tight max-lg:hidden">
+        <span className="block truncate text-[12.5px] text-ink-3">{lead}{upcoming > 1 && <span className="max-xl:hidden">, {upcoming} en cola</span>}</span>
+        {name && <span className="block truncate text-[14px] text-ink-2"><b className="font-[560] text-ink">{name}</b>{artist ? `, ${artist}` : ''}</span>}
+      </span>
+    </button>
+  );
 }
 
 export function PlayerBar() {
@@ -110,91 +175,63 @@ export function PlayerBar() {
   const repeat = usePlayer((s) => s.repeat);
   const upcoming = usePlayer((s) => Math.max(0, s.queue.length - s.index - 1));
   const panel = useUi((s) => s.panel);
+  const skip = useUpNext(true);
   const favorite = useLibrary((s) => (current ? s.favorites.some((f) => f.id === current.id) : false));
   const cache = useLibrary((s) => s.artistCountry);
   const player = usePlayer.getState();
-  const place = current ? countryByCode(countryOfTrack(current, cache))?.name : undefined;
+  const country = current ? countryByCode(countryOfTrack(current, cache)) : undefined;
+  const phase = usePhase();
 
+  if (!current && !upcoming) return null;
   return (
-    <footer aria-label="Reproductor" className="relative z-30 grid h-[82px] shrink-0 grid-cols-[minmax(0,1fr)_minmax(240px,1.25fr)_minmax(0,1fr)] items-center gap-3 border-t border-line bg-surface px-4 lg:gap-6 lg:px-7">
-      <div className="flex min-w-0 items-center gap-3">
+    <footer
+      aria-label="Reproductor"
+      className="absolute inset-x-7 bottom-5 z-30 grid h-[78px] grid-cols-[minmax(0,1fr)_minmax(260px,1.25fr)_minmax(0,1fr)] items-center gap-4 rounded-2xl border border-line bg-surface pr-4 pl-[10px] shadow-card max-lg:inset-x-4 max-lg:grid-cols-[minmax(0,1fr)_minmax(258px,1.15fr)_auto] max-lg:gap-2 xl:gap-7"
+    >
+      <Glow src={current?.thumbnail} videoId={current?.videoId} at="520px 150px at 60px 50%" />
+      <div className="relative flex min-w-0 items-center gap-3.5">
         {current ? (
           <>
-            <button type="button" onClick={() => useUi.getState().togglePanel('now')} className="shrink-0 rounded-md" title="Ver lo que suena y la cola">
-              <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={48} rounded="rounded-lg" />
+            <button type="button" onClick={() => useUi.getState().togglePanel('now')} className="mr-[26px] shrink-0 rounded-md" title="Ver lo que suena y la cola" aria-label="Ver lo que suena y la cola">
+              <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={58} out={phase === 'playing' || phase === 'paused' ? 0.5 : 0.1} spinning={phase === 'playing'} flight="bar" />
             </button>
             <div className="min-w-0">
-              <div className="truncate text-[14px] font-medium text-ink">{current.title}</div>
-              <div className="flex min-w-0 items-center gap-1 text-[12.5px] text-ink-2">
+              <div className="truncate text-[16px] font-[580] tracking-[-0.01em] text-ink" title={current.title}>{splitTitle(current.title)[0]}</div>
+              <div className="flex min-w-0 items-baseline text-[14.5px] text-ink-3">
                 <span className="truncate">{current.artist}</span>
-                {place && <span className="max-w-[48%] shrink-0 truncate text-ink-3 max-lg:hidden">· {place}</span>}
+                {country && <button type="button" onClick={() => useUi.getState().openPlace(country.code)} title={`Ver ${country.name} en el globo`} className="shrink-0 whitespace-nowrap hover:text-ink max-xl:hidden">, {country.name}{current.countryUnchecked ? '?' : ''}</button>}
                 <Status />
               </div>
             </div>
-            <IconButton size="sm" label={favorite ? 'Quitar de favoritas (L)' : 'Guardar en favoritas (L)'} onClick={() => useLibrary.getState().toggleFavorite(current)}>
-              <Heart size={15} className={favorite ? 'fill-accent text-accent' : ''} />
+            <IconButton label={favorite ? 'Quitar de favoritas (L)' : 'Guardar en favoritas (L)'} onClick={() => useLibrary.getState().toggleFavorite(current)}>
+              <Heart size={18} className={favorite ? 'fill-accent text-accent' : ''} />
             </IconButton>
           </>
         ) : (
-          <>
-            <span className="grid size-12 shrink-0 place-items-center rounded-lg border border-line bg-sunken text-ink-3" aria-hidden>
-              <Music2 size={20} />
-            </span>
-            <span className="text-[13px] font-medium text-ink-3">Elige una canción</span>
-          </>
+          <span className="pl-3 text-[15px] text-ink-3">Elige una canción</span>
         )}
       </div>
 
-      <div className="flex min-w-0 flex-col items-center gap-1">
-        <div className="flex items-center gap-1.5">
-          <IconButton size="sm" label={shuffle ? 'Aleatorio activado (S)' : 'Aleatorio (S)'} active={shuffle} onClick={() => player.toggleShuffle()}>
-            <Shuffle size={15} />
-          </IconButton>
-          <IconButton label="Anterior (Ctrl ←)" onClick={() => player.previous()} disabled={!current}>
-            <SkipBack size={17} className="fill-current" />
-          </IconButton>
-          <PlayButton />
-          <IconButton label="Siguiente (Ctrl →)" onClick={() => void player.next()} disabled={!current}>
-            <SkipForward size={17} className="fill-current" />
-          </IconButton>
-          <IconButton
-            size="sm"
-            label={repeat === 'off' ? 'Repetir (R)' : repeat === 'all' ? 'Repetir todo (R)' : 'Repetir una (R)'}
-            active={repeat !== 'off'}
-            onClick={() => player.cycleRepeat()}
-          >
-            {repeat === 'one' ? <Repeat1 size={15} /> : <Repeat size={15} />}
-          </IconButton>
-        </div>
-        <Progress className="max-w-[520px]" />
+      <div className="relative flex min-w-0 items-center gap-1">
+        <IconButton size="sm" className="max-lg:hidden" label={shuffle ? 'Aleatorio activado (S)' : 'Aleatorio (S)'} active={shuffle} onClick={() => player.toggleShuffle()}><Shuffle size={16} /></IconButton>
+        <IconButton label="Anterior (Ctrl ←)" onClick={() => player.previous()} disabled={!current}><SkipBack size={18} className="fill-current" /></IconButton>
+        <PlayButton />
+        <IconButton label={skip.why === 'end' ? 'Siguiente (Ctrl →): es la última' : `Siguiente (Ctrl →). ${nextSentence(skip)}`} aria-label="Siguiente" onClick={() => void player.next()} disabled={!current}><SkipForward size={18} className="fill-current" /></IconButton>
+        <IconButton size="sm" className="max-lg:hidden" label={repeat === 'off' ? 'Repetir (R)' : repeat === 'all' ? 'Repetir todo (R)' : 'Repetir una (R)'} active={repeat !== 'off'} onClick={() => player.cycleRepeat()}>
+          {repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
+        </IconButton>
+        <Progress className="ml-1" />
       </div>
 
-      <div className="flex items-center justify-end min-[900px]:gap-1">
-        <IconButton size="sm" label="Radio a partir de esta canción (Shift R)" disabled={!current || !isDesktop} onClick={() => current && void player.startRadio(current)}>
-          <Radio size={15} />
+      <div className="relative flex min-w-0 items-center justify-end gap-0.5">
+        <span className="mr-1 flex min-w-0 flex-1 justify-end max-lg:flex-none"><QueueButton /></span>
+        {isDesktop && (
+          <IconButton label="Radio a partir de esta canción (Mayús R)" className="max-xl:hidden" disabled={!current} onClick={() => current && void player.startRadio(current)}><Radio size={18} /></IconButton>
+        )}
+        <IconButton label="Sobre la canción (I)" disabled={!current} active={panel === 'info'} onClick={() => (panel === 'info' ? useUi.getState().setPanel(null) : useUi.getState().showInfo(null))}>
+          <FileText size={18} />
         </IconButton>
-        <IconButton
-          size="sm"
-          label="Sobre la canción: historia y curiosidades (I)"
-          disabled={!current}
-          active={panel === 'info'}
-          onClick={() => (panel === 'info' ? useUi.getState().setPanel(null) : useUi.getState().showInfo(null))}
-        >
-          <Sparkles size={15} />
-        </IconButton>
-        <span className="relative">
-          <IconButton size="sm" label="Sonando, vídeo y cola (Q)" active={panel === 'now'} onClick={() => useUi.getState().togglePanel('now')}>
-            <ListMusic size={16} />
-          </IconButton>
-          {upcoming > 0 && (
-            <span className="num pointer-events-none absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9.5px] font-semibold text-accent-ink">
-              {upcoming > 99 ? '99' : upcoming}
-            </span>
-          )}
-        </span>
-        <div className="ml-1 border-l border-line pl-1 min-[900px]:ml-2 min-[900px]:pl-3">
-          <Volume />
-        </div>
+        <Volume />
       </div>
     </footer>
   );
@@ -203,27 +240,31 @@ export function PlayerBar() {
 /** Reproductor compacto para pantallas pequeñas. */
 export function MiniPlayer() {
   const current = useCurrent();
+  const phase = usePhase();
+  const next = useUpNext();
   const position = usePlayer((s) => s.state.position);
   const duration = usePlayer((s) => s.state.duration);
   if (!current) return null;
-  const pct = duration > 0 ? (position / duration) * 100 : 0;
+  const waiting = phase === 'finding' || phase === 'loading';
+  const pct = duration > 0 && !waiting ? (position / duration) * 100 : 0;
   return (
-    <div className="relative z-30 shrink-0 border-t border-line bg-surface">
-      <div className="absolute inset-x-0 top-0 h-[2px] bg-line">
+    <div className="relative z-30 shrink-0 border-t border-line bg-paper">
+      <Glow src={current.thumbnail} videoId={current.videoId} at="300px 90px at 40px 50%" />
+      <div className={cx('absolute inset-x-0 -top-px h-0.5', waiting && 'loading-line')}>
         <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
-      <div className="flex items-center gap-3 px-3 py-2">
+      <div className="relative flex items-center gap-3 px-4 py-2">
         <button type="button" onClick={() => useUi.getState().setPanel('now')} className="flex min-w-0 flex-1 items-center gap-3 text-left">
-          <Cover src={current.thumbnail} alt={`${current.artist} ${current.title}`} size={40} />
+          <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={42} out={phase === 'playing' || phase === 'paused' ? 0.42 : 0.1} spinning={phase === 'playing'} flight="bar" className="mr-4" />
           <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-medium">{current.title}</div>
-            <div className="truncate text-[12px] text-ink-2">{current.artist}</div>
+            <div className="truncate text-[14.5px] font-semibold">{splitTitle(current.title)[0]}</div>
+            <div className="truncate text-[13px] text-ink-2">{current.artist}</div>
           </div>
+          {/* Lo que sigue, solo si cabe. */}
+          <div className="ml-auto max-w-[44%] truncate pl-3 text-[12.5px] text-ink-3 max-[559px]:hidden">{nextSentence(next)}</div>
         </button>
         <PlayButton size="md" />
-        <IconButton label="Siguiente" onClick={() => void usePlayer.getState().next()}>
-          <SkipForward size={17} className="fill-current" />
-        </IconButton>
+        <IconButton label="Siguiente" onClick={() => void usePlayer.getState().next()}><SkipForward size={17} className="fill-current" /></IconButton>
       </div>
     </div>
   );

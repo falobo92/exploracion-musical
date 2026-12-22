@@ -35,24 +35,31 @@ const VIEWS_HINT = /view|vista|visualiz|reproduc|play|просмотр|wiedergab
 
 /** Busca el texto de visitas en las columnas de un MusicResponsiveListItem ("Artista • 1,2 M de vistas"). */
 function viewsOfListItem(item: ListItem): number | undefined {
-  const direct = parseViewCount(item.views);
+  const people = peopleOf(item);
+  const metadata = new Set([item.title, item.album?.name, ...people.map((p) => p.name)].filter(Boolean).map((s) => normalize(s!)));
+  const direct = item.views && !metadata.has(normalize(item.views)) ? parseViewCount(item.views) : undefined;
   if (direct !== undefined) return direct;
-  const candidates: string[] = [];
-  for (const col of item.flex_columns ?? []) {
+  // La primera columna es el título. En la segunda, el primer campo (tras el tipo) es el artista.
+  // Los nombres enlazados también pueden ser álbumes; ninguno aporta visitas.
+  const flex = item.flex_columns?.slice(1) ?? [];
+  const columns = [...flex, ...(item.fixed_columns ?? [])];
+  for (const [index, col] of columns.entries()) {
     const runs = col?.title?.runs;
-    if (runs?.length) for (const run of runs) candidates.push(run.text);
-    else candidates.push(col?.title?.toString?.() ?? '');
-  }
-  for (const col of item.fixed_columns ?? []) candidates.push(col?.title?.toString?.() ?? '');
-  for (const text of candidates) {
-    if (text && VIEWS_HINT.test(text)) {
-      const n = parseViewCount(text);
+    for (const run of runs ?? []) {
+      if ('endpoint' in run && run.endpoint) metadata.add(normalize(run.text));
+    }
+    const text = runs?.length ? runs.map((run) => run.text).join('') : col?.title?.toString?.() ?? '';
+    const fields = text.split('•').map((field) => field.trim()).filter(Boolean);
+    if (index === 0 && flex.length) {
+      if (TYPE_WORD.test(fields[0] ?? '')) fields.shift();
+      if (fields.length > 1 || !people.length) fields.shift();
+    }
+    for (const field of fields) {
+      // Un año o un número sin unidad no identifican una columna de visitas.
+      if (metadata.has(normalize(field)) || /^\d[\d.,\s]*$/.test(field)) continue;
+      const n = parseViewCount(field);
       if (n !== undefined) return n;
     }
-  }
-  // Canciones: "1,2 M de reproducciones" a veces va sin palabra, solo "1,2 M".
-  for (const text of candidates) {
-    if (/^\s*\d[\d.,\s]*\s*(?:k|m|b|mil|mill\.?|mil\s*m)\s*$/i.test(text ?? '')) return parseViewCount(text);
   }
   return undefined;
 }
@@ -330,6 +337,228 @@ export async function ytRadio(yt: Innertube, videoId: string, limit = 25): Promi
     .map(fromPanelVideo)
     .filter((t): t is Track => t !== null && t.videoId !== videoId);
   return dedupe(tracks).slice(0, limit);
+}
+
+const YEAR_EXACT = /^[12]\d{3}$/;
+const MAX_ALBUM_FETCHES = 3;
+
+const stripTopic = (name: string): string => name.replace(/\s*-\s*topic$/i, '').trim();
+const artistKey = (name: string): string => normalize(stripTopic(name));
+
+function yearFromSubtitle(subtitle: { runs?: Array<{ text: string }>; toString?: () => string } | undefined): string | undefined {
+  const fromRuns = subtitle?.runs?.map((r) => r.text.trim()).find((text) => YEAR_EXACT.test(text));
+  if (fromRuns) return fromRuns;
+  const parts = (subtitle?.toString?.() ?? '').split(/[•·]/).map((p) => p.trim());
+  return parts.find((p) => YEAR_EXACT.test(p));
+}
+
+function yearOfRelease(item: YTNodes.MusicTwoRowItem): string | undefined {
+  const direct = item.year?.trim();
+  if (direct && YEAR_EXACT.test(direct)) return direct;
+  return yearFromSubtitle(item.subtitle);
+}
+
+function yearOfAlbum(album: YTMusic.Album): string | undefined {
+  const header = album.header;
+  const direct = header && 'year' in header && typeof header.year === 'string' ? header.year.trim() : undefined;
+  if (direct && YEAR_EXACT.test(direct)) return direct;
+  return yearFromSubtitle(header?.subtitle);
+}
+
+function thumbnailsOfAlbum(album: YTMusic.Album): Array<{ url: string; width?: number }> | undefined {
+  const header = album.header;
+  if (!header) return undefined;
+  if ('thumbnails' in header && Array.isArray(header.thumbnails)) return header.thumbnails;
+  if ('thumbnail' in header && header.thumbnail && 'contents' in header.thumbnail) {
+    return (header.thumbnail as { contents?: Array<{ url: string; width?: number }> }).contents;
+  }
+  return undefined;
+}
+
+function rememberEarliestYear(map: Map<string, string>, key: string, year: string | undefined): void {
+  if (!key || !year || !YEAR_EXACT.test(year)) return;
+  const prev = map.get(key);
+  if (!prev || Number(year) < Number(prev)) map.set(key, year);
+}
+
+interface ArtistRelease {
+  id?: string;
+  title: string;
+  year?: string;
+  thumbnail?: string;
+}
+
+interface TopTrackEntry {
+  track: Track;
+  albumId?: string;
+}
+
+/** «533K monthly audience», «8.32K subscribers», «1,2 M de oyentes» → número aproximado. */
+function audienceOf(item: ListItem): number {
+  const m = (item.subtitle?.toString?.() ?? '').match(/(\d+(?:[.,]\d+)?)\s*([KMB])?/i);
+  return m ? Number(m[1].replace(',', '.')) * ({ K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? '').toUpperCase()] ?? 1) : 0;
+}
+
+/**
+ * ¿El nombre lo comparten varios artistas de verdad? Tres o más iguales, o un segundo con público
+ * propio. Un canal vacío o repetido del mismo artista no cuenta.
+ */
+const isSharedName = (same: ListItem[]): boolean => same.length >= 3 || (same.length === 2 && Math.min(...same.map(audienceOf)) >= 1000);
+
+/**
+ * Canciones principales (y lanzamientos recientes) de un artista concreto en YouTube Music.
+ * Solo acepta coincidencia exacta tras normalizar el nombre; ante cualquier error devuelve [].
+ */
+export async function ytArtistSongs(yt: Innertube, artistName: string, options: { limit?: number; artistId?: string } = {}): Promise<Track[]> {
+  const limit = options.limit ?? 20;
+  const target = artistKey(artistName);
+  if (!target || limit <= 0) return [];
+
+  const linkedId = /^UC[\w-]{22}$/.test(options.artistId ?? '') ? options.artistId : undefined;
+  let matchedId = linkedId;
+  let matchedName = artistName.trim();
+  let nameShared = false;
+  if (!matchedId) {
+    let search: YTMusic.Search;
+    try {
+      search = await yt.music.search(matchedName, { type: 'artist' });
+    } catch {
+      return [];
+    }
+    const same = listItems(search).filter((item) => item.item_type === 'artist' && item.id && artistKey(item.name ?? item.title ?? '') === target);
+    const matchedItem = same[0];
+    if (!matchedItem?.id) return [];
+    nameShared = isSharedName(same);
+    matchedId = matchedItem.id;
+    matchedName = stripTopic(matchedItem.name ?? matchedItem.title ?? '') || matchedName;
+  }
+
+  let artist: YTMusic.Artist;
+  try {
+    artist = await yt.music.getArtist(matchedId);
+  } catch {
+    return [];
+  }
+
+  const topEntries: TopTrackEntry[] = [];
+  const releases: ArtistRelease[] = [];
+  const seenRelease = new Set<string>();
+
+  for (const section of artist.sections ?? []) {
+    if (section?.is?.(YTNodes.MusicShelf)) {
+      for (const node of section.contents ?? []) {
+        const item = node as ListItem;
+        if (!item?.is?.(YTNodes.MusicResponsiveListItem)) continue;
+        const track = fromListItem(item, matchedName);
+        if (track) topEntries.push({ track, albumId: item.album?.id });
+      }
+      continue;
+    }
+    if (!section?.is?.(YTNodes.MusicCarouselShelf)) continue;
+    for (const node of section.contents ?? []) {
+      const twoRow = node as YTNodes.MusicTwoRowItem;
+      if (twoRow?.is?.(YTNodes.MusicTwoRowItem)) {
+        if (twoRow.item_type !== 'album') continue;
+        const title = twoRow.title?.toString?.()?.trim() ?? '';
+        const key = twoRow.id ?? normalize(title);
+        if (!key || seenRelease.has(key)) continue;
+        seenRelease.add(key);
+        releases.push({
+          id: twoRow.id,
+          title,
+          year: yearOfRelease(twoRow),
+          thumbnail: bestThumbnail(twoRow.thumbnail),
+        });
+        continue;
+      }
+      const item = node as ListItem;
+      if (item?.is?.(YTNodes.MusicResponsiveListItem) && item.item_type === 'song') {
+        const track = fromListItem(item, matchedName);
+        if (track) topEntries.push({ track, albumId: item.album?.id });
+      }
+    }
+  }
+
+  // Cruza las canciones destacadas con álbumes y sencillos del propio artista para completar años.
+  const yearByReleaseId = new Map<string, string>();
+  const yearByTitle = new Map<string, string>();
+  const yearByTrackId = new Map<string, string>();
+  for (const rel of releases) {
+    if (rel.id && rel.year) yearByReleaseId.set(rel.id, rel.year);
+    rememberEarliestYear(yearByTitle, normalize(rel.title), rel.year);
+  }
+
+  const fillYears = () => {
+    for (const entry of topEntries) {
+      if (entry.track.year) continue;
+      const byTrack = yearByTrackId.get(entry.track.id);
+      const byId = entry.albumId ? yearByReleaseId.get(entry.albumId) : undefined;
+      const byAlbum = entry.track.album ? yearByTitle.get(normalize(entry.track.album)) : undefined;
+      const byTitle = yearByTitle.get(normalize(entry.track.title));
+      const found = byTrack ?? byId ?? byAlbum ?? byTitle;
+      if (found) entry.track.year = found;
+    }
+  };
+  fillYears();
+
+  // Si aún faltan años o canciones para llegar al límite, consulta como mucho unos pocos lanzamientos.
+  const uniqueTopCount = dedupe(topEntries.map((e) => e.track)).length;
+  const missingYear = topEntries.some((e) => !e.track.year);
+  const albumTracks: Track[] = [];
+
+  if (missingYear || uniqueTopCount < limit) {
+    const wantedIds = new Set<string>();
+    const wantedAlbumNames = new Set<string>();
+    for (const entry of topEntries) {
+      if (entry.track.year) continue;
+      if (entry.albumId) wantedIds.add(entry.albumId);
+      if (entry.track.album) wantedAlbumNames.add(normalize(entry.track.album));
+    }
+
+    const withId = releases.filter((r): r is ArtistRelease & { id: string } => Boolean(r.id));
+    const prioritized = [
+      ...withId.filter((r) => wantedIds.has(r.id) || wantedAlbumNames.has(normalize(r.title))),
+      ...withId.filter((r) => !wantedIds.has(r.id) && !wantedAlbumNames.has(normalize(r.title))),
+    ].slice(0, MAX_ALBUM_FETCHES);
+
+    if (prioritized.length > 0) {
+      const settled = await Promise.allSettled(prioritized.map((rel) => yt.music.getAlbum(rel.id)));
+      for (let i = 0; i < settled.length; i++) {
+        const res = settled[i];
+        if (res.status !== 'fulfilled') continue;
+        const rel = prioritized[i];
+        const album = res.value;
+        const albumTitle = album.header?.title?.toString?.()?.trim() || rel.title || undefined;
+        const albumYear = yearOfAlbum(album) ?? rel.year;
+        const albumThumb = rel.thumbnail ?? bestThumbnail(thumbnailsOfAlbum(album));
+
+        if (albumYear) {
+          yearByReleaseId.set(rel.id, albumYear);
+          if (albumTitle) rememberEarliestYear(yearByTitle, normalize(albumTitle), albumYear);
+        }
+
+        for (const node of album.contents ?? []) {
+          const item = node as ListItem;
+          if (!item?.is?.(YTNodes.MusicResponsiveListItem)) continue;
+          const track = fromListItem(item, matchedName);
+          if (!track) continue;
+          if (!track.album && albumTitle) track.album = albumTitle;
+          if (!track.year && albumYear) track.year = albumYear;
+          if (!track.thumbnail && albumThumb) track.thumbnail = albumThumb;
+          if (track.year) {
+            yearByTrackId.set(track.id, track.year);
+            rememberEarliestYear(yearByTitle, normalize(track.title), track.year);
+          }
+          albumTracks.push(track);
+        }
+      }
+      fillYears();
+    }
+  }
+
+  const tracks = [...topEntries.map((e) => e.track), ...albumTracks];
+  const matched = linkedId ? tracks.filter((t) => t.artistId ? t.artistId === linkedId : artistKey(t.artist) === target) : tracks;
+  return dedupe(matched.map((t) => ({ ...t, ...(linkedId && !t.artistId ? { artistId: linkedId } : {}), ...(nameShared ? { nameShared } : {}) }))).slice(0, limit);
 }
 
 export async function ytSuggestions(yt: Innertube, input: string): Promise<string[]> {

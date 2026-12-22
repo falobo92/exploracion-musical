@@ -137,10 +137,18 @@ export function codexUsage(usage: unknown): AiUsage | undefined {
   return { input, output, cached: num(u.cached_input_tokens) || undefined };
 }
 
-/** Tokens de las estadísticas de Antigravity / Gemini CLI (`stats.models.<modelo>.tokens`). */
+/** Tokens de Antigravity CLI (`usage: { input_tokens, output_tokens, ... }`) o Gemini CLI (`stats.models.<m>.tokens`). */
 export function geminiCliUsage(stats: unknown): AiUsage | undefined {
   if (!stats || typeof stats !== 'object') return undefined;
-  const models = ((stats as Record<string, unknown>).models ?? {}) as Record<string, unknown>;
+  const o = stats as Record<string, unknown>;
+  // Antigravity CLI 1.x: `usage` trae input_tokens, output_tokens (incluye thinking_tokens) y cache_read_tokens.
+  if ('input_tokens' in o || 'output_tokens' in o || 'total_tokens' in o) {
+    const input = num(o.input_tokens);
+    const output = num(o.output_tokens) || num(o.thinking_tokens);
+    const cached = num(o.cache_read_tokens);
+    return input || output ? { input, output, cached: cached || undefined } : undefined;
+  }
+  const models = (o.models ?? {}) as Record<string, unknown>;
   let input = 0;
   let output = 0;
   let cached = 0;
@@ -153,6 +161,39 @@ export function geminiCliUsage(stats: unknown): AiUsage | undefined {
   return input || output ? { input, output, cached: cached || undefined } : undefined;
 }
 
+/**
+ * Límites de cuota de Antigravity CLI (`agy usage`):
+ * «Gemini Models          Weekly Limit Remaining     61%   2026-12-22 01:49 -03»
+ * «Gemini Models          Five Hour Limit Remaining  37%   2026-12-20 19:38 -03»
+ */
+export function agyLimitsFromText(text: string, at = Date.now()): AiLimits | null {
+  const windows: AiLimitWindow[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim();
+    const m = line.match(/^(Gemini Models|Claude and GPT models)\s+(Five Hour|Weekly)\s+Limit\s+Remaining\s+(\d+(?:\.\d+)?)%(?:\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+[+-]\d{2}(?::?\d{2})?))?/i);
+    if (!m) continue;
+    const group = /^gemini/i.test(m[1]) ? 'gemini' : 'other';
+    const isFive = /five/i.test(m[2]);
+    const remaining = Number(m[3]);
+    if (!Number.isFinite(remaining)) continue;
+    const usedPct = Math.max(0, Math.min(100, Math.round((100 - remaining) * 10) / 10));
+    let resetsAt: number | undefined;
+    if (m[4]) {
+      // «2026-12-22 01:49 -03» → «2026-12-22T01:49:00-03:00»
+      const iso = m[4].replace(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+([+-]\d{2})(?::?(\d{2}))?$/, (_, d, t, h, min) => `${d}T${t}:00${h}:${min ?? '00'}`);
+      const parsed = Date.parse(iso);
+      if (Number.isFinite(parsed)) resetsAt = parsed;
+    }
+    const id = `${group}_${isFive ? 'five_hour' : 'seven_day'}`;
+    const baseLabel = isFive ? 'Sesión de 5 horas' : 'Semana';
+    const label = group === 'gemini' ? baseLabel : `${baseLabel} · Claude/GPT`;
+    windows.push({ id, label, usedPct, resetsAt, status: usedPct >= 100 ? 'rejected' : undefined });
+  }
+  if (!windows.length) return null;
+  const geminiOnly = windows.filter((w) => w.id.startsWith('gemini_'));
+  return { provider: 'gemini', at, windows: sortWindows(geminiOnly.length ? geminiOnly : windows) };
+}
+
 /** La ventana corta primero (5 horas), luego la semana. */
 function sortWindows(windows: AiLimitWindow[]): AiLimitWindow[] {
   const order = (w: AiLimitWindow) => (/five|primary|5 horas/.test(`${w.id} ${w.label}`) ? 0 : /seven_day$|secondary|Semana$/.test(`${w.id} ${w.label}`) ? 1 : 2);
@@ -161,5 +202,80 @@ function sortWindows(windows: AiLimitWindow[]): AiLimitWindow[] {
 
 /** Las herramientas que informan límites de tu plan. */
 export function reportsLimits(provider: AiProviderId): boolean {
-  return provider === 'claude' || provider === 'chatgpt';
+  return provider === 'claude' || provider === 'chatgpt' || provider === 'gemini';
+}
+
+/* ───────────────────────── Plazos y fallos de las llamadas ───────────────────────── */
+
+/** Por qué falló una llamada a la IA (se anota en el monitor de uso). */
+export type AiFailureKind = 'first' | 'idle' | 'total' | 'invalid' | 'empty' | 'error';
+
+export const FAILURE_LABELS: Record<AiFailureKind, string> = {
+  first: 'no empezó a tiempo',
+  idle: 'se quedó en silencio',
+  total: 'tiempo total agotado',
+  invalid: 'formato inválido',
+  empty: 'respuesta vacía',
+  error: 'error',
+};
+
+/** Plazos de una selección de canciones; `null` = ese plazo no se aplica. */
+export interface PicksBudget {
+  /** Hasta el primer fragmento de texto. */
+  firstMs: number | null;
+  /** Silencio máximo entre fragmentos, una vez que empezó a escribir. */
+  idleMs: number | null;
+  /** Tope de toda la llamada. */
+  totalMs: number;
+}
+
+interface BudgetSpec {
+  first: number | null;
+  idle: number | null;
+  base: number;
+  perPick: number;
+  max: number;
+}
+
+/**
+ * Las CLI (Claude Code, Codex, Antigravity) arrancan un proceso y piensan antes de escribir: más
+ * holgura que las API. Codex y algunas sesiones de Antigravity entregan todo al final,
+ * incluso en modo streaming. En esos casos solo cuenta el plazo total.
+ */
+const BUDGETS: Record<AiProviderId, BudgetSpec> = {
+  claude: { first: 40_000, idle: 22_000, base: 70_000, perPick: 1_500, max: 145_000 },
+  gemini: { first: null, idle: null, base: 90_000, perPick: 1_500, max: 145_000 },
+  chatgpt: { first: null, idle: null, base: 90_000, perPick: 1_500, max: 145_000 },
+  geminiKey: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
+  gateway: { first: 20_000, idle: 10_000, base: 40_000, perPick: 800, max: 120_000 },
+  ollama: { first: 60_000, idle: 30_000, base: 120_000, perPick: 2_000, max: 240_000 },
+};
+
+/** Plazo duro con el que el proceso principal mata una CLI (src/main/ai.ts lo importa de aquí). */
+export const RUN_TIMEOUT_MS = 150_000;
+/** Ningún plazo total de la interfaz pasa de aquí: así el aviso propio llega antes que el corte del proceso. */
+export const TOTAL_CAP_MS = RUN_TIMEOUT_MS - 5_000;
+/** Plazo absoluto compartido para investigar una escena en la web con una CLI (sin silencio ni reintentos). */
+export const SCENE_TIMEOUT_MS = 300_000;
+
+export function sceneBudget(): PicksBudget {
+  return { firstMs: null, idleMs: null, totalMs: SCENE_TIMEOUT_MS };
+}
+
+/** Las que ejecuta el proceso principal con `RUN_TIMEOUT`. */
+const CLI_PROVIDERS = new Set<AiProviderId>(['claude', 'chatgpt', 'gemini']);
+
+/** Un razonamiento alto tarda más en soltar el primer texto. */
+const SLOW_EFFORT = new Set(['high', 'xhigh', 'max']);
+
+export function picksBudget(provider: AiProviderId, count: number, effort?: string): PicksBudget {
+  const spec = BUDGETS[provider];
+  const extra = effort && SLOW_EFFORT.has(effort) ? 30_000 : 0;
+  const asked = Math.max(5, Math.min(Math.round(count) || 20, 50));
+  const totalMs = Math.min(spec.base + spec.perPick * asked + extra, spec.max, CLI_PROVIDERS.has(provider) ? TOTAL_CAP_MS : Infinity);
+  return {
+    firstMs: spec.first === null ? null : Math.min(spec.first + extra, totalMs - 10_000),
+    idleMs: spec.idle,
+    totalMs,
+  };
 }

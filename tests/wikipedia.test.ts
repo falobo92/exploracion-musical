@@ -8,7 +8,7 @@ vi.mock('@/platform/bridge', () => ({
   errorMessage: (e: Error) => e.message,
 }));
 
-const { wikiTopic } = await import('@/lib/exploreRun');
+const { wikiTopics } = await import('@/lib/exploreRun');
 
 const jsonRes = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -151,6 +151,17 @@ describe('Wikipedia: búsqueda estricta y relevante', () => {
         },
       });
     expect(await wikipediaSummary(missFn, 'Tuvalu', { kind: 'country' })).toBeNull();
+
+    // Contiene «música» y «Brasil», pero es una asociación de discográficas.
+    const industry = async () =>
+      jsonRes({ query: { pages: [{ title: 'Pro-Música Brasil', extract: 'Pro-Música Brasil es un cuerpo representativo oficial de las discográficas en el mercado musical brasileño.' }] } });
+    expect(await wikipediaSummary(industry, 'Brasil', { kind: 'country' })).toBeNull();
+
+    const peru = async () =>
+      jsonRes({ query: { pages: [{ title: 'Música del Perú', extract: 'El desarrollo de la música peruana está vinculado con la historia del país.Sus raíces son andinas, costeñas y amazónicas.' }] } });
+    const andes = await wikipediaSummary(peru, 'Perú', { kind: 'country' });
+    expect(andes?.title).toBe('Música del Perú');
+    expect(andes?.extract).toContain('país. Sus raíces');
   });
 
   it('tema musical e instrumento rechazan artículos no musicales y aceptan los pertinentes', async () => {
@@ -184,22 +195,30 @@ describe('Wikipedia: búsqueda estricta y relevante', () => {
     expect(inst?.title).toBe('Zampoña');
   });
 
-  it('wikiTopic omite frases abiertas sin tema enciclopédico y no duplica el país en escenas', () => {
-    expect(wikiTopic({ ...EMPTY_CRITERIA, text: 'música para hacer aseo' }, interpret('música para hacer aseo'))).toBeNull();
-    expect(wikiTopic({ ...EMPTY_CRITERIA, text: 'canciones que conoces sin saberlo' }, interpret('canciones que conoces sin saberlo'))).toBeNull();
-    expect(wikiTopic({ ...EMPTY_CRITERIA, countryCode: 'CL', scene: 'Post-punk chileno' }, null)).toEqual({
-      topic: 'Post-punk chileno',
-      kind: 'music',
-      hint: 'Chile',
-    });
-    expect(wikiTopic({ ...EMPTY_CRITERIA, countryCode: 'JP', scene: 'City pop' }, null)).toEqual({
-      topic: 'City pop Japón',
-      kind: 'music',
-      hint: 'Japón',
-    });
-    expect(wikiTopic({ ...EMPTY_CRITERIA, text: 'Mauricio Redolés' }, interpret('Mauricio Redolés'))).toEqual({
-      topic: 'Mauricio Redolés',
-      kind: 'artist',
-    });
+  it('un artículo de otro subgénero o de otra escena no sirve', async () => {
+    const page = (title: string) => ({ title, description: 'género musical', extract: `${title} es un género musical con una larga historia de bandas y discos reconocidos.` });
+    const only = (...titles: string[]) => async (url: string) =>
+      jsonRes({ query: { pages: url.includes('generator=search') ? titles.map(page) : [{ title: 'x', missing: true }] } });
+    expect(await wikipediaSummary(only('Cumbia mexicana', 'Cumbia'), 'cumbia villera', { kind: 'music' })).toBeNull();
+    expect(await wikipediaSummary(only('Hardcore punk', 'Punk'), 'punk escocés', { kind: 'music', hint: 'Escocia' })).toBeNull();
+    expect((await wikipediaSummary(only('Rock de Argentina', 'Rock de Chile'), 'rock chileno', { kind: 'music', hint: 'Chile' }))?.title).toBe('Rock de Chile');
+  });
+
+  it('una redirección de Wikipedia vale aunque el título sea otro', async () => {
+    const fetchFn = async (url: string) =>
+      jsonRes({ query: { pages: url.includes('titles=') ? [{ title: 'Hip hop japonés', description: 'género musical', extract: 'El hip hop japonés es la escena de rap de Japón, nacida en Tokio en los años ochenta alrededor de Harajuku.' }] : [] } });
+    expect((await wikipediaSummary(fetchFn, 'rap japonés', { kind: 'music', hint: 'Japón' }))?.title).toBe('Hip hop japonés');
+  });
+
+  it('wikiTopics va de lo preciso a lo general y omite frases sin tema enciclopédico', () => {
+    const topics = (text: string, extra = {}) => wikiTopics({ ...EMPTY_CRITERIA, text, ...extra }, text ? interpret(text) : null);
+    expect(topics('música para hacer aseo')).toEqual([]);
+    expect(topics('canciones que conoces sin saberlo')).toEqual([]);
+    expect(topics('', { countryCode: 'CL', scene: 'Post-punk chileno' })[0]).toEqual({ topic: 'Post-punk chileno', kind: 'music', hint: 'Chile' });
+    expect(topics('', { countryCode: 'JP', scene: 'City pop' })[0]).toEqual({ topic: 'City pop Japón', kind: 'music', hint: 'Japón' });
+    expect(topics('Mauricio Redolés')).toEqual([{ topic: 'Mauricio Redolés', kind: 'artist' }]);
+    // «punk» es un estilo, pero la frase es un nombre: nunca el artículo del punk.
+    expect(topics('Daft Punk')).toEqual([{ topic: 'Daft Punk', kind: 'music' }, { topic: 'Daft Punk', kind: 'artist' }]);
+    expect(topics('punk escocés').at(-1)).toEqual({ topic: 'Escocia', kind: 'country' });
   });
 });

@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
+import { arrowVolume } from '@/lib/volume';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useLibrary } from '@/stores/library';
 import { useUi, type View } from '@/stores/ui';
 
-const VIEWS: View[] = ['explore', 'map', 'profile', 'library', 'settings'];
+const VIEWS: View[] = ['explore', 'library', 'profile', 'settings'];
 
 function typing(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -13,11 +14,10 @@ function typing(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
-/** Lleva al buscador de Explorar y lo enfoca. */
+/** Enfoca el buscador, que está a la vista en todas partes. */
 function focusSearch(select: boolean) {
   const ui = useUi.getState();
-  if (ui.panel && window.innerWidth < 1280) ui.setPanel(null);
-  if (ui.view !== 'explore') ui.setView('explore');
+  if (ui.panel && window.innerWidth < 1100) ui.setPanel(null);
   setTimeout(() => {
     const input = document.getElementById('search-input') as HTMLInputElement | null;
     input?.focus();
@@ -40,9 +40,9 @@ export function useShortcuts() {
         return;
       }
       if (typing(e.target) || e.altKey) return;
-      if (e.key.startsWith('Arrow') && (e.target as HTMLElement | null)?.closest?.('.leaflet-container')) return;
+      if (e.key.startsWith('Arrow') && (e.target as HTMLElement | null)?.closest?.('[data-globe]')) return;
       // Deja que los botones y filas enfocados respondan a Espacio/Enter.
-      const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, [role="row"], a');
+      const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, [role="row"], a, summary');
       if (e.key === ' ' && focusedControl) return;
 
       const current = player.current();
@@ -62,16 +62,16 @@ export function useShortcuts() {
           else player.seek(Math.max(0, player.state.position - (e.shiftKey ? 30 : 10)));
           break;
         case 'ArrowUp':
+        case 'ArrowDown': {
           e.preventDefault();
-          player.setVolume(Math.min(100, (useSettings.getState().muted ? 0 : useSettings.getState().volume) + 5));
+          const { volume, muted } = useSettings.getState();
+          const next = arrowVolume(e.key, volume, muted);
+          if (next !== null) player.setVolume(next);
           break;
-        case 'ArrowDown':
-          e.preventDefault();
-          player.setVolume(Math.max(0, useSettings.getState().volume - 5));
-          break;
+        }
         case 'Escape':
           if (ui.panel) ui.setPanel(null);
-          else if (ui.mapCountry) ui.setMapCountry(null);
+          else if (ui.view === 'explore' && ui.pane === 'places') ui.mapUp();
           break;
         case '/':
           e.preventDefault();
@@ -85,11 +85,13 @@ export function useShortcuts() {
             const added = useLibrary.getState().toggleFavorite(current);
             ui.toast(added ? `“${current.title}” en favoritas` : 'Quitada de favoritas', 'success');
           } else if (key === 's') player.toggleShuffle();
-          else if (key === 'r' && e.shiftKey && current) void player.startRadio(current);
+          else if (key === 'r' && e.shiftKey) {
+            if (current) void player.startRadio(current);
+          }
           else if (key === 'r') player.cycleRepeat();
           else if (key === 'q' || key === 'v') ui.togglePanel('now');
           else if (key === 'i') (ui.panel === 'info' ? ui.setPanel(null) : ui.showInfo(null));
-          else if (/^[1-5]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
+          else if (/^[1-4]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
         }
       }
     };

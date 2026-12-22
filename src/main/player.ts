@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { BrowserWindow, WebContentsView, type Session } from 'electron';
+import { BrowserWindow, WebContentsView, type Session, type WebFrameMain } from 'electron';
 import type { PlayerCommand, PlayerState, PlayerStatus, Rect } from '@shared/types';
 
 /**
@@ -19,9 +19,14 @@ const LOAD_GRACE_MS = 6000;
  */
 const STUCK_MS = 6_000;
 const RELOAD_MS = 9_000;
-const GIVE_UP_MS = 22_000;
+const GIVE_UP_MS = 20_000;
+/** Reintentos para aplicar volumen/silencio cuando `#movie_player` aún no existe tras `dom-ready`. */
+const VOLUME_RETRY_MS = 500;
+const VOLUME_MAX_RETRIES = 10;
 /** Un aviso de contenido («puede no ser apropiado») se acepta solo; si no se resuelve en 5 s, error. */
 const CONTENT_CHECK_MS = 5_000;
+/** Cuánto se espera a la portada que se está abriendo antes de ir directo a la canción. */
+const WARMING_MS = 2_500;
 const MUSIC_HOST = 'music.youtube.com';
 
 const STATE_SCRIPT = `(() => {
@@ -55,6 +60,12 @@ const STATE_SCRIPT = `(() => {
     volume: typeof p.getVolume === 'function' ? p.getVolume() : 100,
     muted: typeof p.isMuted === 'function' ? p.isMuted() : false,
     ad: p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'),
+    // Con anuncio, getCurrentTime sigue hablando de la canción: lo que avanza es el vídeo.
+    adTime: v ? v.currentTime : 0,
+    // Segundos ya descargados, estén donde estén.
+    loaded: v ? Array.from(v.buffered, (_, i) => v.buffered.end(i) - v.buffered.start(i)).reduce((a, b) => a + b, 0) : 0,
+    // Sin datos aún no se sabe; con datos y sin ancho, la grabación llega solo como audio.
+    picture: v && v.readyState >= 2 ? v.videoWidth > 0 : null,
     error: err ? (err.textContent || '').trim().slice(0, 160) : null,
     playability: ps ? ps.status || null : null,
     playabilityId: (pr && pr.videoDetails && pr.videoDetails.videoId) || null,
@@ -63,14 +74,25 @@ const STATE_SCRIPT = `(() => {
   };
 })()`;
 
-/** CSS que deja solo el vídeo, a pantalla completa dentro de la vista. */
+/**
+ * CSS que deja solo el vídeo, llenando la vista. YouTube Music mete el reproductor en contenedores
+ * ocultos, transformados o de alto cero (la página del reproductor está cerrada, o la canción no tiene
+ * vídeo): se neutralizan todos sus antecesores, que si no lo recortan o lo dejan invisible.
+ */
 const VIDEO_ONLY_CSS = `
   html, body { background: #000 !important; overflow: hidden !important; }
-  ytmusic-nav-bar, ytmusic-player-bar, #nav-bar-background, #player-bar-background,
-  ytmusic-tab-renderer, #side-panel, .ytmusic-player-page #main-panel ~ *, tp-yt-app-drawer { visibility: hidden !important; }
-  #movie_player, #player, ytmusic-player { visibility: visible !important; }
-  #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483646 !important; background: #000 !important; }
-  #movie_player video { width: 100% !important; height: 100% !important; left: 0 !important; top: 0 !important; object-fit: contain !important; }
+  body * { visibility: hidden !important; }
+  body :has(#movie_player) {
+    display: block !important; transform: none !important; translate: none !important; contain: none !important;
+    container-type: normal !important; filter: none !important; perspective: none !important; will-change: auto !important;
+    opacity: 1 !important; z-index: 2147483646 !important;
+  }
+  #movie_player { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483646 !important; background: #000 !important; }
+  #movie_player .html5-video-container, #movie_player video { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
+  #movie_player video { object-fit: contain !important; }
+  /* Se ven el vídeo, los subtítulos y los controles del anuncio; el resto del reproductor, no. */
+  #movie_player, #movie_player .html5-video-container, #movie_player video, #movie_player .ytp-caption-window-container,
+  #movie_player .ytp-caption-window-container *, #movie_player .video-ads, #movie_player .video-ads * { visibility: visible !important; }
 `;
 
 interface RawState {
@@ -78,10 +100,13 @@ interface RawState {
   videoId?: string | null;
   state?: number;
   time?: number;
+  loaded?: number;
   duration?: number;
   volume?: number;
   muted?: boolean;
   ad?: boolean;
+  adTime?: number;
+  picture?: boolean | null;
   error?: string | null;
   playability?: string | null;
   playabilityId?: string | null;
@@ -124,16 +149,33 @@ export class PlayerController {
   #view: WebContentsView | null = null;
   #pageReady = false;
   #expectedVideoId: string | null = null;
+  #request = 0;
   #loadRequestedAt = 0;
   #wantPlaying = false;
+  /** Lo último que la página confirmó: distingue lo que aún no obedece de lo que cambiaste fuera. */
+  #settled: 'playing' | 'paused' | null = null;
+  /** La siguiente, a la espera de que la actual suene para prepararla. */
+  #next: string | null = null;
+  #warmingSince = 0;
   #endedSent = false;
-  #pollTimer: ReturnType<typeof setInterval> | null = null;
+  #pollTimer: ReturnType<typeof setTimeout> | null = null;
+  #polling = false;
+  #pollAgain = false;
+  #destroyed = false;
   #videoRect: Rect | null = null;
   #cssKey: string | null = null;
   #volume = 80;
   #muted = false;
+  #volumeDirty = true;
+  #volumeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  #volumeRetries = 0;
   #reloaded = false;
+  /** Desde cuándo está cargando a mitad de canción. */
+  #stalledSince = 0;
+  #loaded = 0;
+  #adTime = 0;
   #stuckHandled = false;
+  #seenExpectedPlaying = false;
   #verifyWindow: BrowserWindow | null = null;
   #state: PlayerState = { videoId: null, status: 'idle', position: 0, duration: 0, volume: 80, muted: false, isAd: false };
 
@@ -169,13 +211,20 @@ export class PlayerController {
     const contents = view.webContents;
     contents.setAudioMuted(false);
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    contents.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => {
-      if (isMainFrame) this.#pageReady = false;
+    contents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) {
+        this.#pageReady = false;
+        this.#volumeDirty = true;
+        this.#clearVolumeRetry();
+      }
     });
     contents.on('dom-ready', () => {
       this.#pageReady = true;
       this.#cssKey = null;
+      this.#volumeDirty = true;
+      this.#volumeRetries = 0;
       void this.#applyVideoCss();
+      void this.#applyVolumeOrRetry();
     });
     contents.on('render-process-gone', () => {
       this.#pageReady = false;
@@ -193,22 +242,52 @@ export class PlayerController {
    */
   warmUp(): void {
     if (this.#view && !this.#view.webContents.isDestroyed() && this.#view.webContents.getURL()) return;
-    const view = this.#ensureView();
-    if (!view.webContents.getURL()) void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+    this.#openHome(this.#ensureView());
+  }
+
+  #openHome(view: WebContentsView): void {
+    if (view.webContents.getURL()) return;
+    this.#warmingSince = Date.now();
+    void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+  }
+
+  /** La portada puede tener ya el reproductor listo, o estar a punto: mejor que empezar otra carga. */
+  async #swap(videoId: string, start: number, request: number): Promise<boolean> {
+    while (!this.#destroyed && request === this.#request) {
+      const code = `(() => {
+      const p = document.getElementById('movie_player');
+      if (!p || typeof p.loadVideoById !== 'function') return false;
+      // En pausa se deja puesta sin que llegue a sonar ni a contar en tu historial.
+      p[${this.#wantPlaying ? "'loadVideoById'" : "'cueVideoById'"}]({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${start} });
+      return true;
+    })()`;
+      const swapped = await this.#exec<boolean>(code);
+      if (request !== this.#request || this.#destroyed) return false;
+      if (swapped) {
+        this.#warmingSince = 0;
+        return true;
+      }
+      if (Date.now() - this.#warmingSince >= WARMING_MS) return false;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
   }
 
   /** Recarga la página (p. ej. tras cerrar sesión) para que no quede nada de la sesión anterior. */
   reloadPage(): void {
     const view = this.#view;
     if (!view || view.webContents.isDestroyed()) return;
+    ++this.#request;
     this.#expectedVideoId = null;
-    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined });
+    this.#seenExpectedPlaying = false;
+    this.#next = null;
+    this.#warmingSince = 0;
+    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
     void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
   }
 
   async #waitPage(timeoutMs: number): Promise<boolean> {
-    const view = this.#ensureView();
-    if (!view.webContents.getURL()) void view.webContents.loadURL(MUSIC_ORIGIN).catch(() => undefined);
+    this.#openHome(this.#ensureView());
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       if (this.#pageReady) {
@@ -267,9 +346,18 @@ export class PlayerController {
     }
   }
 
-  /** Eventos del preload de la vista (fin de pista, teclas multimedia). */
-  handleViewEvent(event: { type: string; videoId?: string }): void {
-    if (event.type === 'ended') this.#signalEnded();
+  /** Un cambio de página o de vista invalida los eventos pendientes de la anterior. */
+  isPlayerFrame(frame: WebFrameMain | null): boolean {
+    const contents = this.#view?.webContents;
+    return Boolean(frame && contents && !contents.isDestroyed() && contents.mainFrame === frame &&
+      (frame.url === MUSIC_ORIGIN || frame.url.startsWith(`${MUSIC_ORIGIN}/`)));
+  }
+
+  /** Eventos del preload de la vista (cambios del vídeo, teclas multimedia). */
+  handleViewEvent(event: { type: string }): void {
+    // Un «terminó» antes de que la pedida sonara es de la anterior.
+    if (event.type === 'ended' && this.#seenExpectedPlaying) this.#signalEnded();
+    if (event.type === 'ended' || event.type === 'state') this.#pollNow();
     if (event.type === 'nexttrack') this.emitCommand('next');
     if (event.type === 'previoustrack') this.emitCommand('previous');
   }
@@ -278,54 +366,84 @@ export class PlayerController {
     const view = this.#view;
     if (!view || view.webContents.isDestroyed() || !this.#pageReady) return null;
     try {
-      return (await view.webContents.executeJavaScript(code, true)) as T;
+      // Por el marco principal: `webContents.executeJavaScript` espera a que la página termine de cargar.
+      return (await view.webContents.mainFrame.executeJavaScript(code, true)) as T;
     } catch {
       return null;
     }
   }
 
   async load(videoId: string, options: { autoplay?: boolean; start?: number } = {}): Promise<void> {
+    if (this.#destroyed) return;
+    const request = ++this.#request;
     const view = this.#ensureView();
     const autoplay = options.autoplay ?? true;
     const start = Math.max(0, Math.floor(options.start ?? 0));
     this.#expectedVideoId = videoId;
     this.#loadRequestedAt = Date.now();
     this.#wantPlaying = autoplay;
+    this.#settled = null;
+    this.#next = null;
     this.#endedSent = false;
     this.#reloaded = false;
+    this.#stalledSince = 0;
+    this.#loaded = 0;
     this.#stuckHandled = false;
-    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined, verifying: false });
+    this.#seenExpectedPlaying = false;
+    this.#setState({ videoId, status: 'loading', position: start, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
 
-    // Camino rápido: la página ya está cargada, cambiamos de vídeo sin recargar.
-    const swapped = await this.#exec<boolean>(`(() => {
-      const p = document.getElementById('movie_player');
-      if (!p || typeof p.loadVideoById !== 'function') return false;
-      p.loadVideoById({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${start} });
-      return true;
-    })()`);
+    // Camino rápido: cambiamos de vídeo sin recargar la página.
+    const swapped = await this.#swap(videoId, start, request);
+    // Mientras se esperaba la página pudiste pedir otra.
+    if (request !== this.#request || this.#destroyed) return;
 
     if (!swapped) {
+      this.#warmingSince = 0;
       const url = `${MUSIC_ORIGIN}/watch?v=${encodeURIComponent(videoId)}${start ? `&t=${start}s` : ''}`;
       await view.webContents.loadURL(url).catch(() => undefined);
     }
-    await this.#applyVolume();
+    if (request !== this.#request || this.#destroyed) return;
+    this.#volumeRetries = 0;
+    await this.#applyVolumeOrRetry();
+  }
+
+  /** Deja la siguiente a medio cargar en el mismo reproductor: no suena ni cuenta como escuchada. */
+  async prepare(videoId: string): Promise<void> {
+    if (!/^[\w-]{6,20}$/.test(videoId)) return;
+    this.#next = videoId;
+    await this.#prepareNext();
+  }
+
+  async #prepareNext(): Promise<void> {
+    const videoId = this.#next;
+    // Antes de que la actual suene, le quitaría red a lo que estás esperando oír.
+    if (!videoId || !this.#seenExpectedPlaying || videoId === this.#expectedVideoId) return;
+    this.#next = null;
+    await this.#exec(`document.getElementById('movie_player')?.preloadVideoByPlayerVars?.({ videoId: ${JSON.stringify(videoId)} })`);
   }
 
   async play(): Promise<void> {
+    // Una canción que esperaba en pausa empieza a contar ahora para el vigilante.
+    if (!this.#wantPlaying && !this.#seenExpectedPlaying) this.#loadRequestedAt = Date.now();
     this.#wantPlaying = true;
+    this.#settled = null;
     await this.#exec(`document.getElementById('movie_player')?.playVideo?.()`);
   }
 
   async pause(): Promise<void> {
     this.#wantPlaying = false;
+    this.#settled = null;
     await this.#exec(`document.getElementById('movie_player')?.pauseVideo?.()`);
   }
 
   async stop(): Promise<void> {
+    ++this.#request;
     this.#wantPlaying = false;
     this.#expectedVideoId = null;
+    this.#seenExpectedPlaying = false;
+    this.#next = null;
+    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: false, hasVideo: undefined });
     await this.#exec(`document.getElementById('movie_player')?.stopVideo?.()`);
-    this.#setState({ videoId: null, status: 'idle', position: 0, duration: 0, isAd: false });
   }
 
   async seek(seconds: number): Promise<void> {
@@ -334,29 +452,71 @@ export class PlayerController {
 
   async setVolume(volume: number): Promise<void> {
     this.#volume = Math.max(0, Math.min(100, Math.round(volume)));
-    await this.#applyVolume();
+    this.#volumeDirty = true;
+    this.#volumeRetries = 0;
+    await this.#applyVolumeOrRetry();
     this.#setState({ volume: this.#volume });
   }
 
   async setMuted(muted: boolean): Promise<void> {
     this.#muted = muted;
-    await this.#applyVolume();
+    this.#volumeDirty = true;
+    this.#volumeRetries = 0;
+    await this.#applyVolumeOrRetry();
     this.#setState({ muted });
   }
 
-  async #applyVolume(): Promise<void> {
-    await this.#exec(`(() => {
+  #clearVolumeRetry(): void {
+    if (this.#volumeRetryTimer) {
+      clearTimeout(this.#volumeRetryTimer);
+      this.#volumeRetryTimer = null;
+    }
+  }
+
+  async #applyVolumeOrRetry(): Promise<void> {
+    this.#clearVolumeRetry();
+    const ok = await this.#applyVolume();
+    if (ok || this.#destroyed || !this.#pageReady) return;
+    if (this.#volumeRetries >= VOLUME_MAX_RETRIES) return;
+    this.#volumeRetries++;
+    this.#volumeRetryTimer = setTimeout(() => {
+      this.#volumeRetryTimer = null;
+      void this.#applyVolumeOrRetry();
+    }, VOLUME_RETRY_MS);
+  }
+
+  async #applyVolume(): Promise<boolean> {
+    const volume = this.#volume;
+    const muted = this.#muted;
+    const ok = await this.#exec<boolean>(`(() => {
       const p = document.getElementById('movie_player');
-      if (!p) return;
-      p.setVolume?.(${this.#volume});
-      ${this.#muted ? 'p.mute?.()' : 'p.unMute?.()'};
+      if (!p || typeof p.setVolume !== 'function') return false;
+      p.setVolume(${volume});
+      ${muted ? 'p.mute?.()' : 'p.unMute?.()'};
+      return true;
     })()`);
+    if (ok && volume === this.#volume && muted === this.#muted) {
+      this.#volumeDirty = false;
+      return true;
+    }
+    this.#volumeDirty = true;
+    return Boolean(ok);
   }
 
   setVideoRect(rect: Rect | null): void {
     this.#videoRect = rect;
-    const view = this.#ensureView();
-    if (rect && rect.width > 40 && rect.height > 40) {
+    this.#ensureView();
+    this.#layoutView();
+    // El CSS se pone al cargar la página (dom-ready): mover el vídeo no lo vuelve a inyectar.
+    if (!this.#cssKey) void this.#applyVideoCss();
+  }
+
+  /** Sin imagen (grabación solo de audio) la vista taparía la carátula con un cuadro negro. */
+  #layoutView(): void {
+    const view = this.#view;
+    const rect = this.#videoRect;
+    if (!view || view.webContents.isDestroyed()) return;
+    if (rect && rect.width > 40 && rect.height > 40 && this.#state.hasVideo !== false) {
       view.setBounds({
         x: Math.round(rect.x),
         y: Math.round(rect.y),
@@ -368,7 +528,6 @@ export class PlayerController {
     } else {
       view.setVisible(false);
     }
-    void this.#applyVideoCss();
   }
 
   async #applyVideoCss(): Promise<void> {
@@ -383,37 +542,75 @@ export class PlayerController {
   }
 
   #startPolling(): void {
-    if (this.#pollTimer) return;
-    this.#pollTimer = setInterval(() => void this.#poll(), POLL_MS);
+    if (this.#pollTimer || this.#polling || this.#destroyed) return;
+    this.#pollTimer = setTimeout(() => {
+      this.#pollTimer = null;
+      this.#runPoll();
+    }, POLL_MS);
+  }
+
+  #runPoll(): void {
+    this.#polling = true;
+    void this.#poll().finally(() => {
+      this.#polling = false;
+      if (!this.#pollAgain) return this.#startPolling();
+      this.#pollAgain = false;
+      this.#runPoll();
+    });
+  }
+
+  /** La página avisó de un cambio: se mira ya, sin esperar la siguiente vuelta. */
+  #pollNow(): void {
+    if (this.#destroyed || !this.#view) return;
+    if (this.#polling) {
+      this.#pollAgain = true;
+      return;
+    }
+    if (this.#pollTimer) clearTimeout(this.#pollTimer);
+    this.#pollTimer = null;
+    this.#runPoll();
   }
 
   async #poll(): Promise<void> {
-    if (!this.#expectedVideoId) return;
+    const request = this.#request;
+    const expectedAtStart = this.#expectedVideoId;
+    if (!expectedAtStart) return;
     const raw = await this.#exec<RawState>(STATE_SCRIPT);
+    if (request !== this.#request || this.#destroyed) return;
+    // Un anuncio que avanza no es una canción trabada: el reloj del vigilante empieza cuando acaba.
+    if (raw?.ad && raw.adTime !== this.#adTime) {
+      this.#adTime = raw.adTime ?? 0;
+      this.#loadRequestedAt = Date.now();
+    }
     // Sin reproductor, sin empezar (-1) o cargando sin avanzar del segundo 0 (3): puede estar trabada.
-    const neverStarted = raw?.ready && raw.videoId === this.#expectedVideoId && (raw.state === -1 || (raw.state === 3 && (raw.time ?? 0) < 1));
-    if (!raw || !raw.ready || neverStarted) await this.#watchdog();
+    const notStarted = !this.#seenExpectedPlaying && this.#wantPlaying && this.#settled === null;
+    const neverStarted = raw?.ready && raw.videoId === expectedAtStart && (raw.state === -1 || (raw.state === 3 && (raw.time ?? 0) < 1) || (notStarted && (raw.state === 2 || raw.state === 5)));
+    if (!raw || !raw.ready || neverStarted) {
+      await this.#watchdog();
+      if (request !== this.#request || this.#destroyed) return;
+      // Si el watchdog marcó error o abrió verificación, no pisar ese estado con «loading».
+      if (this.#stuckHandled) return;
+    }
     if (!raw || !raw.ready) return;
+    if (this.#volumeDirty) void this.#applyVolume();
 
     const now = Date.now();
     const inGrace = now - this.#loadRequestedAt < LOAD_GRACE_MS;
     const currentId = raw.videoId ?? null;
-
-    // YouTube Music intentó pasar a SU siguiente canción: tomamos el control y avanzamos en NUESTRA cola.
-    if (!raw.ad && currentId && this.#expectedVideoId && currentId !== this.#expectedVideoId && !inGrace) {
-      await this.#exec(`document.getElementById('movie_player')?.pauseVideo?.()`);
-      this.#signalEnded();
-      return;
+    const matchesExpected = Boolean(currentId && currentId === expectedAtStart);
+    if (!raw.ad && matchesExpected && raw.state === 1) {
+      this.#seenExpectedPlaying = true;
+      if (this.#next) void this.#prepareNext();
     }
 
     // YouTube ya respondió que este vídeo no se puede reproducir: no tiene sentido esperar.
-    const about = raw.playabilityId === this.#expectedVideoId;
-    if (about && !raw.ad && raw.playability && FATAL_PLAYABILITY[raw.playability] && raw.state !== 1) {
+    const about = raw.playabilityId === expectedAtStart;
+    if (about && !raw.ad && raw.playability && FATAL_PLAYABILITY[raw.playability] && !(matchesExpected && raw.state === 1)) {
       if (this.#state.status !== 'error') this.#setState({ status: 'error', error: playabilityError(raw), position: 0, duration: 0 });
       this.#stuckHandled = true;
       return;
     }
-    if (about && raw.playability === 'CONTENT_CHECK_REQUIRED' && raw.state !== 1) {
+    if (about && raw.playability === 'CONTENT_CHECK_REQUIRED' && !(matchesExpected && raw.state === 1)) {
       if (now - this.#loadRequestedAt > CONTENT_CHECK_MS && this.#state.status !== 'error') {
         this.#stuckHandled = true;
         this.#setState({ status: 'error', error: raw.reason || 'YouTube pide confirmar un aviso de contenido' });
@@ -421,30 +618,73 @@ export class PlayerController {
       return;
     }
 
+    // A veces la página ofrece un estado de reproducción pero aún no identifica el vídeo.
+    if (!raw.ad && !currentId) {
+      if (!this.#seenExpectedPlaying) await this.#watchdog();
+      return;
+    }
+
+    // YouTube Music mostró un vídeo distinto al esperado.
+    if (!raw.ad && currentId && currentId !== expectedAtStart) {
+      // Solo tratamos el cambio como fin de pista si la esperada llegó a sonar.
+      if (!inGrace && this.#seenExpectedPlaying) {
+        await this.#exec(`document.getElementById('movie_player')?.pauseVideo?.()`);
+        if (request !== this.#request || this.#destroyed) return;
+        this.#signalEnded();
+        return;
+      }
+      // Nunca atribuimos la posición ni el estado del vídeo anterior durante la transición.
+      if (!inGrace) await this.#watchdog();
+      return;
+    }
+
+    // A mitad de canción, sobre todo al saltar, YouTube puede quedarse cargando para siempre.
+    // Antes del segundo 1 es un arranque trabado y lo ve el vigilante.
+    const stalled = raw.state === 3 && !raw.ad && matchesExpected && this.#wantPlaying && (raw.time ?? 0) >= 1;
+    // Con una conexión lenta siguen llegando datos: eso es esperar, no estar trabada.
+    const arriving = (raw.loaded ?? 0) > this.#loaded;
+    this.#loaded = raw.loaded ?? 0;
+    this.#stalledSince = !stalled ? 0 : arriving ? now : this.#stalledSince || now;
+    const stalledFor = stalled ? now - this.#stalledSince : 0;
+    if (stalledFor >= STUCK_MS && (this.#seenExpectedPlaying || !this.#reloaded)) return this.#reload(raw.time ?? 0);
+    if (stalledFor >= GIVE_UP_MS) {
+      this.#stuckHandled = true;
+      this.#setState({ status: 'error', error: 'se quedó cargando' });
+      return;
+    }
+
     let status = statusFromYt(raw.state);
     if (raw.error && !raw.ad && status !== 'playing') status = 'error';
 
     // Autoplay bloqueado o pausa pedida antes de cargar: aplicamos la intención del usuario.
-    if (!raw.ad && currentId === this.#expectedVideoId) {
-      if (this.#wantPlaying && (raw.state === 5 || raw.state === -1) && !inGrace) {
+    // Pero si la página ya había obedecido y cambia (clic en el vídeo, tecla multimedia), manda el cambio.
+    if (!raw.ad && matchesExpected) {
+      if (raw.state === 1) {
+        if (this.#settled === 'paused') this.#wantPlaying = true;
+        if (this.#wantPlaying) this.#settled = 'playing';
+        else void this.pause();
+      } else if (raw.state === 2 || raw.state === 5) {
+        if (this.#settled === 'playing') this.#wantPlaying = false;
+        if (!this.#wantPlaying) this.#settled = 'paused';
+        else if (!this.#seenExpectedPlaying && !inGrace) void this.play();
+      } else if (raw.state === -1 && this.#wantPlaying && !inGrace) {
         void this.play();
-      } else if (!this.#wantPlaying && raw.state === 1) {
-        void this.pause();
       }
     }
 
     this.#setState({
-      videoId: this.#expectedVideoId,
+      videoId: expectedAtStart,
       status,
-      position: raw.ad ? 0 : raw.time ?? 0,
-      duration: raw.ad ? 0 : raw.duration ?? 0,
+      position: raw.ad || !matchesExpected ? 0 : raw.time ?? 0,
+      duration: raw.ad || !matchesExpected ? 0 : raw.duration ?? 0,
       volume: this.#volume,
       muted: this.#muted,
       isAd: Boolean(raw.ad),
+      hasVideo: raw.ad ? true : matchesExpected ? raw.picture ?? this.#state.hasVideo : undefined,
       error: status === 'error' ? raw.error ?? 'No se pudo reproducir este vídeo.' : undefined,
     });
 
-    if (status === 'ended' && !raw.ad) this.#signalEnded();
+    if (status === 'ended' && !raw.ad && matchesExpected && this.#seenExpectedPlaying) this.#signalEnded();
   }
 
   /**
@@ -470,16 +710,24 @@ export class PlayerController {
       this.#openVerification(url);
       return;
     }
-    if (waited >= RELOAD_MS && !this.#reloaded && this.#expectedVideoId) {
-      this.#reloaded = true;
-      const start = Math.floor(this.#state.position || 0);
-      await view.webContents.loadURL(`${MUSIC_ORIGIN}/watch?v=${encodeURIComponent(this.#expectedVideoId)}${start ? `&t=${start}s` : ''}`).catch(() => undefined);
-      return;
-    }
+    if (waited >= RELOAD_MS && !this.#reloaded && this.#expectedVideoId) return this.#reload(this.#state.position);
     if (waited >= GIVE_UP_MS) {
       this.#stuckHandled = true;
-      this.#setState({ status: 'error', error: 'no empezó a sonar en 20 segundos' });
+      this.#setState({ status: 'error', error: `no empezó a sonar en ${Math.round(GIVE_UP_MS / 1000)} segundos` });
     }
+  }
+
+  /** Recarga la página entera en ese punto: destraba lo que cambiar de vídeo en caliente no. */
+  async #reload(seconds: number): Promise<void> {
+    const view = this.#view;
+    if (!view || !this.#expectedVideoId) return;
+    this.#reloaded = true;
+    this.#stalledSince = 0;
+    this.#loadRequestedAt = Date.now();
+    this.#seenExpectedPlaying = false;
+    this.#settled = null;
+    const start = Math.floor(seconds || 0);
+    await view.webContents.loadURL(`${MUSIC_ORIGIN}/watch?v=${encodeURIComponent(this.#expectedVideoId)}${start ? `&t=${start}s` : ''}`).catch(() => undefined);
   }
 
   /** Muestra la página que pide YouTube; al resolverla, la misma canción vuelve a cargar. */
@@ -507,7 +755,8 @@ export class PlayerController {
     let solved = false;
     const onNavigate = (_e: unknown, next: string) => {
       try {
-        if (/(^|\.)youtube\.com$/.test(new URL(next).host) && !solved) {
+        // consent.youtube.com es la propia verificación: solo cuenta volver a YouTube de verdad.
+        if (/^((www|music|m)\.)?youtube\.com$/.test(new URL(next).host) && !solved) {
           solved = true;
           setTimeout(() => !win.isDestroyed() && win.close(), 600);
         }
@@ -519,7 +768,8 @@ export class PlayerController {
     win.on('closed', () => {
       this.#verifyWindow = null;
       const videoId = this.#expectedVideoId;
-      if (solved && videoId) {
+      if (this.#destroyed || !videoId || !this.#state.verifying) return;
+      if (solved) {
         void this.load(videoId, { autoplay: this.#wantPlaying, start: Math.floor(this.#state.position || 0) });
       } else {
         this.#setState({ status: 'error', verifying: false, error: 'YouTube pidió una verificación y la ventana se cerró sin completarla.' });
@@ -545,8 +795,11 @@ export class PlayerController {
       next.muted !== this.#state.muted ||
       next.isAd !== this.#state.isAd ||
       next.error !== this.#state.error ||
-      next.verifying !== this.#state.verifying;
+      next.verifying !== this.#state.verifying ||
+      next.hasVideo !== this.#state.hasVideo;
+    const picture = next.hasVideo !== this.#state.hasVideo;
     this.#state = next;
+    if (picture) this.#layoutView();
     if (changed) this.emitState(next);
   }
 
@@ -555,8 +808,11 @@ export class PlayerController {
   }
 
   destroy(): void {
+    this.#destroyed = true;
+    ++this.#request;
+    this.#clearVolumeRetry();
     if (this.#verifyWindow && !this.#verifyWindow.isDestroyed()) this.#verifyWindow.close();
-    if (this.#pollTimer) clearInterval(this.#pollTimer);
+    if (this.#pollTimer) clearTimeout(this.#pollTimer);
     this.#pollTimer = null;
     if (this.#view && !this.#view.webContents.isDestroyed()) {
       if (!this.window.isDestroyed()) this.window.contentView.removeChildView(this.#view);

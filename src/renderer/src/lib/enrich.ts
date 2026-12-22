@@ -1,68 +1,194 @@
-import type { Track } from '@shared/types';
-import { IDENTIFY_BATCH } from '@shared/musicbrainz';
+import type { ArtistIdentity, ArtistLookup, Track } from '@shared/types';
+import { IDENTIFY_BATCH, musicBrainzRetryAt } from '@shared/musicbrainz';
+import { plausibleTags } from '@shared/genreEra';
 import { bridge } from '@/platform/bridge';
 import { artistKey, useLibrary } from '@/stores/library';
-import { useExplore } from '@/stores/explore';
-import { chooseIdentity, describeArtist, identifyArtists, identityKey } from './identity';
+import { useExplore, type LateTrackUpdate } from '@/stores/explore';
+import { artistReferences, chooseIdentity, chooseTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
 /**
- * Ubica en el mapa a los artistas sin país conocido consultando MusicBrainz en segundo plano.
- * Va por lotes (diez artistas por consulta) y en el carril lento de la cola: nunca retrasa una
- * búsqueda. Lo aprendido queda en la caché de identidades que también usan las búsquedas.
+ * Una cola de fondo para artistas y créditos. Mientras MusicBrainz está ocupado se
+ * aceptan nuevos trabajos, pero un único temporizador despierta la cola al recuperarse.
  */
-const pending = new Map<string, string>();
+const pending = new Map<string, ArtistLookup>();
+const creditPending = new Map<string, Pick<Track, 'artist' | 'title'>>();
+const MAX_RETRIES = 4;
+/** Intentos de créditos por pista antes de dejarla (vuelve a probarse en otra exploración). */
+const MAX_CREDIT_TRIES = 3;
+const creditTries = new Map<string, number>();
 let running = false;
+let pausedUntil = 0;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function locateArtists(tracks: Track[], max = 30): void {
+function artistDetails(list?: ArtistIdentity[], track?: Track): LateTrackUpdate | undefined {
+  const chosen = track ? chooseTrackIdentity(list, track) : chooseIdentity(list);
+  if (!chosen || chosen.ambiguous) return;
+  const { identity } = chosen;
+  return {
+    countryCode: chosen.certain ? identity.countryCode : undefined,
+    city: identity.area,
+    places: identity.places,
+    about: describeArtist(identity),
+    ...(genresOf(identity).length ? { genreTags: plausibleTags(identity) } : {}),
+    countrySource: chosen.certain ? identitySource(identity) : undefined,
+    aboutSource: identitySource(identity),
+    aboutUrl: identityUrl(identity),
+  };
+}
+
+export function locateArtists(tracks: Track[], max = 50): void {
   const cache = useLibrary.getState().artistCountry;
+  const explore = useExplore.getState();
+  const visible = new Set(explore.results.map((t) => t.id));
+  const references = artistReferences([...explore.results, ...tracks]);
+  const profiles = knownIdentities(explore.results.map((t) => t.artist), references);
+  const cachedUpdates: Record<string, LateTrackUpdate> = {};
   let added = 0;
   for (const t of tracks) {
-    if (t.countryCode || added >= max) continue;
     const key = artistKey(t.artist);
-    if (!key || key === 'desconocido' || key in cache || pending.has(key)) continue;
-    pending.set(key, (t.artist.split(',')[0] ?? t.artist).trim());
-    added++;
+    const lookup = identityKey(t.artist);
+    if (!key || key === 'desconocido' || !lookup) continue;
+    // Antes se guardaba '' para siempre, incluso tras una búsqueda incompleta.
+    const known = t.countryCode && !t.countryUnchecked ? t.countryCode : Object.hasOwn(cache, key) && cache[key];
+    if (known) {
+      // Una lista guardada puede tener el país sin la ficha que llegó en segundo plano.
+      if (!visible.has(t.id)) continue;
+      const details = artistDetails(profiles.get(lookup), t);
+      cachedUpdates[t.id] = details?.countryCode === known ? details : { countryCode: known };
+    } else if (added < max && !pending.has(key)) {
+      pending.set(key, references.get(lookup) ?? { name: t.artist });
+      added++;
+    }
+  }
+  if (Object.keys(cachedUpdates).length) explore.applyLateFilter(cachedUpdates);
+  if (added && bridge.wikidata && retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    pausedUntil = 0;
+  }
+  enrichCredits(tracks);
+}
+
+/** Un reintento manual despierta la cola aunque se haya quedado esperando a otro trabajo. */
+export function retryArtistVerification(tracks: Track[]): void {
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = undefined;
+  pausedUntil = 0;
+  // El cliente comprueba el plazo de MusicBrainz antes de hacer una petición de red.
+  locateArtists(tracks.filter((t) => t.countryUnchecked));
+}
+
+/** Se comprueban primero los países y luego los créditos de las pistas sin instrumentos. */
+export function enrichCredits(tracks: Track[], max = 2): void {
+  if (bridge.musicbrainz?.credits) {
+    let added = 0;
+    for (const t of tracks) {
+      if (added >= max) break;
+      if (t.instrumentsSource === 'verified' || t.instruments?.length || creditPending.has(t.id)) continue;
+      creditPending.set(t.id, { artist: t.artist, title: t.title });
+      added++;
+    }
   }
   void drain();
 }
 
-async function drain(): Promise<void> {
-  if (running) return;
+async function checkArtists(): Promise<void> {
+  // La selección visible va antes que una importación de toda la biblioteca.
+  const visible = new Set(useExplore.getState().results.map((t) => artistKey(t.artist)));
+  const batch = [...pending].sort(([a], [b]) => Number(visible.has(b)) - Number(visible.has(a))).slice(0, IDENTIFY_BATCH);
+  let failure: unknown;
+  const onError = (error: unknown) => { failure = error; };
+  const references = new Map(batch.map(([, lookup]) => [identityKey(lookup.name), lookup]));
+  const found = await identifyArtists(bridge, batch.map(([, lookup]) => lookup.name), { background: true, onError, references });
+  const ready = new Map<string, ArtistIdentity[]>();
+  const cities = new Map<string, ArtistIdentity[]>();
+  for (const [key, lookup] of batch) {
+    const list = found.get(identityKey(lookup.name));
+    if (!list) continue;
+    if (list.some((a) => a.areaId && !a.countryCode)) cities.set(key, list);
+    else ready.set(key, list);
+  }
+  // No demorar fichas ya verificadas mientras se resuelven ciudades de otros artistas.
+  publishArtists(ready, Boolean(failure));
+  if (!failure && cities.size) {
+    await resolveAreaCountries(bridge, [...cities.values()], { max: IDENTIFY_BATCH, onError });
+    publishArtists(cities, Boolean(failure));
+  }
+  if (failure) throw failure;
+  // La identificación por alias pudo fallar después de resolver parte del lote.
+  if (ready.size + cities.size < batch.length) throw new Error('Los catálogos devolvieron un lote incompleto.');
+}
+
+function publishArtists(lists: Map<string, ArtistIdentity[]>, retry = false): void {
+  const codes: Record<string, string> = {};
+  const patches = new Map<string, { list: ArtistIdentity[]; reference?: ArtistLookup }>();
+  for (const [key, list] of lists) {
+    const info = artistDetails(list);
+    const reference = pending.get(key);
+    // Si el catálogo alternativo solo aportó género, conservar la comprobación del país pendiente.
+    if (!retry || info?.countryCode) pending.delete(key);
+    if (info?.countryCode && !list.some((a) => a.source === 'wikidata' && (reference?.youtubeId || a.youtubeIds?.length))) codes[key] = info.countryCode;
+    if (list.length) patches.set(key, { list, reference });
+  }
+  if (!patches.size) return;
+  if (Object.keys(codes).length) useLibrary.getState().setArtistCountries(codes);
+  const explore = useExplore.getState();
+  const updates: Record<string, LateTrackUpdate> = {};
+  for (const t of explore.results) {
+    if (t.countryCode && !t.countryUnchecked) continue;
+    const entry = patches.get(artistKey(t.artist));
+    if (!entry) continue;
+    if (entry.reference?.youtubeId && t.artistId && entry.reference.youtubeId !== t.artistId && entry.list.some((a) => a.source === 'wikidata')) continue;
+    const info = artistDetails(entry.list, t);
+    if (info) updates[t.id] = info;
+  }
+  if (Object.keys(updates).length) explore.applyLateFilter(updates);
+}
+
+async function checkCredits(): Promise<void> {
+  const [id, item] = creditPending.entries().next().value!;
+  let instruments: string[];
+  try {
+    instruments = await bridge.musicbrainz.credits!(item.artist, item.title);
+  } catch (error) {
+    // Al final de la cola: una pista que siempre falla no puede frenar a las demás.
+    creditPending.delete(id);
+    const tries = (creditTries.get(id) ?? 0) + 1;
+    if (tries < MAX_CREDIT_TRIES) {
+      creditTries.set(id, tries);
+      creditPending.set(id, item);
+    } else creditTries.delete(id);
+    throw error;
+  }
+  creditPending.delete(id);
+  creditTries.delete(id);
+  if (instruments.length) useExplore.getState().patchTrack(id, { instruments, instrumentsSource: 'verified' });
+}
+
+async function drain(retries = 0): Promise<void> {
+  if (running || retryTimer) return;
   running = true;
   try {
-    while (pending.size) {
-      const batch = [...pending].slice(0, IDENTIFY_BATCH);
-      for (const [key] of batch) pending.delete(key);
-      const found = await identifyArtists(bridge, batch.map(([, name]) => name), { background: true });
-      const codes: Record<string, string> = {};
-      const patches = new Map<string, { countryCode?: string; city?: string; about?: string }>();
-      for (const [key, name] of batch) {
-        const list = found.get(identityKey(name));
-        // null = MusicBrainz ocupado o sin red: se reintentará en otra exploración.
-        if (list === null || list === undefined) continue;
-        const chosen = chooseIdentity(list);
-        const code = chosen?.certain ? (chosen.identity.countryCode ?? '') : '';
-        codes[key] = code;
-        if (chosen && !chosen.ambiguous) {
-          patches.set(key, {
-            countryCode: code || undefined,
-            city: chosen.identity.area,
-            about: describeArtist(chosen.identity),
-          });
-        }
+    while (pending.size || creditPending.size) {
+      const wait = pausedUntil - Date.now();
+      if (wait > 0) {
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          void drain(retries);
+        }, wait);
+        return;
       }
-      useLibrary.getState().setArtistCountries(codes);
-      if (patches.size) {
-        const explore = useExplore.getState();
-        for (const t of explore.results) {
-          const info = patches.get(artistKey(t.artist));
-          if (!info) continue;
-          const next: Partial<Track> = {};
-          if (!t.countryCode && info.countryCode) next.countryCode = info.countryCode;
-          if (!t.city && info.city) next.city = info.city;
-          if (info.about && info.about !== t.about) next.about = info.about;
-          if (Object.keys(next).length) explore.patchTrack(t.id, next);
-        }
+      try {
+        if (pending.size) await checkArtists();
+        else await checkCredits();
+        retries = 0;
+        pausedUntil = 0;
+      } catch (error) {
+        // Si llegó solo parte del lote, la pausa se consulta en el cliente.
+        const retryAt = musicBrainzRetryAt(error) ?? (await bridge.musicbrainz.status?.().catch(() => undefined))?.retryAt;
+        pausedUntil = retryAt && retryAt > Date.now() ? retryAt : Date.now() + 3000 * 2 ** retries;
+        // Tras una caída prolongada se conserva la cola para la próxima exploración.
+        if (++retries > MAX_RETRIES) return;
       }
     }
   } finally {

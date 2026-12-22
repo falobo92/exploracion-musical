@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CircleAlert, CircleCheck, Copy, Download, Info, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CircleAlert, CircleCheck, Copy, Download, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { resolveOnYouTube } from '@/lib/discovery';
-import { downloadText, exportTracks, type ExportFormat } from '@/lib/export';
+import { downloadText, exportTracks, type ExportFormat, type ExportSearch } from '@/lib/export';
 import { cx } from '@/lib/cx';
+import { choiceKeys } from '@/lib/choiceKeys';
+import { plural } from '@/lib/format';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
-import { useAccounts } from '@/stores/accounts';
+import { limitedLabel, useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
@@ -15,20 +17,21 @@ import { Button, Modal, Spinner } from './ui';
 
 export function Toasts({ mobile }: { mobile: boolean }) {
   const toasts = useUi((s) => s.toasts);
+  // En el teléfono no tapa las pestañas ni el botón de cerrar del panel.
+  const below = useUi((s) => s.panel !== null);
   return (
     <div
-      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? 'inset-x-3 top-3' : 'bottom-[92px] left-1/2 w-[400px] -translate-x-1/2')}
+      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? cx('inset-x-3', below ? 'top-16' : 'top-3') : 'bottom-[116px] left-1/2 w-[400px] -translate-x-1/2')}
       aria-live="polite"
     >
       {toasts.map((t) => (
-        <div key={t.id} className="pointer-events-auto flex animate-rise items-center gap-3 rounded-xl bg-ink px-4 py-3 text-paper shadow-card">
-          <span className="shrink-0">
+        <div key={t.id} className="pointer-events-auto flex animate-rise items-center gap-3 rounded-lg bg-ink px-4 py-2.5 text-paper shadow-card">
+          {t.tone !== 'info' && <span className="shrink-0">
             {t.tone === 'loading' && <Spinner size={15} className="text-paper" />}
-            {t.tone === 'success' && <CircleCheck size={16} className="text-[#8fd19e]" />}
-            {t.tone === 'error' && <CircleAlert size={16} className="text-[#ff9b8f]" />}
-            {t.tone === 'info' && <Info size={16} className="opacity-70" />}
-          </span>
-          <p className="flex-1 text-[13px] leading-snug">{t.message}</p>
+            {t.tone === 'success' && <CircleCheck size={16} className="text-[color-mix(in_oklab,var(--ok)_55%,var(--paper))]" />}
+            {t.tone === 'error' && <CircleAlert size={16} className="text-[color-mix(in_oklab,var(--danger)_55%,var(--paper))]" />}
+          </span>}
+          <p className="flex-1 text-[14px] leading-snug">{t.message}</p>
           {t.action && (
             <button
               type="button"
@@ -36,12 +39,12 @@ export function Toasts({ mobile }: { mobile: boolean }) {
                 t.action!.run();
                 useUi.getState().dismissToast(t.id);
               }}
-              className="shrink-0 text-[13px] font-medium underline-offset-4 hover:underline"
+              className="min-h-8 shrink-0 text-[14px] font-semibold underline underline-offset-4"
             >
               {t.action.label}
             </button>
           )}
-          <button type="button" aria-label="Cerrar aviso" onClick={() => useUi.getState().dismissToast(t.id)} className="shrink-0 opacity-60 hover:opacity-100">
+          <button type="button" aria-label="Cerrar aviso" onClick={() => useUi.getState().dismissToast(t.id)} className="-mr-2 grid size-8 shrink-0 place-items-center rounded-lg opacity-70 hover:opacity-100 focus-visible:outline-paper">
             <X size={14} />
           </button>
         </div>
@@ -77,7 +80,7 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
   const close = useUi((s) => s.closeDialog);
 
   const options: Array<{ id: Destination; title: string; text: string; disabled?: string }> = [
-    { id: 'local', title: 'En Atlas Sónico', text: 'Queda en este equipo, en Biblioteca → Guardadas.' },
+    { id: 'local', title: 'En Atlas Sónico', text: 'Queda en este equipo, en la sección Guardadas de Biblioteca.' },
     {
       id: 'youtube',
       title: 'Lista privada en YouTube Music',
@@ -95,16 +98,32 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
   const save = async () => {
     const ui = useUi.getState();
     const listName = name.trim() || 'Atlas Sónico';
-    const description = `Creada con Atlas Sónico · ${new Date().toLocaleDateString('es-CL')}`;
+    const description = `Creada con Atlas Sónico, ${new Date().toLocaleDateString('es-CL')}`;
     if (dest === 'local') {
       useLibrary.getState().saveExploration(listName, useExplore.getState().criteria, tracks);
-      ui.toast(`«${listName}» guardada en tu biblioteca`, 'success', { action: { label: 'Ver', run: () => ui.setView('library') } });
+      ui.toast(`«${listName}» guardada en tu biblioteca`, 'success', { action: { label: 'Ver', run: () => {
+        ui.setLibraryTab('saved');
+        ui.setView('library');
+      } } });
       close();
       return;
     }
     setBusy(true);
     close();
     const toastId = ui.toast(`Creando «${listName}»…`, 'loading');
+    // La exportación a Spotify puede tardar (busca cada canción y espera si Spotify pide pausa):
+    // el avance llega por el estado de la cuenta y se muestra en el mismo aviso.
+    const stopWatching =
+      dest === 'spotify'
+        ? useAccounts.subscribe((state) => {
+            const sp = state.accounts.spotify;
+            if (sp.exportProgress) {
+              const { done, total } = sp.exportProgress;
+              const wait = sp.issue === 'limited' && (sp.retryAt ?? 0) > Date.now() ? `, ${limitedLabel(sp.retryAt)}; seguiré sola` : '';
+              ui.updateToast(toastId, `Creando «${listName}» en Spotify (${done}/${total})${wait}…`, 'loading');
+            }
+          })
+        : null;
     try {
       const result =
         dest === 'youtube'
@@ -114,7 +133,9 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
               await ensureVideoIds(tracks, (n) => ui.updateToast(toastId, `Preparando canciones (${n}/${tracks.length})…`, 'loading')),
             )
           : await bridge.spotify.createPlaylist(listName, description, tracks);
-      ui.updateToast(toastId, `Lista creada: ${result.added} de ${tracks.length} canciones`, 'success', 8000);
+      if (result.partial) {
+        ui.updateToast(toastId, `Lista creada a medias: ${result.added} de ${plural(tracks.length, 'canción', 'canciones')}. ${result.failure ?? ''}`.trim(), 'error', 12_000);
+      } else ui.updateToast(toastId, `Lista creada: ${result.added} de ${plural(tracks.length, 'canción', 'canciones')}`, 'success', 8000);
       ui.toast(dest === 'youtube' ? 'Abrir en YouTube Music' : 'Abrir en Spotify', 'info', {
         duration: 9000,
         action: { label: 'Abrir', run: () => void bridge.system.openExternal(result.url) },
@@ -122,6 +143,7 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
     } catch (error) {
       ui.updateToast(toastId, errorMessage(error), 'error');
     } finally {
+      stopWatching?.();
       setBusy(false);
     }
   };
@@ -129,41 +151,42 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
   return (
     <div className="flex flex-col gap-4">
       <label className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-ink-2">Nombre</span>
+        <span className="kicker">Nombre</span>
         <input
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && void save()}
-          className="h-10 rounded-lg border border-line-2 bg-surface px-3 text-[14px] text-ink outline-none focus:border-accent"
+          className="h-10 rounded-lg border border-line-2 bg-surface px-3 text-[16px] text-ink outline-none focus:border-ink"
         />
       </label>
-      <div className="flex flex-col gap-2" role="radiogroup" aria-label="Dónde guardar">
+      <div className="flex flex-col gap-2" role="radiogroup" onKeyDown={choiceKeys} aria-label="Dónde guardar">
         {options.map((o) => (
           <button
             key={o.id}
             type="button"
             role="radio"
             aria-checked={dest === o.id}
+            tabIndex={dest === o.id ? 0 : -1}
             disabled={Boolean(o.disabled)}
             onClick={() => setDest(o.id)}
             className={cx(
-              'flex items-start gap-3 rounded-xl border p-3 text-left transition-colors disabled:opacity-45',
-              dest === o.id ? 'border-accent bg-accent/[0.04]' : 'border-line hover:border-line-2',
+              'flex items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:opacity-45',
+              dest === o.id ? 'border-ink bg-sunken' : 'border-line hover:border-line-2',
             )}
           >
-            <span className={cx('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', dest === o.id ? 'border-accent' : 'border-line-2')}>
-              {dest === o.id && <span className="size-2 rounded-full bg-accent" />}
+            <span className={cx('mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border', dest === o.id ? 'border-ink' : 'border-line-2')}>
+              {dest === o.id && <span className="size-2 rounded-full bg-ink" />}
             </span>
             <span>
-              <span className="block text-[13.5px] font-medium text-ink">{o.title}</span>
-              <span className="block text-[12.5px] text-ink-3">{o.disabled ?? o.text}</span>
+              <span className={cx('block text-[14.5px] text-ink', dest === o.id ? 'font-semibold' : 'font-medium')}>{o.title}</span>
+              <span className={cx('block text-[13px]', dest === o.id ? 'text-ink-2' : 'text-ink-3')}>{o.disabled ?? o.text}</span>
             </span>
           </button>
         ))}
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[12.5px] text-ink-3">{tracks.length} canciones</span>
+        <span className="num text-[13px] text-ink-3">{plural(tracks.length, 'canción', 'canciones')}</span>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={close}>
             Cancelar
@@ -182,32 +205,33 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
 const FORMATS: Array<{ id: ExportFormat; label: string; hint: string }> = [
   { id: 'txt', label: 'Texto', hint: 'Para compartir o pegar en notas' },
   { id: 'csv', label: 'CSV', hint: 'Para hojas de cálculo' },
-  { id: 'json', label: 'JSON', hint: 'Datos completos' },
+  { id: 'json', label: 'JSON', hint: 'Datos completos: la búsqueda y qué está comprobado de cada canción' },
   { id: 'm3u', label: 'M3U', hint: 'Lista con enlaces' },
 ];
 
-function ExportDialog({ title, tracks }: { title: string; tracks: Track[] }) {
+function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[]; search?: ExportSearch }) {
   const [format, setFormat] = useState<ExportFormat>('txt');
   const cache = useLibrary((s) => s.artistCountry);
-  const text = useMemo(() => exportTracks(tracks, title, format, (t) => countryOfTrack(t, cache)), [tracks, title, format, cache]);
+  const text = useMemo(() => exportTracks(tracks, title, format, (t) => countryOfTrack(t, cache), search), [tracks, title, format, cache, search]);
   const filename = `${title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'atlas-sonico'}.${format}`;
   const close = useUi((s) => s.closeDialog);
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-4 gap-0.5 rounded-full bg-sunken p-0.5">
+      <div role="group" aria-label="Formato" className="flex gap-6 border-b border-line">
         {FORMATS.map((f) => (
           <button
             key={f.id}
             type="button"
             title={f.hint}
+            aria-pressed={format === f.id}
             onClick={() => setFormat(f.id)}
-            className={cx('h-7 rounded-full text-[12.5px]', format === f.id ? 'bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]' : 'text-ink-3 hover:text-ink')}
+            className={cx('-mb-px h-9 min-w-8 border-b-2 text-[14px]', format === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
           >
             {f.label}
           </button>
         ))}
       </div>
-      <pre className="max-h-[260px] select-text overflow-auto rounded-xl border border-line bg-paper p-3 font-mono text-[11px] leading-relaxed text-ink-2">
+      <pre className="max-h-[260px] select-text overflow-auto rounded-lg border border-line bg-paper p-3 font-mono text-[12px] leading-relaxed text-ink-2">
         {text.split('\n').slice(0, 40).join('\n')}
         {text.split('\n').length > 40 ? '\n…' : ''}
       </pre>
@@ -248,17 +272,7 @@ export function DialogHost() {
       title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : 'Exportar lista') : ''}
     >
       {dialog?.type === 'save' && <SaveDialog title={dialog.title} tracks={dialog.tracks} />}
-      {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} />}
+      {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} search={dialog.search} />}
     </Modal>
   );
-}
-
-/** Pequeño atajo para el modo navegador: avisa una vez que es una demo reducida. */
-export function useWebNotice() {
-  useEffect(() => {
-    // Una sola vez por dispositivo.
-    if (isDesktop || localStorage.getItem('atlas.webNotice.v2')) return;
-    localStorage.setItem('atlas.webNotice.v2', '1');
-    useUi.getState().toast('Versión web: busca en YouTube Music y recuerda tus búsquedas para responder al instante. Tus «Me gusta» y listas se leen desde la app de escritorio.', 'info', { duration: 9000 });
-  }, []);
 }

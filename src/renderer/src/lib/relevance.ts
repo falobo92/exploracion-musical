@@ -1,26 +1,63 @@
 import type { ArtistIdentity, Track } from '@shared/types';
 import { emergingYears, inYears, searchIntent, type Years } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
+import { sameArtist } from '@shared/trackMatch';
+import { plausibleTags } from '@shared/genreEra';
 import type { Interpretation } from './interpret';
+import type { ScenePlan } from './sceneIntent';
 import { genresOf } from './identity';
 
-/** Una etiqueta de subgénero como «indie rock» también acredita «rock». */
-function matchesGenre(tags: string[], genres: string[]): boolean {
-  const words = (s: string) => ' ' + normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
-  return genres.some((genre) => tags.some((tag) =>
-    words(tag).includes(words(genre)) ||
-    (genre === 'rock' && /\b(post[- ]?punk|shoegaze|grunge|rockabilly|emo)\b/i.test(tag)),
-  ));
+const words = (s: string) => ' ' + normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+
+/**
+ * Una etiqueta de subgénero como «indie rock» también acredita «rock», pero «post-punk» no es
+ * punk ni «proto-metal» es metal. El rock es la excepción: es el tronco de todos ellos.
+ */
+export function tagMatches(tag: string, genre: string): boolean {
+  const text = words(tag);
+  const wanted = words(genre);
+  if (wanted === ' rock ') return text.includes(wanted) || /\b(post ?punk|shoegaze|grunge|rockabilly|emo|alt rock)\b/.test(text);
+  return text.includes(wanted) && !/ (?:post|proto|pre|anti) $/.test(text.slice(0, text.indexOf(wanted) + 1));
+}
+export function matchesGenre(tags: string[], genres: string[]): boolean {
+  return genres.some((genre) => tags.some((tag) => tagMatches(tag, genre)));
+}
+
+/**
+ * Cuánto define ese género al artista (0 a 1). Las etiquetas llegan de más a menos votadas: «hip hop»
+ * en primer lugar no vale lo mismo que en quinto, detrás de «j-pop», «dance-pop» y «k-pop».
+ */
+export function genreStrength(tags: string[], genres: string[]): number {
+  if (!genres.length || !tags.length) return 0;
+  const hits = tags.map((tag, i) => (genres.some((g) => tagMatches(tag, g)) ? Math.max(0.3, 1 - i * 0.18) : 0));
+  return Math.max(...hits) * (0.65 + 0.35 * (hits.filter(Boolean).length / tags.length));
+}
+
+/** Igual, pero de «cumbia psicodélica» vale más quien hace las dos cosas que quien solo hace cumbia. */
+export function genreFit(tags: string[], genres: string[]): number {
+  const covered = genres.filter((g) => tags.some((tag) => tagMatches(tag, g))).length;
+  return genreStrength(tags, genres) * (0.6 + (0.4 * covered) / Math.max(1, genres.length));
+}
+
+/** ¿Pudo grabar en el período? Exige pruebas: una fecha de inicio (o de nacimiento) anterior a su final. */
+export function activeDuring(artist: Pick<ArtistIdentity, 'type' | 'begin' | 'end'> | undefined, years: Years | undefined): boolean {
+  if (!years || !artist) return false;
+  const begin = Number(artist.begin?.slice(0, 4));
+  const end = Number(artist.end?.slice(0, 4));
+  if (!begin) return false;
+  // Una persona suele empezar a publicar pasados los quince años.
+  const start = (artist.type ?? '').toLowerCase() === 'person' ? begin + 15 : begin;
+  return start <= years.to && (!end || end >= years.from);
 }
 
 /** Mismas condiciones para la IA, las listas y los catálogos, incluidos los resultados parciales. */
-export function relevance(text: string, decade: string, interp: Interpretation | null) {
+export function relevance(text: string, decade: string, interp: Interpretation | null, scene?: ScenePlan | null) {
   const intent = interp?.intent ?? searchIntent(text);
-  const genres = interp?.genres ?? [];
+  const genres = scene?.genres ?? interp?.genres ?? [];
   const selected = Number(decade || interp?.decade);
   const decadeYears = selected ? { from: selected, to: selected + 9 } : undefined;
   const formation = intent.formed || ('formation' in intent && intent.formation);
-  const released = intent.released ?? (formation ? undefined : decadeYears);
+  const released = scene?.released ?? intent.released ?? (formation ? undefined : decadeYears);
   /**
    * Una década («de los 70», el filtro «Años 80») no es una fecha exacta: YouTube Music casi nunca
    * informa el año en sus resultados. Una pista sin año puede entrar si su artista estaba en
@@ -28,20 +65,11 @@ export function relevance(text: string, decade: string, interp: Interpretation |
    */
   const undatedOk = Boolean(released) && !intent.released;
   const recent = intent.emerging ? emergingYears(released ?? intent.formed) : undefined;
-  const formed = intent.formed ?? (formation ? decadeYears : undefined) ?? recent;
+  const formed = scene?.formed ?? intent.formed ?? (formation ? decadeYears : undefined) ?? recent;
   const focused = Boolean(formed || released);
   const needsIdentity = Boolean(formed || intent.bands || (focused && genres.length) || undatedOk);
   const fitsDate = (year?: string) => !released || inYears(year, released);
-  /** ¿Pudo grabar en el período? Exige pruebas: una fecha de inicio (o de nacimiento) anterior a su final. */
-  const activeIn = (artist: ArtistIdentity | undefined) => {
-    if (!released || !artist) return false;
-    const begin = Number(artist.begin?.slice(0, 4));
-    const end = Number(artist.end?.slice(0, 4));
-    if (!begin) return false;
-    // Una persona suele empezar a publicar pasados los quince años.
-    const start = (artist.type ?? '').toLowerCase() === 'person' ? begin + 15 : begin;
-    return start <= released.to && (!end || end >= released.from);
-  };
+  const activeIn = (artist: ArtistIdentity | undefined) => activeDuring(artist, released);
   const fitsArtist = (artist: ArtistIdentity | undefined, pick = false, debut?: string) => {
     const type = artist?.type?.toLowerCase();
     if (intent.bands && (type ? type !== 'group' : !pick)) return false;
@@ -50,8 +78,8 @@ export function relevance(text: string, decade: string, interp: Interpretation |
     if (formed && !inYears(began || debut, formed)) return false;
     if (released && began && Number(began.slice(0, 4)) > released.to) return false;
     if (released && artist?.end && Number(artist.end.slice(0, 4)) < released.from) return false;
-    if (genres.length && artist && !matchesGenre(artist.tags, genres) && genresOf(artist).length) return false;
-    if (focused && genres.length && !pick && !matchesGenre(artist?.tags ?? [], genres)) return false;
+    if (genres.length && artist && !matchesGenre(plausibleTags(artist), genres) && genresOf(artist).length) return false;
+    if (focused && genres.length && !pick && !matchesGenre(artist ? plausibleTags(artist) : [], genres)) return false;
     return true;
   };
 
@@ -66,4 +94,15 @@ export function releaseFits(track: Track, period?: Years, undatedOk = false): bo
   if (!period) return true;
   if (!track.year?.match(/^\d{4}/)) return undatedOk;
   return inYears(track.year, period) && !/\b(remaster(?:ed|izado)?|greatest hits|grandes exitos)\b/.test(normalize([track.title, track.album].join(' ')));
+}
+
+/**
+ * ¿La frase resultó ser el nombre de un artista? «Daft Punk» lleva un género dentro, pero lo que
+ * llega son sus canciones: la nota debe hablar del artista y no del punk.
+ */
+export function searchedArtist(text: string, tracks: Track[]): string | undefined {
+  const wanted = normalize(text);
+  if (!wanted) return undefined;
+  const own = tracks.filter((t) => sameArtist(text, t.artist.split(',')[0]) && normalize(t.artist.split(',')[0]) === wanted);
+  return own.length >= 3 && own.length * 2 > tracks.length ? own[0].artist.split(',')[0].trim() : undefined;
 }

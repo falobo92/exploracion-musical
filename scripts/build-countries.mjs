@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const countries = require('world-countries');
+const spanishNames = { IR: 'Irán', SZ: 'Esuatini' };
 
 function continentOf(c) {
   if (c.region === 'Africa') return 'AF';
@@ -20,7 +21,7 @@ const rows = countries
   .map((c) => [
     c.cca2,
     c.ccn3 || '',
-    c.translations?.spa?.common || c.name.common,
+    spanishNames[c.cca2] || c.translations?.spa?.common || c.name.common,
     c.name.common,
     c.flag || '',
     Math.round(c.latlng[0] * 10) / 10,

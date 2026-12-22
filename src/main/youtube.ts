@@ -2,7 +2,7 @@ import type { Session } from 'electron';
 import { Innertube, YTNodes } from 'youtubei.js';
 import { encodeBridgeError, type YtmSearchOptions } from '@shared/bridge';
 import type { AccountStatus, CreatedPlaylist, PlaylistSummary, Track } from '@shared/types';
-import { bestThumbnail, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions } from '@shared/ytCore';
+import { bestThumbnail, ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions } from '@shared/ytCore';
 import { cookieHeader, hasCookie } from './session';
 
 /**
@@ -180,6 +180,10 @@ export class YouTubeService {
 
   radio(videoId: string, limit = 25): Promise<Track[]> {
     return this.#read('radio', (yt) => ytRadio(yt, videoId, limit));
+  }
+
+  artistSongs(artistName: string, limit = 20, artistId?: string): Promise<Track[]> {
+    return this.#read('canciones del artista', (yt) => ytArtistSongs(yt, artistName, { limit, artistId }));
   }
 
   async suggestions(input: string): Promise<string[]> {

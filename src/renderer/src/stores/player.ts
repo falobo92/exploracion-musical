@@ -4,21 +4,29 @@ import { shuffle as shuffleList } from '@shared/text';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
 import { resolveOnYouTube } from '@/lib/discovery';
 import { trackUrl } from '@/lib/export';
+import { nowOf, phaseOf, upNext, type RepeatMode } from '@/lib/playback';
 import { useLibrary } from './library';
 import { useSettings } from './settings';
 import { useExplore } from './explore';
 import { useUi } from './ui';
 
-export type RepeatMode = 'off' | 'all' | 'one';
+export type { RepeatMode } from '@/lib/playback';
 
 interface PlayerStore {
+  /** La única lista: lo que ya sonó, lo que suena (`index`) y lo que viene, en el orden en que sonará. */
   queue: Track[];
   index: number;
+  /** Ids de lo que viene porque lo añadiste tú: suena antes que el resto y sobrevive al cambiar de lista. */
+  mine: string[];
+  /** De qué lista viene lo que suena. */
   label: string;
   shuffle: boolean;
   repeat: RepeatMode;
+  /** El reproductor, siempre sobre la canción elegida: lo que diga de otra se descarta. */
   state: PlayerState;
   resolving: boolean;
+  /** Si quieres que suene (manda sobre lo que el reproductor aún no obedece). */
+  wants: boolean;
   init(): () => void;
   current(): Track | null;
   playList(tracks: Track[], start?: number, label?: string): void;
@@ -27,6 +35,8 @@ interface PlayerStore {
   removeAt(index: number): void;
   move(from: number, to: number): void;
   clearUpcoming(): void;
+  /** Cambia lo que viene de la lista, sin cortar lo que suena ni tocar lo que añadiste. */
+  setUpcoming(tracks: Track[]): void;
   jumpTo(index: number): void;
   toggle(): void;
   next(auto?: boolean): Promise<void>;
@@ -47,9 +57,50 @@ let consecutiveErrors = 0;
 /** Ya se avisó de la verificación de YouTube en curso. */
 let verifyNotified = false;
 let loadToken = 0;
+let manualSelection = 0;
+/** Detecta una decisión explícita, aunque mantenga la misma canción en reproducción. */
+export const playerSelection = (): number => manualSelection;
+/** Lo último que el reproductor confirmó de esta canción: distingue lo que aún no obedece de lo que cambiaste fuera (en el vídeo o con el teclado). */
+let settled: 'playing' | 'paused' | null = null;
+/** Llegó un «terminó» antes de que esta canción sonara: suele ser de la anterior. */
+let earlyEnd = false;
 /** Pistas para las que ya se probó otra versión (id de pista → vídeos que fallaron). */
 const failedVersions = new Map<string, Set<string>>();
 let recoveredFor: string | null = null;
+/** Pistas cuya resolución en segundo plano (N+1) ya está en curso. */
+const prefetching = new Set<string>();
+
+/** Dónde se guarda lo que suena y la cola, para que recargar o reabrir la app no la deje muda ni en blanco. */
+export const PLAYER_KEY = 'atlas.player.v1';
+const MAX_SAVED = 300;
+/** Segundo en el que se quedó la canción restaurada. */
+let resumeAt = 0;
+
+type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number };
+
+function readSaved(): Saved | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PLAYER_KEY) ?? 'null') as Saved | null;
+    return saved && Array.isArray(saved.queue) && saved.queue[saved.index]?.id ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function save(s: PlayerStore): void {
+  try {
+    if (!s.queue.length) return localStorage.removeItem(PLAYER_KEY);
+    // De una cola enorme se guarda lo que rodea a la que suena.
+    const from = Math.max(0, Math.min(s.index - 50, s.queue.length - MAX_SAVED));
+    const at = Math.floor(s.state.position || resumeAt);
+    localStorage.setItem(PLAYER_KEY, JSON.stringify({ queue: s.queue.slice(from, from + MAX_SAVED), index: s.index - from, mine: s.mine, label: s.label, shuffle: s.shuffle, repeat: s.repeat, at } satisfies Saved));
+  } catch {
+    // Sin espacio o sin almacenamiento: la cola vive solo en esta sesión.
+  }
+}
+
+/** Al acabarse la lista, si sigue con la radio de YouTube Music. */
+export const radioFollows = () => isDesktop && useSettings.getState().continueWithRadio;
 
 /** Copia el videoId resuelto a todos los lugares donde vive la pista. */
 function propagate(id: string, patch: Partial<Track>) {
@@ -58,44 +109,143 @@ function propagate(id: string, patch: Partial<Track>) {
 }
 
 export const usePlayer = create<PlayerStore>((set, get) => {
-  async function loadCurrent(autoplay = true): Promise<void> {
+  function prefetchNext(): void {
+    const nextTrack = upNext(get(), false).track;
+    if (!nextTrack) return;
+    const prepare = (videoId: string) => void bridge.player.prepare?.(videoId).catch(() => undefined);
+    if (nextTrack.videoId) return prepare(nextTrack.videoId);
+    if (prefetching.has(nextTrack.id)) return;
+    prefetching.add(nextTrack.id);
+    void resolveOnYouTube(bridge, nextTrack.artist, nextTrack.title)
+      .then((found) => {
+        if (!found?.videoId) return;
+        // Una resolución en primer plano puede haber elegido otra versión entretanto.
+        const queued = get().queue.find((t) => t.id === nextTrack.id);
+        if (!queued || queued.videoId) return;
+        const patch: Partial<Track> = {
+          videoId: found.videoId,
+          kind: found.kind,
+          thumbnail: nextTrack.thumbnail ?? found.thumbnail,
+          durationSec: nextTrack.durationSec ?? found.durationSec,
+        };
+        set({ queue: get().queue.map((t) => (t.id === nextTrack.id && !t.videoId ? { ...t, ...patch } : t)) });
+        propagate(nextTrack.id, patch);
+        if (upNext(get(), false).track?.id === nextTrack.id) prepare(found.videoId);
+      })
+      .catch(() => undefined)
+      .finally(() => prefetching.delete(nextTrack.id));
+  }
+
+  async function loadCurrent(autoplay = true, options: { manual?: boolean; start?: number } = {}): Promise<void> {
     const token = ++loadToken;
+    resumeAt = 0;
     const track = get().current();
+    settled = null;
+    earlyEnd = false;
+    recoveredFor = null;
+    // Desde ya se habla de esta canción, no de la anterior (y una búsqueda que aún no vuelve ya no cuenta).
+    set({ resolving: false, wants: autoplay && Boolean(track), state: { ...get().state, videoId: track?.videoId ?? null, status: track ? 'loading' : 'idle', position: 0, duration: 0, isAd: false, error: undefined, verifying: undefined, hasVideo: undefined } });
     if (!track) {
       await bridge.player.stop();
       return;
     }
-    recordedFor = null;
+    if (options.manual) {
+      manualSelection++;
+      consecutiveErrors = 0;
+      failedVersions.delete(track.id);
+    }
+    if (!options.start) recordedFor = null;
     let videoId = track.videoId;
     if (!videoId) {
-      if (!isDesktop) {
-        useUi.getState().toast('Esta pista se abre en YouTube Music (modo navegador).', 'info');
-        void bridge.system.openExternal(trackUrl(track));
-        return;
-      }
       set({ resolving: true });
+      // Mientras se busca, la anterior no sigue sonando bajo el nombre de la nueva.
+      void bridge.player.pause();
       try {
         const found = await resolveOnYouTube(bridge, track.artist, track.title);
         if (token !== loadToken) return;
-        if (!found?.videoId) throw new Error(`No encontré “${track.title}” en YouTube Music.`);
+        if (!found?.videoId) {
+          if (!isDesktop) {
+            skipMissing(track, `No encontré “${track.title}” en YouTube Music.`);
+            return;
+          }
+          throw new Error(`No encontré “${track.title}” en YouTube Music.`);
+        }
         videoId = found.videoId;
         const patch: Partial<Track> = { videoId, kind: found.kind, thumbnail: track.thumbnail ?? found.thumbnail, durationSec: track.durationSec ?? found.durationSec };
         set({ queue: get().queue.map((t, i) => (i === get().index ? { ...t, ...patch } : t)) });
         propagate(track.id, patch);
       } catch (error) {
         if (token !== loadToken) return;
+        if (!isDesktop) {
+          skipMissing(track, `No pude buscar “${track.title}” en YouTube Music.`);
+          return;
+        }
         useUi.getState().toast(errorMessage(error), 'error');
         set({ resolving: false });
-        if (++consecutiveErrors < 5) void get().next(true);
+        if (get().wants && ++consecutiveErrors < 5) void advance(true, true);
+        else giveUp();
         return;
       } finally {
         if (token === loadToken) set({ resolving: false });
       }
     }
     document.title = `${track.title} · ${track.artist} — Atlas Sónico`;
-    await bridge.player.load(videoId, { autoplay, kind: track.kind }).catch((error) => {
-      useUi.getState().toast(errorMessage(error), 'error');
+    set({ state: { ...get().state, videoId } });
+    // Pudiste pausar mientras se buscaba.
+    try {
+      await bridge.player.load(videoId, { autoplay: get().wants, kind: get().current()?.kind, ...(options.start ? { start: options.start } : {}) });
+    } catch (error) {
+      if (token !== loadToken) return;
+      // El transporte también puede fallar antes de emitir un estado (p. ej. Electron al recargar).
+      if (recoveredFor !== `${track.id}:${videoId}`) {
+        const message = errorMessage(error);
+        set({ state: { ...get().state, status: 'error', error: message } });
+        recoveredFor = `${track.id}:${videoId}`;
+        void recover(get().current() ?? track, message);
+      }
+      return;
+    }
+    if (token === loadToken) prefetchNext();
+  }
+
+  /** Nada de esto suena: que se vea detenido, no «cargando» para siempre. */
+  function giveUp(): void {
+    set({ resolving: false, wants: false, state: { ...get().state, status: 'idle' } });
+    void bridge.player.stop().catch(() => undefined);
+  }
+
+  /** Pasa a esa posición. Lo que añadiste tú y quedaría atrás sin sonar se queda como lo siguiente. */
+  function goTo(target: number): void {
+    const { queue, index, mine } = get();
+    const track = queue[target];
+    if (!track) return;
+    const skipped = queue.filter((t, i) => i > index && i < target && mine.includes(t.id));
+    const rest = skipped.length ? queue.filter((t) => !skipped.includes(t)) : queue;
+    const at = rest.indexOf(track);
+    set({
+      queue: skipped.length ? [...rest.slice(0, at + 1), ...skipped, ...rest.slice(at + 1)] : queue,
+      index: at,
+      mine: mine.filter((id) => id !== track.id),
     });
+  }
+
+  /** Lo que añadiste tú y todavía no suena. */
+  const mineAhead = (): Track[] => get().queue.filter((t, i) => i > get().index && get().mine.includes(t.id));
+
+  /**
+   * En la web no se puede abrir una pestaña sin un clic (el navegador la bloquea):
+   * el aviso ofrece el botón y la cola sigue con la siguiente.
+   */
+  function skipMissing(track: Track, message: string): void {
+    set({ resolving: false });
+    const { index, queue } = get();
+    const goOn = get().wants && index + 1 < queue.length && ++consecutiveErrors < 5;
+    useUi.getState().toast(goOn ? `${message} Paso a la siguiente.` : message, 'info', {
+      duration: 9000,
+      action: { label: 'Abrir fuera', run: () => void bridge.system.openExternal(trackUrl(track)) },
+    });
+    if (goOn) void advance(true, true);
+    else giveUp();
   }
 
   /** Un vídeo no se puede reproducir: primero otra versión de la MISMA canción; si no hay, la siguiente. */
@@ -105,7 +255,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (track.videoId) failed.add(track.videoId);
     failedVersions.set(track.id, failed);
     const why = reason ? ` (${reason.replace(/\.$/, '')})` : '';
-    if (isDesktop && failed.size <= 2) {
+    if (failed.size <= 2) {
       const alternative = await resolveOnYouTube(bridge, track.artist, track.title, failed).catch(() => null);
       if (token !== loadToken || get().current()?.id !== track.id) return;
       if (alternative?.videoId) {
@@ -113,32 +263,109 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         const patch: Partial<Track> = { videoId: alternative.videoId, kind: alternative.kind };
         set({ queue: get().queue.map((t, i) => (i === get().index ? { ...t, ...patch } : t)) });
         propagate(track.id, patch);
-        void loadCurrent(get().state.status !== 'paused');
+        void loadCurrent(get().wants);
         return;
       }
     }
     useUi.getState().toast(`No se pudo reproducir “${track.title}”${why}. Paso a la siguiente.`, 'error');
-    if (++consecutiveErrors < 5) setTimeout(() => token === loadToken && void get().next(true), 900);
+    if (get().wants && ++consecutiveErrors < 5) setTimeout(() => token === loadToken && get().wants && void advance(true, true), 900);
+    else giveUp();
+  }
+
+  async function advance(auto = false, fromError = false): Promise<void> {
+    // Repetir una: solo si terminó bien (si falla, se pasa a otra).
+    const again = auto && !fromError && get().state.status !== 'error' && consecutiveErrors === 0;
+    const next = upNext(get(), radioFollows(), !again);
+    if (next.track) {
+      if (next.why === 'repeat-all') set({ index: 0 });
+      else if (next.why !== 'repeat-one') goTo(get().index + 1);
+      void loadCurrent(true, { manual: !auto });
+      return;
+    }
+    const last = get().current();
+    if (next.why === 'radio' && last?.videoId) {
+      const token = loadToken;
+      try {
+        const radio = await bridge.ytm.radio(last.videoId, 20);
+        if (token !== loadToken) return;
+        // Mientras llegaba la radio, pudiste añadir canciones o cambiar la repetición.
+        const latest = upNext(get(), radioFollows(), !again);
+        if (latest.track) return advance(auto, fromError);
+        if (latest.why !== 'radio') return;
+        const currentQueue = get().queue;
+        const known = new Set(currentQueue.map((t) => t.videoId));
+        const fresh = radio.filter((t) => !known.has(t.videoId)).map((t) => ({ ...t, origin: 'ytm-radio' as const, note: `Radio de “${last.title}”` }));
+        if (fresh.length) {
+          set({ queue: [...currentQueue, ...fresh], index: get().index + 1 });
+          useUi.getState().toast('La lista terminó: sigo con la radio de YouTube Music', 'info');
+          void loadCurrent();
+          return;
+        }
+      } catch {
+        // sin radio: nos detenemos
+        if (token !== loadToken) return;
+      }
+    }
+    if (!auto) useUi.getState().toast('No hay más canciones en la cola', 'info');
+    else if (fromError) giveUp();
   }
 
   return {
     queue: [],
     index: -1,
+    mine: [],
     label: '',
     shuffle: false,
     repeat: 'off',
     state: IDLE,
     resolving: false,
+    wants: false,
 
     init: () => {
       const { volume, muted } = useSettings.getState();
+      // Lo que sonaba antes de recargar o cerrar. Si el reproductor sigue con ella, se retoma en marcha.
+      const saved = get().queue.length ? null : readSaved();
+      if (saved) {
+        const track = saved.queue[saved.index];
+        // Casi terminada: mejor desde el principio.
+        resumeAt = saved.at && (!track.durationSec || saved.at < track.durationSec - 15) ? saved.at : 0;
+        if (saved.at >= 30) recordedFor = track.id;
+        settled = 'paused';
+        set({ queue: saved.queue, index: saved.index, mine: saved.mine ?? [], label: saved.label ?? '', shuffle: Boolean(saved.shuffle), repeat: saved.repeat ?? 'off', wants: false, state: { ...IDLE, volume, muted, videoId: track.videoId ?? null, position: resumeAt, duration: track.durationSec ?? 0 } });
+      } else if (!get().queue.length) {
+        // Nada elegido: que tampoco suene algo que ya no se ve en ninguna parte.
+        void bridge.player.stop();
+      }
       void bridge.player.setVolume(volume);
       void bridge.player.setMuted(muted);
       const offState = bridge.player.onState((state) => {
         const current = get().current();
-        set({ state });
-        if (!current || state.videoId !== current.videoId) return;
-        if (state.status === 'playing') consecutiveErrors = 0;
+        if (!current || get().resolving || !state.videoId || state.videoId !== current.videoId) {
+          // Tras recargar suena otra cosa que la que se ve: manda lo que se ve.
+          if (current && state.videoId && state.status === 'playing' && phaseOf(get()) === 'idle' && !get().resolving) void bridge.player.stop();
+          // Habla de otra canción (la anterior, casi siempre): de ahí solo vale el volumen.
+          if (state.volume !== get().state.volume || state.muted !== get().state.muted) set({ state: { ...get().state, volume: state.volume, muted: state.muted } });
+          return;
+        }
+        let { wants } = get();
+        if (state.status === 'playing' && !state.isAd) {
+          consecutiveErrors = 0;
+          if (!wants && settled === 'paused') wants = true;
+          if (wants) settled = 'playing';
+        } else if (state.status === 'paused') {
+          if (wants && settled === 'playing') wants = false;
+          else if (wants && settled === null && !isDesktop) {
+            wants = false;
+            useUi.getState().toast('El navegador bloqueó el inicio automático. Pulsa reproducir para volver a intentarlo.', 'info');
+          }
+          if (!wants) settled = 'paused';
+        }
+        set({ state, wants });
+        if (state.status === 'ended' && earlyEnd) {
+          earlyEnd = false;
+          void advance(true);
+          return;
+        }
         // Cuenta como escuchada a los 30 s (o a la mitad si es corta).
         if (recordedFor !== current.id && !state.isAd && (state.position >= 30 || (state.duration > 0 && state.position >= state.duration * 0.5))) {
           recordedFor = current.id;
@@ -155,23 +382,56 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         }
       });
       const offCommand = bridge.player.onCommand((command) => {
-        if (command === 'ended') void get().next(true);
+        if (command === 'ended') {
+          if (settled === null && get().state.status !== 'ended') earlyEnd = true;
+          else void advance(true);
+        }
         if (command === 'next') void get().next();
         if (command === 'previous') get().previous();
         if (command === 'toggle') get().toggle();
       });
+      // Si cambia lo que sigue (lo mueves, añades, barajas), se prepara lo nuevo.
+      let ahead: string | undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const offNext = usePlayer.subscribe((s) => {
+        const id = upNext(s, false).track?.id;
+        if (id === ahead) return;
+        ahead = id;
+        clearTimeout(timer);
+        if (id && phaseOf(s) === 'playing') timer = setTimeout(prefetchNext, 600);
+      });
+      let kept = readSaved()?.at ?? 0;
+      let saving: ReturnType<typeof setTimeout> | undefined;
+      const saveNow = () => {
+        clearTimeout(saving);
+        saving = undefined;
+        kept = get().state.position;
+        save(get());
+      };
+      const offSave = usePlayer.subscribe((s, before) => {
+        const changed = s.queue !== before.queue || s.index !== before.index || s.mine !== before.mine || s.repeat !== before.repeat || s.shuffle !== before.shuffle;
+        if (changed || Math.abs(s.state.position - kept) >= 5) saving ??= setTimeout(saveNow, 400);
+      });
+      if (typeof window !== 'undefined') window.addEventListener?.('pagehide', saveNow);
       return () => {
+        if (saving) saveNow();
+        if (typeof window !== 'undefined') window.removeEventListener?.('pagehide', saveNow);
+        offSave();
         offState();
         offCommand();
+        offNext();
+        clearTimeout(timer);
       };
     },
 
-    current: () => get().queue[get().index] ?? null,
+    current: () => nowOf(get()),
 
     playList: (tracks, start = 0, label = '') => {
       if (tracks.length === 0) return;
       unshuffled = null;
       consecutiveErrors = 0;
+      recoveredFor = null;
+      const own = mineAhead();
       let queue = [...tracks];
       let index = Math.max(0, Math.min(start, tracks.length - 1));
       if (get().shuffle) {
@@ -180,14 +440,24 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         queue = [first, ...shuffleList(queue.filter((_, i) => i !== index))];
         index = 0;
       }
-      set({ queue, index, label });
-      void loadCurrent();
+      // Lo que añadiste a mano sigue siendo lo próximo, vengas de la lista que vengas.
+      const kept = own.filter((t) => t.id !== queue[index].id);
+      if (kept.length) {
+        const ids = new Set(kept.map((t) => t.id));
+        const before = queue.slice(0, index).filter((t) => !ids.has(t.id));
+        queue = [...before, queue[index], ...kept, ...queue.slice(index + 1).filter((t) => !ids.has(t.id))];
+        index = before.length;
+      }
+      set({ queue, index, label, mine: kept.map((t) => t.id) });
+      void loadCurrent(true, { manual: true });
     },
 
     playTrack: (track, context, label) => {
       const current = get().current();
       if (current?.id === track.id) {
-        get().toggle();
+        // Sin contexto es «Reproducir ahora»: si ya suena (o está cargando), no se pausa.
+        const busy = ['finding', 'loading', 'playing'].includes(phaseOf(get()));
+        if (context?.length || !busy) get().toggle();
         return;
       }
       if (context?.length) {
@@ -198,98 +468,124 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       const queue = [...get().queue];
       const existing = queue.findIndex((t) => t.id === track.id);
       if (existing >= 0) {
-        set({ index: existing });
+        goTo(existing);
       } else {
         queue.splice(get().index + 1, 0, track);
         set({ queue, index: get().index + 1 });
       }
-      void loadCurrent();
+      void loadCurrent(true, { manual: true });
     },
 
     enqueue: (tracks, position = 'end') => {
-      const queue = [...get().queue];
-      const fresh = tracks.filter((t) => !queue.slice(get().index + 1).some((q) => q.id === t.id));
-      if (position === 'next') queue.splice(get().index + 1, 0, ...fresh);
-      else queue.push(...fresh);
-      set({ queue });
-      if (get().index < 0) {
-        set({ index: 0 });
-        void loadCurrent();
+      const { queue, index, mine } = get();
+      if (!tracks.length) return;
+      const own = new Set(mineAhead().map((t) => t.id));
+      const adding = tracks.filter((t, i) => (position === 'next' || !own.has(t.id)) && tracks.findIndex((o) => o.id === t.id) === i);
+      if (!adding.length) {
+        useUi.getState().toast(tracks.length === 1 ? `“${tracks[0].title}” ya estaba en la cola` : 'Esas canciones ya estaban en la cola', 'info');
+        return;
       }
-      useUi.getState().toast(
-        fresh.length === 1 ? `“${fresh[0].title}” ${position === 'next' ? 'sonará a continuación' : 'añadida a la cola'}` : `${fresh.length} canciones añadidas a la cola`,
-        'success',
-      );
+      // Si ya venía en la lista, se adelanta: no suena dos veces.
+      const ids = new Set(adding.map((t) => t.id));
+      const ahead = queue.slice(index + 1).filter((t) => !ids.has(t.id));
+      const at = position === 'next' ? 0 : ahead.reduce((last, t, i) => (own.has(t.id) ? i + 1 : last), 0);
+      const nextQueue = [...queue.slice(0, index + 1), ...ahead.slice(0, at), ...adding, ...ahead.slice(at)];
+      set({ queue: nextQueue, mine: [...mine.filter((id) => !ids.has(id)), ...ids] });
+      if (index < 0) {
+        goTo(0);
+        void loadCurrent(true, { manual: true });
+      }
+      const after = at > 0 ? ahead[at - 1] : null;
+      const when = after ? `después de “${after.title}”` : 'a continuación';
+      useUi.getState().toast(adding.length === 1 ? `“${adding[0].title}” sonará ${when}` : `${adding.length} canciones sonarán ${when}`, 'success');
     },
 
     removeAt: (i) => {
       const { queue, index } = get();
-      if (i === index) return;
-      set({ queue: queue.filter((_, k) => k !== i), index: i < index ? index - 1 : index });
+      if (i < 0 || i >= queue.length || i === index) return;
+      manualSelection++;
+      const removed = queue[i];
+      if (unshuffled) unshuffled = unshuffled.filter((t) => t.id !== removed.id);
+      set({ queue: queue.filter((_, k) => k !== i), index: i < index ? index - 1 : index, mine: i > index ? get().mine.filter((id) => id !== removed.id) : get().mine });
     },
 
     move: (from, to) => {
-      const queue = [...get().queue];
+      const currentQueue = get().queue;
+      if (from === to || from < 0 || from >= currentQueue.length || to < 0 || to >= currentQueue.length) return;
+      manualSelection++;
+      const queue = [...currentQueue];
+      const target = currentQueue[to];
       const [item] = queue.splice(from, 1);
       queue.splice(to, 0, item);
-      const currentId = get().current()?.id;
-      set({ queue, index: queue.findIndex((t) => t.id === currentId) });
+      if (unshuffled) {
+        const nextUnshuffled = unshuffled.filter((t) => t.id !== item.id);
+        const targetIdx = nextUnshuffled.findIndex((t) => t.id === target.id);
+        if (targetIdx >= 0) nextUnshuffled.splice(from < to ? targetIdx + 1 : targetIdx, 0, item);
+        else nextUnshuffled.push(item);
+        unshuffled = nextUnshuffled;
+      }
+      const { index, mine } = get();
+      const currentTrack = get().current();
+      // Al arrastrarla entre las tuyas pasa a ser tuya; al soltarla en la lista, deja de serlo.
+      const others = mine.filter((id) => id !== item.id);
+      set({ queue, index: currentTrack ? queue.indexOf(currentTrack) : index, mine: to > index && mine.includes(target.id) ? [...others, item.id] : others });
     },
 
-    clearUpcoming: () => set({ queue: get().queue.slice(0, get().index + 1) }),
+    clearUpcoming: () => {
+      manualSelection++;
+      const kept = get().queue.slice(0, get().index + 1);
+      if (unshuffled) {
+        const ids = new Set(kept.map((t) => t.id));
+        unshuffled = unshuffled.filter((t) => ids.has(t.id));
+      }
+      set({ queue: kept, mine: [] });
+    },
+
+    setUpcoming: (tracks) => {
+      const kept = get().queue.slice(0, get().index + 1);
+      const own = mineAhead();
+      const ids = new Set(own.map((t) => t.id));
+      const existing = new Map(get().queue.slice(get().index + 1).map((t) => [t.id, t]));
+      const rest = tracks.filter((t) => !ids.has(t.id)).map((t) => {
+        const old = existing.get(t.id);
+        if (!old?.videoId || (t.videoId && t.videoId !== old.videoId)) return t;
+        return { ...t, videoId: old.videoId, kind: t.kind ?? old.kind, thumbnail: t.thumbnail ?? old.thumbnail, durationSec: t.durationSec ?? old.durationSec };
+      });
+      if (unshuffled) unshuffled = [...kept, ...rest];
+      set({ queue: [...kept, ...own, ...(unshuffled ? shuffleList(rest) : rest)] });
+    },
 
     jumpTo: (i) => {
       if (i < 0 || i >= get().queue.length) return;
-      set({ index: i });
-      void loadCurrent();
+      if (i === get().index) {
+        // La que ya suena no vuelve a empezar.
+        if (phaseOf(get()) === 'idle' || phaseOf(get()) === 'paused') get().toggle();
+        return;
+      }
+      goTo(i);
+      void loadCurrent(true, { manual: true });
     },
 
     toggle: () => {
-      const { state } = get();
       if (!get().current()) {
         const results = useExplore.getState().results;
         if (results.length) get().playList(results, 0, useExplore.getState().note?.title ?? 'Exploración');
         return;
       }
-      if (state.status === 'playing' || state.status === 'buffering') void bridge.player.pause();
-      else if (state.status === 'ended' || state.status === 'idle' || state.status === 'error') void loadCurrent();
-      else void bridge.player.play();
+      const phase = phaseOf(get());
+      if (phase === 'idle') {
+        void loadCurrent(true, { manual: true, start: resumeAt });
+        return;
+      }
+      const wants = phase === 'paused';
+      if (wants) settled = null;
+      set({ wants });
+      // Mientras se busca en YouTube Music no hay nada que pausar: se respeta al cargarla.
+      if (get().resolving) return;
+      void (wants ? bridge.player.play() : bridge.player.pause());
     },
 
-    next: async (auto = false) => {
-      const { queue, index, repeat } = get();
-      if (auto && repeat === 'one' && get().current()) {
-        void loadCurrent();
-        return;
-      }
-      if (index + 1 < queue.length) {
-        set({ index: index + 1 });
-        void loadCurrent();
-        return;
-      }
-      if (repeat === 'all' && queue.length) {
-        set({ index: 0 });
-        void loadCurrent();
-        return;
-      }
-      const last = get().current();
-      if (auto && last?.videoId && isDesktop && useSettings.getState().continueWithRadio) {
-        try {
-          const radio = await bridge.ytm.radio(last.videoId, 20);
-          const known = new Set(queue.map((t) => t.videoId));
-          const fresh = radio.filter((t) => !known.has(t.videoId)).map((t) => ({ ...t, origin: 'ytm-radio' as const, note: `Radio de “${last.title}”` }));
-          if (fresh.length) {
-            set({ queue: [...get().queue, ...fresh], index: index + 1 });
-            useUi.getState().toast('La cola terminó: sigo con la radio de YouTube Music', 'info');
-            void loadCurrent();
-            return;
-          }
-        } catch {
-          // sin radio: nos detenemos
-        }
-      }
-      if (!auto) useUi.getState().toast('No hay más canciones en la cola', 'info');
-    },
+    next: (auto = false) => advance(auto),
 
     previous: () => {
       const { index, state } = get();
@@ -297,8 +593,8 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         void bridge.player.seek(0);
         return;
       }
-      set({ index: index - 1 });
-      void loadCurrent();
+      goTo(index - 1);
+      void loadCurrent(true, { manual: true });
     },
 
     seek: (seconds) => void bridge.player.seek(seconds),
@@ -317,16 +613,19 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     toggleShuffle: () => {
       const { shuffle, queue, index } = get();
-      const current = get().current();
+      const own = mineAhead();
+      const ids = new Set(own.map((t) => t.id));
       if (!shuffle) {
         unshuffled = queue;
-        const upcoming = shuffleList(queue.slice(index + 1));
-        set({ shuffle: true, queue: [...queue.slice(0, index + 1), ...upcoming] });
+        const upcoming = shuffleList(queue.slice(index + 1).filter((t) => !ids.has(t.id)));
+        set({ shuffle: true, queue: [...queue.slice(0, index + 1), ...own, ...upcoming] });
       } else {
         const base = unshuffled ?? queue;
-        const extras = queue.filter((t) => !base.some((b) => b.id === t.id));
-        const restored = [...base, ...extras];
-        set({ shuffle: false, queue: restored, index: current ? restored.findIndex((t) => t.id === current.id) : index });
+        const order = new Map(base.map((track, i) => [track.id, i]));
+        // Se conserva el historial real y la información actual (vídeo resuelto, versión recuperada).
+        const upcoming = queue.slice(index + 1).filter((t) => !ids.has(t.id));
+        upcoming.sort((a, b) => (order.get(a.id) ?? base.length) - (order.get(b.id) ?? base.length));
+        set({ shuffle: false, queue: [...queue.slice(0, index + 1), ...own, ...upcoming] });
         unshuffled = null;
       }
     },
@@ -339,22 +638,29 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         ui.toast('La radio usa tu YouTube Music: disponible en la app de escritorio.', 'info');
         return;
       }
+      const selection = ++manualSelection;
       const toastId = ui.toast(`Armando radio de “${track.title}”…`, 'loading');
       try {
         let seed = track;
         if (!seed.videoId) {
           const found = await resolveOnYouTube(bridge, track.artist, track.title);
+          if (selection !== manualSelection) return ui.dismissToast(toastId);
           if (!found?.videoId) throw new Error('No encontré la canción en YouTube Music.');
           seed = { ...track, videoId: found.videoId };
         }
         const radio = await bridge.ytm.radio(seed.videoId!, 30);
+        if (selection !== manualSelection) return ui.dismissToast(toastId);
         const tracks = [seed, ...radio.map((t) => ({ ...t, origin: 'ytm-radio' as const, note: `Radio de “${seed.title}”` }))];
         useExplore.getState().showTracks(tracks, `Radio · ${seed.artist} — ${seed.title}`);
         get().playList(tracks, 0, `Radio de ${seed.title}`);
         ui.updateToast(toastId, `Radio lista: ${radio.length} canciones parecidas`, 'success');
       } catch (error) {
+        if (selection !== manualSelection) return ui.dismissToast(toastId);
         ui.updateToast(toastId, errorMessage(error), 'error');
       }
     },
   };
 });
+
+// Al editar el código, recargar entera: dos copias de este módulo mandarían a la vez sobre el mismo reproductor.
+if (import.meta.hot) import.meta.hot.accept(() => location.reload());

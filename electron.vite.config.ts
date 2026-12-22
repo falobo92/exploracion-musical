@@ -25,6 +25,8 @@ export default defineConfig({
     },
   },
   renderer: {
+    // En file:// los píxeles de las imágenes del globo deben poder leerse desde el canvas.
+    build: { assetsInlineLimit: (file) => /[\\/]globe[\\/].+\.(webp|avif)$/.test(file) ? true : undefined },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),

@@ -23,9 +23,7 @@ export type WriteResult = { ok: true; rev: number } | { ok: false; conflict: Sto
 
 export async function writeLibrary(baseRev: number, data: unknown): Promise<WriteResult> {
   const store = kv();
-  const current = await store.get<StoredLibrary>(KEY);
-  if ((current?.rev ?? 0) !== baseRev) return { ok: false, conflict: current };
   const next: StoredLibrary = { rev: baseRev + 1, updatedAt: Date.now(), data };
-  await store.set(KEY, next);
-  return { ok: true, rev: next.rev };
+  const result = await store.writeRevision(KEY, baseRev, next);
+  return result.ok ? { ok: true, rev: next.rev } : { ok: false, conflict: result.current };
 }

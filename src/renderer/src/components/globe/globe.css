@@ -1,0 +1,161 @@
+/* El globo: sus colores en cada tema y lo que flota sobre él. Lo importa Globe.tsx. */
+
+:root {
+  --globe-flat-sea: #0f1c29;
+  --globe-flat-land: #27323c;
+  --globe-flat-coast: #62798d;
+  --globe-flat-border: #44525f;
+  --globe-flat-grid: #7b97b0;
+  --globe-flat-rim: #4f6880;
+  --globe-border: #8fa6bc;
+  --globe-light: #ffd591;
+  --globe-shade: #03070f;
+  --globe-halo: rgb(4 10 20 / 0.78);
+
+  /* Paleta 3D oscura: estudio orbital crepuscular (zafiro profundo, relieve sereno y luz ámbar). */
+  --globe-sea-deep: #040a14;
+  --globe-sea-lit: #0c223c;
+  --globe-shelf: #1b4d63;
+  --globe-graticule: #5f87a8;
+  --globe-sheen: #cfe3f5;
+  --globe-star: #d4deed;
+  --globe-atmos: #5ca8ff;
+  --globe-atmos-warm: #e88e5a;
+  --globe-land-low: #2b3532;
+  --globe-land-high: #b8b2a6;
+  --globe-outline: #f4ece0;
+  --globe-city: #ffca7a;
+  --globe-city-lit: #fff1cf;
+  --globe-gain-graticule: 0.045;
+  --globe-gain-sheen: 0.34;
+  --globe-gain-atmos: 0.68;
+  --globe-gain-stars: 0.30;
+  --globe-gain-ring: 0;
+  --globe-gain-halo: 0.52;
+  --globe-mode-light: 0;
+}
+
+:root[data-theme='light'] {
+  --globe-flat-sea: #d3e0e8;
+  --globe-flat-land: #f8f4ea;
+  --globe-flat-coast: #86a0b0;
+  --globe-flat-border: #cfc5b0;
+  --globe-flat-grid: #5f7d91;
+  --globe-flat-rim: #93aab9;
+  --globe-border: #ffffff;
+  --globe-light: #8c3f18;
+  --globe-shade: #8ca4b5;
+  --globe-halo: rgb(244 241 234 / 0.9);
+
+  /* Paleta 3D clara: atlas cartográfico de luz diurna (porcelana azul, papel cálido y tinta siena). */
+  --globe-sea-deep: #6e97b8;
+  --globe-sea-lit: #b9d0e2;
+  --globe-shelf: #a6cfdb;
+  --globe-graticule: #4f718a;
+  --globe-sheen: #ffffff;
+  --globe-star: #9aa7b5;
+  --globe-atmos: #6fa9da;
+  --globe-atmos-warm: #e8c7a8;
+  --globe-land-low: #bcae86;
+  --globe-land-high: #ece4d0;
+  --globe-outline: #26221c;
+  --globe-city: #6d2608;
+  --globe-city-lit: #3d1402;
+  --globe-gain-graticule: 0.08;
+  --globe-gain-sheen: 0.26;
+  --globe-gain-atmos: 0.55;
+  --globe-gain-stars: 0;
+  --globe-gain-ring: 0.95;
+  --globe-gain-halo: 0.12;
+  --globe-mode-light: 1;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --globe-flat-sea: #d3e0e8;
+    --globe-flat-land: #f8f4ea;
+    --globe-flat-coast: #86a0b0;
+    --globe-flat-border: #cfc5b0;
+    --globe-flat-grid: #5f7d91;
+    --globe-flat-rim: #93aab9;
+    --globe-border: #ffffff;
+    --globe-light: #8c3f18;
+    --globe-shade: #8ca4b5;
+    --globe-halo: rgb(244 241 234 / 0.9);
+
+    --globe-sea-deep: #6e97b8;
+    --globe-sea-lit: #b9d0e2;
+    --globe-shelf: #a6cfdb;
+    --globe-graticule: #4f718a;
+    --globe-sheen: #ffffff;
+    --globe-star: #9aa7b5;
+    --globe-atmos: #6fa9da;
+    --globe-atmos-warm: #e8c7a8;
+    --globe-land-low: #bcae86;
+    --globe-land-high: #ece4d0;
+    --globe-outline: #26221c;
+    --globe-city: #6d2608;
+    --globe-city-lit: #3d1402;
+    --globe-gain-graticule: 0.08;
+    --globe-gain-sheen: 0.34;
+    --globe-gain-atmos: 0.55;
+    --globe-gain-stars: 0;
+    --globe-gain-ring: 0.95;
+    --globe-gain-halo: 0.12;
+    --globe-mode-light: 1;
+  }
+}
+
+.globe {
+  cursor: grab;
+}
+.globe-gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  /* En movimiento se pinta más chico, en la esquina de abajo, y se estira desde ahí. */
+  transform-origin: 0 100%;
+}
+/* La foto de lo anterior, mientras se desvanece al cambiar entre relieve y plano. */
+.globe-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.globe-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  max-width: 260px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+  font-size: 14px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.globe-tip b {
+  display: block;
+  font-weight: 600;
+}
+.globe-tip span {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.globe-name {
+  text-shadow:
+    0 0 2px var(--globe-halo),
+    0 1px 4px var(--globe-halo),
+    0 2px 14px var(--globe-halo);
+}

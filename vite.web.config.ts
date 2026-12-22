@@ -24,6 +24,8 @@ function atlasApi(): Plugin {
 export default defineConfig({
   root: resolve(import.meta.dirname, 'src/renderer'),
   base: '/',
+  // Los datos grandes se sirven como texto con su propia caché, sin analizarlos como JavaScript.
+  define: { 'import.meta.env.ATLAS_WEB': 'true' },
   resolve: {
     alias: {
       '@': resolve(import.meta.dirname, 'src/renderer/src'),

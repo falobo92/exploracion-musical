@@ -93,11 +93,6 @@ export async function cacheSet<T>(key: string, value: T, ttlMs: number): Promise
   await tx('readwrite', (s) => s.put(entry, key));
 }
 
-export async function cacheDelete(key: string): Promise<void> {
-  memory.delete(key);
-  await tx('readwrite', (s) => s.delete(key));
-}
-
 /** Cuántas entradas hay guardadas (aprox.). */
 export async function cacheCount(): Promise<number> {
   return (await tx('readonly', (s) => s.count())) ?? memory.size;
@@ -136,7 +131,7 @@ const k = (...parts: unknown[]) => JSON.stringify(parts);
 /** Envuelve el puente con caché en todas las lecturas que no dependen de tu sesión. */
 /** Las respuestas de la IA se guardan aparte (lib/ai.ts), por tarea y modelo. */
 export function withCache(bridge: AtlasBridge): AtlasBridge {
-  const { ytm, spotify, musicbrainz, knowledge } = bridge;
+  const { ytm, spotify, musicbrainz, wikidata, knowledge } = bridge;
   return {
     ...bridge,
     ytm: {
@@ -152,6 +147,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       // Tus «Me gusta» cambian a menudo: esos no se guardan.
       playlistTracks: (id, limit) => (id === 'LM' ? ytm.playlistTracks(id, limit) : cached(k('ytm.playlist', id, limit), 6 * HOUR, () => ytm.playlistTracks(id, limit), notEmpty)),
       radio: (v, limit) => cached(k('ytm.radio', v, limit), DAY, () => ytm.radio(v, limit), notEmpty),
+      artistSongs: (name, limit, artistId) => cached(k('ytm.artistSongs', name.trim().toLowerCase(), limit ?? 20, ...(artistId ? [artistId] : [])), DAY, () => ytm.artistSongs(name, limit, artistId), notEmpty),
       suggestions: (q) => cached(k('ytm.suggest', q.trim().toLowerCase()), 7 * DAY, () => ytm.suggestions(q), notEmpty),
     },
     spotify: {
@@ -165,7 +161,15 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       // La caché de identidades (por artista) vive en lib/identity.ts.
       identify: (names, options) => musicbrainz.identify(names, options),
       areaCountries: (ids) => musicbrainz.areaCountries(ids),
+      status: musicbrainz.status ? () => musicbrainz.status!() : undefined,
+      credits: musicbrainz.credits
+        ? (artist, title) => cached(k('mb.credits', artist.trim().toLowerCase(), title.trim().toLowerCase()), 30 * DAY, () => musicbrainz.credits!(artist, title), notEmpty)
+        : undefined,
     },
+    wikidata: wikidata ? {
+      artists: (q) => cached(k('wd.artists.v1', q), 14 * DAY, () => wikidata.artists(q), notEmpty),
+      identify: (artists) => wikidata.identify(artists),
+    } : undefined,
     knowledge: {
       summary: (topic, options) => {
         const opts = typeof options === 'string' ? { lang: options } : (options ?? {});
@@ -176,6 +180,15 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
           (v) => v !== null,
         );
       },
+      scene: knowledge.scene
+        ? (options) =>
+            cached(
+              k('wiki.scene.v2', options.countryCode.trim().toUpperCase(), options.genre.trim().toLowerCase(), options.formedFrom ?? '', options.formedTo ?? ''),
+              14 * DAY,
+              () => knowledge.scene!(options),
+              notEmpty,
+            )
+        : undefined,
     },
   };
 }

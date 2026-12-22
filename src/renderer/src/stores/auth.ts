@@ -32,49 +32,94 @@ interface AuthStore {
   refresh(): Promise<void>;
 }
 
-const hasHint = () => document.cookie.split(';').some((c) => c.trim().startsWith('atlas_in=1'));
+const hasHint = () => document.cookie.split(';').some((c) => c.trim() === 'atlas_in=1');
 
-export const useAuth = create<AuthStore>((set, get) => ({
-  // Se decide al cargar para no mostrar ni un instante la pantalla equivocada.
-  status: window.atlas ? 'desktop' : hasHint() ? 'in' : 'checking',
-  session: null,
-  notice: null,
+let mutation: Promise<void> = Promise.resolve();
+let pending = 0;
+let refreshRequest: AbortController | null = null;
 
-  init: (isDesktop) => {
-    if (isDesktop) {
-      set({ status: 'desktop' });
-      return;
-    }
-    setUnauthorizedHandler(() => {
-      if (get().status === 'in') set({ status: 'out', session: null, notice: 'Tu sesión terminó. Vuelve a entrar.' });
+function cancelRefresh() {
+  refreshRequest?.abort();
+  refreshRequest = null;
+}
+
+export const useAuth = create<AuthStore>((set, get) => {
+  const expire = () => {
+    cancelRefresh();
+    if (get().status === 'in') set({ status: 'out', session: null, notice: 'Tu sesión terminó. Vuelve a entrar.' });
+  };
+  const listen = () => setUnauthorizedHandler(() => {
+    if (!pending) expire();
+  });
+  // Las respuestas de login, logout y contraseña cambian cookies. Se ejecutan en orden.
+  const mutate = (job: () => Promise<void>): Promise<void> => {
+    pending++;
+    cancelRefresh();
+    listen();
+    const next = mutation.then(job).finally(() => {
+      pending--;
+      listen();
     });
-    set({ status: hasHint() ? 'in' : 'checking' });
-    void get().refresh();
-  },
+    mutation = next.catch(() => undefined);
+    return next;
+  };
+  return {
+    // Se decide al cargar para no mostrar ni un instante la pantalla equivocada.
+    status: window.atlas ? 'desktop' : hasHint() ? 'in' : 'checking',
+    session: null,
+    notice: null,
 
-  refresh: async () => {
-    try {
-      const session = await api<SessionInfo>('session', { quiet: true });
-      set({ status: 'in', session });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) set({ status: 'out', session: null });
-      // Sin conexión: se mantiene lo que había (la interfaz sigue usable con la caché).
-      else if (get().status === 'checking') set({ status: hasHint() ? 'in' : 'out' });
-    }
-  },
+    init: (isDesktop) => {
+      if (isDesktop) {
+        set({ status: 'desktop' });
+        return;
+      }
+      listen();
+      set({ status: hasHint() ? 'in' : 'checking' });
+      void get().refresh();
+    },
 
-  login: async (user, password) => {
-    const session = await api<SessionInfo>('login', { body: { user, password }, quiet: true });
-    set({ status: 'in', session, notice: null });
-  },
+    refresh: async () => {
+      if (pending || get().status === 'desktop' || get().status === 'out') return;
+      cancelRefresh();
+      const request = new AbortController();
+      refreshRequest = request;
+      try {
+        const session = await api<SessionInfo>('session', { quiet: true, signal: request.signal });
+        if (refreshRequest === request) set({ status: 'in', session });
+      } catch (error) {
+        if (refreshRequest !== request) return;
+        if (error instanceof ApiError && error.status === 401) set({ status: 'out', session: null });
+        // Sin conexión: se mantiene lo que había (la interfaz sigue usable con la caché).
+        else if (get().status === 'checking') set({ status: hasHint() ? 'in' : 'out' });
+      } finally {
+        if (refreshRequest === request) refreshRequest = null;
+      }
+    },
 
-  logout: async (everywhere = false) => {
-    await api(everywhere ? 'logout-all' : 'logout', { body: {}, quiet: true }).catch(() => undefined);
-    set({ status: 'out', session: null, notice: everywhere ? 'Cerraste la sesión en todos tus dispositivos.' : null });
-  },
+    login: (user, password) => mutate(async () => {
+      const session = await api<SessionInfo>('login', { body: { user, password }, quiet: true });
+      set({ status: 'in', session, notice: null });
+    }),
 
-  changePassword: async (current, next) => {
-    const session = await api<SessionInfo>('password', { body: { current, next }, quiet: true });
-    set({ session });
-  },
-}));
+    logout: (everywhere = false) => mutate(async () => {
+      try {
+        await api(everywhere ? 'logout-all' : 'logout', { body: {}, quiet: true });
+        set({ status: 'out', session: null, notice: everywhere ? 'Cerraste la sesión en todos tus dispositivos.' : null });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 401) throw error;
+        expire();
+      }
+    }),
+
+    changePassword: (current, next) => mutate(async () => {
+      try {
+        const session = await api<SessionInfo>('password', { body: { current, next }, quiet: true });
+        set({ session });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) expire();
+        throw error;
+      }
+    }),
+  };
+});

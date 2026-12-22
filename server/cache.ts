@@ -25,34 +25,40 @@ export interface CacheOptions<T> {
 export async function cached<T>(key: string, ttlSec: number, produce: () => Promise<T>, options: CacheOptions<T> = {}): Promise<T> {
   if (!options.fresh) {
     const hot = memory.get(key);
-    if (hot && hot.expires > Date.now()) return hot.value as T;
+    if (hot && hot.expires > Date.now()) {
+      memory.delete(key);
+      memory.set(key, hot);
+      return hot.value as T;
+    }
+    if (hot) memory.delete(key);
     const running = inflight.get(key);
     if (running) return running as Promise<T>;
   }
-  const task = (async () => {
+  const task: Promise<T> = Promise.resolve().then(async () => {
     const store = kv();
     if (!options.fresh && store.persistent) {
       const stored = await store.get<T>(key).catch(() => null);
       if (stored != null) {
-        remember(key, stored, ttlSec);
+        if (inflight.get(key) === task) remember(key, stored, ttlSec);
         return stored;
       }
     }
     const value = await produce();
-    if (options.keep && !options.keep(value)) return value;
+    if (inflight.get(key) !== task || (options.keep && !options.keep(value))) return value;
     remember(key, value, ttlSec);
     if (store.persistent) void store.set(key, value, { ttlSec }).catch(() => undefined);
     return value;
-  })();
+  });
   inflight.set(key, task);
   try {
     return await task;
   } finally {
-    inflight.delete(key);
+    if (inflight.get(key) === task) inflight.delete(key);
   }
 }
 
 function remember(key: string, value: unknown, ttlSec: number) {
+  memory.delete(key);
   if (memory.size >= MAX_MEMORY) memory.delete(memory.keys().next().value!);
   memory.set(key, { value, expires: Date.now() + Math.min(ttlSec, 6 * 3600) * 1000 });
 }

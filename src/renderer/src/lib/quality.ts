@@ -1,0 +1,121 @@
+import type { Track } from '@shared/types';
+import { normalize } from '@shared/text';
+import { countryByCode } from '@/data/countries';
+
+/**
+ * Qué cuenta como canción de verdad. Las búsquedas generales de YouTube traen mezclas de una hora,
+ * karaokes, partituras, versiones de aficionados y música de catálogo para vídeos: nada de eso
+ * responde a «qué escucho». Todo se decide con el título y el nombre del artista.
+ */
+
+export interface SongRules {
+  /** Batallas y freestyle: solo si se pide rap. */
+  allowFreestyle?: boolean;
+  /** Versiones y tributos: solo si se piden. */
+  allowCovers?: boolean;
+}
+
+const word = (pattern: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'iu');
+
+/** Mezclas, recopilaciones, clases, karaokes, pistas para tocar encima y reacciones. */
+const NOT_A_SONG = word([
+  'backing ?track|karaoke|tutorial|lesson|clase de|c[oó]mo tocar|full album|[aá]lbum completo|disco completo|megamix|mix|enganchados',
+  'compilado|compilaci[oó]n|compilation|recopilaci[oó]n|grandes [eé]xitos|greatest hits|lo mejor de|top ?\\d+',
+  '(?:las|los) \\d+ (?:mejores|batallas|canciones|temas)|(?:las|los) mejores (?:canciones|temas|[eé]xitos|hits|batallas|rock|cumbias|baladas)',
+  'm[aá]s vistas?|m[aá]s escuchadas?|1 hora|1 hour|vol\\.? ?\\d+|bass boosted|sped up|slowed|nightcore|8d audio|sound ?check',
+  'reaction|reacci[oó]n|review|rese[nñ]a|unboxing|slow ?jam remix',
+  'partituras?|sheet music|tablatura|acordes|synthesia|dificultad (?:f[aá]cil|media|intermedia|dif[ií]cil|avanzada)|guitar tabs?|play ?along|drumless|minus one|sin voz|(?:pista|piano|guitarra) para (?:cantar|tocar|practicar)',
+].join('|'));
+/** Música de catálogo para vídeos, anuncios y bases para rapear. */
+const STOCK = word([
+  'royalty[- ]free|no copyright|copyright free|sin copyright|background music|stock music|m[uú]sica de fondo|music for (?:videos?|content|creators)',
+  'type beat|free beat|uso libre|\\d{2,3} ?bpm|(?:base|pista|instrumental|beat) de (?:rap|trap|boom ?bap|hip ?hop)',
+].join('|'));
+/** Subidas de letras traducidas: la canción es otra, y suele estar en su canal oficial. */
+const SUBTITLED = word([
+  '(?:eng(?:lish)?|esp(?:a[nñ]ol)?|spanish) subs?|subs? (?:al |en )?(?:espa[nñ]ol|spanish|ingl[eé]s|english)|subt[ií]tulad[ao]s?|subt[ií]tulos?',
+  'letra (?:traducida|en espa[nñ]ol|y traducci[oó]n)|lyrics? (?:in |en |\\/ ?)?(?:espa[nñ]ol|spanish)|traducid[ao]|traducci[oó]n|color coded|romaji',
+].join('|'));
+/** En los vídeos el «artista» a veces es medio título: «TUTORIAL de Silencio — Los Tipitos». */
+const NOT_AN_ARTIST = word('karaoke|tutorial|partituras?|sheet music|backing ?track|c[oó]mo tocar');
+const COVER = word('covers?|covered by|tributo a|tribute to|homenaje a|(?:piano|guitar|drum|bass|violin|sax) (?:cover|version)|versi[oó]n (?:piano|guitarra|karaoke)');
+/** Batallas y freestyle: solo se aceptan cuando el género pedido es rap o hip hop. */
+const BATTLE_OR_FREESTYLE = word('batallas?|freestyle');
+
+/** «Upbeat Funky Groovy»: títulos hechos solo de adjetivos de banco de sonidos. */
+const STOCK_ADJECTIVES = new Set('upbeat corporate inspiring inspirational energetic background uplifting motivational cinematic vlog advertising commercial presentation'.split(' '));
+const STOCK_FILLER = new Set('and the of for a music beat beats happy fun funky funk groovy groove epic chill relaxing summer positive fashion travel sport sports event intro modern stylish cool pop rock electronic ambient lofi hip hop trap acoustic indie folk logo trailer technology business good vibes'.split(' '));
+function stockTitle(title: string): boolean {
+  const list = normalize(title).split(/[^a-z0-9]+/).filter(Boolean);
+  return list.some((w) => STOCK_ADJECTIVES.has(w)) && list.every((w) => STOCK_ADJECTIVES.has(w) || STOCK_FILLER.has(w));
+}
+/** «WavebeatsMusic», «No Copyright Sounds», «Music For Videos»: bancos de sonidos, no artistas. */
+const STOCK_ARTIST = /royalty|copyright|background ?music|stock ?music|music ?for ?(?:videos?|creators|content)|audiojungle|epidemic ?sound|^(?:[A-Z][a-z]+)+Music$/;
+
+/** Descarta lo que no es una canción de un artista: queremos canciones. */
+export function isSingleTrack(track: Track, rules: SongRules = {}): boolean {
+  if (track.durationSec && (track.durationSec > 15 * 60 || track.durationSec < 40)) return false;
+  const { title } = track;
+  // Una frase entera como título es el chiste o la descripción de quien subió el vídeo.
+  if (track.kind === 'video' && title.length > 100) return false;
+  if (NOT_A_SONG.test(title) || STOCK.test(title) || SUBTITLED.test(title) || stockTitle(title) || STOCK_ARTIST.test(track.artist) || NOT_AN_ARTIST.test(track.artist)) return false;
+  if (!rules.allowCovers && COVER.test(title)) return false;
+  return rules.allowFreestyle || !BATTLE_OR_FREESTYLE.test(title);
+}
+
+/** Listas que no vale la pena abrir (karaokes, música sin derechos, versiones de piano…). */
+export function isUsefulList(title: string, rules: SongRules = {}): boolean {
+  return !STOCK.test(title) && !SUBTITLED.test(title) && !word('karaoke|partituras?|sheet music|tutorial|instrumentales? para').test(title) && (rules.allowCovers || !COVER.test(title));
+}
+
+const SOUNDS = /^(?:guitar|vocal|letra|lyrics|synth|piano|drums|bass|bajo|bateria|violin|sax|trumpet|trompeta|flute|flauta)/;
+const SUBSTITUTE = /synth|sintetiz|piano|teclado|keyboard|instrumental|acustic|acoustic|a ?cap+ella|percusion|cuerdas|strings/;
+/**
+ * «rock sin guitarras»: una lista de «las mejores canciones de rock» está llena de guitarras y nada lo
+ * avisa. Al excluir un sonido, solo valen las listas que nombran lo que suena en su lugar.
+ */
+export const listFitsExclusion = (title: string, avoid: string[]): boolean => !excludesSound(avoid) || SUBSTITUTE.test(normalize(title));
+
+/** ¿Se excluye un sonido (guitarras, voz)? Ningún catálogo lo comprueba. */
+export function excludesSound(avoid: string[]): boolean {
+  return avoid.some((w) => SOUNDS.test(normalize(w)));
+}
+
+/** ¿La frase pide versiones o tributos? */
+export const asksForCovers = (text: string): boolean => /\b(covers?|versiones|tributos?|tribute|homenajes?)\b/.test(normalize(text));
+
+/** «rock sin guitarras»: fuera las pistas que nombran lo que no se quiere (filtro débil, solo títulos). */
+export function avoids(track: Track, words: string[]): boolean {
+  if (!words.length) return false;
+  const hay = ` ${normalize(`${track.title} ${track.artist}`)} `;
+  return words.some((w) => {
+    const n = normalize(w);
+    return n.length > 2 && new RegExp(`(?<![a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(hay);
+  });
+}
+
+const CHANNEL_WORDS = /(^|\s)(music|musica|musik|cancion|canciones|records|discos|tv|radio|mix|hits|tributo|tribute|channel|canal|playlist|compilado|compilacion|recopilacion|batalla|batallas|karaoke|lyrics|letras|clasicos|exitos|oldies|folclore|folklore|various artists|varios artistas)(\s|$)/;
+const CHANNEL_PHRASES = /\b(pasion (?:(?:rocker|cumbier|salser|metaler)[ao]s?|punk|tropical|musical)|lo mejor de(?:l| la| los| las)?|top ?\d+)\b/;
+const CAPS_CHANNEL_WORDS = /(DELAS|DELOS|DELA|BATALLA|MUSICA|CUMBIA|PLAYLIST|CHANNEL|CANAL|RECORDS|EXITOS|COMPILAD|FREESTYLE)/;
+
+/** ¿El «artista» parece un canal o una recopilación (nombre de género, de país o genérico)? */
+export function looksLikeChannel(artist: string, countries: string[] = []): boolean {
+  // «Post-Punk • Coldwave • Darkwave», «Cumbia | Éxitos»: listas de géneros, no nombres.
+  if (/\s[•|·]\s|\s\/\s/.test(artist)) return true;
+  const raw = artist.trim();
+  // Canales con varias palabras pegadas en mayúsculas («CENTRALDELASBATALLAS»).
+  if (/^[A-Z0-9_]{12,}$/.test(raw) && CAPS_CHANNEL_WORDS.test(raw)) return true;
+  const name = normalize(raw);
+  if (CHANNEL_WORDS.test(name) || CHANNEL_PHRASES.test(name)) return true;
+  const words = name.split(/\s+/);
+  // Un gentilicio solo delata un canal en nombres breves («Cumbias Chilenas», «Huaynos Peruanos»),
+  // no en nombres de bandas largas («Cámara Chilena de la Destrucción»).
+  if (words.length > 3) return false;
+  return countries.some((code) => {
+    const country = normalize(countryByCode(code)?.name ?? '');
+    if (country.length < 4 || country.includes(' ')) return false;
+    const stem = country.slice(0, Math.max(4, country.length - 1));
+    // Gentilicios: «chilena», «peruanos», «mexicano»… (el nombre del país solo, como «Perú Negro», no cuenta).
+    return words.some((w) => w.startsWith(stem) && w.length > country.length);
+  });
+}

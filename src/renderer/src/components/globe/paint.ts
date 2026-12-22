@@ -1,0 +1,141 @@
+import { axesOf, project, type Camera } from '@/lib/globe';
+import { PLACES, type Vec } from '@/lib/worldGeometry';
+import { CITY_CODES } from './cities';
+import { paintFlat } from './flat';
+import { nameFont, styleFont, type Line, type Placed } from './labels';
+
+/** Los colores del globo, leídos de las variables de la hoja de estilos. */
+export interface Palette {
+  accent: string;
+  paper: string;
+  /** Los del mapa plano. */
+  sea: string;
+  land: string;
+  coast: string;
+  border: string;
+  grid: string;
+  rim: string;
+  light: string;
+  halo: string;
+  ink: string;
+  soft: string;
+  shade: string;
+}
+
+export function readPalette(el: Element): Palette {
+  const css = getComputedStyle(el);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    accent: v('--accent'), paper: v('--paper'),
+    sea: v('--globe-flat-sea'), land: v('--globe-flat-land'), coast: v('--globe-flat-coast'), border: v('--globe-flat-border'), grid: v('--globe-flat-grid'), rim: v('--globe-flat-rim'),
+    light: v('--globe-light'), halo: v('--globe-halo'), ink: v('--ink'), soft: v('--ink-2'), shade: v('--globe-shade'),
+  };
+}
+
+export interface Picture {
+  camera: Camera;
+  width: number;
+  height: number;
+  palette: Palette;
+  /** Cuánto escuchas cada país, de 0 a 1. */
+  heat: Map<string, number>;
+  /** Encendidos: el elegido o los de los resultados. */
+  lit: Set<string>;
+  hover: string | null;
+  /** En «Lo que escucho» solo brillan los lugares escuchados. */
+  quiet?: boolean;
+  labels: Array<{ placed: Placed; alpha: number }>;
+  hoverLine: Line | null;
+  /** Solo la capa superior (puntos y etiquetas): debajo ya pinta una escena WebGL. */
+  overlay?: boolean;
+  /** La escena trae sus luces de ciudad: solo se marcan los lugares sin ciudades. */
+  lights?: boolean;
+  /** Sube cada punto hasta el relieve. */
+  raise?: (at: Vec) => Vec;
+}
+
+export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
+  const { camera, width, height, palette, heat, lit, hover, quiet, labels, hoverLine, overlay, lights, raise } = picture;
+  const { radius } = camera;
+  const axes = axesOf(camera);
+  const whole = Math.PI * 2;
+  ctx.clearRect(0, 0, width, height);
+  if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, hover });
+
+  // Un punto por lugar. En el relieve las ciudades ya brillan solas: solo quedan regiones e islas sin ciudad.
+  const glow = Math.min(1, 0.45 + radius / 900);
+  // En un globo chico, como el del teléfono, los puntos se achican para no taparlo.
+  const small = Math.max(0.45, Math.min(1, radius / 450));
+  const named = new Set(labels.filter((l) => l.placed.align === 'center' && l.alpha > 0.4).map((l) => l.placed.label.place.id));
+  for (const place of PLACES) {
+    if (named.has(place.id)) continue;
+    if (lights && !place.region && CITY_CODES.has(place.country)) continue;
+    const p = project(camera, axes, raise ? raise(place.at) : place.at);
+    if (p.depth < 0.08 || p.x < -9 || p.x > width + 9 || p.y < -9 || p.y > height + 9) continue;
+    const on = lit.has(place.id);
+    if (on && place.room * radius > 9) continue;
+    const strong = on || hover === place.id || (heat.get(place.id) ?? 0) > 0;
+    if (quiet && !strong && place.room * radius > 9) continue;
+    ctx.fillStyle = on || hover === place.id ? palette.accent : palette.light;
+    // Sobre el relieve cada luz tiene su halo; en el plano son puntos limpios.
+    if (lights) {
+      ctx.globalAlpha = (quiet && !strong ? 0 : 0.16) * Math.min(1, p.depth * 2);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, on ? 15 : (strong ? 9 : 6.5) * glow, 0, whole);
+      ctx.fill();
+    }
+    ctx.globalAlpha = Math.min(1, 0.35 + p.depth) * (quiet && !strong ? 0.4 : 1);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, on ? 5.5 : strong ? 3 : (1.4 + 0.5 * glow) * small, 0, whole);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const { placed, alpha } of labels) {
+    if (alpha < 0.02 || placed.box[0] < 2 || placed.box[2] > width - 2) continue;
+    ctx.textAlign = placed.align;
+    const inside = placed.align === 'center' && lit.has(placed.label.place.id);
+    for (const line of placed.lines) {
+      const over = hoverLine !== null && hoverLine.text === line.text && Math.abs(hoverLine.y - line.y) < 2 && Math.abs(hoverLine.x - line.x) < 2;
+      const strong = line.style || inside || over ? alpha : alpha * 0.96;
+      ctx.font = line.style ? styleFont(line.size) : nameFont(line.size);
+      if (line.marker) {
+        const left = line.x - line.width / 2 - 16;
+        ctx.beginPath();
+        ctx.roundRect(left, line.y - 13, line.width + 32, 26, 13);
+        ctx.fillStyle = palette.paper;
+        ctx.globalAlpha = alpha * 0.83;
+        ctx.fill();
+        ctx.strokeStyle = over ? palette.accent : palette.ink;
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = alpha * (over ? 1 : 0.23);
+        ctx.stroke();
+        ctx.fillStyle = palette.accent;
+        ctx.beginPath();
+        ctx.arc(left + 11, line.y, over ? 4.5 : 3.2, 0, whole);
+        ctx.globalAlpha = alpha;
+        ctx.fill();
+        ctx.fillStyle = palette.ink;
+        ctx.fillText(line.text, line.x + 6, line.y);
+        continue;
+      }
+      // Dos trazos en vez de una sombra difusa: se lee igual sobre el relieve y cuesta mucho menos.
+      ctx.strokeStyle = palette.halo;
+      ctx.globalAlpha = strong * 0.5;
+      ctx.lineWidth = 5;
+      ctx.strokeText(line.text, line.x, line.y);
+      ctx.globalAlpha = strong;
+      ctx.lineWidth = 2.4;
+      ctx.strokeText(line.text, line.x, line.y);
+      ctx.fillStyle = over && !inside ? palette.accent : line.style || inside ? palette.ink : palette.soft;
+      ctx.fillText(line.text, line.x, line.y);
+      if (over && line.style) {
+        const left = placed.align === 'left' ? line.x : line.x - line.width / 2;
+        ctx.fillRect(left, line.y + line.size * 0.56, line.width, 1.5);
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}

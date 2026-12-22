@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { AiRunResult } from '../src/shared/types';
-import { SYSTEM_PROMPT, buildPrompt, jobKey, schemaFor, type AiChoice, type AiJob } from '../src/shared/aiTasks';
-import { AiError } from './ai';
+import { SYSTEM_PROMPT, buildPrompt, cacheableAnswer, jobKey, schemaFor, type AiChoice, type AiJob, type AiResult } from '../src/shared/aiTasks';
+import { AiError, ClientAbort, redactCredential, sharedAnswer } from './ai';
 import { cached, cacheKey } from './cache';
 import { kv } from './store';
 
@@ -16,7 +15,6 @@ import { kv } from './store';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta';
 const STORE_KEY = 'atlas:ai:gemini';
-export const GEMINI_KEY_PAGE = 'https://aistudio.google.com/apikey';
 
 interface StoredKey {
   key: string;
@@ -45,15 +43,11 @@ export interface GeminiStatus {
 
 /* ───────────── La clave ───────────── */
 
-let keyCache: { at: number; value: StoredKey | null } | null = null;
-const KEY_CACHE_MS = 30_000;
-
 async function storedKey(): Promise<StoredKey | null> {
-  if (keyCache && Date.now() - keyCache.at < KEY_CACHE_MS) return keyCache.value;
   const store = kv();
-  const value = store.persistent ? await store.get<StoredKey>(STORE_KEY).catch(() => null) : null;
-  keyCache = { at: Date.now(), value: value?.key ? value : null };
-  return keyCache.value;
+  // Si se retira la clave, otra instancia no debe conservarla para la siguiente consulta.
+  const value = store.persistent ? await store.get<StoredKey>(STORE_KEY) : null;
+  return value?.key ? value : null;
 }
 
 async function activeKey(): Promise<{ key: string; source: 'settings' | 'env'; savedAt?: number } | null> {
@@ -125,42 +119,48 @@ class GeminiCallError extends Error {
   }
 }
 
-async function googleStream(key: string, path: string, init: { body: unknown; timeoutMs?: number }): Promise<ReadableStream<Uint8Array>> {
+/** El plazo propio y, si la persona cancela, su aviso: así Google deja de generar. */
+function requestSignal(init: { timeoutMs?: number; signal?: AbortSignal }): AbortSignal {
+  const timeout = AbortSignal.timeout(init.timeoutMs ?? 15_000);
+  return init.signal ? AbortSignal.any([timeout, init.signal]) : timeout;
+}
+
+async function googleStream(key: string, path: string, init: { body: unknown; timeoutMs?: number; signal?: AbortSignal }): Promise<ReadableStream<Uint8Array>> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, {
       method: 'POST',
       headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
       body: JSON.stringify(init.body),
-      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+      signal: requestSignal(init),
     });
   } catch (error) {
-    throw new AiError(`No se pudo hablar con Gemini (${error instanceof Error ? error.message : String(error)}).`, 'NETWORK');
+    throw new AiError('No se pudo hablar con Gemini. Intenta de nuevo.', 'NETWORK');
   }
   if (!res.ok) {
     const text = await res.text();
-    const { kind, message } = classifyGemini(readError(res.status, text));
+    const { kind, message } = classifyGemini(readError(res.status, redactCredential(text, key)));
     throw new GeminiCallError(kind, message);
   }
   if (!res.body) throw new GeminiCallError('other', 'Gemini no entregó flujo de respuesta.');
   return res.body;
 }
 
-async function google(key: string, path: string, init: { body?: unknown; timeoutMs?: number } = {}): Promise<unknown> {
+async function google(key: string, path: string, init: { body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<unknown> {
   let res: Response;
   try {
     res = await fetch(`${API}${path}`, {
       method: init.body === undefined ? 'GET' : 'POST',
       headers: { 'x-goog-api-key': key, ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+      signal: requestSignal(init),
     });
   } catch (error) {
-    throw new AiError(`No se pudo hablar con Gemini (${error instanceof Error ? error.message : String(error)}).`, 'NETWORK');
+    throw new AiError('No se pudo hablar con Gemini. Intenta de nuevo.', 'NETWORK');
   }
   const text = await res.text();
   if (!res.ok) {
-    const { kind, message } = classifyGemini(readError(res.status, text));
+    const { kind, message } = classifyGemini(readError(res.status, redactCredential(text, key)));
     throw new GeminiCallError(kind, message);
   }
   try {
@@ -225,8 +225,11 @@ async function listModels(key: string, fresh = false): Promise<GeminiModel[]> {
     async () => {
       const raw: RawModel[] = [];
       let token = '';
+      const deadline = Date.now() + 12_000;
       for (let page = 0; page < 4; page++) {
-        const data = (await google(key, `/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`)) as { models?: RawModel[]; nextPageToken?: string };
+        const timeoutMs = deadline - Date.now();
+        if (timeoutMs <= 0) throw new AiError('Gemini tardó demasiado en listar los modelos.', 'NETWORK');
+        const data = (await google(key, `/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`, { timeoutMs })) as { models?: RawModel[]; nextPageToken?: string };
         raw.push(...(data.models ?? []));
         if (!data.nextPageToken) break;
         token = data.nextPageToken;
@@ -250,7 +253,12 @@ export function modelChain(models: GeminiModel[], wanted: unknown): string[] {
 
 export async function geminiStatus(): Promise<GeminiStatus> {
   const canSave = kv().persistent;
-  const active = await activeKey().catch(() => null);
+  let active: Awaited<ReturnType<typeof activeKey>>;
+  try {
+    active = await activeKey();
+  } catch {
+    return { configured: false, source: null, models: [], canSave, error: 'No se pudo leer la configuración de Gemini. Intenta de nuevo.' };
+  }
   if (!active) return { configured: false, source: null, models: [], canSave };
   const base: GeminiStatus = { configured: true, source: active.source, hint: active.key.slice(-4), savedAt: active.savedAt, models: [], canSave };
   try {
@@ -277,14 +285,12 @@ export async function saveGeminiKey(input: string): Promise<GeminiStatus> {
   if (!models.length) throw new AiError('La clave funciona, pero no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
   const value: StoredKey = { key, savedAt: Date.now() };
   await store.set(STORE_KEY, value);
-  keyCache = { at: Date.now(), value };
   return geminiStatus();
 }
 
 export async function removeGeminiKey(): Promise<GeminiStatus> {
   const store = kv();
   if (store.persistent) await store.del(STORE_KEY);
-  keyCache = { at: Date.now(), value: null };
   return geminiStatus();
 }
 
@@ -309,6 +315,8 @@ export function responseText(data: GenerateResponse): string {
   }
   return text;
 }
+
+const cutShort = (finish: string | undefined) => (finish && finish !== 'STOP') || undefined;
 
 const THINKING = new Set(['low', 'high']);
 
@@ -343,7 +351,8 @@ async function runWith(
   schema: Record<string, unknown> | undefined,
   deadline: number,
   onDelta?: (delta: string) => void,
-): Promise<AiRunResult> {
+  signal?: AbortSignal,
+): Promise<AiResult> {
   const started = Date.now();
   let lastError: unknown;
   for (let level = 0; level < 2; level++) {
@@ -356,10 +365,11 @@ async function runWith(
     };
     try {
       if (!onDelta) {
-        const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, { timeoutMs, body })) as GenerateResponse;
+        const data = (await google(key, `/models/${encodeURIComponent(model)}:generateContent`, { timeoutMs, body, signal })) as GenerateResponse;
         const usage = data.usageMetadata;
         return {
           text: responseText(data),
+          truncated: cutShort(data.candidates?.[0]?.finishReason),
           model,
           ms: Date.now() - started,
           usage: usage
@@ -367,7 +377,7 @@ async function runWith(
             : undefined,
         };
       }
-      const stream = await googleStream(key, `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { timeoutMs, body });
+      const stream = await googleStream(key, `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, { timeoutMs, body, signal });
       const reader = stream.getReader();
       const decoder = new TextDecoder();
       let buf = '';
@@ -406,10 +416,12 @@ async function runWith(
         buf = lines.pop() ?? '';
         for (const l of lines) takeEvent(l);
       }
+      buf += decoder.decode();
       if (buf.trim()) takeEvent(buf);
       if (!text) throw new GeminiCallError('other', `Gemini no devolvió una respuesta (${blockReason ?? finishReason ?? 'sin texto'}).`);
       return {
         text,
+        truncated: !finishReason || cutShort(finishReason),
         model,
         ms: Date.now() - started,
         usage: usage
@@ -424,12 +436,14 @@ async function runWith(
   throw lastError ?? new AiError('Gemini tardó demasiado en responder.', 'UPSTREAM');
 }
 
-async function runGemini(job: AiJob, choice: AiChoice | undefined, fresh = false, onDelta?: (delta: string) => void): Promise<AiRunResult> {
+async function runGemini(job: AiJob, choice: AiChoice | undefined, fresh = false, onDelta?: (delta: string) => void, signal?: AbortSignal): Promise<AiResult> {
+  if (signal?.aborted) throw new ClientAbort();
+  const deadline = Date.now() + 52_000;
   const active = await activeKey();
   if (!active) throw new AiError('Pega tu clave gratis de Gemini en Ajustes → Inteligencia artificial.', 'UNSUPPORTED');
   let models: GeminiModel[];
   try {
-    models = await listModels(active.key);
+    models = await sharedAnswer(signal, () => listModels(active.key));
   } catch (error) {
     if (error instanceof GeminiCallError) throw new AiError(error.message, 'UNSUPPORTED');
     throw error;
@@ -438,23 +452,23 @@ async function runGemini(job: AiJob, choice: AiChoice | undefined, fresh = false
   if (!chain.length) throw new AiError('Tu clave no tiene modelos de texto de Gemini disponibles.', 'UNSUPPORTED');
   const prompt = buildPrompt(job);
   const schema = schemaFor(job);
-  // Las canciones cambian a propósito en cada pedido; notas y fichas se guardan.
-  const run = async () => {
-    const deadline = Date.now() + 52_000;
+  let sent = false;
+  const run = async (): Promise<AiResult> => {
     let lastError: unknown;
     for (const model of chain) {
+      signal?.throwIfAborted();
       let emitted = false;
       const forward = onDelta
         ? (delta: string) => {
-            emitted = true;
+            emitted = sent = true;
             onDelta(delta);
           }
         : undefined;
       try {
-        return await runWith(active.key, model, prompt, choice?.effort, job.task, schema, deadline, forward);
+        return await runWith(active.key, model, prompt, choice?.effort, job.task, schema, deadline, forward, signal);
       } catch (error) {
         lastError = error;
-        if (emitted) break;
+        if (emitted || signal?.aborted) break;
         // Sin cuota, saturado o retirado: se prueba el siguiente modelo de respaldo.
         if (!(error instanceof GeminiCallError && ['quota', 'busy', 'gone', 'denied'].includes(error.kind))) break;
         if (error.kind === 'gone') void listModels(active.key, true).catch(() => undefined);
@@ -466,32 +480,26 @@ async function runGemini(job: AiJob, choice: AiChoice | undefined, fresh = false
     }
     throw lastError;
   };
-  if (job.task === 'picks') return run();
-  return cached(
-    cacheKey('run', `gemini:${chain[0]}`, choice?.effort ?? '', jobKey(job)),
-    30 * 24 * 3600,
-    async () => {
-      const res = await run();
-      return res;
-    },
-    { fresh },
+  const guarded = () =>
+    run().catch((error: unknown) => {
+      throw signal?.aborted ? new ClientAbort() : error;
+    });
+  // Las canciones cambian a propósito en cada pedido; fichas y respuestas enteras se guardan.
+  if (job.task === 'picks') return guarded();
+  return sharedAnswer(signal, () =>
+    cached(cacheKey('run', `gemini:${chain[0]}`, choice?.effort ?? '', jobKey(job)), 30 * 24 * 3600, guarded, { fresh, keep: (res) => cacheableAnswer(job.task, res) }),
   ).then((res) => {
-    if (onDelta && res.text) onDelta(res.text);
+    if (onDelta && !sent && res.text) onDelta(res.text);
     return res;
   });
 }
 
-/** Una tarea (canciones, nota, ficha o pregunta) con tu clave de Gemini. */
-export function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh = false): Promise<AiRunResult> {
-  return runGemini(job, choice, fresh);
+/** Una tarea (canciones, ficha o pregunta) con tu clave de Gemini. */
+export function geminiRun(job: AiJob, choice: AiChoice | undefined, fresh = false, signal?: AbortSignal): Promise<AiResult> {
+  return runGemini(job, choice, fresh, undefined, signal);
 }
 
 /** Igual que `geminiRun`, emitiendo cada fragmento en vivo por `onDelta`. */
-export function geminiStream(job: AiJob, choice: AiChoice | undefined, onDelta: (delta: string) => void, fresh = false): Promise<AiRunResult> {
-  return runGemini(job, choice, fresh, onDelta);
-}
-
-/** Solo para pruebas: olvida la clave leída hace poco. */
-export function resetGeminiForTests(): void {
-  keyCache = null;
+export function geminiStream(job: AiJob, choice: AiChoice | undefined, onDelta: (delta: string) => void, fresh = false, signal?: AbortSignal): Promise<AiResult> {
+  return runGemini(job, choice, fresh, onDelta, signal);
 }

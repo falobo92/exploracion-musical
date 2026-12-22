@@ -1,5 +1,5 @@
 import { pbkdf2Sync } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAuthCache } from '../server/auth';
 import { handle } from '../server/handler';
 import { memoryKv, setKvForTests, type Kv } from '../server/store';
@@ -8,7 +8,7 @@ import { parsePicks } from '../src/shared/aiTasks';
 /** Redis de mentira (en memoria) que se declara persistente. */
 function persistentKv(): Kv {
   const base = memoryKv();
-  return { persistent: true, get: base.get.bind(base), set: base.set.bind(base), hit: base.hit.bind(base), del: base.del.bind(base) };
+  return { persistent: true, get: base.get.bind(base), set: base.set.bind(base), hit: base.hit.bind(base), del: base.del.bind(base), writeRevision: base.writeRevision.bind(base), rotateCredential: base.rotateCredential.bind(base), reserveLogin: base.reserveLogin.bind(base), completeLogin: base.completeLogin.bind(base) };
 }
 
 /** Credencial de prueba con el mismo formato que la real (hash de «usuario\ncontraseña»). */
@@ -63,6 +63,15 @@ describe('acceso a la versión web', () => {
     expect(sinCabecera.status).toBe(403);
     const otroOrigen = await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' }, headers: { origin: 'https://otro.sitio' } });
     expect(otroOrigen.status).toBe(403);
+    const otroProtocolo = await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' }, headers: { origin: 'https://localhost:5173' } });
+    expect(otroProtocolo.status).toBe(403);
+  });
+
+  it('limita el JSON por bytes y valida tipos de las credenciales antes de comprobar la contraseña', async () => {
+    const demasiadoGrande = await request('login', { body: { user: 'prueba', password: 'á'.repeat(3000) } });
+    expect(demasiadoGrande.status).toBe(400);
+    expect((await demasiadoGrande.json()).code).toBe('BAD_REQUEST');
+    expect((await request('login', { body: { user: ['prueba'], password: 'clave-de-prueba-1' } })).status).toBe(400);
   });
 
   it('entra con la contraseña correcta (sin importar mayúsculas del usuario) y deja una cookie HttpOnly', async () => {
@@ -88,6 +97,17 @@ describe('acceso a la versión web', () => {
     const forged = Buffer.from(JSON.stringify({ u: 'prueba', g: 0, e: Date.now() + 9e9 })).toString('base64url');
     expect((await request('session', { cookie: `atlas_session=${forged}.${signature}` })).status).toBe(401);
     expect((await request('session', { cookie: `atlas_session=${payload}.x${signature}` })).status).toBe(401);
+    expect((await request('session', { cookie: `${cookie}; antigua=%ZZ` })).status).toBe(200);
+    expect((await request('session', { cookie: 'atlas_session=%ZZ; atlas_in=1' })).status).toBe(401);
+    expect((await request('session', { cookie: `${cookie}.extra` })).status).toBe(401);
+  });
+
+  it('comprueba la generación de sesión aunque otra instancia la haya cambiado recientemente', async () => {
+    const cookie = sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+    expect((await request('session', { cookie })).status).toBe(200);
+    const { kv } = await import('../server/store');
+    await kv().hit('atlas:auth:generation');
+    expect((await request('session', { cookie })).status).toBe(401);
   });
 
   it('cambiar la contraseña cierra las demás sesiones y la anterior deja de servir', async () => {
@@ -113,6 +133,12 @@ describe('acceso a la versión web', () => {
     expect((await locked.json()).code).toBe('LOCKED');
   }, 20_000);
 
+  it('reserva el límite antes de verificar cuando coinciden intentos de acceso', async () => {
+    const attempts = await Promise.all(Array.from({ length: 7 }, (_, i) => request('login', { body: { user: 'prueba', password: `incorrecta-${i}` } })));
+    expect(attempts.filter((response) => response.status === 401)).toHaveLength(6);
+    expect(attempts.filter((response) => response.status === 429)).toHaveLength(1);
+  });
+
   it('sincroniza la biblioteca con revisiones y avisa conflictos', async () => {
     const cookie = sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
     const empty = await (await request('state', { cookie })).json();
@@ -124,6 +150,19 @@ describe('acceso a la versión web', () => {
     const stale = await request('state', { method: 'PUT', body: { baseRev: 0, data: { favorites: [1] } }, cookie });
     expect(stale.status).toBe(409);
     expect((await stale.json()).current.rev).toBe(1);
+  });
+
+  it('conserva el documento ganador ante dos escrituras simultáneas de la misma revisión', async () => {
+    const cookie = sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+    const writes = await Promise.all([1, 2].map((id) => request('state', { method: 'PUT', body: { baseRev: 0, data: { favorites: [id] } }, cookie })));
+    expect(writes.map((response) => response.status).sort()).toEqual([200, 409]);
+    const conflict = await writes.find((response) => response.status === 409)!.json();
+    const current = await (await request('state', { cookie })).json();
+    expect(current).toEqual(conflict.current);
+    expect(current.rev).toBe(1);
+    for (const baseRev of [-1, 1.5, Number.MAX_SAFE_INTEGER]) {
+      expect((await request('state', { method: 'PUT', body: { baseRev, data: {} }, cookie })).status).toBe(400);
+    }
   });
 
   it('sin Redis avisa que cambiar la contraseña necesita almacenamiento', async () => {
@@ -197,8 +236,6 @@ describe('Gemini con tu clave', () => {
   let respond: (url: string, body?: Record<string, unknown>) => Response;
 
   beforeEach(async () => {
-    const { resetGeminiForTests } = await import('../server/gemini');
-    resetGeminiForTests();
     original = globalThis.fetch;
     calls = [];
     globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
@@ -348,5 +385,106 @@ describe('Gemini con clave: modelos para elegir', () => {
     expect(ids.find((id) => geminiFamily(id) === 'fast')).toBe('gemini-3.8-flash-lite');
     expect(ids.find((id) => geminiFamily(id) === 'best')).toBe('gemini-3.8-pro');
     expect(ids.length).toBeLessThanOrEqual(8);
+  });
+});
+
+const askJob = { task: 'ask' as const, input: { artist: 'A', title: 'B', question: '¿Cuándo?' } };
+const aiCtx = { oidcToken: 'x' };
+const aiReply = (content: string, finish = 'stop') => new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: finish }] }));
+
+/** Un proveedor que no responde hasta que se cancela la petición. */
+const hang = (init: RequestInit) =>
+  new Promise<Response>((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)));
+
+describe('IA web: cancelación, cortes y reintentos', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  let aiRun: typeof import('../server/ai').aiRun;
+  beforeEach(async () => {
+    ({ aiRun } = await import('../server/ai'));
+  });
+
+  it('cancelar corta la llamada, y quien esperaba la misma respuesta la vuelve a pedir', async () => {
+    let calls = 0;
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return calls++ ? Promise.resolve(aiReply('ok')) : hang(init);
+    });
+    const gone = new AbortController();
+    const first = aiRun({ ...askJob, input: { ...askJob.input, title: 'cancelada' } }, undefined, aiCtx, false, gone.signal);
+    const second = aiRun({ ...askJob, input: { ...askJob.input, title: 'cancelada' } }, undefined, aiCtx);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    gone.abort();
+    await expect(first).rejects.toThrow('cancelada');
+    expect(signals[0].aborted).toBe(true);
+    expect((await second).text).toBe('ok');
+    expect(calls).toBe(2);
+  });
+
+  it('un consumidor cancelado deja de esperar una respuesta compartida sin interrumpir al primero', async () => {
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal('fetch', fetch);
+    const job = { ...askJob, input: { ...askJob.input, title: 'cancelar solo la espera' } };
+    const first = aiRun(job, undefined, aiCtx);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    const gone = new AbortController();
+    const second = aiRun(job, undefined, aiCtx, false, gone.signal);
+    gone.abort();
+    await expect(second).rejects.toThrow('cancelada');
+    finish(aiReply('respuesta compartida'));
+    expect((await first).text).toBe('respuesta compartida');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('una generación antigua no reemplaza un resultado de caché renovado después', async () => {
+    const { cacheKey, cached } = await import('../server/cache');
+    const key = cacheKey('race', 'newer-result');
+    let finish!: (value: string) => void;
+    const old = cached(key, 60, () => new Promise<string>((resolve) => { finish = resolve; }));
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(await cached(key, 60, async () => 'nuevo', { fresh: true })).toBe('nuevo');
+    finish('antiguo');
+    expect(await old).toBe('antiguo');
+    expect(await cached(key, 60, async () => 'innecesario')).toBe('nuevo');
+  });
+
+  it('oculta la credencial de los mensajes devueltos por el proveedor', async () => {
+    const token = 'credencial-de-prueba-que-no-debe-salir';
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: { message: `Error de autenticación: ${token}` } }), { status: 401 }));
+    const job = { ...askJob, input: { ...askJob.input, title: 'mensaje privado' } };
+    await expect(aiRun(job, undefined, { oidcToken: token })).rejects.toThrow('[credencial oculta]');
+  });
+
+  it('no guarda una respuesta cortada por tope de tokens', async () => {
+    const fetch = vi.fn(async () => aiReply('a med', 'length'));
+    vi.stubGlobal('fetch', fetch);
+    const cut = { ...askJob, input: { ...askJob.input, title: 'cortada' } };
+    expect((await aiRun(cut, undefined, aiCtx)).truncated).toBe(true);
+    await aiRun(cut, undefined, aiCtx);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('marca y no guarda un flujo SSE sin señal de finalización', async () => {
+    const { aiStream } = await import('../server/ai');
+    const fetch = vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'texto a medias' } }] })}\n\n`));
+    vi.stubGlobal('fetch', fetch);
+    const job = { ...askJob, input: { ...askJob.input, title: 'flujo incompleto' } };
+    expect((await aiStream(job, undefined, aiCtx, () => undefined)).truncated).toBe(true);
+    await aiStream(job, undefined, aiCtx, () => undefined);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('no reenvía la petición ante cuota o 5xx; sí si el modelo no admite una opción', async () => {
+    const song = { ...askJob, input: { ...askJob.input, title: 'errores' } };
+    for (const status of [429, 503]) {
+      const fetch = vi.fn(async () => new Response('{"error":"reasoning busy"}', { status }));
+      vi.stubGlobal('fetch', fetch);
+      await expect(aiRun(song, { effort: 'low' }, aiCtx)).rejects.toThrow(String(status));
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+    const fetch = vi.fn().mockResolvedValueOnce(new Response('{"error":"reasoning_effort is not supported"}', { status: 400 })).mockResolvedValueOnce(aiReply('ok'));
+    vi.stubGlobal('fetch', fetch);
+    expect((await aiRun(song, { effort: 'low' }, aiCtx)).text).toBe('ok');
   });
 });

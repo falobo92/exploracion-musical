@@ -1,6 +1,8 @@
 import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
 import type { WikiOptions } from './wikipedia';
+import type { WikiSceneArtist, WikiSceneOptions } from './wikiScene';
+import type { SpotifyPkceStatus } from './spotifyPkce';
 import type {
   AccountsState,
   AiLimits,
@@ -9,6 +11,7 @@ import type {
   AiStatus,
   KnowledgeSummary,
   ArtistIdentity,
+  ArtistLookup,
   ArtistLocation,
   CreatedPlaylist,
   MusicBrainzArtist,
@@ -25,6 +28,10 @@ import type {
 export interface MusicBrainzQuery {
   groupsOnly?: boolean;
   countryCode?: string;
+  /** Región con música propia (id de `REGIONS`): se busca por sus ciudades, no por el país entero. */
+  region?: string;
+  /** Cuando hay más artistas de los que caben: los más documentados o los menos. */
+  fame?: 'high' | 'low';
   tags?: string[];
   /** Año de inicio del artista (formación o nacimiento), rango inclusivo. */
   beginFrom?: number;
@@ -44,6 +51,17 @@ export interface YtmSearchOptions {
  * principal (con tus sesiones); el modo navegador tiene una versión reducida.
  * Una futura app móvil solo tendría que implementar esta interfaz.
  */
+export interface MusicBrainzStatus {
+  open: boolean;
+  since: number;
+  retryAt?: number;
+  probing?: boolean;
+  reason?: string;
+}
+
+/** Los fallos transitorios de los catálogos atraviesan el IPC como datos. */
+export type CatalogInvokeResult<T> = { ok: true; value: T } | { ok: false; message: string };
+
 export interface AtlasBridge {
   platform: 'desktop' | 'web';
 
@@ -54,6 +72,10 @@ export interface AtlasBridge {
     logout(service: ServiceId): Promise<AccountsState>;
     /** Plan B para Spotify: el valor de la cookie «sp_dc» copiado de tu navegador (solo escritorio). */
     spotifyCookie(value: string): Promise<AccountsState>;
+    /** Conectar Spotify con tu propia app vía OAuth 2.0 + PKCE (loopback 127.0.0.1). */
+    spotifyPkce?(clientId: string): Promise<AccountsState>;
+    /** Estado actual de la conexión PKCE de Spotify. */
+    spotifyPkceStatus?(): Promise<SpotifyPkceStatus>;
     onChange(listener: (state: AccountsState) => void): () => void;
   };
 
@@ -63,6 +85,8 @@ export interface AtlasBridge {
     playlistTracks(playlistId: string, limit?: number): Promise<Track[]>;
     /** Radio de YouTube Music a partir de una canción (personalizada si hay sesión). */
     radio(videoId: string, limit?: number): Promise<Track[]>;
+    /** Canciones principales (y lanzamientos recientes) de un artista concreto en YouTube Music. */
+    artistSongs(artistName: string, limit?: number, artistId?: string): Promise<Track[]>;
     suggestions(input: string): Promise<string[]>;
     myPlaylists(): Promise<PlaylistSummary[]>;
     likedSongs(limit?: number): Promise<Track[]>;
@@ -91,6 +115,22 @@ export interface AtlasBridge {
     identify(names: string[], options?: { background?: boolean }): Promise<Record<string, ArtistIdentity[]>>;
     /** País (código ISO) de ciudades o regiones de MusicBrainz, por id de área. */
     areaCountries(ids: string[]): Promise<Record<string, string | null>>;
+    /** Estado del cortacircuitos de MusicBrainz (si está pausado tras varios 503/timeouts). */
+    status?(): Promise<MusicBrainzStatus>;
+    /** Créditos verificados de instrumentos de una grabación (carril de fondo). */
+    credits?(artist: string, title: string): Promise<string[]>;
+  };
+
+  /** Catálogo alternativo, consultado mediante búsqueda indexada e identificadores estructurados. */
+  wikidata?: {
+    artists(query: MusicBrainzQuery): Promise<ArtistIdentity[]>;
+    identify(artists: ArtistLookup[]): Promise<Record<string, ArtistIdentity[]>>;
+  };
+
+  /** El catálogo de artistas que viaja con la app: responde al instante y sin red. */
+  catalog?: {
+    artists(query: MusicBrainzQuery): Promise<ArtistIdentity[]>;
+    identify(artists: ArtistLookup[]): Promise<Record<string, ArtistIdentity[]>>;
   };
 
   /**
@@ -116,10 +156,14 @@ export interface AtlasBridge {
   /** Conocimiento abierto (Wikipedia) para acompañar una exploración cuando no hay IA. */
   knowledge: {
     summary(topic: string, options?: string | WikiOptions): Promise<KnowledgeSummary | null>;
+    /** Candidatos de una escena; W2-5 los incorpora al puente con caché. */
+    scene?(options: WikiSceneOptions): Promise<WikiSceneArtist[]>;
   };
 
   player: {
     load(videoId: string, options?: { kind?: 'song' | 'video'; autoplay?: boolean; start?: number }): Promise<void>;
+    /** Deja la siguiente a medio cargar, sin sonar. */
+    prepare?(videoId: string): Promise<void>;
     play(): Promise<void>;
     pause(): Promise<void>;
     seek(seconds: number): Promise<void>;
@@ -137,6 +181,8 @@ export interface AtlasBridge {
   system: {
     openExternal(url: string): Promise<void>;
     version(): Promise<string>;
+    /** Cambia el tema nativo de la ventana en escritorio (`system`, `light` o `dark`). */
+    setTheme?(theme: 'system' | 'light' | 'dark'): Promise<void>;
     /**
      * Restablece lo que vive fuera de la interfaz (escritorio): con `sessions`, cierra YouTube Music
      * y Spotify en la app; siempre olvida el tamaño de la ventana. La interfaz borra lo suyo y se recarga.
@@ -160,10 +206,13 @@ export type InvokeChannel =
   | 'accounts.login'
   | 'accounts.logout'
   | 'accounts.spotifyCookie'
+  | 'accounts.spotifyPkce'
+  | 'accounts.spotifyPkceStatus'
   | 'ytm.search'
   | 'ytm.searchPlaylists'
   | 'ytm.playlistTracks'
   | 'ytm.radio'
+  | 'ytm.artistSongs'
   | 'ytm.suggestions'
   | 'ytm.myPlaylists'
   | 'ytm.likedSongs'
@@ -179,13 +228,19 @@ export type InvokeChannel =
   | 'musicbrainz.locate'
   | 'musicbrainz.identify'
   | 'musicbrainz.areaCountries'
+  | 'musicbrainz.status'
+  | 'musicbrainz.credits'
+  | 'wikidata.artists'
+  | 'wikidata.identify'
   | 'ai.status'
   | 'ai.login'
   | 'ai.run'
   | 'ai.cancel'
   | 'ai.limits'
   | 'knowledge.summary'
+  | 'knowledge.scene'
   | 'player.load'
+  | 'player.prepare'
   | 'player.play'
   | 'player.pause'
   | 'player.seek'
@@ -196,6 +251,7 @@ export type InvokeChannel =
   | 'player.rate'
   | 'system.openExternal'
   | 'system.version'
+  | 'system.setTheme'
   | 'system.reset'
   | 'system.updateState'
   | 'system.updateCheck'

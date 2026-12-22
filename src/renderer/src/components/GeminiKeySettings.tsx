@@ -73,20 +73,20 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
     <div className="mt-2 space-y-2.5">
       {configured && !editing && (
         <>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
             {status?.source === 'env' ? (
               <span className="text-ink-3">La clave viene de la variable GEMINI_API_KEY del proyecto en Vercel.</span>
             ) : (
               <>
-                <button type="button" className="text-accent hover:underline" onClick={() => setEditing(true)}>
+                <button type="button" className="link min-h-8 text-ink" onClick={() => setEditing(true)}>
                   Cambiar clave
                 </button>
-                <button type="button" className="text-ink-3 hover:text-ink hover:underline disabled:opacity-50" disabled={busy} onClick={() => void remove()}>
+                <button type="button" className="link min-h-8 text-ink-2 hover:text-ink disabled:opacity-50" disabled={busy} onClick={() => void remove()}>
                   Quitar clave
                 </button>
               </>
             )}
-            <button type="button" className="inline-flex items-center gap-1 text-ink-3 hover:text-ink hover:underline" onClick={openKeyPage}>
+            <button type="button" className="link inline-flex min-h-8 items-center gap-1 text-ink-2 hover:text-ink" onClick={openKeyPage}>
               Ver mis claves y límites <ExternalLink size={11} aria-hidden />
             </button>
           </div>
@@ -94,11 +94,11 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
       )}
 
       {showForm && (
-        <form onSubmit={(e) => void save(e)} className="rounded-lg border border-line bg-sunken/50 p-3.5">
-          <ol className="list-decimal space-y-1 pl-4 text-[12.5px] leading-relaxed text-ink-2">
+        <form onSubmit={(e) => void save(e)} className="border-l-2 border-line pl-4">
+          <ol className="list-decimal space-y-1 pl-4 text-[13.5px] leading-relaxed text-ink-2">
             <li>
               Abre{' '}
-              <button type="button" className="inline-flex items-center gap-1 font-medium text-accent hover:underline" onClick={openKeyPage}>
+              <button type="button" className="link inline-flex items-center gap-1 font-medium text-ink" onClick={openKeyPage}>
                 Google AI Studio <ExternalLink size={11} aria-hidden />
               </button>{' '}
               con tu cuenta de Google y pulsa «Create API key». No pide tarjeta.
@@ -115,7 +115,7 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
                 placeholder="Pega tu clave (AIza…)"
                 autoComplete="off"
                 spellCheck={false}
-                className="block h-9 w-full border-b border-line-2 bg-transparent font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-accent"
+                className="block h-9 w-full rounded-lg border border-line-2 bg-surface px-3 font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-ink"
               />
             </label>
             <Button type="submit" size="sm" variant="primary" disabled={busy || !key.trim() || status?.canSave === false} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
@@ -127,8 +127,8 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
               </Button>
             )}
           </div>
-          {status?.canSave === false && <p className="mt-2 text-[12.5px] text-[#a8710f]">Para guardarla, primero conecta Redis (Upstash) al proyecto en Vercel → Storage.</p>}
-          <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
+          {status?.canSave === false && <p className="mt-2 text-[13px] text-warn">Para guardarla, primero conecta Redis (Upstash) al proyecto en Vercel, en la sección Storage.</p>}
+          <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
             El nivel gratis tiene un límite diario de consultas, y Google puede usar lo que envías para mejorar sus productos (aquí solo van tus búsquedas de música). Las respuestas se guardan,
             así que repetir una búsqueda no gasta cuota.
           </p>
@@ -136,7 +136,7 @@ export function GeminiKeySettings({ configured }: { configured: boolean }) {
       )}
 
       {error && (
-        <p role="alert" className="text-[12.5px] text-[#a8710f]">
+        <p role="alert" className="text-[13px] text-warn">
           {error}
         </p>
       )}

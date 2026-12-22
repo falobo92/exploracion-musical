@@ -19,7 +19,9 @@
     "dist:win": "electron-vite build && electron-builder --win --publish never",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
+    "data:artists": "node scripts/build-catalog.mjs",
     "data:countries": "node scripts/build-countries.mjs",
+    "data:genres": "node scripts/build-genres.mjs",
     "build:vercel": "node scripts/build-vercel.mjs"
   },
   "dependencies": {
@@ -27,12 +29,9 @@
     "youtubei.js": "^18.3.0"
   },
   "devDependencies": {
-    "@fontsource-variable/newsreader": "^5.3.1",
-    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
-    "@fontsource/instrument-serif": "^5.3.1",
+    "@fontsource-variable/instrument-sans": "^5.3.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/geojson": "^7946.0.16",
-    "@types/leaflet": "^1.9.23",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
@@ -41,11 +40,9 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "leaflet": "^1.9.4",
     "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-leaflet": "^5.0.0",
     "tailwindcss": "^4.3.5",
     "topojson-client": "^3.1.0",
     "typescript": "^7.0.2",

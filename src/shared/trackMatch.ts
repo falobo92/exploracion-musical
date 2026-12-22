@@ -31,6 +31,21 @@ export function sameArtist(wanted: string, actual: string): boolean {
   return ours.length > 1 && ours.length === theirs.length && ours.every((part) => theirs.includes(part));
 }
 
+/**
+ * ¿La canción es suya y no solo una colaboración? «Bebeshito, Dj Honda» no es de Dj Honda: con una
+ * lista de artistas de un país, su invitado traería la música del otro.
+ */
+export function leadArtist(wanted: string, actual: string): boolean {
+  if (!sameArtist(wanted, actual)) return false;
+  const whole = squash(actual);
+  const lead = credited(actual)[0];
+  return squash(wanted) === whole || credited(wanted).includes(lead ?? whole);
+}
+
+/** Coletillas que no cambian de canción: en vivo, remasterizada, versión acústica… */
+const VARIANT = / (?:live|en vivo|(?:\d{4} )?(?:digital )?remaster(?:ed|izado)?(?: version)?|digital|version en vivo|official video|official audio|video oficial|acustic[ao]|version acustica|acoustic(?: version)?|unplugged)(?: \d{4})?$/;
+export const songKey = (title: string): string => titleKey(title).replace(VARIANT, '');
+
 /** No compensa un artista equivocado con un título exacto, ni al revés. */
 export function bestRecording(results: Track[], artist: string, title: string): Track | null {
   const wanted = titleKey(title);
@@ -43,11 +58,7 @@ export function bestRecording(results: Track[], artist: string, title: string): 
     if (!embedded && !sameArtist(artist, candidate.artist)) continue;
     const actual = titleKey(embedded && split ? split.title : candidate.title);
     const exact = actual === wanted;
-    const variant = actual.replace(
-      / (?:live|en vivo|(?:\d{4} )?(?:digital )?remaster(?:ed|izado)?(?: version)?|digital|version en vivo|official video|official audio|video oficial|acustic[ao]|version acustica|acoustic(?: version)?|unplugged)(?: \d{4})?$/,
-      '',
-    );
-    if (!exact && variant !== wanted) continue;
+    if (!exact && actual.replace(VARIANT, '') !== wanted) continue;
     const score = (exact ? 3 : 1) + (candidate.kind === 'song' ? 1 : 0);
     if (score > highest) {
       best = candidate;

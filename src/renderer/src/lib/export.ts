@@ -1,8 +1,27 @@
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
+import { plural } from './format';
+import type { ExploreNote } from './exploreRun';
+import type { SearchQuery } from './searchQuery';
 
 export type ExportFormat = 'txt' | 'csv' | 'json' | 'm3u';
+
+/** Lo que acompaña a las canciones cuando se exporta una búsqueda. */
+export interface ExportSearch {
+  query?: SearchQuery | null;
+  note?: ExploreNote | null;
+}
+
+/** Qué está comprobado de cada canción y en qué catálogo (null = sin comprobar). */
+export function evidenceOf(t: Track) {
+  return {
+    country: !t.countryUnchecked && t.countrySource ? t.countrySource : null,
+    genre: t.genreSource && t.genreSource !== 'ai' ? t.genreSource : null,
+    year: Boolean(t.year && !t.estimatedYear),
+    popularity: t.views !== undefined && !t.popularityUnchecked,
+  };
+}
 
 export function trackUrl(track: Track): string {
   if (track.videoId) return `https://music.youtube.com/watch?v=${track.videoId}`;
@@ -12,14 +31,34 @@ export function trackUrl(track: Track): string {
 
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-export function exportTracks(tracks: Track[], title: string, format: ExportFormat, countryOf: (t: Track) => string | undefined): string {
+export function exportTracks(
+  tracks: Track[],
+  title: string,
+  format: ExportFormat,
+  countryOf: (t: Track) => string | undefined,
+  search?: ExportSearch,
+): string {
   const date = new Date().toLocaleDateString('es-CL', { year: 'numeric', month: 'long', day: 'numeric' });
   if (format === 'json') {
+    const note = search?.note;
     return JSON.stringify(
       {
         app: 'Atlas Sónico',
+        schema: 'atlas.search/1',
         title,
         date: new Date().toISOString(),
+        // La búsqueda en forma canónica: con ella se repite o se compara una exploración.
+        query: search?.query ?? null,
+        note: note
+          ? {
+              interpretation: note.interpretation || null,
+              story: note.story || null,
+              storySource: note.source?.label ?? null,
+              method: note.method || null,
+              selection: note.selection ?? null,
+              savedAt: note.cachedAt ? new Date(note.cachedAt).toISOString() : null,
+            }
+          : null,
         tracks: tracks.map((t) => ({
           artist: t.artist,
           title: t.title,
@@ -29,9 +68,12 @@ export function exportTracks(tracks: Track[], title: string, format: ExportForma
           countryCode: countryOf(t) ?? null,
           style: t.style ?? null,
           note: t.note ?? null,
+          city: t.city ?? null,
+          views: t.views ?? null,
           youtubeVideoId: t.videoId ?? null,
           spotifyUri: t.spotifyUri ?? null,
           url: trackUrl(t),
+          verified: evidenceOf(t),
         })),
       },
       null,
@@ -50,7 +92,7 @@ export function exportTracks(tracks: Track[], title: string, format: ExportForma
   if (format === 'm3u') {
     return ['#EXTM3U', `#PLAYLIST:${title}`, ...tracks.flatMap((t) => [`#EXTINF:${t.durationSec ?? -1},${t.artist} - ${t.title}`, trackUrl(t)])].join('\n');
   }
-  const lines = [`ATLAS SÓNICO — ${title}`, date, `${tracks.length} canciones`, ''];
+  const lines = [`ATLAS SÓNICO — ${title}`, date, plural(tracks.length, 'canción', 'canciones'), ''];
   tracks.forEach((t, i) => {
     const country = countryByCode(countryOf(t));
     lines.push(`${String(i + 1).padStart(2, ' ')}. ${t.artist} — ${t.title}`);

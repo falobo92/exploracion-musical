@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ChartNoAxesCombined, Check, Copy, Database, Info, Keyboard, LockKeyhole, Music2, RefreshCw, Sparkles } from 'lucide-react';
-import type { AiProviderStatus, ServiceId } from '@shared/types';
+import { Check, Copy, RefreshCw } from 'lucide-react';
+import { SPOTIFY_PKCE_REDIRECT_URI, isValidSpotifyClientId } from '@shared/spotifyPkce';
+import type { AccountStatus, AiProviderStatus, ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
+import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, isDesktop } from '@/platform/bridge';
-import { pickAi, useAccounts } from '@/stores/accounts';
+import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type SettingsSection } from '@/stores/ui';
 import { useUpdates } from '@/stores/updates';
-import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
+import { Button, IconButton, Kbd, PageTitle, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
 import { GeminiKeySettings } from '@/components/GeminiKeySettings';
@@ -22,21 +24,28 @@ const SHORTCUTS: Array<[ReactNode, string]> = [
   [<Kbd key="sp">Espacio</Kbd>, 'Reproducir o pausar'],
   [<Kbd key="ar">← →</Kbd>, 'Retroceder o avanzar 10 s'],
   [<Kbd key="nx">{MOD} ← →</Kbd>, 'Anterior o siguiente'],
+  [<Kbd key="sar">Shift ← →</Kbd>, 'Retroceder o avanzar 30 s'],
   [<Kbd key="v">↑ ↓</Kbd>, 'Volumen'],
+  [<Kbd key="m">M</Kbd>, 'Silenciar o activar el sonido'],
+  [<Kbd key="s">S</Kbd>, 'Aleatorio'],
+  [<Kbd key="rp">R</Kbd>, 'Repetir'],
+  [<Kbd key="sl">/</Kbd>, 'Ir al buscador'],
+  [<Kbd key="esc">Esc</Kbd>, 'Cerrar el panel o subir un nivel en el atlas'],
   [<Kbd key="l">L</Kbd>, 'Favorita la que suena'],
-  [<Kbd key="q">Q</Kbd>, 'Reproduciendo y cola'],
+  [<Kbd key="q">Q o V</Kbd>, 'Reproduciendo y cola'],
   [<Kbd key="i">I</Kbd>, 'Sobre la canción (historia y curiosidades)'],
   [<Kbd key="r">Shift R</Kbd>, 'Radio de la que suena'],
-  [<Kbd key="n">1 – 5</Kbd>, 'Cambiar de sección'],
+  [<Kbd key="n">1 – 4</Kbd>, 'Cambiar de sección'],
+  [<Kbd key="mv">{isMac ? '⌥' : 'Alt'} ↑ ↓</Kbd>, 'Mover en la cola la canción enfocada'],
 ];
 
 function Section({ title, description, children, aside }: { title: string; description?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
-    <section className="min-w-0 border-t border-line pt-6 first:border-0 first:pt-0">
+    <section className="min-w-0 border-t border-line pt-8 first:border-0 first:pt-0">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="font-display text-[32px] leading-tight text-ink">{title}</h2>
-          {description && <p className="mt-2 max-w-[560px] text-[13px] leading-relaxed text-ink-2">{description}</p>}
+          <h2 className="display text-[32px] text-ink">{title}</h2>
+          {description && <p className="mt-2.5 max-w-[560px] text-[15px] leading-relaxed text-ink-2">{description}</p>}
         </div>
         {aside}
       </div>
@@ -49,7 +58,7 @@ function CopyCommand({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-sunken py-0.5 pl-2 pr-0.5">
-      <code className="select-text truncate font-mono text-[11.5px] text-ink-2">{command}</code>
+      <code className="select-text truncate font-mono text-[12.5px] text-ink-2">{command}</code>
       <IconButton
         size="xs"
         label={copied ? 'Copiado' : 'Copiar comando'}
@@ -96,9 +105,9 @@ function aiState(p: AiProviderStatus): { text: string; tone: 'ok' | 'muted' | 'w
     return { text, tone: 'muted' };
   }
   if (p.error) return { text: p.error, tone: 'warn' };
-  if (p.signedIn === false) return { text: 'Instalado · falta iniciar sesión', tone: 'warn' };
-  if (p.signedIn === null) return { text: ['Instalado', p.account, 'la sesión se comprueba al explorar'].filter(Boolean).join(' · '), tone: 'ok' };
-  return { text: ['Conectado', p.account, p.version].filter(Boolean).join(' · '), tone: 'ok' };
+  if (p.signedIn === false) return { text: 'Instalado, falta iniciar sesión', tone: 'warn' };
+  if (p.signedIn === null) return { text: ['Instalado', p.account, 'la sesión se comprueba al explorar'].filter(Boolean).join(', '), tone: 'ok' };
+  return { text: ['Conectado', p.account, p.version].filter(Boolean).join(', '), tone: 'ok' };
 }
 
 function AiRow({ provider, active }: { provider: AiProviderStatus; active: boolean }) {
@@ -111,32 +120,33 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
         type="button"
         role="radio"
         aria-checked={active}
+        tabIndex={active ? 0 : -1}
         aria-label={`Usar ${provider.label}`}
         disabled={!usable}
         onClick={() => useSettings.getState().set({ aiProvider: provider.id })}
-        className={cx('mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors disabled:opacity-30', active ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
+        className={cx("relative mt-0.5 grid size-[18px] shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-[7px] after:content-[''] disabled:opacity-30", active ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
       >
-        {active && <span className="size-2.5 rounded-full bg-accent" />}
+        {active && <span className="size-2.5 rounded-full bg-ink" />}
       </button>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-[14px] font-medium text-ink">{provider.label}</span>
-          <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
-            <span className={cx('size-1.5 shrink-0 rounded-full', state.tone === 'ok' ? 'bg-ok' : state.tone === 'warn' ? 'bg-[#c98a1b]' : 'bg-line-2')} />
+          <span className="text-[15px] font-semibold text-ink">{provider.label}</span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[14px] text-ink-3">
+            <span className={cx('size-1.5 shrink-0 rounded-full', state.tone === 'ok' ? 'bg-ok' : state.tone === 'warn' ? 'bg-warn' : 'bg-line-2')} />
             <span className="truncate">{state.text}</span>
           </span>
         </div>
-        <p className="text-[12.5px] text-ink-3">{AI_NOTES[provider.id]}</p>
+        <p className="text-[14px] text-ink-3">{AI_NOTES[provider.id]}</p>
         {active && usable && <ModelPicker provider={provider} note={COST_NOTES[provider.id]} />}
         {provider.id === 'geminiKey' && <GeminiKeySettings configured={Boolean(provider.signedIn)} />}
         {!provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
-              <button type="button" className="text-[12.5px] text-accent hover:underline" onClick={() => void bridge.system.openExternal(provider.install!)}>
+              <button type="button" className="link min-h-8 text-[14px] text-ink" onClick={() => void bridge.system.openExternal(provider.install!)}>
                 Descargar
               </button>
             ) : (
-              <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+              <span className="flex flex-wrap items-center gap-2 text-[14px] text-ink-3">
                 {provider.install.startsWith('irm ') ? 'Instálalo en PowerShell:' : 'Instálalo en una terminal:'} <CopyCommand command={provider.install} />
               </span>
             )}
@@ -153,7 +163,7 @@ function AiRow({ provider, active }: { provider: AiProviderStatus; active: boole
             Usar
           </Button>
         ) : active ? (
-          <span className="text-[12.5px] font-medium text-accent">En uso</span>
+          <span className="text-[14px] font-semibold text-ink">En uso</span>
         ) : null}
       </div>
     </div>
@@ -164,8 +174,11 @@ function AiSection() {
   const ai = useAccounts((s) => s.ai);
   const checked = useAccounts((s) => s.aiChecked);
   const preferred = useSettings((s) => s.aiProvider);
+  const aiWebScene = useSettings((s) => s.aiWebScene);
+  const aiTasteSummary = useSettings((s) => s.aiTasteSummary);
   const active = pickAi(ai, preferred);
   const [checking, setChecking] = useState(false);
+  const cliActive = active && CLI_LOGIN.has(active.id);
   return (
     <Section
       title="Inteligencia artificial"
@@ -175,7 +188,7 @@ function AiSection() {
         ) : (
           <>
             Entiende frases como «rock sin guitarras», elige canciones concretas y escribe la nota sobre cada estilo. En la web lo más simple es{' '}
-            <b className="font-medium text-ink">Gemini con tu clave gratis</b> de Google. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
+            <b className="font-semibold text-ink">Gemini con tu clave gratis</b> de Google. Las respuestas se guardan, así repetir una búsqueda no gasta de nuevo.
           </>
         )
       }
@@ -192,11 +205,11 @@ function AiSection() {
       }
     >
       {!checked ? (
-        <div className="flex items-center gap-2 py-4 text-[13px] text-ink-3">
+        <div className="flex items-center gap-2 py-4 text-[14px] text-ink-3">
           <Spinner /> {isDesktop ? 'Buscando Claude, ChatGPT, Gemini y Ollama en este equipo…' : 'Revisando la IA disponible…'}
         </div>
       ) : (
-        <div role="radiogroup" aria-label="IA para explorar">
+        <div role="radiogroup" onKeyDown={choiceKeys} aria-label="IA para explorar">
           {ai.providers.map((p) => (
             <AiRow key={p.id} provider={p} active={active?.id === p.id} />
           ))}
@@ -205,21 +218,54 @@ function AiSection() {
               type="button"
               role="radio"
               aria-checked={preferred === 'none'}
+              tabIndex={active ? -1 : 0}
               aria-label="No usar IA"
               onClick={() => useSettings.getState().set({ aiProvider: 'none' })}
-              className={cx('grid size-[18px] shrink-0 place-items-center rounded-full border', preferred === 'none' ? 'border-accent' : 'border-line-2 hover:border-ink-3')}
+              className={cx("relative grid size-[18px] shrink-0 place-items-center rounded-full border after:absolute after:-inset-[7px] after:content-['']", preferred === 'none' ? 'border-ink' : 'border-line-2 hover:border-ink-3')}
             >
-              {preferred === 'none' && <span className="size-2.5 rounded-full bg-accent" />}
+              {preferred === 'none' && <span className="size-2.5 rounded-full bg-ink" />}
             </button>
             <div>
-              <div className="text-[14px] text-ink">Sin IA</div>
-              <p className="text-[12.5px] text-ink-3">Las frases se interpretan con reglas sencillas y la nota viene de Wikipedia.</p>
+              <div className="text-[15px] font-semibold text-ink">Sin IA</div>
+              <p className="text-[14px] text-ink-3">Las frases se interpretan con reglas sencillas y la nota viene de Wikipedia.</p>
             </div>
           </div>
         </div>
       )}
+      {isDesktop && preferred !== 'none' && (
+        <div className="mt-4 flex items-start justify-between gap-4 border-t border-line pt-4">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold text-ink">Investigar escenas en la web con la IA</div>
+            <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+              Desactivado por defecto. Al activarlo, la app puede lanzar{' '}
+              {cliActive ? `«${active.label}»` : 'tu CLI elegida (Claude, ChatGPT o Gemini)'} en segundo plano con búsqueda web (hasta 5 min, sin precargas) para encontrar artistas emergentes o poco documentados.
+              Solo se envían género, país y período normalizados (nunca tu historial ni texto libre). Cuenta para la cuota de tu plan y los resultados se guardan 30 días.
+            </p>
+          </div>
+          <Toggle
+            label="Investigar escenas en la web con la IA"
+            checked={aiWebScene}
+            onChange={(v) => useSettings.getState().set({ aiWebScene: v })}
+          />
+        </div>
+      )}
+      {preferred !== 'none' && (
+        <div className="mt-4 flex items-start justify-between gap-4 border-t border-line pt-4">
+          <div className="min-w-0">
+            <div className="text-[15px] font-semibold text-ink">Enviar resumen de gustos a la IA para «Para mí»</div>
+            <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+              Desactivado por defecto. Sin esto, «Para mí» funciona 100 % en local usando radios de YouTube Music. Si lo activas, Atlas puede enviar un resumen compacto (tus estilos, países y hasta 10 artistas más escuchados, nunca tu historial completo) a tu IA para sumar propuestas inéditas.
+            </p>
+          </div>
+          <Toggle
+            label="Enviar resumen de gustos a la IA para Para mí"
+            checked={aiTasteSummary}
+            onChange={(v) => useSettings.getState().set({ aiTasteSummary: v })}
+          />
+        </div>
+      )}
       {!isDesktop && (
-        <p className="mt-2 text-[12.5px] text-ink-3">Para usar tus suscripciones de Claude, ChatGPT o Gemini, abre la app de escritorio: allí inician sesión con tu cuenta.</p>
+        <p className="mt-2 text-[14px] text-ink-3">Para usar tus suscripciones de Claude, ChatGPT o Gemini, abre la app de escritorio: allí inician sesión con tu cuenta.</p>
       )}
     </Section>
   );
@@ -230,10 +276,88 @@ const SERVICES: Array<{ id: ServiceId; name: string; text: string }> = [
   { id: 'spotify', name: 'Spotify', text: 'Busca en su catálogo, abre tus listas y guarda exploraciones como listas de Spotify. El audio suena vía YouTube Music.' },
 ];
 
+/** Opción oficial recomendada para Spotify: OAuth 2.0 + PKCE con tu propia app (loopback 127.0.0.1). */
+function SpotifyPkceForm({ onDone }: { onDone: () => void }) {
+  const ref = useRef<HTMLFormElement>(null);
+  // En Chromium reciente scrollIntoView devuelve una promesa: el efecto no debe devolverla (React la tomaría por limpieza).
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, []);
+  const [clientId, setClientId] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const busy = useAccounts((s) => s.busy === 'spotify');
+  useEffect(() => {
+    void bridge.accounts.spotifyPkceStatus?.().then((s) => {
+      if (s?.clientId) setClientId(s.clientId);
+    }).catch(() => undefined);
+  }, []);
+  const valid = isValidSpotifyClientId(clientId);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    const problem = await useAccounts.getState().spotifyPkce(clientId);
+    if (problem) setError(problem);
+    else onDone();
+  };
+  return (
+    <form ref={ref} onSubmit={(e) => void submit(e)} className="mt-3 border-l-2 border-line pl-4">
+      <div className="kicker">Conectar Spotify con tu propia app (PKCE)</div>
+      <ol className="mt-1.5 list-decimal space-y-1.5 pl-4 text-[14px] leading-relaxed text-ink-2">
+        <li>
+          Abre{' '}
+          <button type="button" className="link font-medium text-ink" onClick={() => void bridge.system.openExternal('https://developer.spotify.com/dashboard')}>
+            developer.spotify.com/dashboard
+          </button>{' '}
+          y crea una app gratuita (elige <b>Web API</b>).
+        </li>
+        <li className="flex flex-wrap items-center gap-1.5">
+          <span>En <b>Redirect URIs</b> añade exactamente:</span>
+          <CopyCommand command={SPOTIFY_PKCE_REDIRECT_URI} />
+        </li>
+        <li>Copia el <b>Client ID</b> (32 caracteres) y pégalo aquí. No hace falta Client Secret.</li>
+      </ol>
+      <p className="mt-2 text-[14px] leading-relaxed text-ink-3">
+        Spotify exige que la cuenta que crea la app tenga <b>Premium</b>. Esa cuenta queda autorizada sola; otras personas (hasta 5) se añaden en «User Management» de la app.
+      </p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 basis-56">
+          <span className="sr-only">Client ID de Spotify</span>
+          <input
+            type="text"
+            value={clientId}
+            onChange={(e) => setClientId(e.target.value)}
+            placeholder="Client ID de 32 caracteres hexadecimales"
+            autoComplete="off"
+            spellCheck={false}
+            className="block h-9 w-full rounded-lg border border-line-2 bg-surface px-3 font-mono text-[14px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-ink"
+          />
+        </label>
+        <Button type="submit" size="sm" variant="primary" disabled={busy || !valid} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
+          {busy ? 'Autorizando…' : 'Autorizar en navegador'}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onDone}>
+          Cancelar
+        </Button>
+      </div>
+      <p className="mt-2 text-[14px] leading-relaxed text-ink-3">
+        Usa OAuth 2.0 + PKCE en loopback local (127.0.0.1). Los tokens quedan cifrados en este equipo y evitan los bloqueos del reproductor web.
+      </p>
+      {error && (
+        <p role="alert" className="mt-2 text-[14px] text-warn">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
 /** Plan B de Spotify: copiar la cookie «sp_dc» de tu navegador, donde ya iniciaste sesión. */
 function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
   const ref = useRef<HTMLFormElement>(null);
-  useEffect(() => ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }), []);
+  // En Chromium reciente scrollIntoView devuelve una promesa: el efecto no debe devolverla (React la tomaría por limpieza).
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, []);
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
   const busy = useAccounts((s) => s.busy === 'spotify');
@@ -245,17 +369,17 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
     else onDone();
   };
   return (
-    <form ref={ref} onSubmit={(e) => void submit(e)} className="mt-2.5 rounded-lg border border-line bg-sunken/50 p-3.5">
-      <ol className="list-decimal space-y-1 pl-4 text-[12.5px] leading-relaxed text-ink-2">
+    <form ref={ref} onSubmit={(e) => void submit(e)} className="mt-3 border-l-2 border-line pl-4">
+      <ol className="list-decimal space-y-1 pl-4 text-[14px] leading-relaxed text-ink-2">
         <li>
           En Chrome o Edge abre{' '}
-          <button type="button" className="font-medium text-accent hover:underline" onClick={() => void bridge.system.openExternal('https://open.spotify.com')}>
+          <button type="button" className="link font-medium text-ink" onClick={() => void bridge.system.openExternal('https://open.spotify.com')}>
             open.spotify.com
           </button>{' '}
           e inicia sesión como siempre.
         </li>
         <li>
-          Pulsa <Kbd>F12</Kbd> → pestaña «Aplicación» (Application) → «Cookies» → https://open.spotify.com.
+          Pulsa <Kbd>F12</Kbd>, abre la pestaña «Aplicación» (Application), entra en «Cookies» y elige https://open.spotify.com.
         </li>
         <li>
           Busca la fila «sp_dc», copia su valor (una línea larga) y pégalo aquí. También vale la fila entera, «sp_dc=…» o la
@@ -272,7 +396,7 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
             placeholder="Pega el valor de sp_dc (o la fila entera)"
             autoComplete="off"
             spellCheck={false}
-            className="block h-9 w-full border-b border-line-2 bg-transparent font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-accent"
+            className="block h-9 w-full rounded-lg border border-line-2 bg-surface px-3 font-mono text-[14px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-ink"
           />
         </label>
         <Button type="submit" size="sm" variant="primary" disabled={busy || !value.trim()} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
@@ -282,12 +406,12 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
           Cancelar
         </Button>
       </div>
-      <p className="mt-2 text-[12px] leading-relaxed text-ink-3">
+      <p className="mt-2 text-[14px] leading-relaxed text-ink-3">
         Es tu sesión de Spotify: queda guardada solo en este computador, como en un navegador, y no se envía a ningún otro lugar. No la compartas con nadie. Para quitarla, pulsa
         «Desconectar».
       </p>
       {error && (
-        <p role="alert" className="mt-2 text-[12.5px] text-[#a8710f]">
+        <p role="alert" className="mt-2 text-[14px] text-warn">
           {error}
         </p>
       )}
@@ -295,36 +419,71 @@ function SpotifyCookieForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: string }) {
+/** Lo que se dice junto al punto de estado: nunca «Conectado» a secas si hay un problema vigente. */
+function statusText(account: AccountStatus, now: number): string {
+  if (!account.connected) return 'Sin conectar';
+  const who = [account.name, account.plan].filter(Boolean).join(', ');
+  if (account.issue === 'limited') return [limitedLabel(account.retryAt, now), who].filter(Boolean).join(', ');
+  if (account.issue === 'offline') return ['Sin conexión', who].filter(Boolean).join(', ');
+  if (account.issue === 'unavailable') return ['Sin respuesta', who].filter(Boolean).join(', ');
+  return ['Conectado', who].filter(Boolean).join(', ');
+}
+
+function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; text: string; active: boolean }) {
   const account = useAccounts((s) => s.accounts[id]);
   const loading = useAccounts((s) => s.loading);
   const busy = useAccounts((s) => s.busy === id);
   const help = useAccounts((s) => id === 'spotify' && s.spotifyHelp);
-  const [manual, setManual] = useState(false);
-  const cookie = manual || help;
-  const setCookie = (open: boolean) => {
-    setManual(open);
-    if (!open) useAccounts.getState().setSpotifyHelp(false);
+  const [mode, setMode] = useState<'none' | 'pkce' | 'cookie'>('none');
+  // Si Spotify bloquea el inicio de sesión embebido, abrimos por defecto PKCE (evita los 429 del reproductor web)
+  // pero siempre dejando visible el selector para cambiar a cookie sp_dc con un clic.
+  const activeMode: 'none' | 'pkce' | 'cookie' = mode !== 'none' ? mode : help ? 'pkce' : 'none';
+  // Con la cookie del reproductor web, Spotify suele quedar en pausa (429) sin fin: también se ofrece PKCE.
+  const canSwitch = id === 'spotify' && isDesktop && (!account.connected || account.issue === 'limited');
+  // Solo refresca cuentas al entrar realmente a «Música y reproducción» (y una sola vez, no dos por fila).
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (active && id === 'youtube') void useAccounts.getState().refresh();
+  }, [active, id]);
+  useEffect(() => {
+    if (account.issue !== 'limited') return;
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [account.issue]);
+  const closeAlt = () => {
+    setMode('none');
+    useAccounts.getState().setSpotifyHelp(false);
   };
   return (
     <div className="border-b border-line py-3.5 last:border-0">
       <div className="flex items-center gap-4">
-        <div className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken font-display text-[16px] text-ink-2 max-sm:hidden">
-          {account.avatar ? <img src={account.avatar} alt="" className="size-full object-cover" /> : name[0]}
-        </div>
+        {account.avatar && <img src={account.avatar} alt="" className="size-9 shrink-0 rounded-full object-cover max-sm:hidden" />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-[14px] font-medium text-ink">{name}</span>
-            <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
-              <span className={cx('size-1.5 shrink-0 rounded-full', account.connected ? 'bg-ok' : 'bg-line-2')} />
-              <span className="truncate">{loading ? 'Comprobando…' : account.connected ? ['Conectado', account.name, account.plan].filter(Boolean).join(' · ') : 'Sin conectar'}</span>
+            <span className="text-[15px] font-semibold text-ink">{name}</span>
+            <span className="flex min-w-0 items-center gap-1.5 text-[14px] text-ink-3">
+              <span className={cx('size-1.5 shrink-0 rounded-full', account.connected && !account.issue ? 'bg-ok' : account.issue ? 'bg-warn' : 'bg-line-2')} />
+              <span className="truncate">{loading ? 'Comprobando…' : statusText(account, now)}</span>
             </span>
           </div>
-          <p className="text-[12.5px] text-ink-3">{account.error ?? text}</p>
-          {id === 'spotify' && isDesktop && !account.connected && !cookie && (
-            <button type="button" className="mt-1 text-[12.5px] text-accent hover:underline" onClick={() => setCookie(true)}>
-              ¿No te deja entrar? Conéctalo desde tu navegador
-            </button>
+          <p className="text-[14px] text-ink-3">{account.error ?? (account.issue && account.issue !== 'limited' ? account.notice : null) ?? text}</p>
+          {canSwitch && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px]">
+              <button
+                type="button"
+                className={cx('link min-h-8 text-left text-ink', activeMode === 'pkce' && 'font-semibold decoration-ink')}
+                onClick={() => setMode('pkce')}
+              >
+                Conectar con tu propia app (PKCE, recomendado)
+              </button>
+              <button
+                type="button"
+                className={cx('link min-h-8 text-left', activeMode === 'cookie' ? 'font-semibold text-ink decoration-ink' : 'text-ink-2')}
+                onClick={() => setMode('cookie')}
+              >
+                O pegar cookie sp_dc del navegador
+              </button>
+            </div>
           )}
         </div>
         <div className="shrink-0">
@@ -333,13 +492,22 @@ function ServiceRow({ id, name, text }: { id: ServiceId; name: string; text: str
               Desconectar
             </Button>
           ) : (
-            <Button size="sm" variant="primary" disabled={!isDesktop || busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().login(id)}>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!isDesktop || busy}
+              icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}
+              // Spotify: el inicio de sesión dentro de la app lo bloquea Spotify y su token compartido responde 429.
+              // La vía que funciona es tu propia app (PKCE), que se abre directamente.
+              onClick={() => (id === 'spotify' ? setMode('pkce') : void useAccounts.getState().login(id))}
+            >
               {busy ? 'Esperando…' : 'Conectar'}
             </Button>
           )}
         </div>
       </div>
-      {cookie && !account.connected && isDesktop && <SpotifyCookieForm onDone={() => setCookie(false)} />}
+      {activeMode === 'pkce' && canSwitch && <SpotifyPkceForm onDone={closeAlt} />}
+      {activeMode === 'cookie' && canSwitch && <SpotifyCookieForm onDone={closeAlt} />}
     </div>
   );
 }
@@ -348,22 +516,22 @@ function UpdatesRow() {
   const state = useUpdates((s) => s.state);
   if (!state) return null;
   if (state.status === 'unsupported') {
-    return <p className="mt-2 text-[12.5px] text-ink-3">Las actualizaciones automáticas funcionan en la app instalada (Windows o el AppImage de Linux).</p>;
+    return <p className="mt-2 text-[14px] text-ink-3">Las actualizaciones automáticas funcionan en la app instalada (Windows o el AppImage de Linux).</p>;
   }
   const busy = state.status === 'checking' || state.status === 'downloading';
   const text = {
     idle: 'Busca versiones nuevas sola al abrir y cada 4 horas.',
     checking: 'Buscando versiones nuevas…',
     current: 'Tienes la última versión.',
-    downloading: `Descargando la versión ${state.available ?? 'nueva'}${state.progress ? ` · ${state.progress} %` : '…'}`,
+    downloading: `Descargando la versión ${state.available ?? 'nueva'}${state.progress ? `, ${state.progress} %` : '…'}`,
     ready: `La versión ${state.available} está lista. Se instala sola al cerrar la app.`,
     error: state.error ?? 'No pude buscar actualizaciones.',
   }[state.status];
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line px-3.5 py-2.5">
-      <p className={cx('flex min-w-0 flex-1 basis-60 items-center gap-2 text-[13px]', state.status === 'error' ? 'text-[#a8710f]' : 'text-ink-2')}>
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-line py-2.5">
+      <p className={cx('flex min-w-0 flex-1 basis-60 items-center gap-2 text-[14px]', state.status === 'error' ? 'text-warn' : 'text-ink-2')}>
         {busy && <Spinner size={13} />}
-        {state.status === 'ready' && <span className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        {state.status === 'ready' && <span className="size-1.5 shrink-0 rounded-full bg-ink" />}
         {text}
       </p>
       {state.status === 'ready' ? (
@@ -380,17 +548,18 @@ function UpdatesRow() {
 }
 
 const SETTINGS_SECTIONS = ([
-  { id: 'ai', title: 'Inteligencia artificial', icon: Sparkles },
-  { id: 'usage', title: 'Uso de la IA', icon: ChartNoAxesCombined },
-  { id: 'music', title: 'Música y reproducción', icon: Music2 },
-  { id: 'access', title: 'Acceso', icon: LockKeyhole },
-  { id: 'data', title: 'Datos y velocidad', icon: Database },
-  { id: 'keys', title: 'Atajos', icon: Keyboard },
-  { id: 'about', title: 'Acerca de', icon: Info },
+  { id: 'ai', title: 'Inteligencia artificial' },
+  { id: 'usage', title: 'Uso de la IA' },
+  { id: 'music', title: 'Música y reproducción' },
+  { id: 'access', title: 'Acceso' },
+  { id: 'data', title: 'Datos y velocidad' },
+  { id: 'keys', title: 'Atajos' },
+  { id: 'about', title: 'Acerca de' },
 ] as const).filter(({ id }) => id !== 'access' || !isDesktop);
 
 export function SettingsView() {
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
+  const theme = useSettings((s) => s.theme);
   const [version, setVersion] = useState('');
   const section = useUi((s) => s.settingsSection);
   const scroll = useRef<HTMLDivElement>(null);
@@ -401,58 +570,82 @@ export function SettingsView() {
     scroll.current?.scrollTo({ top: 0 });
   }, [section]);
 
+  const themeOptions = [
+    { id: 'system' as const, label: 'Sistema' },
+    { id: 'light' as const, label: 'Claro' },
+    { id: 'dark' as const, label: 'Oscuro' },
+  ];
+
   return (
-    <div data-scroll ref={scroll} className="@container h-full overflow-y-auto">
-      <div className="mx-auto max-w-[1080px] px-5 pt-7 pb-16 sm:px-8">
-        <h1 className="font-display text-[44px] leading-none text-ink">Ajustes</h1>
-        <div className="mt-6 grid grid-cols-1 items-start gap-6 @min-[800px]:grid-cols-[214px_minmax(0,1fr)] @min-[800px]:gap-10">
-          <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper py-2 @min-[800px]:top-4 @min-[800px]:py-0">
+    <div data-scroll ref={scroll} className="lamp @container h-full overflow-y-auto">
+      <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9">
+        <PageTitle title="Ajustes">
+          <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Tema de apariencia" className="flex rounded-full border border-line bg-surface p-1">
+            {themeOptions.map(({ id, label }) => {
+              const active = theme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => useSettings.getState().set({ theme: id })}
+                  className={cx('h-9 rounded-full px-4 text-[14px] transition-colors', active ? 'bg-ink font-semibold text-paper' : 'text-ink-2 hover:text-ink')}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </PageTitle>
+        <div className="grid grid-cols-1 items-start gap-4 md:mt-4 md:gap-6 @min-[800px]:grid-cols-[230px_minmax(0,780px)] @min-[800px]:gap-16">
+          <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-4 @min-[800px]:bg-transparent @min-[800px]:py-0">
             <select
-              className="h-11 w-full rounded-xl border border-line-2 bg-surface px-3 text-[15px] @min-[800px]:hidden"
+              className="h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-[15px] @min-[800px]:hidden"
               aria-label="Sección de ajustes"
               value={section}
               onChange={(e) => useUi.getState().showSettings(e.target.value as SettingsSection)}
             >
               {SETTINGS_SECTIONS.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
             </select>
-            <div className="hidden flex-col gap-1 @min-[800px]:flex">
-              {SETTINGS_SECTIONS.map(({ id, title, icon: Icon }) => (
+            <div className="hidden flex-col @min-[800px]:flex">
+              {SETTINGS_SECTIONS.map(({ id, title }) => (
                 <button
                   key={id}
                   type="button"
                   aria-current={section === id ? 'page' : undefined}
                   className={cx(
-                    'flex h-11 items-center gap-3 rounded-xl px-3 text-left text-[13.5px] font-medium transition-colors',
-                    section === id ? 'bg-accent/10 text-accent' : 'text-ink-2 hover:bg-sunken hover:text-ink',
+                    'min-h-11 rounded-lg px-3 text-left text-[16px] tracking-[-0.01em] transition-colors',
+                    section === id ? 'bg-sunken font-semibold text-accent-text' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink',
                   )}
                   onClick={() => useUi.getState().showSettings(id)}
                 >
-                  <Icon size={17} aria-hidden /> {title}
+                  {title}
                 </button>
               ))}
             </div>
           </nav>
-          <div className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6">
-            {!isDesktop && (
-              <div hidden={section !== 'access'}>
+          <div className="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-8">
+            {/* Lo que consulta datos al montarse (IA, uso, caché, acceso) se monta solo al verlo. */}
+            {!isDesktop && section === 'access' && (
+              <div>
                 <Section title="Acceso" description="Usa tu nombre de usuario y contraseña para entrar desde otro dispositivo.">
                   <AccessSettings />
                 </Section>
               </div>
             )}
-            <div hidden={section !== 'ai'}>
-              <AiSection />
-            </div>
-            <div hidden={section !== 'usage'}>
+            {section === 'ai' && <AiSection />}
+            {section === 'usage' && (
               <Section title="Uso de la IA" description="Consulta el consumo de hoy, los últimos siete días y los límites de tu plan.">
                 <AiUsageMonitor />
               </Section>
-            </div>
-            <div hidden={section !== 'music'} className="space-y-6">
+            )}
+            <div hidden={section !== 'music'} className="space-y-8">
               {isDesktop ? (
                 <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. Puedes desconectarte aquí sin cerrar la sesión en otros equipos.">
                   {SERVICES.map((s) => (
-                    <ServiceRow key={s.id} {...s} />
+                    <ServiceRow key={s.id} {...s} active={section === 'music'} />
                   ))}
                 </Section>
               ) : (
@@ -467,23 +660,23 @@ export function SettingsView() {
               <Section title="Reproducción">
                 <div className="flex items-center justify-between gap-4 py-1">
                   <div>
-                    <div className="text-[14px] text-ink">Seguir con la radio al terminar</div>
-                    <p className="text-[12.5px] text-ink-3">Cuando se acaba la cola, continúa con canciones parecidas.</p>
+                    <div className="text-[15px] font-semibold text-ink">Seguir con la radio al terminar</div>
+                    <p className="text-[14px] text-ink-3">Cuando se acaba la cola, continúa con canciones parecidas.</p>
                   </div>
                   <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
                 </div>
               </Section>
             </div>
-            <div hidden={section !== 'data'}>
+            {section === 'data' && (
               <Section title="Datos y velocidad" description="Atlas guarda búsquedas, notas y fichas en este dispositivo para abrirlas más rápido.">
                 <DataSettings />
               </Section>
-            </div>
+            )}
             <div hidden={section !== 'keys'}>
               <Section title="Atajos">
                 <div className="grid gap-x-8 sm:grid-cols-2">
                   {SHORTCUTS.map(([keys, label]) => (
-                    <div key={label} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[13px]">
+                    <div key={label} className="flex items-center justify-between gap-3 border-b border-line py-2 text-[14px]">
                       <span className="text-ink-2">{label}</span>
                       {keys}
                     </div>
@@ -493,16 +686,16 @@ export function SettingsView() {
             </div>
             <div hidden={section !== 'about'}>
               <Section title="Acerca de">
-                <p className="text-[13px] leading-relaxed text-ink-2">
-                  Atlas Sónico {version && `${version} `}· uso personal.{' '}
+                <p className="text-[14px] leading-relaxed text-ink-2">
+                  Atlas Sónico{version && ` ${version}`}, uso personal.{' '}
                   {isDesktop
                     ? 'Tu historial, favoritas y listas guardadas viven solo en este equipo.'
                     : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
-                  El país de cada artista se consulta en MusicBrainz, una base musical abierta.
+                  El país de cada artista sale primero del catálogo que trae la app (hecho con Wikidata) y, si falta, de MusicBrainz y Wikidata.
                 </p>
                 {isDesktop && <UpdatesRow />}
-                <button type="button" className="mt-2 text-[12.5px] text-accent hover:underline" onClick={() => useUi.getState().setView('explore')}>
-                  Volver a explorar
+                <button type="button" className="link mt-2 min-h-8 text-[14px] text-ink" onClick={() => useUi.getState().setView('explore')}>
+                  Volver al atlas
                 </button>
               </Section>
             </div>

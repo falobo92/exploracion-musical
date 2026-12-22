@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["server/**/*", "src/shared/**/*", "scripts/*.ts", "tests/server.test.ts"]
+  "include": ["server/**/*", "src/shared/**/*", "scripts/*.ts", "tests/server.test.ts", "tests/upstashRest.test.ts"]
 }

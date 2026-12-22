@@ -1,18 +1,21 @@
-import { useEffect, useId, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, ChartNoAxesColumn, Clock, Disc3, Globe2, Lightbulb, Search as SearchIcon, Shuffle, Sparkles, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { regionById } from '@shared/regions';
+import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
-import type { Popularity } from '@shared/types';
 import { COUNTRIES, CONTINENTS, countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { DECADES } from '@/data/styles';
-import { POPULARITY, hasAnyFilter } from '@/lib/discovery';
+import { POPULARITY, hasAnyFilter, popularityInfo } from '@/lib/discovery';
 import { cx } from '@/lib/cx';
-import { hoverIntent } from '@/lib/intent';
+import { findPlaces, type FoundPlace } from '@/lib/findPlaces';
+import { plural } from '@/lib/format';
+import { listenTo, openPlaceId } from '@/lib/go';
 import { interpret } from '@/lib/interpret';
-import { bridge } from '@/platform/bridge';
-import { useIsMobile } from '@/hooks/useMediaQuery';
-import { useExplore, type RecentSearch } from '@/stores/explore';
-import { Combobox, IconButton, Kbd, Spinner, useOverlay, type ComboOption } from './ui';
+import { bridge, isDesktop } from '@/platform/bridge';
+import { COUNT_CHOICES, DEFAULT_COUNT, snapCount, useExplore, type RecentSearch } from '@/stores/explore';
+import { useUi } from '@/stores/ui';
+import { Button, Combobox, Floating, IconButton, Spinner, useOverlay, type ComboOption } from './ui';
 
 /** Frases de ejemplo: muestran que se puede pedir con palabras. */
 export const EXAMPLES = [
@@ -39,19 +42,20 @@ const COUNTRY_OPTIONS: ComboOption[] = (() => {
     .map((c) => ({
       value: c.code,
       label: c.name,
-      hint: SCENES[c.code] ? `${SCENES[c.code].length} escenas` : undefined,
+      hint: SCENES[c.code] ? plural(SCENES[c.code].length, 'escena', 'escenas') : undefined,
       group: CONTINENTS.find((x) => x.code === c.continent)?.label,
     }));
 })();
-
-const DECADE_OPTIONS: ComboOption[] = DECADES.map((d) => ({ value: d, label: `Años ${d.slice(2)}`, hint: d }));
-
-const POPULARITY_OPTIONS: ComboOption[] = POPULARITY.map((p) => ({ value: p.id, label: p.label, hint: p.hint }));
 
 /** Lanza la exploración con lo que haya; sin nada escrito ni lugar, sorprende. */
 export function submitExplore(text?: string) {
   const store = useExplore.getState();
   const patch: Partial<typeof store.criteria> = text !== undefined ? { text } : {};
+  const finalText = (text ?? store.criteria.text).trim();
+  // Popularidad mixta (decisión 20-12-2026): texto libre usa 'any' salvo que la frase indique rareza/clásicos.
+  if (finalText && !store.popularityPinned) {
+    patch.popularity = inferredPopularity(finalText);
+  }
   // Si la frase nombra otro país («rock chileno»), manda la frase: fuera el lugar y la escena de antes.
   const places = text ? interpret(text).places : [];
   if (places.length && store.criteria.countryCode && !places.includes(store.criteria.countryCode)) Object.assign(patch, { countryCode: '', scene: '' });
@@ -60,7 +64,7 @@ export function submitExplore(text?: string) {
   void store.run(Object.keys(patch).length ? patch : undefined);
 }
 
-type Suggestion = { text: string; kind: 'recent' | 'suggest' | 'example' };
+type Suggestion = { text: string; kind: 'recent' | 'suggest' | 'example' | 'place' | 'style'; detail?: string; place?: FoundPlace };
 
 /** Las búsquedas que más repites y las más recientes primero. */
 function rankRecent(recent: RecentSearch[]): RecentSearch[] {
@@ -106,69 +110,89 @@ function useSuggestions(draft: string, enabled: boolean): Suggestion[] {
       ranked.slice(0, 6).forEach((r) => push(r.text, 'recent'));
       return out;
     }
+    // Primero, lo que está en el globo: un país, una isla o un estilo con ese nombre.
+    findPlaces(draft, 4).forEach((place) => out.push({ text: place.name, kind: place.style ? 'style' : 'place', detail: place.detail, place }));
     ranked.filter((r) => normalize(r.text).includes(q)).slice(0, 3).forEach((r) => push(r.text, 'recent'));
-    if (remote.q && q.startsWith(remote.q)) remote.items.slice(0, 5).forEach((t) => push(t, 'suggest'));
+    if (remote.q === q) remote.items.slice(0, 4).forEach((t) => push(t, 'suggest'));
     EXAMPLES.filter((e) => normalize(e).includes(q)).slice(0, 2).forEach((e) => push(e, 'example'));
-    return out.slice(0, 8);
-  }, [q, recent, remote]);
+    return out.slice(0, 9);
+  }, [q, draft, recent, remote]);
 }
 
-const KIND_ICON = { recent: Clock, suggest: SearchIcon, example: Lightbulb } as const;
+const KIND_ICON = { recent: History, suggest: Search, example: Search, place: MapPin, style: Play } as const;
 
-/** El buscador por frase. `hero` = grande, en portada; `compact` = encima de los resultados. */
-export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
-  const mobile = useIsMobile();
+/**
+ * El buscador: una frase, un país, una isla o un estilo, todo en el mismo campo. Nunca hay dos a la
+ * vista: en el inicio va grande en la columna; en lo demás, en la barra de arriba.
+ */
+export function SearchBox({ hero = false }: { hero?: boolean }) {
   const text = useExplore((s) => s.criteria.text);
   const running = useExplore((s) => s.status === 'running');
-  const [draft, setDraft] = useState(text);
+  const [draft, setDraft] = useState(hero ? '' : text);
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const hasFilters = useExplore((s) => Boolean(s.criteria.countryCode || s.criteria.scene || s.criteria.decade));
-  const surprise = !draft.trim() && !hasFilters;
   const listId = useId();
-  useEffect(() => setDraft(text), [text]);
+  useEffect(() => {
+    if (!hero) setDraft(text);
+  }, [text, hero]);
 
   const items = useSuggestions(draft, focused);
   const showList = open && focused && items.length > 0;
   useOverlay(showList);
-  useEffect(() => setActive(-1), [items]);
+  useEffect(() => setActive(-1), [draft, focused]);
   useEffect(() => {
     if (showList && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [active, showList, listId]);
 
   // Predice: si una sugerencia queda marcada un momento, la prepara en segundo plano.
-  const highlighted = active >= 0 ? items[active]?.text : undefined;
+  const highlighted = active >= 0 && !items[active]?.place ? items[active]?.text : undefined;
   useEffect(() => {
     if (!highlighted) return;
     const id = setTimeout(() => useExplore.getState().prefetch({ text: highlighted }), 420);
     return () => clearTimeout(id);
   }, [highlighted]);
 
-  const choose = (value: string) => {
-    setDraft(value);
+  const input = () => document.getElementById('search-input') as HTMLInputElement | null;
+  const search = (value: string) => {
+    useUi.getState().setView('explore');
+    submitExplore(value);
+  };
+  const choose = (item: Suggestion) => {
     setOpen(false);
-    (document.getElementById('search-input') as HTMLInputElement | null)?.blur();
-    submitExplore(value.trim());
+    input()?.blur();
+    if (item.place) {
+      setDraft(hero ? '' : text);
+      if (item.place.style) {
+        useUi.getState().setView('explore');
+        void listenTo(item.place.id, item.place.style);
+      } else openPlaceId(item.place.id);
+      return;
+    }
+    setDraft(item.text);
+    search(item.text.trim());
   };
 
-  const hero = variant === 'hero';
   return (
-    <div className="relative z-30">
+    <div className="relative w-full">
       <form
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          if (showList && active >= 0 && items[active]) return choose(items[active].text);
+          if (showList && active >= 0 && items[active]) return choose(items[active]);
+          // Sin frase ni filtros no hay nada que buscar: el azar tiene su propio botón.
+          if (!draft.trim() && !hasFilters) return input()?.focus();
           setOpen(false);
-          submitExplore(draft.trim());
+          input()?.blur();
+          search(draft.trim());
         }}
         className={cx(
-          'flex items-center gap-2 border border-line-2 bg-surface transition-[border-color,box-shadow] hover:border-ink-3 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/15 sm:gap-3',
-          hero ? 'h-14 rounded-2xl pr-1.5 pl-4 shadow-card sm:h-16 sm:pr-2 sm:pl-5' : 'h-12 rounded-[14px] pr-1.5 pl-4',
+          'flex items-center rounded-full border transition-colors focus-within:border-ink-3',
+          hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4',
         )}
       >
-        <SearchIcon size={hero ? 21 : 18} className={cx('shrink-0', focused ? 'text-accent' : 'text-ink-3')} aria-hidden />
+        <Search size={hero ? 19 : 16} aria-hidden className="mr-2.5 shrink-0 text-ink-3" />
         <input
           id="search-input"
           value={draft}
@@ -176,12 +200,14 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
             setDraft(e.target.value);
             setOpen(true);
           }}
-          onFocus={() => {
+          onFocus={(e) => {
             setFocused(true);
             setOpen(true);
+            if (!hero) e.target.select();
           }}
           onBlur={() => setFocused(false)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'ArrowDown' && items.length) {
               e.preventDefault();
               setOpen(true);
@@ -190,57 +216,41 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
               e.preventDefault();
               setOpen(true);
               setActive((a) => (a <= 0 ? items.length - 1 : a - 1));
+            } else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey && active >= 0 && items[active]?.kind === 'recent') {
+              e.preventDefault();
+              useExplore.getState().forgetRecent(items[active].text);
             } else if (e.key === 'Escape') {
-              if (showList) {
-                e.stopPropagation();
-                setOpen(false);
-              } else if (draft) {
-                e.stopPropagation();
-                setDraft('');
-              }
+              e.stopPropagation();
+              if (showList) setOpen(false);
+              else if (draft && hero) setDraft('');
+              else input()?.blur();
             }
           }}
-          placeholder={mobile ? '¿Qué buscas?' : 'Describe lo que quieres escuchar…'}
+          placeholder={hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
+          enterKeyHint="search"
+          title="Escríbelo como lo dirías: «punk escocés de los 70», «para dormir, sin voz» (Ctrl K)"
           aria-keyshortcuts="Control+k Meta+k"
-          aria-label="Describe lo que quieres escuchar"
+          aria-label="Qué quieres escuchar"
           role="combobox"
           aria-expanded={showList}
           aria-controls={showList ? listId : undefined}
           aria-autocomplete="list"
-          aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+          aria-activedescendant={showList && active >= 0 && items[active] ? `${listId}-${active}` : undefined}
           autoComplete="off"
           spellCheck={false}
-          className={cx(
-            'h-full min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-3',
-            hero ? 'sm:text-[17px]' : 'sm:text-[15px]',
-          )}
+          className={cx('min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3', hero ? 'text-[16px] md:text-[17px]' : 'text-[16px] md:text-[15px]')}
         />
-        {draft ? (
-          <IconButton
-            size="sm"
-            label="Borrar"
-            onClick={() => {
-              setDraft('');
-              document.getElementById('search-input')?.focus();
-            }}
-          >
-            <X size={15} />
-          </IconButton>
-        ) : hero && !focused && (
-          <span aria-hidden className="mr-1 hidden sm:flex"><Kbd>{/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</Kbd></span>
+        {draft && focused && (
+          <button type="button" aria-label="Borrar" title="Borrar" onMouseDown={(e) => e.preventDefault()} onClick={() => setDraft('')} className="grid size-9 shrink-0 place-items-center text-ink-3 hover:text-ink">
+            <X size={16} />
+          </button>
         )}
-        <button
-          type="submit"
-          aria-label={surprise ? 'Explorar al azar' : 'Explorar'}
-          title={surprise ? 'Explorar al azar (Enter)' : 'Explorar (Enter)'}
-          className={cx(
-            'flex shrink-0 items-center justify-center gap-2 rounded-[11px] bg-accent text-[14px] font-semibold text-accent-ink transition-[transform,background-color] hover:bg-accent-strong active:scale-95',
-            hero ? 'h-11 px-3 sm:h-12 sm:px-5' : 'h-9 px-2.5 sm:px-4',
-          )}
-        >
-          <span className="max-sm:hidden">Explorar</span>
-          {running ? <Spinner size={hero ? 16 : 14} className="text-accent-ink" /> : <ArrowRight size={hero ? 20 : 17} />}
-        </button>
+        <FilterButton hero={hero} text={draft} />
+        {hero && (
+          <button type="submit" title="Buscar (Enter)" aria-label="Buscar" className="ml-1 grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors hover:bg-accent-strong">
+            {running ? <Spinner size={16} /> : <ArrowRight size={19} aria-hidden />}
+          </button>
+        )}
       </form>
 
       {showList && (
@@ -248,37 +258,29 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
           id={listId}
           role="listbox"
           aria-label="Sugerencias"
-          className="absolute inset-x-0 top-full z-40 mt-2 max-h-[min(340px,40dvh)] animate-fade overflow-y-auto rounded-xl border border-line-2 bg-surface py-1.5 shadow-card"
+          className="absolute inset-x-0 top-full z-40 mt-2 max-h-[min(420px,50dvh)] animate-fade overflow-y-auto rounded-2xl border border-line-2 bg-surface p-1.5 shadow-card"
           onMouseDown={(e) => e.preventDefault()}
         >
-          {!draft.trim() && <li className="kicker px-4 pb-1 pt-1.5">Tus búsquedas</li>}
           {items.map((item, i) => {
             const Icon = KIND_ICON[item.kind];
             return (
-              <li
-                key={`${item.kind}:${item.text}`}
-                id={`${listId}-${i}`}
-                role="option"
-                aria-selected={i === active}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => choose(item.text)}
-                className={cx('group/item flex cursor-pointer items-center gap-3 px-4 py-2 text-[14px] text-ink', i === active && 'bg-sunken')}
-              >
-                <Icon size={14} className="shrink-0 text-ink-3" aria-hidden />
-                <span className={cx('min-w-0 flex-1 truncate', item.kind === 'example' && 'font-serif text-[15px] italic text-ink-2')}>{item.text}</span>
+              <li key={`${item.kind}:${item.text}:${item.place?.id ?? ''}`} className="flex items-center" role="none">
+                <div
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => choose(item)}
+                  className={cx('flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] text-ink', i === active && 'bg-sunken')}
+                >
+                  <Icon size={15} aria-hidden className={cx('shrink-0', item.place ? 'text-accent-text' : 'text-ink-3')} />
+                  <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                  {item.detail && <span className="shrink-0 text-[13.5px] text-ink-3">{item.detail}</span>}
+                </div>
                 {item.kind === 'recent' && (
-                  <button
-                    type="button"
-                    aria-label={`Olvidar «${item.text}»`}
-                    title="Olvidar"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      useExplore.getState().forgetRecent(item.text);
-                    }}
-                    className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-line hover:text-ink"
-                  >
-                    <X size={12} />
-                  </button>
+                  <IconButton size="sm" tabIndex={-1} label={`Olvidar «${item.text}» (Mayús Supr)`} onClick={() => useExplore.getState().forgetRecent(item.text)}>
+                    <X size={14} />
+                  </IconButton>
                 )}
               </li>
             );
@@ -289,102 +291,94 @@ export function SearchBox({ variant }: { variant: 'hero' | 'compact' }) {
   );
 }
 
-export function CountryFilter({ value, onChange, placeholder = 'País' }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
+/* ─────────────── Filtros ─────────────── */
+
+/** Lo que la frase ya dice del lugar y la época: se muestra como entendido, sin tocar nada. */
+function useReading(text: string) {
+  return useMemo(() => {
+    const read = text.trim() ? interpret(text) : null;
+    const region = regionById(read?.regionId);
+    const places = (read?.places ?? []).map((c) => countryByCode(c)?.name).filter(Boolean);
+    return { place: region ? region.label : places.length && places.length < 3 ? places.join(' o ') : '', decade: read?.decade ? `Años ${read.decade.slice(2)}` : '' };
+  }, [text]);
+}
+
+function Choice({ on, children, onClick, className }: { on: boolean; children: ReactNode; onClick: () => void; className?: string }) {
   return (
-    <Combobox
-      label="País"
-      icon={<Globe2 size={15} className="shrink-0" />}
-      value={value}
-      options={COUNTRY_OPTIONS}
-      onChange={onChange}
-      placeholder={placeholder}
-      emptyLabel="Todos los países"
-      searchPlaceholder="Buscar país…"
-    />
+    <button type="button" aria-pressed={on} onClick={onClick} className={cx('num rounded-full border px-3.5 text-[14px] transition-colors', on ? 'border-ink bg-ink font-medium text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink', className ?? 'h-9')}>
+      {children}
+    </button>
   );
 }
 
-export function PopularityFilter({ value, onChange }: { value: Popularity; onChange: (value: Popularity) => void }) {
+function Field({ label, aside, quiet, children }: { label: string; aside?: string; quiet?: boolean; children: ReactNode }) {
   return (
-    <Combobox
-      label="Popularidad"
-      placeholder="Popularidad"
-      value={value}
-      icon={<ChartNoAxesColumn size={16} className="shrink-0" />}
-      options={POPULARITY_OPTIONS}
-      emptyLabel={null}
-      searchable={false}
-      width={340}
-      onChange={(id) => onChange(id as Popularity)}
-    />
+    <fieldset className="mt-5 first:mt-0">
+      <legend className="mb-2 text-[13.5px] text-ink-2">{label}{aside && <span className={cx('ml-2', quiet ? 'text-ink-3' : 'text-accent-text')}>{aside}</span>}</legend>
+      <div className="flex flex-wrap gap-1.5">{children}</div>
+    </fieldset>
   );
 }
 
-/** Filtros opcionales: qué tan conocida, lugar, escena y época, más «Al azar». */
-export function Filters({ className, autoRun = false }: { className?: string; autoRun?: boolean }) {
+/** Cuántas, qué tan conocidas, de dónde y de cuándo. Con resultados a la vista, cambiar algo busca de nuevo. */
+function FilterButton({ hero, text }: { hero: boolean; text: string }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLButtonElement>(null);
   const criteria = useExplore((s) => s.criteria);
-  const running = useExplore((s) => s.status === 'running');
+  const onResults = useUi((s) => s.view === 'explore' && s.pane === 'results');
+  const autoRun = onResults && !hero && text === criteria.text;
   const set = useExplore((s) => s.setCriteria);
+  const pinned = useExplore((s) => s.popularityPinned);
+  const reading = useReading(text);
   const scenes = SCENES[criteria.countryCode] ?? [];
   const sceneOptions = useMemo<ComboOption[]>(() => scenes.map((s) => ({ value: s.label, label: s.label })), [scenes]);
-  const country = countryByCode(criteria.countryCode);
+  const count = snapCount(criteria.count);
+  const active = [criteria.countryCode, criteria.scene, criteria.decade, count !== DEFAULT_COUNT, pinned].filter(Boolean).length;
 
-  /** En resultados, cambiar un filtro vuelve a explorar. */
-  const change = (patch: Parameters<typeof set>[0]) => {
-    set(patch);
-    if (autoRun && hasAnyFilter({ ...criteria, ...patch })) void useExplore.getState().run();
+  const change = (patch: Parameters<typeof set>[0], options?: { pinPopularity?: boolean }) => {
+    set(patch, options);
+    // Cambiar varios seguidos es una sola búsqueda.
+    if (autoRun && hasAnyFilter(useExplore.getState().criteria)) useExplore.getState().runSoon();
   };
 
   return (
-    <div className={cx('@container/filters flex flex-wrap items-center gap-2', className)}>
-      <div className="filter-options flex flex-wrap items-center gap-2">
-        <PopularityFilter value={criteria.popularity} onChange={(popularity) => change({ popularity })} />
-        <CountryFilter value={criteria.countryCode} onChange={(countryCode) => change({ countryCode, scene: '' })} />
-        {country && sceneOptions.length > 0 && (
-          <Combobox
-            value={criteria.scene}
-            options={sceneOptions}
-            onChange={(scene) => change({ scene })}
-            placeholder="Escena"
-            icon={<Disc3 size={15} className="shrink-0" />}
-            emptyLabel="Todas las escenas"
-            searchable={false}
-            width={240}
-          />
-        )}
-        <Combobox
-          value={criteria.decade}
-          options={DECADE_OPTIONS}
-          onChange={(decade) => change({ decade })}
-          placeholder="Época"
-          emptyLabel="Todas las épocas"
-          icon={<CalendarDays size={15} className="shrink-0" />}
-          searchable={false}
-          width={200}
-        />
-      </div>
-      <div className="flex items-center gap-1 @max-[675px]/filters:w-full @max-[675px]/filters:justify-center @min-[675px]/filters:ml-auto">
-        <button
-          type="button"
-          disabled={running}
-          onClick={() => void useExplore.getState().surprise()}
-          title={country ? `Una escena al azar de ${country.name}` : 'Un país y una escena al azar'}
-          className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink disabled:opacity-40"
-        >
-          <Shuffle size={15} /> Al azar
-        </button>
-        <span aria-hidden className="h-4 w-px bg-line-2" />
-        <button
-          type="button"
-          disabled={running}
-          onClick={() => void useExplore.getState().discoverNew()}
-          {...hoverIntent(() => useExplore.getState().prepareNew(), 200)}
-          title="Un país que nunca escuchaste, con artistas que no están en tu historial ni en tus listas"
-          className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-accent transition-colors hover:bg-accent/10 disabled:opacity-40"
-        >
-          <Sparkles size={15} /> Nuevo para mí
-        </button>
-      </div>
-    </div>
+    <>
+      <button
+        ref={anchor}
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={active ? `Filtros, ${active} en uso` : 'Filtros'}
+        title="Cantidad, popularidad, lugar y época"
+        onClick={() => setOpen(!open)}
+        className={cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-accent-text' : 'text-ink-3')}
+      >
+        <SlidersHorizontal size={hero ? 18 : 16} aria-hidden />
+        {active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-accent', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
+      </button>
+      <Floating focusInside anchor={anchor.current} open={open} onClose={() => setOpen(false)} align="end" width={416} className="rounded-2xl p-5 max-md:shadow-2xl">
+        <Field label="Cuántas canciones">
+          {COUNT_CHOICES.map((n) => <Choice key={n} on={count === n} onClick={() => change({ count: n })}>{n}</Choice>)}
+        </Field>
+        <Field label="Qué tan conocidas" aside={popularityInfo(criteria.popularity).hint.toLowerCase()} quiet>
+          {POPULARITY.map((p) => <Choice key={p.id} on={criteria.popularity === p.id} onClick={() => change({ popularity: p.id }, { pinPopularity: true })}>{p.label}</Choice>)}
+        </Field>
+        <Field label="De dónde" aside={!criteria.countryCode && reading.place ? `la frase ya dice ${reading.place}` : undefined}>
+          <Combobox label="País" placeholder="Cualquier país" value={criteria.countryCode} options={COUNTRY_OPTIONS} onChange={(countryCode) => change({ countryCode, scene: '' })} emptyLabel="Cualquier país" searchPlaceholder="Buscar país" />
+          {sceneOptions.length > 0 && <Combobox label="Estilo" placeholder="Cualquier estilo" value={criteria.scene} options={sceneOptions} onChange={(scene) => change({ scene })} emptyLabel="Cualquier estilo" searchable={false} width={240} />}
+        </Field>
+        <Field label="De cuándo" aside={!criteria.decade && reading.decade ? `la frase ya dice ${reading.decade.toLowerCase()}` : undefined}>
+          {DECADES.map((d) => <Choice key={d} on={criteria.decade === d} onClick={() => change({ decade: criteria.decade === d ? '' : d })} className="h-8 px-3">{d}</Choice>)}
+        </Field>
+        <div className="sticky -bottom-5 mt-5 -mb-5 flex items-center justify-between border-t border-line bg-surface py-4">
+          <button type="button" disabled={!active} onClick={() => change({ countryCode: '', scene: '', decade: '', count: DEFAULT_COUNT, popularity: text.trim() ? inferredPopularity(text) : 'hidden' }, { pinPopularity: false })} className="text-[14px] text-ink-2 hover:text-ink disabled:opacity-40">Quitar filtros</button>
+          <Button variant="primary" size="sm" onClick={() => {
+            setOpen(false);
+            if (autoRun) anchor.current?.focus({ preventScroll: true });
+            else (document.getElementById('search-input') as HTMLInputElement | null)?.form?.requestSubmit();
+          }}>{autoRun ? 'Listo' : 'Buscar'}</Button>
+        </div>
+      </Floating>
+    </>
   );
 }

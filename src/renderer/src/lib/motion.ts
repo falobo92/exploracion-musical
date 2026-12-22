@@ -1,0 +1,61 @@
+import { useState } from 'react';
+
+/** Quien pide menos movimiento no ve giros ni viajes. */
+export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let flying: HTMLElement | null = null;
+
+/**
+ * La portada viaja hasta la barra o hasta el panel. Es una copia que vuela por encima: no detiene
+ * ni tapa nada, y la canción ya está pedida cuando sale.
+ */
+export function flyCover(from: Element | null | undefined, to: 'bar' | 'panel') {
+  const image = from?.querySelector('img');
+  if (!from || !image?.complete || !image.naturalWidth || !from.animate || reducedMotion()) return;
+  const start = from.getBoundingClientRect();
+  if (!start.width) return;
+  // En el siguiente cuadro el destino ya está dibujado.
+  requestAnimationFrame(() => {
+    const target = document.querySelector<HTMLElement>(`[data-flight="${to}"]`);
+    if (!target || target.contains(from)) return;
+    const end = target.getBoundingClientRect();
+    // Si el panel aún está entrando, se apunta a donde va a quedar.
+    const sliding = target.closest('[data-slide]');
+    const shift = sliding ? new DOMMatrixReadOnly(getComputedStyle(sliding).transform).m41 : 0;
+    const x = end.left - shift;
+    if (!end.width || end.top > innerHeight || end.bottom < 0) return;
+
+    flying?.remove();
+    const ghost = document.createElement('div');
+    flying = ghost;
+    ghost.className = 'flight';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.cssText = `left:${x}px;top:${end.top}px;width:${end.width}px;height:${end.height}px;background-image:url("${image.currentSrc.replace(/"/g, '%22')}")`;
+    document.body.appendChild(ghost);
+    target.style.opacity = '0';
+    const dx = start.left - x;
+    const dy = start.top - end.top;
+    const scale = start.width / end.width;
+    const land = () => {
+      target.style.opacity = '';
+      ghost.remove();
+    };
+    ghost.animate(
+      [
+        { transform: `translate(${dx}px, ${dy}px) scale(${scale})` },
+        { transform: `translate(${dx * 0.42}px, ${dy * 0.42 - 26}px) scale(${scale * 0.45 + 0.6}) rotate(-4deg)`, offset: 0.5 },
+        { transform: 'none' },
+      ],
+      { duration: 520, easing: 'cubic-bezier(0.35, 0.1, 0.15, 1)' },
+    ).onfinish = land;
+    // Con la ventana tapada la animación no avanza: la portada no puede quedar escondida.
+    setTimeout(land, 900);
+  });
+}
+
+/** La entrada según se avance (desde la derecha) o se vuelva (desde la izquierda). */
+export function useEnter(depth: number): string {
+  const [last, setLast] = useState({ depth, back: false });
+  if (last.depth !== depth) setLast({ depth, back: depth < last.depth });
+  return last.back ? 'animate-enter-back' : 'animate-enter-next';
+}

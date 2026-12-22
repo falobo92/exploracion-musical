@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseViewCount } from '@shared/text';
+import type { Track } from '@shared/types';
+import { tintOf } from '@/lib/coverTint';
+import { splitTitle } from '@/lib/title';
+import { nextSentence, nextWords } from '@/lib/upNextText';
 
 describe('parseViewCount', () => {
   const cases: Array<[string, number]> = [
@@ -33,5 +37,42 @@ describe('parseViewCount', () => {
     expect(parseViewCount(undefined)).toBeUndefined();
     expect(parseViewCount(null)).toBeUndefined();
     expect(parseViewCount('Artista')).toBeUndefined();
+  });
+});
+
+describe('splitTitle', () => {
+  it('deja entero un título corto', () => {
+    expect(splitTitle('Pedro Navaja (En vivo)')).toEqual(['Pedro Navaja (En vivo)', '']);
+  });
+  it('separa el nombre de sus señas en los largos', () => {
+    expect(splitTitle('Evocacion A Los Apus Medley: Evocacion A Los Apus / Jacha Ayllis')).toEqual(['Evocacion A Los Apus Medley', 'Evocacion A Los Apus / Jacha Ayllis']);
+    expect(splitTitle('Concierto para charango y orquesta (versión de 1988)')).toEqual(['Concierto para charango y orquesta', 'versión de 1988']);
+  });
+  it('no corta si no hay por dónde', () => {
+    const long = 'Una canción con un nombre larguísimo que no tiene ninguna marca';
+    expect(splitTitle(long)).toEqual([long, '']);
+  });
+});
+
+describe('tintOf', () => {
+  const pixels = (...rgb: Array<[number, number, number]>) => rgb.flatMap(([r, g, b]) => [r, g, b, 255]);
+  it('toma el color que domina y lo lleva a una luz media', () => {
+    expect(tintOf(pixels([100, 20, 20], [100, 20, 20], [20, 20, 90], [10, 10, 10]))).toBe('rgb(190 38 38)');
+  });
+  it('una portada gris no tiñe nada', () => {
+    expect(tintOf(pixels([200, 200, 200], [30, 30, 30], [120, 125, 122]))).toBeNull();
+  });
+});
+
+describe('lo que sigue, en palabras', () => {
+  const track = { id: 'yt:a', title: 'Melancolía', artist: 'Arkanos' } as Track;
+  it('nombra la canción y por qué viene', () => {
+    expect(nextSentence({ track, why: 'list' })).toBe('Sigue: Melancolía, Arkanos');
+    expect(nextSentence({ track, why: 'repeat-one' })).toBe('Se repite: Melancolía, Arkanos');
+    expect(nextWords({ track, why: 'repeat-all' }).lead).toBe('Vuelve a la primera');
+  });
+  it('dice qué pasa cuando no queda ninguna', () => {
+    expect(nextSentence({ track: null, why: 'radio' })).toBe('Sigue la radio de YouTube Music');
+    expect(nextSentence({ track: null, why: 'end' })).toBe('Es la última');
   });
 });

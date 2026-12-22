@@ -1,0 +1,252 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, Play, RefreshCw, Share } from 'lucide-react';
+import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
+import type { MusicBrainzStatus } from '@shared/bridge';
+import { regionById } from '@shared/regions';
+import type { Track } from '@shared/types';
+import { countryByCode } from '@/data/countries';
+import { cx } from '@/lib/cx';
+import { hasAnyFilter } from '@/lib/discovery';
+import { retryArtistVerification } from '@/lib/enrich';
+import { cleanStory, type ExploreNote } from '@/lib/exploreRun';
+import { formatAgo, plural } from '@/lib/format';
+import { openPlaceId } from '@/lib/go';
+import { interpret } from '@/lib/interpret';
+import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks';
+import { trackTrust } from '@/lib/trust';
+import { bridge } from '@/platform/bridge';
+import { useActiveAi } from '@/stores/accounts';
+import { shownQuery, useExplore } from '@/stores/explore';
+import { usePlayer } from '@/stores/player';
+import { setAiChoice, useSettings } from '@/stores/settings';
+import { useUi } from '@/stores/ui';
+import { AiLine } from '@/components/atlas/AiLine';
+import { TrackList, byTrust, type Asked } from '@/components/tracks';
+import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
+
+const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
+const paragraphsOf = (note: ExploreNote) => cleanStory(note.story).split('\n\n').filter(Boolean);
+
+/** Lo que se sabe de lo que pediste: el texto con su fuente, y los avisos de la IA. */
+function Note({ note }: { note: ExploreNote }) {
+  const ai = useActiveAi();
+  const saved = useSettings((s) => (ai ? s.aiChoices[ai.id] : undefined));
+  const effort = ai ? resolveChoice(ai, saved).effort : undefined;
+  const slow = Boolean(ai && effort && ['high', 'xhigh', 'max'].includes(effort) && /tiempo|tardó|dejó de responder/i.test(note.aiProblem ?? ''));
+  const paragraphs = paragraphsOf(note);
+  return (
+    <>
+      {note.aiProblem && (
+        <p className="mt-3 text-[14.5px] text-warn">
+          {note.aiProblem}{' '}
+          {slow ? (
+            <button type="button" className="link" onClick={() => {
+              const quick = DEFAULT_CHOICES[ai!.id];
+              setAiChoice(ai!.id, { model: quick.model, effort: quick.effort });
+              void useExplore.getState().run(undefined, { fresh: true });
+            }}>
+              Usar el modo rápido y reintentar
+            </button>
+          ) : (
+            <button type="button" className="link" onClick={() => useUi.getState().showSettings('ai')}>Revisar en Ajustes</button>
+          )}
+        </p>
+      )}
+      {note.storyStatus === 'loading' && <p className="mt-3 text-[14.5px] text-ink-3" aria-live="polite">{ai ? `${ai.label} está escribiendo la nota…` : 'Buscando contexto…'}</p>}
+      {note.storyStatus === 'done' && paragraphs.length > 0 && (
+        <details className="group mt-3 border-b border-line pb-2">
+          <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[14px] font-medium text-ink-2 hover:text-ink">
+            <BookOpen size={16} aria-hidden /> Sobre esta selección
+            <ChevronDown size={16} className="ml-auto transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="prose-note py-2">{paragraphs.map((p, i) => <p key={i}>{p}</p>)}</div>
+          {note.source && <p className="mb-3 text-[13.5px] text-ink-3">
+            {note.source.url ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(note.source!.url!)}>{note.source.label}</button> : note.source.label}
+          </p>}
+        </details>
+      )}
+    </>
+  );
+}
+
+/** El estado de MusicBrainz mientras quedan artistas por comprobar. */
+function useCatalogStatus(active: boolean): { status?: MusicBrainzStatus; seconds: number } {
+  const [status, setStatus] = useState<MusicBrainzStatus>();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const read = bridge.musicbrainz.status;
+    if (!active || !read) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const next = await read().catch(() => undefined);
+      if (!alive) return;
+      setNow(Date.now());
+      setStatus(next);
+      timer = setTimeout(poll, next?.open ? 1000 : 5000);
+    };
+    void poll();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [active]);
+  return { status, seconds: status?.open && status.retryAt ? Math.max(0, Math.ceil((status.retryAt - now) / 1000)) : 0 };
+}
+
+/** Una línea que dice cuánto se puede confiar en la lista, y qué hacer si falta algo. */
+function Standing({ tracks, asked, running, short, requested }: { tracks: Track[]; asked: Asked; running: boolean; short: boolean; requested: number }) {
+  const trusts = tracks.map((t) => trackTrust(t, asked));
+  const checked = trusts.filter((t) => t.level === 'checked').length;
+  const unplaced = tracks.filter((t) => t.countryUnchecked).length;
+  const { status, seconds } = useCatalogStatus(running || unplaced > 0);
+  const strict = Boolean(asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
+  const count = plural(tracks.length, 'canción', 'canciones');
+  const proof = checked === tracks.length ? ', todas comprobadas en catálogos' : checked ? `, ${checked} ${checked === 1 ? 'comprobada' : 'comprobadas'} en catálogos` : running ? '' : ', ninguna comprobada todavía';
+  const again = !running && unplaced > 0 && !seconds;
+  return (
+    <p className="num text-[15.5px] text-ink-2">
+      {count}
+      {strict && tracks.length > 0 ? proof : ''}.
+      {!running && short && ` Pediste ${requested}: no encontré más que lo cumplan.`}
+      {status?.open && !running && unplaced > 0 && ` MusicBrainz no responde ahora${seconds > 5 ? `; vuelve en ${seconds} s` : ''}.`}
+      {again && <> <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar las que faltan</button></>}
+    </p>
+  );
+}
+
+/** Cómo se llegó a esta lista. Al final, para quien quiera saberlo. */
+function Method({ note }: { note: ExploreNote }) {
+  if (!note.method && !note.selection) return null;
+  return (
+    <details className="group mt-9 border-t border-line pt-4 text-[14px]">
+      <summary className="cursor-pointer text-ink-2 hover:text-ink">Cómo se eligieron</summary>
+      {note.selection && <p className="mt-2 max-w-[68ch] text-ink-2">{note.selection}</p>}
+      {note.method && <p className="mt-2 max-w-[68ch] whitespace-pre-line text-ink-2">{note.method}</p>}
+      {note.sceneSources?.length ? <p className="mt-2 text-ink-3">Fuentes: {note.sceneSources.join(', ')}.</p> : null}
+    </details>
+  );
+}
+
+export function Results() {
+  const results = useExplore((s) => s.results);
+  const note = useExplore((s) => s.note);
+  const status = useExplore((s) => s.status);
+  const progress = useExplore((s) => s.progress);
+  const error = useExplore((s) => s.error);
+  const text = useExplore((s) => s.criteria.text);
+  const popularity = useExplore((s) => s.criteria.popularity);
+  const requested = useExplore((s) => s.criteria.count);
+  const canRepeat = useExplore((s) => hasAnyFilter(s.criteria));
+  const running = status === 'running';
+  const title = note?.title ?? 'Exploración';
+  const [sort, setSort] = useState<TrackSort>('relevance');
+  const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => setSort('relevance'), [note?.title]);
+  const displayed = useMemo(() => sortTracks(results, sort), [results, sort]);
+  const asked = useMemo<Asked>(
+    () => ({ strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, popularity }),
+    [note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, popularity],
+  );
+  // El tempo casi nunca se pide: ordenar por él solo se ofrece si hay datos.
+  const sorts = useMemo(() => TRACK_SORT_OPTIONS.filter((o) => !o.value.startsWith('bpm') || results.filter((t) => t.bpm).length >= 3), [results]);
+  const repeat = () => {
+    const store = useExplore.getState();
+    return void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
+  };
+  const places = (note?.countries ?? []).map((c) => countryByCode(c)).filter((c) => c !== undefined);
+  const region = regionById(note?.strictRegion);
+  // Se escucha en el orden en que se ve: primero lo comprobado.
+  const listen = () => usePlayer.getState().playList(byTrust(displayed, asked).flatMap((g) => g.items.map((i) => displayed[i])), 0, title);
+  // El lugar y la época que se entendieron, si el título no los dice ya.
+  const summary = useMemo(() => text ? interpret(text)?.summary : undefined, [text]);
+  const read = note && note.interpretation !== summary && (!note.forYou || results.length) ? note.interpretation : '';
+  const home = useUi((s) => !s.mapCountry && !s.mapContinent);
+  const returnToMap = () => useUi.getState().setPane('places');
+  const personal = note?.forYou && !running && !results.length;
+  const story = note && <Note key={note.title} note={note} />;
+  const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : 'Otras canciones';
+
+  return (
+    <>
+      <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-[14px] text-ink-2 hover:text-accent-text" onClick={returnToMap}>
+        <ArrowLeft size={16} aria-hidden />{home ? 'Volver al atlas' : 'Volver al lugar'}
+      </button>
+      <h1 className={cx('display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{running && !note ? capitalize(text) || 'Buscando' : title}</h1>
+      <div className="mt-4">
+        {results.length > 0 && <Standing tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
+        {read && <p className="mt-1 text-[14.5px] text-ink-3">{read}</p>}
+        {!running && results.length > 0 && (note?.cachedAt || note?.knowledge) && (
+          <p className="mt-1 text-[14px] text-ink-3">
+            {note.knowledge ? 'Armada con canciones que ya se comprobaron en otras búsquedas.' : `Guardada ${formatAgo(note.cachedAt!)}.`}{' '}
+            <button type="button" className="link hover:text-ink" onClick={() => void useExplore.getState().run(undefined, { fresh: true })}>Buscar de nuevo</button>
+          </p>
+        )}
+      </div>
+      {running && (
+        <div className="mt-4 flex items-center gap-3 text-[14.5px] text-ink-2" aria-live="polite">
+          <div className="loading-line h-1 w-14 shrink-0 rounded-full bg-line-2" />
+          <span className="min-w-0 flex-1 truncate">{progress || 'Buscando…'}</span>
+          <Button size="sm" onClick={() => useExplore.getState().cancel()}>Detener</Button>
+        </div>
+      )}
+      <div role="status" className="sr-only" aria-atomic="true">
+        {!running && (results.length ? `${title}. ${plural(results.length, 'canción', 'canciones')}.` : error || 'Sin resultados.')}
+      </div>
+      {!displayed.length && story}
+
+      {displayed.length > 0 ? (
+        <>
+          <div className="mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
+            <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
+            <Button size="lg" onClick={() => useUi.getState().openDialog('save', title, displayed)}>Guardar</Button>
+            {!running && (note?.forYou || note?.novelty || canRepeat) && (
+              <IconButton label={again} onClick={repeat}><RefreshCw size={17} /></IconButton>
+            )}
+            <IconButton ref={more} label="Ordenar y exportar" active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
+            <Menu anchor={more.current} open={menu} onClose={() => setMenu(false)} items={[
+              ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
+              { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
+            ]} />
+          </div>
+          {story}
+          <TrackList tracks={displayed} label={title} asked={asked} className="mt-5" />
+          {places.length > 0 && !region && (
+            <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">
+              <span className="text-[14.5px] text-ink-3">Seguir por</span>
+              {places.slice(0, 6).map((c) => <button key={c.code} type="button" className="text-ink-2 hover:text-accent-text" onClick={() => openPlaceId(c.code)}>{c.name}</button>)}
+            </p>
+          )}
+          {note && <Method note={note} />}
+          <AiLine />
+        </>
+      ) : running ? (
+        <div className="mt-8 flex flex-col gap-3" aria-hidden>
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="flex items-center gap-3.5" style={{ opacity: 1 - i * 0.15 }}>
+              <div className="size-14 rounded-md bg-sunken" />
+              <div className="flex-1"><div className="h-3.5 rounded-sm bg-sunken" style={{ width: `${58 - i * 5}%` }} /><div className="mt-2.5 h-3 w-1/4 rounded-sm bg-sunken" /></div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-6 text-[16px] leading-relaxed text-ink-2">
+          <p>{error || (status === 'error' ? 'La búsqueda no terminó.' : 'Prueba con menos palabras o cambia los filtros.')}</p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            {status === 'error' ? (
+              <Button variant="primary" onClick={() => void (personal ? useExplore.getState().forYou() : useExplore.getState().run())}>Reintentar</Button>
+            ) : personal ? (
+              <Button variant="primary" onClick={() => void useExplore.getState().discoverNew()}>Descubrir un país nuevo</Button>
+            ) : popularity !== 'any' ? (
+              <Button variant="primary" onClick={() => void useExplore.getState().run({ popularity: 'any' })}>
+                Quitar filtro de popularidad
+              </Button>
+            ) : null}
+            <Button onClick={() => document.getElementById('search-input')?.focus()}>Nueva búsqueda</Button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

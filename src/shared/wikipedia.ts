@@ -61,7 +61,11 @@ async function fetchPages(
     origin: '*',
     ...extra,
   });
-  const res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+  let res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+  if (res.status === 429 || res.status >= 500) {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+  }
   if (!res.ok) return [];
   const data = (await res.json()) as { query?: { pages?: WikiPage[] } };
   return data.query?.pages ?? [];
@@ -91,20 +95,20 @@ function pickBest<T extends { score: number }>(items: T[]): T | null {
   return items.sort((a, b) => b.score - a.score)[0];
 }
 
+/** Los nombres con los que Wikipedia titula, si no son los de la app. */
+const ARTICLE_NAMES: Record<string, string> = { 'Congo (Rep. Dem.)': 'República Democrática del Congo', Congo: 'República del Congo' };
+const OF = ['de', 'del', 'en', 'de la', 'de los', 'de las'];
+
+/** Solo vale «Música de X» y sus variantes: «Pro-Música Brasil» es una asociación de discográficas. */
 function pickCountry(pages: WikiPage[], countryName: string): { title: string; extract: string } | null {
-  const countryNorm = normalize(countryName);
-  const countryTokens = tokens(countryName);
+  const country = normalize(countryName);
   const valid: Array<{ title: string; extract: string; score: number }> = [];
   for (const raw of pages) {
     const p = validExtract(raw);
     if (!p) continue;
-    const titleNorm = normalize(p.title);
-    if (!/\bmusica\b/.test(titleNorm)) continue;
-    if (!titleNorm.includes(countryNorm) && (!countryTokens.length || overlap(countryName, p.title) < 0.9)) continue;
-    const sample = `${p.description} ${p.extract.slice(0, 500)}`;
-    if (!MUSIC_DOMAIN_RE.test(sample)) continue;
-    const score = (titleNorm === `musica de ${countryNorm}` ? 10 : titleNorm === `musica en ${countryNorm}` ? 8 : 5) + overlap(countryName, p.title);
-    valid.push({ title: p.title, extract: p.extract, score });
+    const [, kind, name] = normalize(p.title).match(/^musica (?:(tradicional|folclorica|popular) )?(?:de|del|en)(?: la| el| los| las)? (.+)$/) ?? [];
+    if (name !== country || !MUSIC_DOMAIN_RE.test(`${p.description} ${p.extract.slice(0, 500)}`)) continue;
+    valid.push({ title: p.title, extract: p.extract, score: kind ? 1 : 2 });
   }
   return pickBest(valid);
 }
@@ -132,14 +136,28 @@ function pickArtist(pages: WikiPage[], artist: string, hint?: string): { title: 
   return pickBest(valid);
 }
 
-function pickTopic(pages: WikiPage[], topic: string, kind: 'music' | 'instrument', hint?: string): { title: string; extract: string } | null {
+/** «chileno» y «Chile», «escocés» y «Escocia»: la misma raíz. */
+function kin(a: string, b: string): boolean {
+  if (a === b) return true;
+  let shared = 0;
+  while (shared < a.length && a[shared] === b[shared]) shared++;
+  return shared >= Math.max(4, Math.min(a.length, b.length) - 2);
+}
+
+/**
+ * Artículo sobre un género, una escena o un instrumento. Su título debe nombrar todo lo buscado:
+ * «Cumbia mexicana» no responde a «cumbia villera» ni «Hardcore punk» a «punk escocés». Si se llegó
+ * por el título exacto (o por una redirección de Wikipedia, «Rap japonés» → «Hip hop japonés»), basta
+ * con que sea de música.
+ */
+function pickTopic(pages: WikiPage[], topic: string, kind: 'music' | 'instrument', hint?: string, direct = false): { title: string; extract: string } | null {
   const nq = normalize(topic);
   const sig = tokens(topic).filter((t) => !STOPWORDS.has(t));
   const hintNorm = hint ? normalize(hint) : '';
   const valid: Array<{ title: string; extract: string; score: number }> = [];
   for (const raw of pages) {
     const p = validExtract(raw);
-    if (!p) continue;
+    if (!p || NON_MUSIC_PAREN_RE.test(p.title)) continue;
     const titleNorm = normalize(p.title);
     const sample = `${p.description} ${p.extract.slice(0, 500)}`;
     if (kind === 'instrument') {
@@ -147,15 +165,12 @@ function pickTopic(pages: WikiPage[], topic: string, kind: 'music' | 'instrument
     } else if (!MUSIC_DOMAIN_RE.test(sample) && !/\bmusica\b/.test(titleNorm)) {
       continue;
     }
-    if (sig.length > 0) {
-      const titleTokens = new Set(tokens(p.title));
-      const titleDescTokens = new Set(tokens(`${p.title} ${p.description}`));
-      const inTitle = sig.some((t) => titleTokens.has(t));
-      const ratio = sig.filter((t) => titleDescTokens.has(t)).length / sig.length;
-      if (!inTitle && ratio < 0.5) continue;
-    }
-    let score = titleNorm === nq ? 10 : titleNorm.includes(nq) ? 6 : 0;
-    score += overlap(topic, p.title) * 4;
+    const titleTokens = tokens(p.title).filter((t) => !STOPWORDS.has(t));
+    if (!direct && !sig.every((t) => titleTokens.some((w) => kin(t, w)))) continue;
+    // Lo que el título añade por su cuenta lo aleja de lo buscado.
+    const extra = titleTokens.filter((w) => !sig.some((t) => kin(t, w))).length;
+    if (!direct && extra > 1) continue;
+    let score = (titleNorm === nq ? 10 : 4) - extra * 2;
     if (hintNorm && normalize(`${p.title} ${sample}`).includes(hintNorm)) score += 3;
     valid.push({ title: p.title, extract: p.extract, score });
   }
@@ -181,9 +196,10 @@ export async function wikipediaSummary(
   const base = `https://${lang}.wikipedia.org`;
 
   if (kind === 'country') {
-    const countryName = q.replace(/^m[uú]sica\s+(?:de|del|en)\s+/i, '').trim();
-    if (!countryName) return null;
-    const direct = await fetchPages(fetchFn, base, { titles: `Música de ${countryName}|Música en ${countryName}` }, headers);
+    const asked = q.replace(/^m[uú]sica\s+(?:de|del|en)\s+/i, '').trim();
+    if (!asked) return null;
+    const countryName = ARTICLE_NAMES[asked] ?? asked;
+    const direct = await fetchPages(fetchFn, base, { titles: OF.map((of) => `Música ${of} ${countryName}`).join('|') }, headers);
     const hit = pickCountry(direct, countryName);
     if (hit) return toSummary(hit, base, lang);
     const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: `intitle:música ${countryName}`, gsrlimit: '5' }, headers);
@@ -201,6 +217,10 @@ export async function wikipediaSummary(
     return found ? toSummary(found, base, lang) : null;
   }
 
+  // Primero el título tal cual (Wikipedia resuelve sinónimos y redirecciones); si no, su buscador.
+  const upper = q[0].toUpperCase() + q.slice(1);
+  const direct = pickTopic(await fetchPages(fetchFn, base, { titles: upper }, headers), q, kind, hint, true);
+  if (direct) return toSummary(direct, base, lang);
   const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: q, gsrlimit: '6' }, headers);
   const found = pickTopic(searched, q, kind, hint);
   return found ? toSummary(found, base, lang) : null;
@@ -213,7 +233,8 @@ export async function wikipediaSummary(
 export function trimParagraphs(text: string, max: number): string {
   const paragraphs = text
     .split(/\n+/)
-    .map((p) => p.trim())
+    // Wikipedia pega a veces dos frases al quitar una referencia: «brasileño.Sus».
+    .map((p) => p.trim().replace(/(\p{Ll}[)»]?)\.(\p{Lu}\p{Ll})/gu, '$1. $2'))
     .filter((p) => p.length >= 40 && !/^=+.*=+$/.test(p));
   const out: string[] = [];
   let total = 0;

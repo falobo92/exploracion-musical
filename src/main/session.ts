@@ -21,11 +21,17 @@ export function cleanUserAgent(userAgent: string): string {
     .trim();
 }
 
+/**
+ * Idiomas preferidos, SIN pesos «;q=»: Electron los añade solo. Con pesos propios la cabecera salía
+ * «es-CL,es;q=0.9;q=0.9,en;q=0.7;q=0.8» y el servidor de tokens de Spotify la rechazaba (400 vacío).
+ */
+export const ACCEPT_LANGUAGES = 'es-CL,es,en';
+
 export function getServicesSession(): Session {
   if (servicesSession) return servicesSession;
 
   const ses = session.fromPartition(SERVICES_PARTITION);
-  ses.setUserAgent(cleanUserAgent(ses.getUserAgent()), 'es-CL,es;q=0.9,en;q=0.7');
+  ses.setUserAgent(cleanUserAgent(ses.getUserAgent()), ACCEPT_LANGUAGES);
   ses.setPermissionRequestHandler((_contents, permission, callback) => {
     callback(['media', 'fullscreen', 'clipboard-sanitized-write', 'notifications'].includes(permission));
   });

@@ -4,15 +4,27 @@ import { DEFAULT_CHOICES } from '@shared/aiModels';
 import type { AiChoice } from '@shared/aiTasks';
 import type { AiProviderId } from '@shared/types';
 
+export type ThemePreference = 'system' | 'light' | 'dark';
+
 interface SettingsState {
   volume: number;
   muted: boolean;
+  /** Tema de color de la interfaz: sigue el sistema o fuerza claro/oscuro. */
+  theme: ThemePreference;
   /** Cuando se acaba la cola, sigue con la radio de YouTube Music de la última canción. */
   continueWithRadio: boolean;
+  /** Ver el vídeo en lugar del disco, cuando la grabación lo tiene. */
+  showVideo: boolean;
+  /** El globo con relieve o plano y esquemático (más liviano). */
+  globeStyle: 'relief' | 'flat';
   /** IA preferida: '' = la primera conectada; 'none' = no usar IA. */
   aiProvider: AiProviderId | '' | 'none';
   /** Modelo y nivel de razonamiento de cada IA (lo que falte, el recomendado). */
   aiChoices: Partial<Record<AiProviderId, AiChoice>>;
+  /** Permite investigar escenas musicales en la web con la CLI elegida (en segundo plano, desactivado por defecto). */
+  aiWebScene: boolean;
+  /** Permite enviar un resumen compacto de gustos a la IA para enriquecer la playlist «Para mí» (desactivado por defecto). */
+  aiTasteSummary: boolean;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -21,9 +33,15 @@ export const SETTINGS_KEY = 'atlas.settings.v3';
 const DEFAULTS = {
   volume: 80,
   muted: false,
+  // El globo se diseñó de noche: el claro y el del sistema se eligen en Ajustes.
+  theme: 'dark' as ThemePreference,
   continueWithRadio: true,
+  showVideo: false,
+  globeStyle: 'relief' as SettingsState['globeStyle'],
   aiProvider: '' as SettingsState['aiProvider'],
   aiChoices: {} as SettingsState['aiChoices'],
+  aiWebScene: false,
+  aiTasteSummary: false,
 };
 
 /** Ajustes de versiones anteriores (un campo por IA) → modelo + razonamiento. */
@@ -45,12 +63,19 @@ export function migrateSettings(old: Record<string, unknown> | undefined): Parti
   if (!choices.ollama && str(s.ollamaModel)) choices.ollama = { model: str(s.ollamaModel), effort: DEFAULT_CHOICES.ollama.effort };
   if (!choices.geminiKey && str(s.geminiModel)) choices.geminiKey = { model: str(s.geminiModel), effort: DEFAULT_CHOICES.geminiKey.effort };
   if (!choices.gateway && str(s.gatewayModel)) choices.gateway = { model: str(s.gatewayModel), effort: '' };
+  const rawTheme = str(s.theme);
+  const theme: ThemePreference = rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : DEFAULTS.theme;
   return {
     volume: typeof s.volume === 'number' ? s.volume : DEFAULTS.volume,
     muted: typeof s.muted === 'boolean' ? s.muted : DEFAULTS.muted,
+    theme,
     continueWithRadio: typeof s.continueWithRadio === 'boolean' ? s.continueWithRadio : DEFAULTS.continueWithRadio,
+    showVideo: s.showVideo === true,
+    globeStyle: s.globeStyle === 'flat' ? 'flat' : 'relief',
     aiProvider: (str(s.aiProvider) as SettingsState['aiProvider']) || '',
     aiChoices: choices,
+    aiWebScene: typeof s.aiWebScene === 'boolean' ? s.aiWebScene : DEFAULTS.aiWebScene,
+    aiTasteSummary: typeof s.aiTasteSummary === 'boolean' ? s.aiTasteSummary : DEFAULTS.aiTasteSummary,
   };
 }
 
@@ -62,7 +87,8 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: SETTINGS_KEY,
-      version: 4,
+      // 5: «Sistema» era lo que venía de fábrica; ahora es el oscuro.
+      version: 5,
       migrate: (persisted) => migrateSettings(persisted as Record<string, unknown>) as SettingsState,
     },
   ),

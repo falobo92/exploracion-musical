@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AiTaskId } from '@shared/aiTasks';
+import type { AiFailureKind } from '@shared/aiUsage';
 import type { AiLimits, AiProviderId } from '@shared/types';
 
 /**
@@ -20,6 +21,10 @@ export interface UsageEntry {
   costUsd?: number;
   ms: number;
   ok: boolean;
+  /** Tiempo hasta el primer fragmento de texto (ms), si llegó alguno. */
+  firstMs?: number;
+  /** Por qué falló (solo si `ok` es false). */
+  failure?: AiFailureKind;
 }
 
 interface UsageState {
@@ -112,4 +117,16 @@ export const TASK_LABELS: Record<AiTaskId, string> = {
   note: 'Notas',
   info: 'Fichas de canciones',
   ask: 'Preguntas',
+  scene: 'Investigación de escena',
 };
+
+/** Cuántas consultas fallaron por cada motivo (las antiguas, sin motivo, cuentan como «error»). */
+export function failuresByKind(entries: UsageEntry[]): Partial<Record<AiFailureKind, number>> {
+  const out: Partial<Record<AiFailureKind, number>> = {};
+  for (const e of entries) {
+    if (e.ok) continue;
+    const kind = e.failure ?? 'error';
+    out[kind] = (out[kind] ?? 0) + 1;
+  }
+  return out;
+}

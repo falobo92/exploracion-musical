@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Track } from '@shared/types';
 import {
+  AI_PROMPT_VERSION,
   buildInfoPrompt,
   buildPicksPrompt,
   cleanNote,
@@ -9,14 +10,16 @@ import {
   parsePicks,
   parseSuggestion,
   parseTrackInfo,
+  picksSchema,
   PicksReader,
+  picksToAsk,
   randomAngle,
   sanitizeJob,
   type PicksMeta,
 } from '@shared/aiTasks';
-import { claudeLimits, claudeUsage, codexLimitsFromLog, codexUsage } from '@shared/aiUsage';
+import { claudeLimits, claudeUsage, codexLimitsFromLog, codexUsage, picksBudget, RUN_TIMEOUT_MS, TOTAL_CAP_MS } from '@shared/aiUsage';
 import { extractSpDc } from '@shared/spotifyCookie';
-import { dailySeries, startOfDay, totals, type UsageEntry } from '@/stores/aiUsage';
+import { dailySeries, failuresByKind, startOfDay, totals, type UsageEntry } from '@/stores/aiUsage';
 import { migrateSettings } from '@/stores/settings';
 import { aiFits } from '@/lib/discovery';
 
@@ -154,13 +157,16 @@ describe('ajustes: migración a modelo + razonamiento', () => {
   it('respeta lo ya elegido y tolera ajustes vacíos', () => {
     expect(migrateSettings({ aiTiers: { claude: 'best' }, aiChoices: { claude: { model: 'sonnet', effort: 'high' } } }).aiChoices?.claude).toEqual({ model: 'sonnet', effort: 'high' });
     expect(migrateSettings(undefined)).toMatchObject({ volume: 80, muted: false, aiProvider: '' });
+    // «Según el sistema» era lo de fábrica: ahora lo es el oscuro. El claro elegido a mano se respeta.
+    expect(migrateSettings({ theme: 'system' }).theme).toBe('dark');
+    expect(migrateSettings({ theme: 'light' }).theme).toBe('light');
   });
 });
 
 describe('popularidad de lo que propone la IA', () => {
   const track = (views?: number) => ({ id: 'k', title: 't', artist: 'a', views }) as unknown as Track;
-  it('sin vistas se acepta; «conocidas» pide un mínimo', () => {
-    expect(aiFits(track(), 'hidden')).toBe(true);
+  it('sin vistas falta evidencia; «conocidas» pide un mínimo', () => {
+    expect(aiFits(track(), 'hidden')).toBe(false);
     expect(aiFits(track(50_000_000), 'any')).toBe(true);
     expect(aiFits(track(5_000), 'known')).toBe(false);
     expect(aiFits(track(5_000_000), 'known')).toBe(true);
@@ -200,6 +206,15 @@ it('pide los dos intervalos correctos y admite una nota y menos canciones que el
   ].join('\n'));
   expect(result.story).toBe('Santiago en 2025.');
   expect(result.picks).toMatchObject([{ artist: 'Candelabro', year: '2025', debut: '2021' }]);
+});
+
+it('una sola regla sobre qué entra, sin contradecirse, y «interpretation» sin explicaciones', () => {
+  const prompt = buildPicksPrompt({ text: 'post-punk chileno', country: 'CL', placeName: 'Chile', popularity: 'any', count: 20 });
+  expect(prompt.match(/entra solo si recuerdas/g)).toHaveLength(1);
+  expect(prompt).toContain('ocho seguras valen más que veinte dudosas');
+  expect(prompt).not.toMatch(/No devuelvas|PROHIBIDO|vacío si/);
+  expect(prompt).toContain('no comentes tu lista');
+  expect(AI_PROMPT_VERSION).toBeGreaterThanOrEqual(11);
 });
 
 describe('esquema JSON fijo en streaming y ficha estructurada', () => {
@@ -257,19 +272,149 @@ describe('esquema JSON fijo en streaming y ficha estructurada', () => {
     expect(prompt).toContain('"similar"');
 
     const full = parseTrackInfo(
-      '```json\n{"song":"Suite andina progresiva.","album":"Alturas de Machu Picchu (1981)","artist":"Banda nacida en Viña del Mar.","origin":{"country":"CL","city":"Viña del Mar"},"facts":["Grabada en París en 1981"],"similar":[{"artist":"Congreso","title":"Hijo del Sol Luminoso","country":"CL","why":"Fusión andina y rock progresivo"}]}\n```',
+      '```json\n{"song":"Suite andina progresiva.","album":"Alturas de Machu Picchu (1981)","artist":"Banda nacida en Viña del Mar.","known":"bien","facts":[{"fact":"Grabada en París en 1981","certainty":"alta"},{"fact":"Sonó en una serie","certainty":"media"},"Sin seguridad declarada"],"similar":[{"artist":"Congreso","title":"Hijo del Sol Luminoso","country":"CL","why":"Fusión andina y rock progresivo"}]}\n```',
     );
     expect(full).toEqual({
+      known: 'bien',
       song: 'Suite andina progresiva.',
       album: 'Alturas de Machu Picchu (1981)',
       artist: 'Banda nacida en Viña del Mar.',
-      origin: { countryCode: 'CL', city: 'Viña del Mar' },
-      facts: ['Grabada en París en 1981'],
+      facts: [
+        { text: 'Grabada en París en 1981', sure: true },
+        { text: 'Sonó en una serie', sure: false },
+        { text: 'Sin seguridad declarada', sure: false },
+      ],
       similar: [{ artist: 'Congreso', title: 'Hijo del Sol Luminoso', countryCode: 'CL', why: 'Fusión andina y rock progresivo' }],
     });
 
     const partial = parseTrackInfo('{"song":"Texto parcial.","album":"Disco","artist":"Banda"');
     expect(partial).toMatchObject({ song: 'Texto parcial.', album: 'Disco', artist: 'Banda' });
     expect(parseTrackInfo('## La canción\nTexto en markdown sin JSON')).toBeNull();
+  });
+});
+
+describe('IA fiable: descripción primero, topes y prompt', () => {
+  const desc = '{"description":{"summary":"Resumen claro.","sound":"Sonido oscuro.","context":"Contexto porteño."},';
+  const rest = '"title":"Post-punk","interpretation":"x","location":{"countries":["CL"],"regions":[]},"queries":[],"tags":[],"avoid":[],"picks":[';
+  const pick = (n: number) => `{"artist":"Banda ${n}","title":"Tema ${n}","album":"","year":"1990","debut":"","country":"CL","city":"","genre":"","why":""}`;
+
+  it('la plantilla y el esquema ponen la descripción primero', () => {
+    const prompt = buildPicksPrompt({ text: 'rock chileno', popularity: 'any', count: 12 });
+    expect(prompt).toContain('{"description":{"summary"');
+    expect(prompt.indexOf('"description"')).toBeLessThan(prompt.indexOf('"picks":[{'));
+    expect(Object.keys(picksSchema({ text: 'rock chileno', popularity: 'any', count: 12 }).properties as object)[0]).toBe('description');
+  });
+
+  it('PicksReader emite la descripción al cerrarse su objeto, antes que las canciones', () => {
+    const events: string[] = [];
+    const reader = new PicksReader(
+      () => events.push('meta'),
+      (p) => events.push(`pick:${p.artist}`),
+      (_, story) => events.push(`desc:${story.split('\n\n').length}`),
+    );
+    // Troceado en cualquier sitio: la descripción solo sale entera y una vez.
+    const text = desc + rest + pick(1) + ',' + pick(2) + ']}';
+    for (let i = 0; i < text.length; i += 9) reader.push(text.slice(i, i + 9));
+    expect(events).toEqual(['desc:3', 'meta', 'pick:Banda 1', 'pick:Banda 2']);
+    expect(reader.story).toBe('Resumen claro.\n\nSonido oscuro.\n\nContexto porteño.');
+  });
+
+  it('si el texto se corta a media descripción conserva los párrafos ya cerrados', () => {
+    const reader = new PicksReader();
+    reader.push('{"description":{"summary":"Resumen \\"claro\\".","sound":"Sonido a medi');
+    expect(reader.story).toBe('');
+    expect(reader.partialStory()).toBe('Resumen "claro".');
+    const none = new PicksReader();
+    none.push('{"description":{"summary":"sin cerrar');
+    expect(none.partialStory()).toBe('');
+  });
+
+  it('entiende también la descripción al final (orden antiguo) sin emitirla dos veces', () => {
+    const onDescription = vi.fn();
+    const reader = new PicksReader(undefined, undefined, onDescription);
+    reader.push('{' + rest + pick(1) + '],"description":{"summary":"Final.","sound":"","context":""}}');
+    expect(onDescription).toHaveBeenCalledTimes(1);
+    expect(reader.story).toBe('Final.');
+  });
+
+  it('tope de canciones: la IA propone hasta 30, el lector admite 50 y el trabajo hasta 50', () => {
+    expect(picksToAsk(20)).toBe(23);
+    expect(picksToAsk(50)).toBe(30);
+    expect(picksToAsk(1)).toBe(6);
+    const reader = new PicksReader();
+    reader.push(desc + rest + Array.from({ length: 60 }, (_, i) => pick(i)).join(',') + ']}');
+    expect(reader.picks).toHaveLength(50);
+    expect(sanitizeJob({ task: 'picks', input: { text: 'x', popularity: 'any', count: 50 } })).toMatchObject({ input: { count: 50 } });
+    expect(sanitizeJob({ task: 'picks', input: { text: 'x', popularity: 'any', count: 500 } })).toMatchObject({ input: { count: 50 } });
+    expect(sanitizeJob({ task: 'picks', input: { text: 'x', popularity: 'any', count: 2 } })).toMatchObject({ input: { count: 5 } });
+  });
+
+  it('«formadas en los 80» usa la década como año de formación y no como publicación', () => {
+    const formed = buildPicksPrompt({ text: 'bandas chilenas formadas en los 80', decade: '1980', popularity: 'any', count: 12 });
+    expect(formed).toContain('Proyectos que empezaron en 1980–1989');
+    expect(formed).not.toContain('Primera publicación');
+    const released = buildPicksPrompt({ text: 'bandas chilenas de los 80', decade: '1980', popularity: 'any', count: 12 });
+    expect(released).toContain('Primera publicación en 1980–1989');
+    expect(released).not.toContain('Proyectos que empezaron');
+    // Con años escritos manda lo escrito.
+    const written = buildPicksPrompt({ text: 'bandas formadas entre 1984 y 1988', popularity: 'any', count: 12 });
+    expect(written).toContain('Proyectos que empezaron en 1984–1988');
+    expect(written).not.toContain('Primera publicación');
+  });
+});
+
+describe('plazos de la IA por proveedor', () => {
+  it('las CLI tienen más margen que las API y el total crece con la cantidad', () => {
+    const claude = picksBudget('claude', 20);
+    const api = picksBudget('gateway', 20);
+    expect(claude.firstMs!).toBeGreaterThan(api.firstMs!);
+    expect(claude.idleMs!).toBeGreaterThan(api.idleMs!);
+    expect(claude.totalMs).toBeGreaterThan(api.totalMs);
+    expect(picksBudget('claude', 50).totalMs).toBeGreaterThan(picksBudget('claude', 10).totalMs);
+    expect(picksBudget('claude', 50).totalMs).toBeLessThanOrEqual(145_000);
+  });
+
+  it('Codex no entrega por partes: solo cuenta el total', () => {
+    expect(picksBudget('chatgpt', 20)).toMatchObject({ firstMs: null, idleMs: null });
+    expect(picksBudget('chatgpt', 20).totalMs).toBeGreaterThanOrEqual(100_000);
+  });
+
+  it('en las CLI, con cualquier esfuerzo y cantidad, el total no pasa del margen bajo RUN_TIMEOUT', () => {
+    for (const provider of ['claude', 'gemini', 'chatgpt'] as const) {
+      for (const effort of ['low', 'high', 'xhigh', 'max']) {
+        for (const count of [20, 34, 50]) {
+          const { totalMs, firstMs } = picksBudget(provider, count, effort);
+          expect(totalMs).toBeLessThanOrEqual(TOTAL_CAP_MS);
+          expect(totalMs).toBeLessThan(RUN_TIMEOUT_MS);
+          // El primer fragmento nunca vence después del total.
+          if (firstMs) expect(firstMs).toBeLessThan(totalMs);
+        }
+      }
+    }
+    expect(picksBudget('chatgpt', 50, 'max').totalMs).toBe(TOTAL_CAP_MS);
+  });
+
+  it('Ollama (local) conserva su tope propio de 240 s, con el esfuerzo dentro', () => {
+    expect(picksBudget('ollama', 20).totalMs).toBe(160_000);
+    expect(picksBudget('ollama', 50, 'max').totalMs).toBe(240_000);
+    for (const effort of ['high', 'xhigh', 'max']) expect(picksBudget('ollama', 50, effort).totalMs).toBeLessThanOrEqual(240_000);
+  });
+
+  it('un razonamiento alto da más tiempo al primer texto', () => {
+    expect(picksBudget('claude', 20, 'high').firstMs!).toBeGreaterThan(picksBudget('claude', 20, 'low').firstMs!);
+  });
+});
+
+describe('monitor de uso: motivos de fallo', () => {
+  it('cuenta los fallos por motivo (los antiguos sin motivo son «error»)', () => {
+    const base = { at: 1, provider: 'claude' as const, task: 'picks' as const, input: 0, output: 0, ms: 1 };
+    const entries: UsageEntry[] = [
+      { ...base, ok: true },
+      { ...base, ok: false, failure: 'first' },
+      { ...base, ok: false, failure: 'first' },
+      { ...base, ok: false, failure: 'empty' },
+      { ...base, ok: false },
+    ];
+    expect(failuresByKind(entries)).toEqual({ first: 2, empty: 1, error: 1 });
   });
 });

@@ -1,7 +1,12 @@
 import { create } from 'zustand';
 import type { Track } from '@shared/types';
+import { regionById } from '@shared/regions';
+import type { ExportSearch } from '@/lib/export';
+import { countryByCode, type ContinentCode } from '@/data/countries';
 
-export type View = 'explore' | 'map' | 'profile' | 'library' | 'settings';
+/** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
+export type View = 'explore' | 'library' | 'profile' | 'settings';
+export type LibraryTab = 'favorites' | 'saved' | 'history' | 'youtube' | 'spotify';
 export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'data' | 'keys' | 'about';
 /** Panel lateral: «Reproduciendo» (vídeo + cola) o «Sobre la canción» (ficha con IA). */
 export type SidePanel = 'now' | 'info' | null;
@@ -10,6 +15,8 @@ export interface DialogState {
   type: 'save' | 'export';
   title: string;
   tracks: Track[];
+  /** Exportar una búsqueda: su consulta canónica y su nota van en el JSON. */
+  search?: ExportSearch;
 }
 
 export interface Toast {
@@ -23,8 +30,21 @@ interface UiState {
   view: View;
   settingsSection: SettingsSection;
   panel: SidePanel;
-  /** País seleccionado en el mapa. */
+  /** Pestaña abierta de Biblioteca (así «Ver» tras guardar cae en Guardadas). */
+  libraryTab: LibraryTab;
+  setLibraryTab(tab: LibraryTab): void;
+  /** Qué muestra la columna del atlas: el inicio y los lugares, o los resultados. */
+  pane: 'places' | 'results';
+  setPane(pane: 'places' | 'results'): void;
+  /** Dónde estás: mundo (todo null) → continente → país → región. */
+  mapContinent: ContinentCode | null;
   mapCountry: string | null;
+  mapRegion: string | null;
+  /** Lugar señalado desde una lista, para resaltarlo en el mapa. */
+  hoverPlace: string | null;
+  setHoverPlace(id: string | null): void;
+  /** Lleva al atlas y abre un país (o una de sus regiones). */
+  openPlace(code: string, region?: string | null): void;
   toasts: Toast[];
   dialog: DialogState | null;
   /** Canción de la ficha «Sobre la canción» (null = la que suena). */
@@ -39,8 +59,12 @@ interface UiState {
   showSettings(section: SettingsSection): void;
   setPanel(panel: SidePanel): void;
   togglePanel(panel: Exclude<SidePanel, null>): void;
+  setMapContinent(continent: ContinentCode | null): void;
+  /** Elegir un país también fija su continente: al cerrarlo vuelves a él, no al mundo entero. */
   setMapCountry(code: string | null): void;
-  openDialog(type: DialogState['type'], title: string, tracks: Track[]): void;
+  /** Sube un nivel (región → país → continente → mundo). Devuelve false si ya se veía el mundo. */
+  mapUp(): boolean;
+  openDialog(type: DialogState['type'], title: string, tracks: Track[], search?: ExportSearch): void;
   closeDialog(): void;
   toast(message: string, tone?: Toast['tone'], options?: { duration?: number; action?: Toast['action'] }): number;
   updateToast(id: number, message: string, tone?: Toast['tone'], duration?: number): void;
@@ -53,7 +77,20 @@ export const useUi = create<UiState>((set, get) => ({
   view: 'explore',
   settingsSection: 'ai',
   panel: null,
+  libraryTab: 'favorites',
+  setLibraryTab: (libraryTab) => set({ libraryTab }),
+  pane: 'places',
+  setPane: (pane) => set({ pane }),
+  mapContinent: null,
   mapCountry: null,
+  mapRegion: null,
+  hoverPlace: null,
+  setHoverPlace: (hoverPlace) => get().hoverPlace !== hoverPlace && set({ hoverPlace }),
+  openPlace: (code, region = null) => {
+    get().setMapCountry(code);
+    // Rapa Nui y Hawái se miran con la Polinesia, no con el continente de su país.
+    set({ view: 'explore', pane: 'places', mapRegion: region, ...(regionById(region ?? undefined)?.continent ? { mapContinent: regionById(region!)!.continent! } : {}) });
+  },
   toasts: [],
   dialog: null,
   infoTrack: null,
@@ -65,18 +102,32 @@ export const useUi = create<UiState>((set, get) => ({
   showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
   setPanel: (panel) => set({ panel }),
   togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
-  setMapCountry: (mapCountry) => set({ mapCountry }),
-  openDialog: (type, title, tracks) => set({ dialog: { type, title, tracks } }),
+  setMapContinent: (mapContinent) => set({ mapContinent, mapCountry: null, mapRegion: null }),
+  setMapCountry: (code) => set({ mapCountry: code, mapRegion: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
+  mapUp: () => {
+    const { mapCountry, mapContinent, mapRegion } = get();
+    if (!mapCountry && !mapContinent) return false;
+    if (mapRegion) get().setMapCountry(mapCountry);
+    else set(mapCountry ? { mapCountry: null } : { mapContinent: null });
+    return true;
+  },
+  openDialog: (type, title, tracks, search) => set({ dialog: { type, title, tracks, search } }),
   closeDialog: () => set({ dialog: null }),
   toast: (message, tone = 'info', options = {}) => {
     const id = nextToast++;
-    set({ toasts: [...get().toasts.filter((t) => !(tone === 'loading' && t.tone === 'loading')), { id, message, tone, action: options.action }].slice(-3) });
+    // Se recortan los avisos viejos, pero nunca uno «cargando»: su resultado aún tiene que llegar.
+    const toasts = [...get().toasts, { id, message, tone, action: options.action }];
+    let spare = toasts.filter((t) => t.tone !== 'loading').length - 3;
+    set({ toasts: toasts.filter((t) => t.tone === 'loading' || spare-- <= 0) });
     const duration = options.duration ?? (tone === 'loading' ? 0 : tone === 'error' ? 6000 : 3200);
     if (duration > 0) setTimeout(() => get().dismissToast(id), duration);
     return id;
   },
   updateToast: (id, message, tone = 'success', duration) => {
-    set({ toasts: get().toasts.map((t) => (t.id === id ? { ...t, message, tone } : t)) });
+    const toasts = get().toasts;
+    if (toasts.some((t) => t.id === id)) set({ toasts: toasts.map((t) => (t.id === id ? { ...t, message, tone } : t)) });
+    // Si el aviso ya se cerró, el resultado final se muestra igual; el avance intermedio no.
+    else if (tone !== 'loading') set({ toasts: [...toasts, { id, message, tone }] });
     const ms = duration ?? (tone === 'error' ? 6000 : tone === 'loading' ? 0 : 3200);
     if (ms > 0) setTimeout(() => get().dismissToast(id), ms);
   },

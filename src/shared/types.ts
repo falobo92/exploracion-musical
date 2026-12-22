@@ -10,6 +10,7 @@ export type DiscoveryOrigin =
   | 'ytm-radio'
   | 'ytm-library'
   | 'musicbrainz'
+  | 'wikidata'
   | 'spotify'
   | 'ai'
   | 'manual';
@@ -21,6 +22,8 @@ export interface Track {
   artist: string;
   /** Id del canal/artista en YouTube Music. */
   artistId?: string;
+  /** Se encontró solo por el nombre, y en YouTube Music hay varios artistas que se llaman igual. */
+  nameShared?: boolean;
   album?: string;
   year?: string;
   /** El año procede de la sugerencia del modelo y falta confirmarlo en un catálogo. */
@@ -34,19 +37,38 @@ export interface Track {
   spotifyUri?: string;
   /** País de origen del artista (ISO-3166 alfa-2), si se conoce con certeza. */
   countryCode?: string;
+  /** Catálogo que documenta el lugar de nacimiento o formación. */
+  countrySource?: ArtistCatalog;
   /** Ciudad o región de origen del artista, cuando se conoce. */
   city?: string;
   /** País del contexto en que se encontró (la búsqueda o la escena); se usa si no se sabe el real. */
   countryHint?: string;
   /** Estilo o escena con el que se encontró. */
   style?: string;
+  /** Procedencia de la evidencia de pertenencia a la escena. */
+  genreSource?: ArtistCatalog | 'wikipedia' | 'ai';
   /** Por qué aparece (texto corto). */
   note?: string;
-  /** Quién es el artista (tipo, estilo, ciudad, desde cuándo), según MusicBrainz. */
+  /** Tipo, estilo, ciudad o época del artista. */
   about?: string;
+  aboutSource?: ArtistCatalog | 'ai';
+  /** Ficha pública del artista cuando hay un identificador fiable. */
+  aboutUrl?: string;
   origin?: DiscoveryOrigin;
+  /** Si la propuso tu IA: cuánta seguridad declaró. Ordena, pero nunca cuenta como comprobación. */
+  certainty?: 'alta' | 'media';
   /** Reproducciones/visitas que informa YouTube (aprox.), para medir qué tan conocida es. */
   views?: number;
+  /** Entró para completar una selección con filtro de popularidad, sin datos para comprobarlo. */
+  popularityUnchecked?: boolean;
+  /** Entró sin poder confirmar el país del artista en el catálogo (búsqueda estricta por país). */
+  countryUnchecked?: boolean;
+  /** Tempo aproximado (pulsaciones por minuto), estimado por IA o verificado. */
+  bpm?: number;
+  bpmSource?: 'ai' | 'verified';
+  /** Instrumentos destacados de la pista (estimados por IA o créditos verificados en MusicBrainz). */
+  instruments?: string[];
+  instrumentsSource?: 'ai' | 'verified';
 }
 
 export type ServiceId = 'youtube' | 'spotify';
@@ -58,7 +80,19 @@ export interface AccountStatus {
   handle?: string;
   /** p. ej. "Premium" en Spotify, si se pudo leer. */
   plan?: string;
+  /** Sesión rota o permiso denegado: la cuenta NO está conectada. */
   error?: string;
+  /**
+   * Cuenta con sesión pero con un problema pasajero: «limited» (Spotify pidió esperar, ver retryAt),
+   * «offline» (sin red) o «unavailable» (el servicio no respondió). No se muestra como «Conectado» sin más.
+   */
+  issue?: 'limited' | 'offline' | 'unavailable';
+  /** Con issue «limited»: momento (ms desde 1970) en que se podrá volver a consultar. */
+  retryAt?: number;
+  /** Texto breve del problema pasajero. */
+  notice?: string;
+  /** Exportación en curso a esta cuenta (lista que se está creando). */
+  exportProgress?: { done: number; total: number };
 }
 
 export type AccountsState = Record<ServiceId, AccountStatus>;
@@ -78,6 +112,9 @@ export interface CreatedPlaylist {
   url: string;
   added: number;
   total: number;
+  /** La lista se creó pero la exportación se cortó a la mitad; `failure` dice por qué. */
+  partial?: boolean;
+  failure?: string;
 }
 
 export type PlayerStatus = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'ended' | 'error';
@@ -94,6 +131,8 @@ export interface PlayerState {
   error?: string;
   /** YouTube pidió una verificación (captcha o consentimiento) en una ventana aparte. */
   verifying?: boolean;
+  /** Si lo que suena trae imagen. Sin definir: aún no se sabe (o el reproductor web, que no puede saberlo). */
+  hasVideo?: boolean;
 }
 
 /** Comandos que llegan "desde fuera" (teclas multimedia, fin de pista, bandeja). */
@@ -110,6 +149,8 @@ export interface MusicBrainzArtist {
   name: string;
   countryCode?: string;
   area?: string;
+  /** Ciudad de residencia y de origen, si constan. */
+  places?: string[];
   begin?: string;
   end?: string;
   tags: string[];
@@ -119,12 +160,23 @@ export interface MusicBrainzArtist {
   score: number;
 }
 
-/** Un artista tal como lo registra MusicBrainz: sirve para verificar su país y describirlo. */
+export type ArtistCatalog = 'musicbrainz' | 'wikidata';
+
+/** Perfil de un artista en un catálogo musical o de conocimiento abierto. */
 export interface ArtistIdentity {
   name: string;
+  /** Las fichas anteriores a la integración eran de MusicBrainz. */
+  source?: ArtistCatalog;
+  musicBrainzId?: string;
+  wikidataId?: string;
+  youtubeIds?: string[];
+  /** Nacionalidad documentada, útil como pista cuando no consta el origen geográfico. */
+  countryHint?: string;
   countryCode?: string;
   /** Ciudad, región o país donde se formó o nació. */
   area?: string;
+  /** Ciudad de origen y de residencia, cuando constan las dos (para reconocer una región). */
+  places?: string[];
   /** Id de MusicBrainz de esa ciudad o región, cuando no trae país (para averiguarlo). */
   areaId?: string;
   /** Group, Person, Orchestra, Choir… */
@@ -134,6 +186,13 @@ export interface ArtistIdentity {
   tags: string[];
   disambiguation?: string;
   score: number;
+}
+
+/** Los identificadores exactos evitan resolver a un homónimo solo por nombre. */
+export interface ArtistLookup {
+  name: string;
+  wikidataId?: string;
+  youtubeId?: string;
 }
 
 export interface ArtistLocation {
@@ -195,10 +254,16 @@ export interface AiPick {
   city?: string;
   genre?: string;
   year?: string;
+  /** Seguridad que declara la IA: «alta» si recuerda en qué disco salió la canción. */
+  certainty?: 'alta' | 'media';
   /** Inicio del proyecto, solo cuando se pide un artista emergente. */
   debut?: string;
   /** Por qué encaja, en una frase. */
   why?: string;
+  /** Tempo aproximado estimado por la IA (40–240). */
+  bpm?: number;
+  /** Instrumentos destacados estimados por la IA. */
+  instruments?: string[];
 }
 
 /** Descripción estructurada de la escena o criterio elegido. */
@@ -220,8 +285,6 @@ export interface AiPlan {
   description?: ExploreDescription;
   /** Búsquedas útiles para YouTube Music. */
   queries: string[];
-  /** Etiquetas de género en inglés (estilo MusicBrainz). */
-  tags: string[];
   /** Países ISO-3166 alfa-2 relacionados. */
   countries: string[];
   /** Regiones o ciudades clave de la escena. */
@@ -242,15 +305,19 @@ export interface TrackInfoSimilar {
 }
 
 /** Ficha estructurada de una canción («Sobre la canción»). */
+/** Un dato de la ficha. `sure` es lo que declara la IA: no equivale a una comprobación. */
+export interface TrackInfoFact {
+  text: string;
+  sure: boolean;
+}
+
 export interface TrackInfoData {
   song: string;
   album?: string;
   artist: string;
-  origin?: {
-    countryCode?: string;
-    city?: string;
-  };
-  facts: string[];
+  /** Cuánto dice conocer esta canción la propia IA. */
+  known?: 'bien' | 'poco' | 'nada';
+  facts: TrackInfoFact[];
   similar: TrackInfoSimilar[];
 }
 

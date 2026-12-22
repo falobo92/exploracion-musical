@@ -2,19 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, OctagonAlert, RefreshCw } from 'lucide-react';
 import type { AiLimitWindow, AiProviderId } from '@shared/types';
 import { modelLabel } from '@shared/aiModels';
+import { FAILURE_LABELS } from '@shared/aiUsage';
 import { cx } from '@/lib/cx';
 import { refreshLimits } from '@/lib/ai';
-import { formatAgo } from '@/lib/format';
+import { formatAgo, formatTokens, plural } from '@/lib/format';
 import { useAccounts } from '@/stores/accounts';
-import { TASK_LABELS, dailySeries, startOfDay, totals, useAiUsage, type UsageEntry } from '@/stores/aiUsage';
+import { TASK_LABELS, dailySeries, failuresByKind, startOfDay, totals, useAiUsage, type UsageEntry } from '@/stores/aiUsage';
 import { IconButton, Spinner } from './ui';
-
-/** 1.284 · 12,9 mil · 1,2 M (tokens). */
-export function compact(n: number): string {
-  if (n < 1000) return String(Math.round(n));
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace('.', ',').replace(/,0$/, '')} mil`;
-  return `${(n / 1_000_000).toFixed(1).replace('.', ',').replace(/,0$/, '')} M`;
-}
 
 const PROVIDER_NAMES: Record<AiProviderId, string> = {
   claude: 'Claude',
@@ -38,11 +32,11 @@ function untilText(at: number | undefined, now = Date.now()): string {
 
 type Severity = 'normal' | 'warning' | 'critical';
 const severityOf = (pct: number): Severity => (pct >= 90 ? 'critical' : pct >= 70 ? 'warning' : 'normal');
-/** Relleno y pista del mismo tono: el estado se lee en toda la barra. */
+/** El relleno lleva el estado; la cifra y el icono lo repiten para no depender del color. */
 const METER: Record<Severity, { fill: string; track: string }> = {
-  normal: { fill: 'bg-accent', track: 'bg-accent/15' },
-  warning: { fill: 'bg-[#c98a1b]', track: 'bg-[#c98a1b]/20' },
-  critical: { fill: 'bg-danger', track: 'bg-danger/15' },
+  normal: { fill: 'bg-ink', track: 'bg-sunken' },
+  warning: { fill: 'bg-warn', track: 'bg-sunken' },
+  critical: { fill: 'bg-danger', track: 'bg-sunken' },
 };
 
 /** Una fila de la lista de medidores: nombre, barra y cifra. */
@@ -53,8 +47,8 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(150px,220px)_minmax(0,1fr)_64px]">
       <div className="min-w-0">
-        <div className="truncate text-[13px] text-ink">{name}</div>
-        {detail && <div className="truncate text-[11.5px] text-ink-3">{detail}</div>}
+        <div className="truncate text-[14px] text-ink">{name}</div>
+        {detail && <div className="truncate text-[13px] text-ink-3">{detail}</div>}
       </div>
       <div
         role="meter"
@@ -66,8 +60,8 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
       >
         <div className={cx('h-full rounded-full', METER[severity].fill)} style={{ width: `${Math.max(value, value > 0 ? 2 : 0)}%` }} />
       </div>
-      <div className="row-start-1 flex items-center justify-end gap-1 text-[13px] font-medium text-ink sm:col-start-3">
-        {Icon && <Icon size={13} className={severity === 'critical' ? 'text-danger' : 'text-[#c98a1b]'} aria-hidden />}
+      <div className="num row-start-1 flex items-center justify-end gap-1 text-[14px] font-semibold text-ink sm:col-start-3">
+        {Icon && <Icon size={13} className={severity === 'critical' ? 'text-danger' : 'text-warn'} aria-hidden />}
         {Math.round(value)} %
         {severity !== 'normal' && <span className="sr-only">{severity === 'critical' ? ' casi agotado' : ' alto'}</span>}
       </div>
@@ -77,10 +71,10 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
 
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-surface px-3.5 py-3">
-      <div className="text-[12px] text-ink-3">{label}</div>
-      <div className="mt-1 text-[22px] font-semibold leading-none text-ink">{value}</div>
-      {detail && <div className="mt-1.5 truncate text-[11.5px] text-ink-3">{detail}</div>}
+    <div className="min-w-0 border-t border-line pt-2.5">
+      <div className="text-[13px] text-ink-2">{label}</div>
+      <div className="num mt-1 text-[24px] font-semibold leading-none text-ink">{value}</div>
+      {detail && <div className="mt-1.5 text-[13px] leading-snug text-ink-3">{detail}</div>}
     </div>
   );
 }
@@ -97,13 +91,13 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
   return (
     <figure className="mt-1">
       <figcaption className="flex items-baseline justify-between gap-3">
-        <span className="text-[12.5px] text-ink-2">Tokens por día, últimos 7 días</span>
-        <button type="button" onClick={() => setTable((t) => !t)} className="text-[12px] text-ink-3 underline decoration-line-2 underline-offset-2 hover:text-ink">
+        <span className="kicker">Tokens por día, últimos 7 días</span>
+        <button type="button" onClick={() => setTable((t) => !t)} className="link min-h-8 text-[13px] text-ink-2 hover:text-ink">
           {table ? 'Ver gráfico' : 'Ver tabla'}
         </button>
       </figcaption>
       {table ? (
-        <table className="mt-2 w-full text-[12.5px]">
+        <table className="mt-2 w-full text-[13px]">
           <thead>
             <tr className="text-left text-ink-3">
               <th className="py-1 font-normal">Día</th>
@@ -111,7 +105,7 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
               <th className="py-1 text-right font-normal">Consultas</th>
             </tr>
           </thead>
-          <tbody className="tabular-nums">
+          <tbody className="num">
             {series.map((d, i) => (
               <tr key={d.day} className="border-t border-line text-ink-2">
                 <td className="py-1">{label(d.day, i)} {new Date(d.day).getDate()}</td>
@@ -132,21 +126,21 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
                 onFocus={() => setHover(i)}
                 onBlur={() => setHover(null)}
                 tabIndex={0}
-                aria-label={`${label(d.day, i)}: ${d.tokens.toLocaleString('es')} tokens en ${d.calls} consultas`}
+                aria-label={`${label(d.day, i)}: ${d.tokens.toLocaleString('es')} tokens en ${plural(d.calls, 'consulta', 'consultas')}`}
               >
                 <div
-                  className={cx('w-full max-w-[22px] rounded-t-[4px] transition-opacity', i === series.length - 1 ? 'bg-accent' : 'bg-accent/55', hover !== null && hover !== i && 'opacity-50')}
+                  className={cx('w-full max-w-[22px] rounded-t-[4px] transition-opacity', i === series.length - 1 ? 'bg-ink' : 'bg-ink-3', hover !== null && hover !== i && 'opacity-50')}
                   style={{ height: d.tokens ? `${Math.max(3, (d.tokens / max) * 100)}%` : 0 }}
                 />
                 {hover === i && (
-                  <div className="pointer-events-none absolute bottom-full z-10 mb-1 whitespace-nowrap rounded-md border border-line bg-surface px-2 py-1 text-[11.5px] text-ink shadow-card">
-                    <b className="font-medium">{compact(d.tokens)} tokens</b> · {d.calls} {d.calls === 1 ? 'consulta' : 'consultas'}
+                  <div className="num pointer-events-none absolute bottom-full z-10 mb-1 whitespace-nowrap rounded-lg border border-line bg-surface px-2 py-1 text-[13px] text-ink shadow-card">
+                    <b className="font-semibold">{formatTokens(d.tokens)} tokens</b>, {plural(d.calls, 'consulta', 'consultas')}
                   </div>
                 )}
               </div>
             ))}
           </div>
-          <div className="mt-1 flex gap-[6px] text-[11px] text-ink-3">
+          <div className="mt-1 flex gap-[6px] text-[12px] text-ink-3">
             {series.map((d, i) => (
               <span key={d.day} className="flex-1 text-center">
                 {label(d.day, i)}
@@ -186,27 +180,28 @@ export function AiUsageMonitor() {
     l ? l.windows.map((w) => ({ provider: l.provider, window: w, at: l.at })) : [],
   );
   const recent = entries.slice(-6).reverse();
+  const failures = Object.entries(failuresByKind(entries.filter((e) => e.at >= today - 6 * 86_400_000))) as Array<[keyof typeof FAILURE_LABELS, number]>;
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        <Tile label="Tokens hoy" value={compact(day.tokens)} detail={`${day.calls} ${day.calls === 1 ? 'consulta' : 'consultas'}${day.failed ? ` · ${day.failed} fallidas` : ''}`} />
-        <Tile label="Tokens en 7 días" value={compact(week.tokens)} detail={`${week.calls} consultas`} />
+      <div className="grid grid-cols-2 gap-x-5 gap-y-4 md:grid-cols-4">
+        <Tile label="Tokens hoy" value={formatTokens(day.tokens)} detail={`${plural(day.calls, 'consulta', 'consultas')}${day.failed ? `, ${plural(day.failed, 'fallida', 'fallidas')}` : ''}`} />
+        <Tile label="Tokens en 7 días" value={formatTokens(week.tokens)} detail={plural(week.calls, 'consulta', 'consultas')} />
         <Tile label="Respuesta media" value={day.calls || week.calls ? `${((week.ms / Math.max(1, week.calls)) / 1000).toFixed(1).replace('.', ',')} s` : '—'} detail="últimos 7 días" />
         {week.costUsd > 0 ? (
           <Tile label="Costo informado (7 días)" value={`US$ ${week.costUsd.toFixed(2)}`} detail="con suscripción no se cobra aparte" />
         ) : week.cached > 0 ? (
-          <Tile label="Leídos de caché (7 días)" value={compact(week.cached)} detail="tokens de entrada reutilizados" />
+          <Tile label="Leídos de caché (7 días)" value={formatTokens(week.cached)} detail="tokens de entrada reutilizados" />
         ) : (
-          <Tile label="Fallidas (7 días)" value={String(week.failed)} detail={week.calls ? `de ${week.calls} consultas` : 'sin consultas aún'} />
+          <Tile label="Fallidas (7 días)" value={String(week.failed)} detail={week.calls ? `de ${plural(week.calls, 'consulta', 'consultas')}` : 'sin consultas aún'} />
         )}
       </div>
 
       <div>
         <div className="flex items-center justify-between gap-3">
-          <div className="text-[13px] font-medium text-ink">Límites de tu plan</div>
+          <div className="kicker">Límites de tu plan</div>
           <IconButton
-            size="xs"
+            size="sm"
             label="Actualizar límites"
             onClick={() => {
               setRefreshing(true);
@@ -221,25 +216,25 @@ export function AiUsageMonitor() {
             {windows.map(({ provider, window, at }) => (
               <MeterRow
                 key={`${provider}-${window.id}`}
-                name={`${PROVIDER_NAMES[provider]} · ${window.label}`}
+                name={`${PROVIDER_NAMES[provider]}: ${window.label}`}
                 pct={window.usedPct}
-                detail={[untilText(window.resetsAt, now), `leído ${formatAgo(at, now)}`].filter(Boolean).join(' · ')}
+                detail={[untilText(window.resetsAt, now), `leído ${formatAgo(at, now)}`].filter(Boolean).join(', ')}
               />
             ))}
           </div>
         ) : (
-          <p className="mt-1 text-[12.5px] leading-relaxed text-ink-3">
+          <p className="mt-1 text-[13px] leading-relaxed text-ink-3">
             Claude Code y Codex informan qué porcentaje llevas de tu sesión de 5 horas y de tu semana; aparece aquí después de la primera consulta.
             Gemini y Ollama no lo informan: para ellos sirve el presupuesto de abajo.
           </p>
         )}
         {budget > 0 && (
           <div className="mt-1 divide-y divide-line border-t border-line">
-            <MeterRow name="Tu presupuesto de hoy" pct={(day.tokens / budget) * 100} detail={`${compact(day.tokens)} de ${compact(budget)} tokens`} />
-            <MeterRow name="Tu presupuesto semanal" pct={(week.tokens / (budget * 7)) * 100} detail={`${compact(week.tokens)} de ${compact(budget * 7)} tokens`} />
+            <MeterRow name="Tu presupuesto de hoy" pct={(day.tokens / budget) * 100} detail={`${formatTokens(day.tokens)} de ${formatTokens(budget)} tokens`} />
+            <MeterRow name="Tu presupuesto semanal" pct={(week.tokens / (budget * 7)) * 100} detail={`${formatTokens(week.tokens)} de ${formatTokens(budget * 7)} tokens`} />
           </div>
         )}
-        <label className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-3">
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
           Presupuesto propio de tokens al día
           <input
             type="number"
@@ -248,7 +243,7 @@ export function AiUsageMonitor() {
             value={budget || ''}
             placeholder="sin límite"
             onChange={(e) => useAiUsage.getState().setBudget(Number(e.target.value))}
-            className="h-7 w-28 rounded-full bg-sunken px-3 text-[12.5px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="num h-8 w-32 rounded-lg border border-line-2 bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink"
           />
         </label>
       </div>
@@ -257,14 +252,14 @@ export function AiUsageMonitor() {
 
       <div className="grid gap-5 md:grid-cols-2">
         <div>
-          <div className="text-[13px] font-medium text-ink">En qué se usó (7 días)</div>
-          <table className="mt-1.5 w-full text-[12.5px]">
-            <tbody className="tabular-nums">
+          <div className="kicker">En qué se usó (7 días)</div>
+          <table className="mt-1.5 w-full text-[13px]">
+            <tbody className="num">
               {byTask.map((t) => (
                 <tr key={t.task} className="border-t border-line text-ink-2">
                   <td className="py-1.5">{TASK_LABELS[t.task]}</td>
                   <td className="py-1.5 text-right">{t.calls}</td>
-                  <td className="py-1.5 text-right">{compact(t.tokens)} tokens</td>
+                  <td className="py-1.5 text-right">{formatTokens(t.tokens)} tokens</td>
                 </tr>
               ))}
             </tbody>
@@ -272,9 +267,9 @@ export function AiUsageMonitor() {
         </div>
         <div>
           <div className="flex items-center justify-between">
-            <div className="text-[13px] font-medium text-ink">Últimas consultas</div>
+            <div className="kicker">Últimas consultas</div>
             {entries.length > 0 && (
-              <button type="button" className="text-[12px] text-ink-3 hover:text-ink hover:underline" onClick={() => useAiUsage.getState().clear()}>
+              <button type="button" className="link min-h-8 text-[13px] text-ink-2 hover:text-ink" onClick={() => useAiUsage.getState().clear()}>
                 Borrar historial
               </button>
             )}
@@ -282,19 +277,27 @@ export function AiUsageMonitor() {
           {recent.length ? (
             <ul className="mt-1.5">
               {recent.map((e) => (
-                <li key={`${e.at}-${e.task}`} className="flex items-baseline justify-between gap-3 border-t border-line py-1.5 text-[12.5px]">
-                  <span className="min-w-0 truncate text-ink-2">
-                    {TASK_LABELS[e.task]} · {modelLabel(e.model) ?? PROVIDER_NAMES[e.provider]}
-                    {!e.ok && <span className="text-danger"> · falló</span>}
-                  </span>
-                  <span className="shrink-0 tabular-nums text-ink-3">
-                    {compact(e.input + e.output)} · {(e.ms / 1000).toFixed(1).replace('.', ',')} s · {formatAgo(e.at, now)}
-                  </span>
+                <li key={`${e.at}-${e.task}`} className="border-t border-line py-1.5 text-[13px]">
+                  <div className="truncate text-ink-2">
+                    {TASK_LABELS[e.task]}, {modelLabel(e.model) ?? PROVIDER_NAMES[e.provider]}
+                    {!e.ok && <span className="text-danger">, falló{e.failure ? `: ${FAILURE_LABELS[e.failure]}` : ''}</span>}
+                  </div>
+                  <div className="num flex flex-wrap gap-x-3 text-ink-3">
+                    <span>{formatTokens(e.input + e.output)} tokens</span>
+                    {e.firstMs !== undefined && <span>1.º texto {(e.firstMs / 1000).toFixed(1).replace('.', ',')} s</span>}
+                    <span>total {(e.ms / 1000).toFixed(1).replace('.', ',')} s</span>
+                    <span>{formatAgo(e.at, now)}</span>
+                  </div>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="mt-1.5 text-[12.5px] text-ink-3">Todavía no hay consultas registradas.</p>
+            <p className="mt-1.5 text-[13px] text-ink-3">Todavía no hay consultas registradas.</p>
+          )}
+          {failures.length > 0 && (
+            <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
+              Fallos (7 días): {failures.map(([kind, n]) => `${n} ${FAILURE_LABELS[kind]}`).join(', ')}
+            </p>
           )}
         </div>
       </div>
@@ -302,15 +305,16 @@ export function AiUsageMonitor() {
   );
 }
 
-/** Línea corta para la portada: «Hoy: 12,4 mil tokens · Claude, sesión de 5 h al 34 %». */
+/** Línea corta para la portada: «Hoy 12,4 mil tokens, sesión de 5 h al 34 %». */
 export function useUsageSummary(provider?: AiProviderId): string {
   const entries = useAiUsage((s) => s.entries);
   const limits = useAiUsage((s) => (provider ? s.limits[provider] : undefined));
   const today = startOfDay();
   const day = totals(entries.filter((e) => e.at >= today));
   const parts: string[] = [];
-  if (day.calls) parts.push(`hoy ${compact(day.tokens)} tokens`);
+  if (day.calls) parts.push(`hoy ${formatTokens(day.tokens)} tokens`);
   const worst = limits?.windows.slice().sort((a, b) => b.usedPct - a.usedPct)[0];
   if (worst) parts.push(`${worst.label.toLowerCase()} al ${Math.round(worst.usedPct)} %`);
-  return parts.join(' · ');
+  const line = parts.join(', ');
+  return line.charAt(0).toUpperCase() + line.slice(1);
 }

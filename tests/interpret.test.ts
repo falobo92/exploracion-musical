@@ -26,7 +26,7 @@ describe('interpret (intérprete heurístico sin IA)', () => {
     expect(r.instruments).toEqual(['zampoña']);
     expect(r.queries).toEqual(['rock andino zampoña', 'rock zampoña', 'rock fusión andina', 'andean rock pan flute']);
     expect(r.chips).toEqual(expect.arrayContaining(['Rock', 'Zampoña', 'Andes']));
-    expect(r.summary).toBe('Rock · con zampoña (Andes: Bolivia, Perú)');
+    expect(r.summary).toBe('Rock, con zampoña (Andes: Bolivia, Perú)');
   });
 
   it('"cumbia psicodélica peruana de los 70": estilo, modificador, país y década', () => {
@@ -250,5 +250,19 @@ describe('períodos y bandas emergentes', () => {
     }
     expect(interpret('grupos mexicanos formados entre 1998 y 2004').intent?.formed).toEqual({ from: 1998, to: 2004 });
     expect(interpret('bandas sonoras de 2025').intent?.bands).toBe(false);
+  });
+
+  it('detecta artistas excluidos y consultas semánticas de letra', () => {
+    const r = interpret('musica que diga victor jara en su letra, que no sea de Victor Jara');
+    expect(r.excludeArtists).toEqual(['victor jara']);
+    expect(r.semantic).toBe(true);
+
+    const r2 = interpret('rock argentino de los 80 excepto Soda Stereo');
+    expect(r2.excludeArtists).toEqual(['soda stereo']);
+    expect(r2.semantic).toBe(true);
+
+    // Un artista corto sin negaciones ni pistas conceptuales sigue siendo búsqueda directa.
+    expect(interpret('Mauricio Redolés').semantic).toBeUndefined();
+    expect(interpret('rock chileno de los 80').semantic).toBeUndefined();
   });
 });

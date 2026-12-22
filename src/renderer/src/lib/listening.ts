@@ -2,6 +2,7 @@ import type { Track } from '@shared/types';
 import { normalize } from '@shared/text';
 import { COUNTRIES, CONTINENTS, countryByCode, type ContinentCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
+import { plural } from '@/lib/format';
 import { countryOfTrack, type HistoryEntry, type SavedExploration } from '@/stores/library';
 
 /**
@@ -50,6 +51,20 @@ export function countryListening(input: ListeningInput): Map<string, CountryList
   for (const t of input.liked) add(t, 'liked');
   for (const t of input.playlists) add(t, 'playlists');
   return out;
+}
+
+/** «12 escuchas, 2 favoritas, 5 Me gusta». */
+export function describeListening(row: CountryListening | undefined): string {
+  if (!row) return '';
+  return [
+    row.plays ? plural(row.plays, 'escucha', 'escuchas') : '',
+    row.favorites ? plural(row.favorites, 'favorita', 'favoritas') : '',
+    row.liked ? `${row.liked} Me gusta` : '',
+    row.saved ? `${row.saved} en guardadas` : '',
+    row.playlists ? `${row.playlists} en tus listas` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
 }
 
 export interface Coverage {
@@ -123,10 +138,4 @@ export function heatLevel(score: number, max: number): 0 | 1 | 2 | 3 | 4 | 5 {
   if (score <= 0) return 0;
   const t = Math.log(1 + score) / Math.log(1 + Math.max(max, 2));
   return Math.min(5, Math.max(1, Math.ceil(t * 5))) as 1 | 2 | 3 | 4 | 5;
-}
-
-/** Límite superior aproximado de cada tramo, para la leyenda. */
-export function heatBreaks(max: number): number[] {
-  const top = Math.max(max, 2);
-  return [1, 2, 3, 4, 5].map((level) => Math.max(1, Math.round(Math.exp((level / 5) * Math.log(1 + top)) - 1)));
 }

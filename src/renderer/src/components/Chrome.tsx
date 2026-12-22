@@ -1,94 +1,132 @@
-import { CircleUserRound, Compass, Earth, Library, Settings } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookMarked, Compass, Earth, Moon, Settings, Sun } from 'lucide-react';
+import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
-import { isDesktop } from '@/platform/bridge';
+import { bridge, isDesktop } from '@/platform/bridge';
 import { useActiveAi } from '@/stores/accounts';
+import { useSettings } from '@/stores/settings';
 import { useUi, type View } from '@/stores/ui';
+import { useIsMobile } from '@/hooks/useMediaQuery';
+import { SearchBox } from './Search';
+import { IconButton } from './ui';
 
 export const NAV: Array<{ id: View; label: string; icon: typeof Compass; key: string }> = [
-  { id: 'explore', label: 'Explorar', icon: Compass, key: '1' },
-  { id: 'map', label: 'Mapa', icon: Earth, key: '2' },
-  { id: 'profile', label: 'Tú', icon: CircleUserRound, key: '3' },
-  { id: 'library', label: 'Biblioteca', icon: Library, key: '4' },
-  { id: 'settings', label: 'Ajustes', icon: Settings, key: '5' },
+  { id: 'explore', label: 'Atlas', icon: Compass, key: '1' },
+  { id: 'library', label: 'Biblioteca', icon: BookMarked, key: '2' },
+  { id: 'profile', label: 'Lo que escucho', icon: Earth, key: '3' },
+  { id: 'settings', label: 'Ajustes', icon: Settings, key: '4' },
 ];
 
 const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 
-/** Marca: un meridiano y una onda, en el azul de acento. */
-export function Logo({ size = 30 }: { size?: number }) {
+/** El globo y el centro de un disco. */
+export function Logo({ size = 24 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0 text-accent">
-      <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="2" />
-      <path d="M3 16c4-6 7.5-6 10 0s6 6 10 0 4.5-4 6-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden className="shrink-0">
+      <g transform="rotate(-28 16 16)">
+        <circle cx="16" cy="16" r="14.5" fill="var(--accent)" />
+        <g fill="none" stroke="var(--accent-ink)" strokeWidth="1.4">
+          <ellipse cx="16" cy="16" rx="6" ry="14" />
+          <ellipse cx="16" cy="16" rx="13.9" ry="6.2" />
+          <path d="M2 16H30" />
+        </g>
+        <circle cx="16" cy="16" r="4.4" fill="var(--accent-ink)" />
+        <circle cx="16" cy="16" r="1.45" fill="var(--accent)" />
+      </g>
     </svg>
   );
 }
 
+/** Qué IA propone canciones ahora mismo; lleva a sus ajustes. */
 function AiBadge() {
   const ai = useActiveAi();
+  const saved = useSettings((s) => (ai ? s.aiChoices[ai.id] : undefined));
+  const model = ai ? modelLabel(resolveChoice(ai, saved).model) : undefined;
+  const label = ai ? (model && !model.startsWith(ai.label) ? `${ai.label} ${model}` : model || ai.label) : 'Sin IA';
   return (
     <button
       type="button"
-      onClick={() => useUi.getState().setView('settings')}
-      title={ai ? `Usando ${ai.label} con tu cuenta` : 'Sin IA conectada: toca para conectar Claude, ChatGPT o Gemini'}
-      className="no-drag hidden h-8 shrink-0 items-center gap-2 rounded-full border border-line bg-surface px-3 text-[12.5px] font-medium text-ink-2 transition-colors hover:border-line-2 hover:text-ink sm:flex"
+      onClick={() => useUi.getState().showSettings('ai')}
+      title={ai ? `${label} propone canciones con tu cuenta. Cambiar` : 'Conecta Claude, ChatGPT o Gemini para que proponga canciones'}
+      className="no-drag hidden h-9 max-w-[180px] items-center truncate px-2 text-[14px] text-ink-3 transition-colors hover:text-ink min-[1240px]:flex"
     >
-      <span className={cx('size-1.5 rounded-full', ai ? 'bg-ok' : 'bg-ink-3')} />
-      {ai ? ai.label : 'Conectar IA'}
+      <span className="truncate">{label}</span>
     </button>
+  );
+}
+
+function ThemeToggle() {
+  const theme = useSettings((s) => s.theme);
+  const [sysDark, setSysDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false);
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSysDark(e.matches);
+    mq?.addEventListener?.('change', onChange);
+    return () => mq?.removeEventListener?.('change', onChange);
+  }, []);
+  const isDark = theme === 'dark' || (theme === 'system' && sysDark);
+  return (
+    <IconButton className="no-drag" label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'} onClick={() => useSettings.getState().set({ theme: isDark ? 'light' : 'dark' })}>
+      {isDark ? <Sun size={17} /> : <Moon size={17} />}
+    </IconButton>
   );
 }
 
 export function TitleBar() {
   const view = useUi((s) => s.view);
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    void bridge.system.version?.().then((v) => v && setVersion(v)).catch(() => undefined);
+  }, []);
+  const mobile = useIsMobile();
+  // En el inicio el buscador va grande en la columna: aquí arriba sobraría.
+  const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
   return (
     <header
-      className="drag relative z-30 flex h-14 shrink-0 items-center gap-2.5 border-b border-line bg-paper pl-4 sm:pl-6 lg:gap-4 lg:pl-8"
+      className={cx('drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-1.5 pl-5 md:pl-9', isDesktop && mobile && !home && 'max-[470px]:gap-1 max-[470px]:pl-2', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
       style={{
-        paddingLeft: isDesktop && isMac ? 88 : undefined,
-        paddingRight: 'calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px)',
+        paddingLeft: isDesktop && isMac ? 92 : undefined,
+        paddingRight: `calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + ${mobile ? 12 : 28}px)`,
       }}
     >
-      <button type="button" onClick={() => useUi.getState().setView('explore')} className="no-drag flex shrink-0 items-center gap-2" aria-label="Atlas Sónico, inicio">
-        <Logo />
-        <span className="font-display text-[26px] leading-none tracking-[-0.01em] text-ink">Atlas Sónico</span>
-      </button>
-      <div className="flex-1" />
-      <nav className="no-drag hidden items-center gap-1 md:flex lg:gap-3" aria-label="Secciones">
-        {NAV.filter((n) => n.id !== 'settings').map((item) => {
-          const active = view === item.id;
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => useUi.getState().setView(item.id)}
-              title={`${item.label} (${item.key})`}
-              aria-current={active ? 'page' : undefined}
-              className={cx(
-                'relative flex h-14 shrink-0 items-center gap-2 px-2.5 text-[14px] font-medium transition-colors lg:px-3',
-                active ? 'text-accent' : 'text-ink-2 hover:text-ink',
-              )}
-            >
-              <Icon size={17} strokeWidth={1.85} className="max-[860px]:hidden" aria-hidden />
-              {item.label}
-              {active && <span className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-accent" />}
-            </button>
-          );
-        })}
-      </nav>
-      <div className="flex-1" />
-      <AiBadge />
       <button
         type="button"
-        onClick={() => useUi.getState().setView('settings')}
-        title="Ajustes y cuentas (5)"
-        aria-label="Ajustes y cuentas"
-        aria-current={view === 'settings' ? 'page' : undefined}
-        className={cx('no-drag grid size-9 shrink-0 place-items-center rounded-full transition-colors', view === 'settings' ? 'bg-accent/10 text-accent' : 'text-ink-2 hover:bg-sunken hover:text-ink')}
+        onClick={() => {
+          const ui = useUi.getState();
+          // Vuelve al inicio sin tirar los resultados: ahí mismo hay cómo volver a ellos.
+          ui.setView('explore');
+          ui.setPane('places');
+          ui.setMapContinent(null);
+        }}
+        className={cx('no-drag flex shrink-0 items-center gap-2.5 text-ink', !home && 'max-[530px]:[&>span]:hidden md:max-lg:[&>span]:hidden')}
+        aria-label="Atlas Sónico, ir al inicio"
+        title={version ? `Versión ${version}` : undefined}
       >
-        <Settings size={19} strokeWidth={1.8} />
+        <Logo size={30} />
+        <span className="text-[18px] font-[660] tracking-[-0.035em]">Atlas Sónico</span>
       </button>
+      <nav className="no-drag ml-4 hidden items-center gap-4 md:flex lg:ml-10 lg:gap-7" aria-label="Secciones">
+        {NAV.filter((n) => n.id !== 'settings').map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => useUi.getState().setView(item.id)}
+            title={`${item.label} (${item.key})`}
+            aria-current={view === item.id ? 'page' : undefined}
+            className={cx('relative flex h-10 items-center gap-2 text-[14.5px] font-medium whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-accent after:transition-transform', view === item.id ? 'text-ink' : 'text-ink-3 after:scale-x-0 hover:text-ink')}
+          >
+            <item.icon size={16} aria-hidden className={cx('hidden xl:block', view === item.id && 'text-accent-text')} />
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      <div className="min-w-3 flex-1" />
+      {!home && <div className="no-drag w-full max-w-[380px] min-w-0 shrink animate-fade md:mr-2"><SearchBox /></div>}
+      <AiBadge />
+      {!mobile && <ThemeToggle />}
+      <IconButton className="no-drag" label="Ajustes (4)" active={view === 'settings'} onClick={() => useUi.getState().setView('settings')}>
+        <Settings size={18} />
+      </IconButton>
     </header>
   );
 }
@@ -96,7 +134,7 @@ export function TitleBar() {
 export function MobileTabs() {
   const view = useUi((s) => s.view);
   return (
-    <nav className="relative z-30 grid shrink-0 grid-cols-4 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]" aria-label="Secciones">
+    <nav className="relative z-30 grid shrink-0 grid-cols-3 border-t border-line bg-paper pb-[env(safe-area-inset-bottom)]" aria-label="Secciones">
       {NAV.filter((n) => n.id !== 'settings').map((item) => {
         const Icon = item.icon;
         const active = view === item.id;
@@ -106,9 +144,9 @@ export function MobileTabs() {
             type="button"
             onClick={() => useUi.getState().setView(item.id)}
             aria-current={active ? 'page' : undefined}
-            className={cx('flex flex-col items-center gap-1 py-2.5 text-[11px]', active ? 'text-accent' : 'text-ink-3')}
+            className={cx('flex flex-col items-center gap-0.5 py-2 text-[12.5px]', active ? 'font-semibold text-accent-text' : 'text-ink-3')}
           >
-            <Icon size={20} strokeWidth={active ? 2 : 1.6} />
+            <Icon size={20} strokeWidth={active ? 2.2 : 1.7} aria-hidden />
             {item.label}
           </button>
         );
