@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, Sparkles } from 'lucide-react';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
@@ -15,7 +15,7 @@ import { interpret } from '@/lib/interpret';
 import { WHY_OUT, type LeftOut } from '@/lib/leftOut';
 import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks';
 import { trackTrust } from '@/lib/trust';
-import { bridge } from '@/platform/bridge';
+import { bridge, isDesktop } from '@/platform/bridge';
 import { useActiveAi } from '@/stores/accounts';
 import { shownQuery, useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
@@ -27,6 +27,7 @@ import { placesOf, tracksIn, useCityOf, type ResultPlace } from '@/hooks/useSpot
 import { listenToCity } from '@/lib/cityMusic';
 import { useLibrary } from '@/stores/library';
 import { TrackList, byTrust, removeItem, type Asked } from '@/components/tracks';
+import { PASS_LABEL } from '@/components/PassTo';
 import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
 
 const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
@@ -313,6 +314,7 @@ export function Results() {
             ) : (note?.forYou || note?.novelty || note?.city || canRepeat) && (
               <Button icon={<RefreshCw size={15} />} disabled={running} onClick={repeat}>{again}</Button>
             )}
+            {!isDesktop && <Button icon={<ExternalLink size={15} />} onClick={() => useUi.getState().openDialog('pass', title, displayed)}>{PASS_LABEL}</Button>}
             {!note?.forYou && !note?.city && <PopularityPick running={running} />}
           </div>
           {story}

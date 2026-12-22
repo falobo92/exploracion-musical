@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, Dices, GripVertical, ListX, Save, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
+import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -11,8 +11,9 @@ import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
-import { bridge, isDesktop } from '@/platform/bridge';
+import { bridge, hasAccounts, isDesktop, isEmbedded } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
+import { playOnDesk, useDesk } from '@/stores/desk';
 import { useExternal } from '@/stores/external';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
@@ -23,6 +24,7 @@ import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Glow, PlayButton, Progress } from './PlayerBar';
 import { Record, Turntable } from './Record';
 import { Artwork, Button, IconButton, Spinner } from './ui';
+import { PASS_LABEL } from './PassTo';
 import { TrackInfo } from './TrackInfo';
 
 /**
@@ -209,7 +211,8 @@ function useVideo(current: Track | null): boolean {
   const wanted = useSettings((s) => s.showVideo);
   const isAd = usePlayer((s) => s.state.isAd);
   const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
-  return Boolean(current) && (isAd || (wanted && hasVideo && current!.kind === 'video'));
+  const needsTap = usePlayer((s) => s.state.needsTap === true);
+  return Boolean(current) && (isAd || needsTap || (wanted && hasVideo && (isEmbedded || current!.kind === 'video')));
 }
 
 /** Qué se está haciendo y, si la grabación tiene vídeo, qué quieres ver. */
@@ -219,13 +222,14 @@ function StageFoot({ current, video }: { current: Track; video: boolean }) {
   const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
   const waiting = phase === 'finding' || phase === 'loading';
   const kbps = usePlayer((s) => s.state.kbps);
+  const needsTap = usePlayer((s) => s.state.needsTap === true);
   return (
     <div className="mt-2 flex min-h-9 items-center justify-between gap-3 text-[13.5px]">
       <span className="flex min-w-0 items-center gap-2 text-ink-3" aria-live="polite">
         {waiting && <Spinner size={12} className="text-accent-text" />}
-        <span className="truncate">{phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
+        <span className="truncate">{needsTap ? <span className="text-ink">Toca el vídeo o reproducir para empezar</span> : phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
       </span>
-      {isAd ? null : current.kind === 'video' && hasVideo ? (
+      {isAd || needsTap ? null : (isEmbedded || current.kind === 'video') && hasVideo ? (
         <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Qué se ve" className="flex shrink-0 rounded-full border border-line-2 p-0.5">
           {([['Disco', false], ['Vídeo', true]] as const).map(([name, value]) => (
             <button key={name} type="button" role="radio" aria-checked={video === value} tabIndex={video === value ? 0 : -1} onClick={() => useSettings.getState().set({ showVideo: value })} className={cx('h-7 rounded-full px-3 transition-colors', video === value ? 'bg-ink font-medium text-paper' : 'text-ink-2 hover:text-ink')}>
@@ -255,6 +259,9 @@ function NowPlaying({ video }: { video: boolean }) {
   const yt = useAccounts((s) => s.accounts.youtube);
   const liked = useExternal((s) => (current ? isLiked(s.liked, current) : false));
   const isMobile = useIsMobile();
+  const shuffle = usePlayer((s) => s.shuffle);
+  const repeat = usePlayer((s) => s.repeat);
+  const deskOnline = useDesk((s) => s.online);
   const country = current ? countryByCode(countryOfTrack(current, cache)) : undefined;
   const [name, rest] = current ? splitTitle(current.title) : ['', ''];
 
@@ -301,7 +308,7 @@ function NowPlaying({ video }: { video: boolean }) {
                 {country.name}{current.countryUnchecked ? '?' : ''}
               </button>
             )}
-            {isDesktop && yt.connected && current.videoId && (
+            {hasAccounts && yt.connected && current.videoId && (
               <button
                 type="button"
                 className="link hover:text-ink"
@@ -312,17 +319,24 @@ function NowPlaying({ video }: { video: boolean }) {
               </button>
             )}
             <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>
+            {!isDesktop && <button type="button" className="link hover:text-ink" onClick={() => passQueue()}>{PASS_LABEL}</button>}
+            {isMobile && hasAccounts && <button type="button" className="link hover:text-ink" onClick={() => void usePlayer.getState().startRadio(current)}>Radio parecida</button>}
+            {deskOnline && <button type="button" className="link hover:text-ink" onClick={() => void playOnDesk()}>Seguir en el computador</button>}
           </div>
           {isMobile && (
             <div className="mt-5 flex flex-col items-center gap-3">
               <Progress />
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-3">
+                <IconButton label={shuffle ? 'Aleatorio activado' : 'Aleatorio'} active={shuffle} onClick={() => usePlayer.getState().toggleShuffle()}><Shuffle size={18} /></IconButton>
                 <IconButton size="lg" label="Anterior" onClick={() => usePlayer.getState().previous()}>
                   <SkipBack size={20} className="fill-current" />
                 </IconButton>
                 <PlayButton />
                 <IconButton size="lg" label="Siguiente" onClick={() => void usePlayer.getState().next()}>
                   <SkipForward size={20} className="fill-current" />
+                </IconButton>
+                <IconButton label={repeat === 'off' ? 'Repetir' : repeat === 'all' ? 'Repetir todo' : 'Repetir una'} active={repeat !== 'off'} onClick={() => usePlayer.getState().cycleRepeat()}>
+                  {repeat === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />}
                 </IconButton>
               </div>
             </div>
@@ -342,6 +356,12 @@ function NowPlaying({ video }: { video: boolean }) {
       {hasQueue && <Queue />}
     </div>
   );
+}
+
+/** Lo que falta por oír, a la app de YouTube Music o de Spotify. */
+function passQueue() {
+  const { queue, index, label } = usePlayer.getState();
+  useUi.getState().openDialog('pass', label || 'Mi cola', queue.slice(Math.max(0, index)));
 }
 
 /** Al abrir, el disco sube desde la barra; al cerrar, vuelve a ella. */

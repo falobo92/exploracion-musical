@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { limitedLabel, safeAccountsState } from '../src/renderer/src/stores/accounts';
 import { ErrorBoundary } from '../src/renderer/src/components/ErrorBoundary';
 
-vi.mock('@/platform/bridge', () => ({ bridge: {}, errorMessage: String, isDesktop: false }));
+vi.mock('@/platform/bridge', () => ({ bridge: {}, errorMessage: String, isDesktop: false, hasAccounts: false }));
 
 describe('limitedLabel', () => {
   it('dice «Spotify limitado, reintento en N min», redondeando hacia arriba', () => {

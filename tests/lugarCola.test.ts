@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@shared/types';
 
 const findMissing = vi.fn();
-vi.mock('@/platform/bridge', () => ({ bridge: {}, isDesktop: true, errorMessage: String }));
+vi.mock('@/platform/bridge', () => ({ bridge: {}, isDesktop: true, hasAccounts: true, errorMessage: String }));
 vi.mock('@/lib/missing', async (original) => ({ ...(await original<object>()), findMissing }));
 const player = { queue: [] as Track[], index: 0, mine: [], repeat: 'off', current: () => player.queue[player.index] ?? null, patchTracks: (p: Map<string, Partial<Track>>) => { player.queue = player.queue.map((t) => ({ ...t, ...p.get(t.id) })); } };
 vi.mock('@/stores/player', () => ({ usePlayer: { getState: () => player, subscribe: () => () => undefined } }));

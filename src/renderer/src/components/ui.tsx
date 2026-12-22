@@ -200,6 +200,9 @@ interface FloatingProps {
   className?: string;
 }
 
+/** Lo que ocupa la muesca o la barra de inicio del teléfono, en píxeles. */
+const safeInset = (side: 'top' | 'bottom') => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(`--safe-${side}`)) || 0;
+
 /** Los paneles abiertos, del primero al último: un selector dentro de otro panel no lo cierra. */
 const layers: HTMLElement[] = [];
 
@@ -215,7 +218,8 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
       // En el teléfono los filtros necesitan toda la altura, incluso si el buscador está en el centro.
       if (focusInside && window.innerWidth < 768) {
         const left = Math.max(8, (window.innerWidth - (width ?? 416)) / 2);
-        setPos({ top: window.innerHeight - 8, left, maxHeight: window.innerHeight - 16, up: true });
+        const bottom = Math.max(8, safeInset('bottom'));
+        setPos({ top: window.innerHeight - bottom, left, maxHeight: window.innerHeight - bottom - Math.max(8, safeInset('top')), up: true });
         return;
       }
       const r = anchor.getBoundingClientRect();
@@ -587,7 +591,7 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
         role="dialog"
         aria-modal
         aria-label={title}
-        className="max-h-[95dvh] w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:rounded-2xl sm:p-7"
+        className="max-h-[calc(95dvh-var(--safe-top))] w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:rounded-2xl sm:p-7 max-sm:pb-[max(20px,var(--safe-bottom))]"
         style={{ maxWidth: width }}
       >
         <h2 className="title mb-4 text-[26px] text-ink">{title}</h2>

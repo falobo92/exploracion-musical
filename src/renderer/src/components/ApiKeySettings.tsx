@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { COMPAT_PROVIDERS, type KeyProviderId, type KeyStatus } from '@shared/aiApi';
 import { isPaid } from '@shared/aiDevices';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, isDesktop, isPhone } from '@/platform/bridge';
 import { activeAi } from '@/lib/ai';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
@@ -131,7 +131,7 @@ export function ApiKeySettings({ id, configured }: { id: KeyProviderId; configur
               </button>{' '}
               {info.steps}
             </li>
-            <li>Copia la clave y pégala aquí. {isDesktop ? 'Se guarda solo en este computador' : 'Se guarda en tu Redis privado'} y no se vuelve a mostrar.</li>
+            <li>Copia la clave y pégala aquí. {isDesktop ? 'Se guarda solo en este computador' : isPhone ? 'Se guarda solo en el llavero de este iPhone' : 'Se guarda en tu Redis privado'} y no se vuelve a mostrar.</li>
           </ol>
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <label className="min-w-0 flex-1 basis-56">

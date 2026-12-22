@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { PlayerState, Track } from '@shared/types';
 import { shuffle as shuffleList } from '@shared/text';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
 import { resolveOnYouTube } from '@/lib/discovery';
 import { trackUrl } from '@/lib/export';
 import { nowOf, phaseOf, upNext, type RepeatMode } from '@/lib/playback';
@@ -29,7 +29,8 @@ interface PlayerStore {
   wants: boolean;
   init(): () => void;
   current(): Track | null;
-  playList(tracks: Track[], start?: number, label?: string): void;
+  /** `at`: en qué segundo empezar. */
+  playList(tracks: Track[], start?: number, label?: string, at?: number): void;
   playTrack(track: Track, context?: Track[], label?: string): void;
   enqueue(tracks: Track[], position?: 'next' | 'end'): void;
   /** Completa datos de las canciones de la cola sin tocar lo que suena. */
@@ -78,7 +79,19 @@ const MAX_SAVED = 300;
 /** Segundo en el que se quedó la canción restaurada. */
 let resumeAt = 0;
 
-type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number };
+/** En el iPhone la lista la lleva la página que suena: sigue aunque la interfaz duerma con la pantalla apagada. */
+const agentic = Boolean(bridge.player.queue);
+/** Con el reproductor incrustado de YouTube, el navegador puede impedir que algo empiece solo. */
+const embedded = () => !agentic && bridge.platform !== 'desktop';
+/** Cambia en cada elección de canción: un avance del teléfono anterior a ella no cuenta. */
+let rev = 0;
+/** La radio que seguirá a la lista, ya buscada, por si termina con el teléfono dormido. */
+let tail: Track[] = [];
+let tailFor: string | null = null;
+/** Cuántas canciones se dejan listas para que suenen sin la interfaz. */
+const AHEAD = 15;
+
+type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number; tail?: Track[] };
 
 function readSaved(): Saved | null {
   try {
@@ -95,14 +108,14 @@ function save(s: PlayerStore): void {
     // De una cola enorme se guarda lo que rodea a la que suena.
     const from = Math.max(0, Math.min(s.index - 50, s.queue.length - MAX_SAVED));
     const at = Math.floor(s.state.position || resumeAt);
-    localStorage.setItem(PLAYER_KEY, JSON.stringify({ queue: s.queue.slice(from, from + MAX_SAVED), index: s.index - from, mine: s.mine, label: s.label, shuffle: s.shuffle, repeat: s.repeat, at } satisfies Saved));
+    localStorage.setItem(PLAYER_KEY, JSON.stringify({ queue: s.queue.slice(from, from + MAX_SAVED), index: s.index - from, mine: s.mine, label: s.label, shuffle: s.shuffle, repeat: s.repeat, at, ...(tail.length ? { tail } : {}) } satisfies Saved));
   } catch {
     // Sin espacio o sin almacenamiento: la cola vive solo en esta sesión.
   }
 }
 
 /** Al acabarse la lista, si sigue con la radio de YouTube Music. */
-export const radioFollows = () => isDesktop && useSettings.getState().continueWithRadio;
+export const radioFollows = () => hasAccounts && useSettings.getState().continueWithRadio;
 
 /** Copia el videoId resuelto a todos los lugares donde vive la pista. */
 function propagate(id: string, patch: Partial<Track>) {
@@ -138,9 +151,96 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       .finally(() => prefetching.delete(nextTrack.id));
   }
 
+  function sendQueue(): void {
+    if (!agentic) return;
+    const { queue, index, repeat } = get();
+    const after = repeat === 'off' && radioFollows() ? tail : [];
+    void bridge.player.queue!({ ids: [...queue, ...after].map((t) => t.videoId ?? null), index, repeat, rev }).catch(() => undefined);
+  }
+
+  let readying = false;
+  /** Busca el vídeo de las que vienen y la radio del final, para que nada quede pendiente al apagar la pantalla. */
+  async function readyAhead(): Promise<void> {
+    if (!agentic || readying) return;
+    readying = true;
+    try {
+      const tried = new Set<string>();
+      for (;;) {
+        const { queue, index } = get();
+        const pending = queue.slice(index + 1, index + 1 + AHEAD).find((t) => !t.videoId && !tried.has(t.id));
+        if (!pending) break;
+        tried.add(pending.id);
+        const found = await resolveOnYouTube(bridge, pending.artist, pending.title).catch(() => null);
+        if (!found?.videoId) continue;
+        const patch: Partial<Track> = { videoId: found.videoId, kind: found.kind, thumbnail: pending.thumbnail ?? found.thumbnail, durationSec: pending.durationSec ?? found.durationSec };
+        set({ queue: get().queue.map((t) => (t.id === pending.id && !t.videoId ? { ...t, ...patch } : t)) });
+        propagate(pending.id, patch);
+      }
+      const last = get().queue.at(-1);
+      if (!last?.videoId || last.videoId === tailFor || !radioFollows()) return;
+      const radio = await bridge.ytm.radio(last.videoId, 20).catch(() => []);
+      if (get().queue.at(-1)?.videoId !== last.videoId) return;
+      const known = new Set(get().queue.map((t) => t.videoId));
+      tail = radio.filter((t) => t.videoId && !known.has(t.videoId)).map((t) => ({ ...t, origin: 'ytm-radio' as const, note: `Radio de “${last.title}”` }));
+      tailFor = last.videoId;
+      sendQueue();
+    } finally {
+      readying = false;
+    }
+  }
+
+  /** El teléfono pasó solo a otra canción: la interfaz se pone al día sin cargar nada. */
+  function followTo(index: number, videoId: string): boolean {
+    let { queue } = get();
+    const at = (list: Track[]) => (list[index]?.videoId === videoId ? index : list.findIndex((t, i) => i > get().index && t.videoId === videoId));
+    let target = at(queue);
+    if (target < 0 && tail.length) {
+      queue = [...queue, ...tail];
+      target = at(queue);
+      if (target >= 0) tail = [];
+    }
+    if (target < 0) return false;
+    ++loadToken;
+    settled = null;
+    earlyEnd = false;
+    recoveredFor = null;
+    recordedFor = null;
+    consecutiveErrors = 0;
+    resumeAt = 0;
+    const passed = new Set(queue.slice(0, target + 1).map((t) => t.id));
+    const track = queue[target];
+    set({ queue, index: target, mine: get().mine.filter((id) => !passed.has(id)), resolving: false, wants: true, state: { ...get().state, videoId, status: 'loading', position: 0, duration: track.durationSec ?? 0, error: undefined, hasVideo: undefined } });
+    document.title = `${track.title} · ${track.artist} — Atlas Sónico`;
+    void readyAhead();
+    return true;
+  }
+
+  /** Al volver a mirar el teléfono: por dónde va y qué sonó mientras tanto. */
+  async function catchUp(first = false): Promise<void> {
+    const s = await bridge.player.sync?.().catch(() => null);
+    if (!s) return;
+    // Si la interfaz empezó de cero, la lista de la página es la que vale.
+    if (first) rev = s.rev;
+    const { videoId } = s.state;
+    const all = [...get().queue, ...tail];
+    if (videoId && s.rev === rev && get().current()?.videoId !== videoId) followTo(s.index, videoId);
+    for (const { videoId: id, at } of s.heard) {
+      const track = all.find((t) => t.videoId === id);
+      if (track) useLibrary.getState().addHistory(track, at);
+      if (id === videoId && track && get().current()?.id === track.id) recordedFor = track.id;
+    }
+    if (videoId && get().current()?.videoId === videoId) {
+      const playing = s.state.status === 'playing' || s.state.status === 'buffering';
+      settled = playing ? 'playing' : settled;
+      set({ state: s.state, wants: playing });
+    }
+  }
+
   async function loadCurrent(autoplay = true, options: { manual?: boolean; start?: number } = {}): Promise<void> {
     const token = ++loadToken;
+    rev++;
     resumeAt = 0;
+    sendQueue();
     const track = get().current();
     settled = null;
     earlyEnd = false;
@@ -166,7 +266,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         const found = await resolveOnYouTube(bridge, track.artist, track.title);
         if (token !== loadToken) return;
         if (!found?.videoId) {
-          if (!isDesktop) {
+          if (!hasAccounts) {
             skipMissing(track, `No encontré “${track.title}” en YouTube Music.`);
             return;
           }
@@ -178,7 +278,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         propagate(track.id, patch);
       } catch (error) {
         if (token !== loadToken) return;
-        if (!isDesktop) {
+        if (!hasAccounts) {
           skipMissing(track, `No pude buscar “${track.title}” en YouTube Music.`);
           return;
         }
@@ -207,7 +307,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       }
       return;
     }
-    if (token === loadToken) prefetchNext();
+    if (token !== loadToken) return;
+    prefetchNext();
+    void readyAhead();
   }
 
   /** Nada de esto suena: que se vea detenido, no «cargando» para siempre. */
@@ -329,6 +431,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       const saved = get().queue.length ? null : readSaved();
       if (saved) {
         const track = saved.queue[saved.index];
+        tail = saved.tail ?? [];
         // Casi terminada: mejor desde el principio.
         resumeAt = saved.at && (!track.durationSec || saved.at < track.durationSec - 15) ? saved.at : 0;
         if (saved.at >= 30) recordedFor = track.id;
@@ -356,9 +459,11 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           if (wants) settled = 'playing';
         } else if (state.status === 'paused') {
           if (wants && settled === 'playing') wants = false;
-          else if (wants && settled === null && !isDesktop) {
+          else if (wants && settled === null && embedded()) {
             wants = false;
-            useUi.getState().toast('El navegador bloqueó el inicio automático. Pulsa reproducir para volver a intentarlo.', 'info');
+            // El vídeo queda a la vista: el primer toque tiene que ser sobre él.
+            if (state.needsTap) useUi.getState().setPanel('now');
+            else useUi.getState().toast('El navegador bloqueó el inicio automático. Pulsa reproducir para volver a intentarlo.', 'info');
           }
           if (!wants) settled = 'paused';
         }
@@ -383,6 +488,16 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           void recover(current, state.error);
         }
       });
+      const offAdvance = bridge.player.onAdvance?.((event) => {
+        if (event.rev === rev) followTo(event.index, event.videoId);
+      });
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') void catchUp();
+      };
+      if (agentic) {
+        void catchUp(true);
+        document.addEventListener('visibilitychange', onVisible);
+      }
       const offCommand = bridge.player.onCommand((command) => {
         if (command === 'ended') {
           if (settled === null && get().state.status !== 'ended') earlyEnd = true;
@@ -395,6 +510,12 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       // Si cambia lo que sigue (lo mueves, añades, barajas), se prepara lo nuevo.
       let ahead: string | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const offQueue = usePlayer.subscribe((s, before) => {
+        if (s.queue === before.queue && s.index === before.index && s.repeat === before.repeat) return;
+        if (s.queue.at(-1)?.videoId !== tailFor) tail = s.queue.at(-1)?.videoId === before.queue.at(-1)?.videoId ? tail : [];
+        sendQueue();
+        if (s.queue !== before.queue && phaseOf(s) === 'playing') void readyAhead();
+      });
       const offNext = usePlayer.subscribe((s) => {
         const id = upNext(s, false).track?.id;
         if (id === ahead) return;
@@ -421,6 +542,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         offSave();
         offState();
         offCommand();
+        offAdvance?.();
+        offQueue();
+        if (agentic) document.removeEventListener('visibilitychange', onVisible);
         offNext();
         clearTimeout(timer);
       };
@@ -428,7 +552,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     current: () => nowOf(get()),
 
-    playList: (tracks, start = 0, label = '') => {
+    playList: (tracks, start = 0, label = '', at = 0) => {
       if (tracks.length === 0) return;
       unshuffled = null;
       consecutiveErrors = 0;
@@ -451,7 +575,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         index = before.length;
       }
       set({ queue, index, label, mine: kept.map((t) => t.id) });
-      void loadCurrent(true, { manual: true });
+      void loadCurrent(true, { manual: true, ...(at ? { start: at } : {}) });
     },
 
     playTrack: (track, context, label) => {
@@ -638,7 +762,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
 
     startRadio: async (track) => {
       const ui = useUi.getState();
-      if (!isDesktop) {
+      if (!hasAccounts) {
         ui.toast('La radio usa tu YouTube Music: disponible en la app de escritorio.', 'info');
         return;
       }

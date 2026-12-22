@@ -8,7 +8,7 @@ import { cx } from '@/lib/cx';
 import { phaseOf, upNext, type Next, type Phase } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { nextSentence, nextWords } from '@/lib/upNextText';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts, isPhone } from '@/platform/bridge';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
@@ -224,13 +224,14 @@ export function PlayerBar() {
 
       <div className="relative flex min-w-0 items-center justify-end gap-0.5">
         <span className="mr-1 flex min-w-0 flex-1 justify-end max-lg:flex-none"><QueueButton /></span>
-        {isDesktop && (
+        {hasAccounts && (
           <IconButton label="Radio a partir de esta canción (Mayús R)" className="max-xl:hidden" disabled={!current} onClick={() => current && void player.startRadio(current)}><Radio size={18} /></IconButton>
         )}
         <IconButton label="Sobre la canción (I)" disabled={!current} active={panel === 'info'} onClick={() => (panel === 'info' ? useUi.getState().setPanel(null) : useUi.getState().showInfo(null))}>
           <FileText size={18} />
         </IconButton>
-        <Volume />
+        {/* En el iPhone el volumen es de sus botones: una página no puede tocarlo. */}
+        {!isPhone && <Volume />}
       </div>
     </footer>
   );

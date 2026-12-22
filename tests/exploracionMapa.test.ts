@@ -16,7 +16,7 @@ const { ytm } = vi.hoisted(() => {
   const ytm = {} as { artistSongs: AtlasBridge['ytm']['artistSongs'] };
   return { ytm };
 });
-vi.mock('@/platform/bridge', () => ({ bridge: { ytm }, isDesktop: true, errorMessage: String }));
+vi.mock('@/platform/bridge', () => ({ bridge: { ytm, player: {} }, isDesktop: true, hasAccounts: true, errorMessage: String }));
 
 const track = (id: string, countryCode?: string, city?: string): Track => ({ id, title: id, artist: `Artista ${id}`, countryCode, city });
 const cityOf: CityOf = (t) => findCity(t.city, t.countryCode);

@@ -34,7 +34,8 @@ export interface LibraryData {
 interface LibraryState extends LibraryData {
   toggleFavorite(track: Track): boolean;
   isFavorite(id: string): boolean;
-  addHistory(track: Track): void;
+  /** `at`: cuándo sonó, si se cuenta después (el teléfono, con la pantalla apagada). */
+  addHistory(track: Track, at?: number): void;
   clearHistory(): void;
   saveExploration(name: string, criteria: Criteria, tracks: Track[]): SavedExploration;
   renameExploration(id: string, name: string): void;
@@ -88,10 +89,12 @@ export const useLibrary = create<LibraryState>()(
         return !exists;
       },
       isFavorite: (id) => get().favorites.some((t) => t.id === id),
-      addHistory: (track) => {
-        const last = get().history[0];
-        if (last && last.track.id === track.id && Date.now() - last.playedAt < 10 * 60 * 1000) return;
-        set({ history: [{ track: slim(track), playedAt: Date.now() }, ...get().history].slice(0, MAX_HISTORY) });
+      addHistory: (track, at = Date.now()) => {
+        const { history } = get();
+        const before = history.filter((h) => h.playedAt > at).length;
+        const near = [history[before - 1], history[before]];
+        if (near.some((h) => h?.track.id === track.id && Math.abs(at - h.playedAt) < 10 * 60 * 1000)) return;
+        set({ history: [...history.slice(0, before), { track: slim(track), playedAt: at }, ...history.slice(before)].slice(0, MAX_HISTORY) });
       },
       clearHistory: () => set({ history: [], historyClearedAt: Date.now() }),
       saveExploration: (name, criteria, tracks) => {
@@ -158,4 +161,10 @@ export function passportCounts(history: HistoryEntry[], cache: Record<string, st
     if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
   }
   return counts;
+}
+
+/** Tu biblioteca sin lo demás del estado: lo que se guarda y lo que viaja entre tus dispositivos. */
+export function libraryData(): LibraryData {
+  const { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt } = useLibrary.getState();
+  return { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt };
 }

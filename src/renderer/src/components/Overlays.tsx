@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
 import { CircleAlert, CircleCheck, Copy, Download, X } from 'lucide-react';
 import type { Track } from '@shared/types';
-import { resolveOnYouTube } from '@/lib/discovery';
 import { downloadText, exportTracks, type ExportFormat, type ExportSearch } from '@/lib/export';
+import { ensureVideoIds } from '@/lib/passTo';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { plural } from '@/lib/format';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, hasAccounts, isPhone } from '@/platform/bridge';
 import { limitedLabel, useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
+import { PASS_LABEL, PassTo } from './PassTo';
 import { Button, Modal, Spinner } from './ui';
 
 /* ─────────────── Avisos ─────────────── */
@@ -21,7 +22,7 @@ export function Toasts({ mobile }: { mobile: boolean }) {
   const below = useUi((s) => s.panel !== null);
   return (
     <div
-      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? cx('inset-x-3', below ? 'top-16' : 'top-3') : 'bottom-[116px] left-1/2 w-[400px] -translate-x-1/2')}
+      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? cx('inset-x-3', below ? 'top-[calc(var(--safe-top)+64px)]' : 'top-[calc(var(--safe-top)+12px)]') : 'bottom-[116px] left-1/2 w-[400px] -translate-x-1/2')}
       aria-live="polite"
     >
       {toasts.map((t) => (
@@ -57,21 +58,6 @@ export function Toasts({ mobile }: { mobile: boolean }) {
 
 type Destination = 'local' | 'youtube' | 'spotify';
 
-async function ensureVideoIds(tracks: Track[], onProgress: (done: number) => void): Promise<string[]> {
-  const ids: string[] = [];
-  let done = 0;
-  for (const t of tracks) {
-    let id = t.videoId;
-    if (!id) {
-      const found = await resolveOnYouTube(bridge, t.artist, t.title).catch(() => null);
-      id = found?.videoId;
-    }
-    if (id) ids.push(id);
-    onProgress(++done);
-  }
-  return [...new Set(ids)];
-}
-
 function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
   const accounts = useAccounts((s) => s.accounts);
   const [name, setName] = useState(title);
@@ -85,13 +71,13 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
       id: 'youtube',
       title: 'Lista privada en YouTube Music',
       text: 'Se crea en tu cuenta; las pistas sin vídeo se buscan antes.',
-      disabled: !isDesktop ? 'Solo en la app de escritorio' : !accounts.youtube.connected ? 'Conecta YouTube Music en Ajustes' : undefined,
+      disabled: !hasAccounts ? 'Solo en las apps, con tu cuenta' : !accounts.youtube.connected ? 'Conecta YouTube Music en Ajustes' : undefined,
     },
     {
       id: 'spotify',
       title: 'Lista en Spotify',
       text: 'Se crea en tu cuenta buscando cada canción en Spotify.',
-      disabled: !isDesktop ? 'Solo en la app de escritorio' : !accounts.spotify.connected ? 'Conecta Spotify en Ajustes' : undefined,
+      disabled: !hasAccounts ? 'Solo en las apps, con tu cuenta' : !accounts.spotify.connected ? (isPhone ? 'Con tu computador conectado y Spotify abierto en él' : 'Conecta Spotify en Ajustes') : undefined,
     },
   ];
 
@@ -251,11 +237,12 @@ function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[
           variant="primary"
           icon={<Download size={14} />}
           onClick={() => {
-            downloadText(filename, text, format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : format === 'm3u' ? 'audio/x-mpegurl' : 'text/plain');
+            if (bridge.system.share) void bridge.system.share(filename, text).catch(() => useUi.getState().toast('No pude compartir el archivo', 'error'));
+            else downloadText(filename, text, format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : format === 'm3u' ? 'audio/x-mpegurl' : 'text/plain');
             close();
           }}
         >
-          Descargar
+          {bridge.system.share ? 'Compartir' : 'Descargar'}
         </Button>
       </div>
     </div>
@@ -269,9 +256,10 @@ export function DialogHost() {
     <Modal
       open={Boolean(dialog)}
       onClose={close}
-      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : 'Exportar lista') : ''}
+      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : 'Exportar lista') : ''}
     >
       {dialog?.type === 'save' && <SaveDialog title={dialog.title} tracks={dialog.tracks} />}
+      {dialog?.type === 'pass' && <PassTo title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} search={dialog.search} />}
     </Modal>
   );

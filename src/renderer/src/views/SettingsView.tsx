@@ -6,7 +6,7 @@ import { isCli, lockedOn } from '@shared/aiDevices';
 import type { AccountStatus, AiProviderId, AiProviderStatus, ServiceId } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
-import { bridge, isDesktop } from '@/platform/bridge';
+import { bridge, hasAccounts, isDesktop, isPhone } from '@/platform/bridge';
 import { device } from '@/platform/device';
 import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
@@ -19,6 +19,8 @@ import { AiBench } from '@/components/AiBench';
 import { aiChain } from '@/lib/ai';
 import { ApiKeySettings } from '@/components/ApiKeySettings';
 import { COMPAT_PROVIDERS, KEY_IDS, isCompatId, isKeyId } from '@shared/aiApi';
+import { DeskSettings } from '@/components/DeskSettings';
+import { PhoneSettings } from '@/components/PhoneSettings';
 import { ModelPicker } from '@/components/ModelPicker';
 import { AiUsageMonitor } from '@/components/AiUsageMonitor';
 
@@ -172,8 +174,9 @@ function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chose
         </div>
         <p className="text-[14px] text-ink-3">{isCompatId(provider.id) ? COMPAT_PROVIDERS[provider.id].note : AI_NOTES[provider.id]}</p>
         {active && usable && <ModelPicker provider={provider} note={isCompatId(provider.id) ? (COMPAT_PROVIDERS[provider.id].free ? 'Gratis mientras quede cupo.' : 'Cada consulta se cobra en tu cuenta.') : COST_NOTES[provider.id]} />}
-        {isKeyId(provider.id) && <ApiKeySettings id={provider.id} configured={Boolean(provider.signedIn)} />}
-        {!provider.installed && provider.install && (
+        {isKeyId(provider.id) && bridge.platform !== 'linked' && <ApiKeySettings id={provider.id} configured={Boolean(provider.signedIn)} />}
+        {isPhone && !usable && !isKeyId(provider.id) && <p className="text-[14px] text-ink-3">Se conecta en tu computador, en Ajustes.</p>}
+        {!isPhone && !provider.installed && provider.install && (
           <div className="mt-1.5">
             {provider.install.startsWith('http') ? (
               <button type="button" className="link min-h-8 text-[14px] text-ink" onClick={() => void bridge.system.openExternal(provider.install!)}>
@@ -188,7 +191,7 @@ function AiRow({ provider, chosen, active }: { provider: AiProviderStatus; chose
         )}
       </div>
       <div className="shrink-0 empty:hidden max-sm:col-start-2">
-        {provider.installed && provider.signedIn === false && isCli(provider.id) ? (
+        {!isPhone && provider.installed && provider.signedIn === false && isCli(provider.id) ? (
           <Button size="sm" variant="primary" disabled={busy} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void useAccounts.getState().loginAi(provider.id)}>
             {busy ? 'Esperando…' : 'Iniciar sesión'}
           </Button>
@@ -223,7 +226,9 @@ function AiSection() {
       description={
         isDesktop
           ? 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí puedes usar tus cuentas de Claude, ChatGPT y Gemini, claves gratuitas, o las dos cosas a la vez.'
-          : 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí funciona con claves: la de Gemini es gratis y no pide tarjeta.'
+          : isPhone
+            ? 'Interpreta tus búsquedas, propone canciones y escribe las notas. En el teléfono funciona con claves (la de Gemini es gratis y no pide tarjeta) y, con tu computador conectado, también con tus cuentas de Claude, ChatGPT y Gemini.'
+            : 'Interpreta tus búsquedas, propone canciones y escribe las notas. Aquí funciona con claves: la de Gemini es gratis y no pide tarjeta.'
       }
       aside={
         <IconButton
@@ -251,7 +256,7 @@ function AiSection() {
                 {automatic && <span className="text-[14px] text-ink-3">{active ? `Ahora usa ${active.label}` : 'Todavía no hay ninguna conectada'}</span>}
               </div>
               <p className="text-[14px] text-ink-3">
-                {isDesktop ? 'En este computador usa primero tus cuentas y, si no hay, tus claves gratuitas.' : `En ${device === 'phone' ? 'el teléfono' : 'la web'} usa tus claves gratuitas.`} Las que cobran por consulta solo se usan si las eliges.
+                {isDesktop ? 'En este computador usa primero tus cuentas y, si no hay, tus claves gratuitas.' : device === 'linked' ? 'Usa primero las cuentas de tu computador y, si no contesta, tus claves gratuitas.' : `En ${device === 'phone' ? 'el teléfono' : 'la web'} usa tus claves gratuitas.`} Las que cobran por consulta solo se usan si las eliges.
               </p>
             </div>
           </div>
@@ -275,7 +280,7 @@ function AiSection() {
           </div>
         </div>
       )}
-      {isDesktop && preferred !== 'none' && (
+      {(isDesktop || device === 'linked') && preferred !== 'none' && (
         <div className="mt-4 flex items-start justify-between gap-4 border-t border-line pt-4">
           <div className="min-w-0">
             <div className="text-[15px] font-semibold text-ink">Investigar escenas en la web con la IA</div>
@@ -495,6 +500,8 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
   const activeMode: 'none' | 'pkce' | 'cookie' = mode !== 'none' ? mode : help ? 'pkce' : 'none';
   // Con la cookie del reproductor web, Spotify suele quedar en pausa (429) sin fin: también se ofrece PKCE.
   const canSwitch = id === 'spotify' && isDesktop && (!account.connected || account.issue === 'limited');
+  // La app de iPhone tiene su propia sesión de YouTube; lo demás es del computador.
+  const canManage = isDesktop || (bridge.platform === 'phone' && id === 'youtube');
   // Solo refresca cuentas al entrar realmente a «Música y reproducción» (y una sola vez, no dos por fila).
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -522,6 +529,7 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
             </span>
           </div>
           <p className="text-[14px] text-ink-3">{account.error ?? (account.issue && account.issue !== 'limited' ? account.notice : null) ?? text}</p>
+          {!canManage && <p className="text-[14px] text-ink-3">Se conecta en tu computador; aquí se usa a través de él.</p>}
           {canSwitch && (
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px]">
               <button
@@ -542,7 +550,7 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
           )}
         </div>
         <div className="shrink-0">
-          {account.connected ? (
+          {!canManage ? null : account.connected ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void useAccounts.getState().logout(id)}>
               Desconectar
             </Button>
@@ -550,7 +558,7 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
             <Button
               size="sm"
               variant="primary"
-              disabled={!isDesktop || busy}
+              disabled={busy}
               icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}
               // Spotify: el inicio de sesión dentro de la app lo bloquea Spotify y su token compartido responde 429.
               // La vía que funciona es tu propia app (PKCE), que se abre directamente.
@@ -622,10 +630,11 @@ const SETTINGS_SECTIONS = ([
   { id: 'usage', title: 'Uso de la IA' },
   { id: 'music', title: 'Música y reproducción' },
   { id: 'access', title: 'Acceso' },
+  { id: 'phone', title: isPhone ? 'Tu computador' : 'Teléfono' },
   { id: 'data', title: 'Datos y velocidad' },
   { id: 'keys', title: 'Atajos' },
   { id: 'about', title: 'Acerca de' },
-] as const).filter(({ id }) => id !== 'access' || !isDesktop);
+] as const).filter(({ id }) => (id === 'access' ? !hasAccounts : id === 'phone' ? hasAccounts : id !== 'keys' || !isPhone));
 
 export function SettingsView() {
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
@@ -698,7 +707,7 @@ export function SettingsView() {
           </nav>
           <div className="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-8">
             {/* Lo que consulta datos al montarse (IA, uso, caché, acceso) se monta solo al verlo. */}
-            {!isDesktop && section === 'access' && (
+            {!hasAccounts && section === 'access' && (
               <div>
                 <Section title="Acceso" description="Usa tu nombre de usuario y contraseña para entrar desde otro dispositivo.">
                   <AccessSettings />
@@ -712,7 +721,7 @@ export function SettingsView() {
               </Section>
             )}
             <div hidden={section !== 'music'} className="space-y-8">
-              {isDesktop ? (
+              {hasAccounts ? (
                 <Section title="Música" description="Inicia sesión en la página oficial de cada servicio. Puedes desconectarte aquí sin cerrar la sesión en otros equipos.">
                   {SERVICES.map((s) => (
                     <ServiceRow key={s.id} {...s} active={section === 'music'} />
@@ -735,8 +744,23 @@ export function SettingsView() {
                   </div>
                   <Toggle label="Seguir con la radio" checked={continueWithRadio} onChange={(v) => useSettings.getState().set({ continueWithRadio: v })} />
                 </div>
+                {isPhone && (
+                  <div className="border-t border-line py-3">
+                    <div className="text-[15px] font-semibold text-ink">Con la pantalla apagada</div>
+                    <p className="text-[14px] text-ink-3">
+                      {bridge.platform === 'phone' ? 'La música sigue y pasa sola a la siguiente, con los botones en la pantalla de bloqueo. Hace falta YouTube Premium.' : 'En el navegador, el iPhone corta la música al apagar la pantalla. Para seguir escuchando, usa la app de iPhone.'}
+                    </p>
+                  </div>
+                )}
               </Section>
             </div>
+            {section === 'phone' && hasAccounts && (
+              <div>
+                <Section title={isPhone ? 'Tu computador' : 'Teléfono'} description={isPhone ? 'Suma al teléfono lo que solo existe en tu computador.' : 'Lleva Atlas en el iPhone, conectado a este computador.'}>
+                  {isPhone ? <DeskSettings /> : <PhoneSettings />}
+                </Section>
+              </div>
+            )}
             {section === 'data' && (
               <Section title="Datos y velocidad" description="Atlas guarda búsquedas, notas y fichas en este dispositivo para abrirlas más rápido.">
                 <DataSettings />
@@ -758,8 +782,8 @@ export function SettingsView() {
               <Section title="Acerca de">
                 <p className="text-[14px] leading-relaxed text-ink-2">
                   Atlas Sónico{version && ` ${version}`}, uso personal.{' '}
-                  {isDesktop
-                    ? 'Tu historial, favoritas y listas guardadas viven solo en este equipo.'
+                  {hasAccounts
+                    ? `Tu historial, favoritas y listas guardadas viven solo en este equipo y, si los conectas, en tu ${isPhone ? 'computador' : 'teléfono'}.`
                     : 'Tu historial, favoritas y listas guardadas se sincronizan entre tus dispositivos cuando hay Redis conectado.'}{' '}
                   El país de cada artista sale primero del catálogo que trae la app (hecho con Wikidata) y, si falta, de MusicBrainz y Wikidata.
                 </p>

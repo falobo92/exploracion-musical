@@ -13,7 +13,7 @@ import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { byTrust, trackTrust, type Asked, type Trust, type TrustState } from '@/lib/trust';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { useExternal } from '@/stores/external';
@@ -38,7 +38,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
     { label: 'Reproducir ahora', icon: <Play size={15} />, onSelect: () => player.playTrack(track) },
     { label: 'Reproducir a continuación', icon: <ListStart size={15} />, onSelect: () => player.enqueue([track], 'next') },
     { label: 'Añadir a la cola', icon: <ListEnd size={15} />, onSelect: () => player.enqueue([track], 'end') },
-    { label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track), disabled: !isDesktop },
+    { label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track), disabled: !hasAccounts },
     {
       label: fav ? 'Quitar de favoritas' : 'Guardar en favoritas',
       icon: <Heart size={15} className={fav ? 'fill-current' : ''} />,
@@ -51,7 +51,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
     {
       label: liked ? 'Quitar «Me gusta» de YouTube Music' : 'Me gusta en YouTube Music',
       icon: <ThumbsUp size={15} className={liked ? 'fill-current' : ''} />,
-      disabled: !isDesktop || !yt.connected || !track.videoId,
+      disabled: !hasAccounts || !yt.connected || !track.videoId,
       onSelect: () => void toggleLike(track),
     },
     {
@@ -168,7 +168,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const [menuOpen, setMenuOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
-  const resolvable = Boolean(track.videoId) || isDesktop;
+  const resolvable = Boolean(track.videoId) || hasAccounts;
   const sleeve = useRef<HTMLButtonElement>(null);
   // La canción se pide primero; el viaje de la portada no la retrasa.
   const play = () => {

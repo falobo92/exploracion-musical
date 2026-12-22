@@ -87,6 +87,9 @@ export function iframeErrorMessage(code?: number): string {
   }
 }
 
+/** Sin arrancar en este rato, se da por bloqueado: no todos los navegadores avisan. */
+const STUCK_MS = 8000;
+
 const STATUS: Record<number, PlayerState['status']> = { [-1]: 'loading', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'paused' };
 
 export class IframePlayer {
@@ -98,6 +101,9 @@ export class IframePlayer {
   #request = 0;
   #cancelReady: (() => void) | null = null;
   #awaitingPlayback = false;
+  /** El navegador impidió que empezara solo: sigue así hasta que suene. */
+  #blocked = false;
+  #askedAt = 0;
   /** El vídeo pedido que ya llegó a sonar: un «terminó» sin eso es del anterior. */
   #played: string | null = null;
   #stateListeners = new Set<(s: PlayerState) => void>();
@@ -171,8 +177,7 @@ export class IframePlayer {
                     },
                     onAutoplayBlocked: () => {
                       if (this.#player !== player || !this.#state.videoId || !this.#current(player) || !this.#awaitingPlayback) return;
-                      this.#awaitingPlayback = false;
-                      this.#emit({ status: 'paused' });
+                      this.#block();
                     },
                     onError: (e: { data?: number }) => {
                       if (!active || this.#destroyed) return;
@@ -201,6 +206,12 @@ export class IframePlayer {
     this.#stateListeners.forEach((l) => l(this.#state));
   }
 
+  #block(): void {
+    this.#awaitingPlayback = false;
+    this.#blocked = true;
+    this.#emit({ status: 'paused', needsTap: true });
+  }
+
   /** Justo después de pedir otro, el reproductor aún habla del anterior. */
   #current(p: YTPlayer): boolean {
     const id = p.getVideoData?.()?.video_id;
@@ -211,10 +222,15 @@ export class IframePlayer {
     const p = this.#player;
     if (this.#destroyed || !p || !this.#state.videoId || typeof p.getPlayerState !== 'function') return;
     if (this.#state.status === 'error' || !this.#current(p)) return;
-    let status = STATUS[p.getPlayerState()] ?? 'loading';
+    const raw = p.getPlayerState();
+    // Bloqueado, el reproductor dice «sin empezar» para siempre: eso no es estar cargando.
+    if (this.#blocked && raw !== 1) return;
+    this.#blocked = false;
+    if (this.#awaitingPlayback && (raw === -1 || raw === 5) && Date.now() - this.#askedAt > STUCK_MS) return this.#block();
+    let status = STATUS[raw] ?? 'loading';
     if (status === 'playing') this.#awaitingPlayback = false;
     if (this.#awaitingPlayback && status === 'paused') status = 'loading';
-    this.#emit({ status, position: p.getCurrentTime() || 0, duration: p.getDuration() || 0 });
+    this.#emit({ status, needsTap: undefined, position: p.getCurrentTime() || 0, duration: p.getDuration() || 0 });
   }
 
   async load(videoId: string, options: { autoplay?: boolean; start?: number } = {}): Promise<void> {
@@ -222,10 +238,13 @@ export class IframePlayer {
     const request = ++this.#request;
     this.#played = null;
     this.#awaitingPlayback = options.autoplay !== false;
-    this.#emit({ videoId, status: 'loading', position: 0, duration: 0, error: undefined });
+    this.#blocked = false;
+    this.#askedAt = Date.now();
+    this.#emit({ videoId, status: 'loading', position: 0, duration: 0, error: undefined, needsTap: undefined });
     try {
       const p = await this.#ensure();
       if (this.#destroyed || request !== this.#request) return;
+      this.#askedAt = Date.now();
       if (this.#awaitingPlayback) p.loadVideoById({ videoId, startSeconds: options.start });
       else p.cueVideoById({ videoId, startSeconds: options.start });
     } catch (error) {
@@ -244,7 +263,8 @@ export class IframePlayer {
     if (p && !this.#destroyed && request === this.#request) action(p);
   }
   async play() {
-    this.#awaitingPlayback = true;
+    this.#awaitingPlayback = !this.#blocked;
+    this.#askedAt = Date.now();
     await this.#control((p) => p.playVideo());
   }
   async pause() {
@@ -255,8 +275,9 @@ export class IframePlayer {
     ++this.#request;
     this.#played = null;
     this.#awaitingPlayback = false;
+    this.#blocked = false;
     this.#player?.stopVideo?.();
-    this.#emit({ videoId: null, status: 'idle', position: 0, duration: 0, error: undefined });
+    this.#emit({ videoId: null, status: 'idle', position: 0, duration: 0, error: undefined, needsTap: undefined });
   }
   async seek(seconds: number) { await this.#control((p) => p.seekTo(seconds, true)); }
   // Ajustar el volumen (al arrancar, p. ej.) no descarga la API de YouTube: se recuerda y se aplica al crearla.

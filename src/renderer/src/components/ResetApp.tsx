@@ -2,20 +2,20 @@ import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { cacheClear } from '@/lib/cache';
 import { knowledgeClear } from '@/lib/knowledge';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
 import { PLAYER_KEY, usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { Button, Modal, Spinner } from './ui';
 
 type Part = 'settings' | 'cache' | 'explore' | 'usage' | 'library' | 'sessions';
 
-const PARTS: Array<{ id: Part; label: string; hint: string; desktopOnly?: boolean; risky?: boolean }> = [
+const PARTS: Array<{ id: Part; label: string; hint: string; webless?: boolean; risky?: boolean }> = [
   { id: 'settings', label: 'Ajustes', hint: 'IA elegida, modelo y razonamiento, volumen y reproducción' },
   { id: 'cache', label: 'Caché', hint: 'búsquedas, notas, fichas de canciones, canciones comprobadas, países y popularidad guardados' },
   { id: 'explore', label: 'Exploración actual y búsquedas recientes', hint: 'el Atlas vuelve a empezar, con la cola vacía' },
   { id: 'usage', label: 'Historial de uso de la IA', hint: 'tokens, consultas y límites registrados' },
   { id: 'library', label: 'Tu biblioteca', hint: 'favoritas, historial de escucha y listas guardadas en la app', risky: true },
-  { id: 'sessions', label: 'Sesiones y claves', hint: 'cierra YouTube Music y Spotify en la app (no en tu navegador) y quita las claves de IA de este equipo', desktopOnly: true, risky: true },
+  { id: 'sessions', label: 'Sesiones y claves', hint: 'cierra YouTube Music y Spotify en la app (no en tu navegador) y quita las claves de IA de este equipo', webless: true, risky: true },
 ];
 
 /** Qué claves de este equipo borra cada parte. */
@@ -31,7 +31,7 @@ const CACHE_KEYS = ['atlas.identity.v1', 'atlas.areas.v1', 'atlas.fame.v1'];
 export function ResetApp() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const available = PARTS.filter((p) => !p.desktopOnly || isDesktop);
+  const available = PARTS.filter((p) => !p.webless || hasAccounts);
   const [chosen, setChosen] = useState<Set<Part>>(new Set(['settings', 'cache', 'explore']));
   const all = available.every((p) => chosen.has(p.id));
   const toggle = (id: Part) => setChosen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
@@ -87,7 +87,7 @@ export function ResetApp() {
             </label>
           ))}
         </div>
-        {!isDesktop && chosen.has('library') && (
+        {!hasAccounts && chosen.has('library') && (
           <p className="mt-2 text-[13px] text-ink-3">Si tu biblioteca se sincroniza entre dispositivos, se vuelve a bajar del servidor.</p>
         )}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">

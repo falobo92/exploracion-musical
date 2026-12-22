@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@shared/types';
 
 const rate = vi.fn(async (_id: string, _rating: string) => {});
-vi.mock('@/platform/bridge', () => ({ bridge: { ytm: { rate } }, errorMessage: (e: Error) => e.message, isDesktop: true }));
+vi.mock('@/platform/bridge', () => ({ bridge: { ytm: { rate } }, errorMessage: (e: Error) => e.message, isDesktop: true, hasAccounts: true }));
 vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn() }));
 vi.mock('@/stores/accounts', () => {
   const state = { accounts: { youtube: { connected: true } } };

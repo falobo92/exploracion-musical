@@ -47,6 +47,9 @@ vi.mock('@/platform/bridge', () => ({
   get isDesktop() {
     return mockIsDesktop;
   },
+  get hasAccounts() {
+    return mockIsDesktop;
+  },
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 
@@ -372,6 +375,7 @@ describe('usePlayer store', () => {
 
   it('un inicio bloqueado en web deja disponible el botón de reproducir para reintentar', async () => {
     mockIsDesktop = false;
+    bridgeMock.platform = 'web';
     const { usePlayer } = await import('@/stores/player');
     const store = usePlayer.getState();
     store.init();

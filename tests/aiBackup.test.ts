@@ -7,7 +7,7 @@ const { bridge } = vi.hoisted(() => ({
   bridge: { ai: { run: vi.fn(), status: vi.fn(), cancel: vi.fn(async () => undefined), onDelta: vi.fn(() => () => undefined) } },
 }));
 vi.mock('@/platform/device', () => ({ device: 'desktop' }));
-vi.mock('@/platform/bridge', () => ({ bridge, errorMessage: String, isDesktop: true, isLoginError: () => false }));
+vi.mock('@/platform/bridge', () => ({ bridge, errorMessage: String, isDesktop: true, hasAccounts: true, isLoginError: () => false }));
 
 const { aiChain, runAi } = await import('@/lib/ai');
 const { benchProvider, BENCH_REQUESTS } = await import('@/lib/aiBench');
@@ -130,7 +130,7 @@ describe('qué IA conviene en cada aparato', () => {
     expect(pick('phone', 'claude')).toBe('geminiKey');
     expect(pick('phone', 'ollama', [provider('ollama')])).toBeNull();
     expect(pick('desktop', 'gateway', [provider('gateway')])).toBeNull();
-    expect(lockedOn('phone', 'claude')).toMatch(/escritorio/);
+    expect(lockedOn('phone', 'claude')).toMatch(/computador/);
     expect(lockedOn('desktop', 'claude')).toBeNull();
   });
 

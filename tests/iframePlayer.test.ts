@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IframePlayer } from '@/platform/iframePlayer';
 
-let events: { onReady: () => void; onStateChange: (e: { data: number }) => void };
+let events: { onReady: () => void; onStateChange: (e: { data: number }) => void; onAutoplayBlocked: () => void };
 const yt = { id: '', state: -1 };
 
 beforeEach(() => {
@@ -57,6 +57,38 @@ describe('reproductor web', () => {
     events.onStateChange({ data: 1 });
     events.onStateChange({ data: 0 });
     expect(commands).toEqual(['ended']);
+    player.destroy();
+  });
+
+  it('si el navegador no deja que empiece solo, pide un toque en vez de quedarse cargando', async () => {
+    const player = new IframePlayer();
+    let last: { status: string; needsTap?: boolean } = { status: '' };
+    player.onState((s) => (last = s));
+    yt.id = 'vid-a';
+    yt.state = -1;
+    await player.load('vid-a');
+    events.onAutoplayBlocked();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(last).toMatchObject({ status: 'paused', needsTap: true });
+    // Tocas el vídeo: suena, y ya no pide nada.
+    yt.state = 1;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(last.status).toBe('playing');
+    expect(last.needsTap).toBeUndefined();
+    player.destroy();
+  });
+
+  it('sin aviso del navegador, tras un rato sin empezar también pide el toque', async () => {
+    const player = new IframePlayer();
+    let last: { status: string; needsTap?: boolean } = { status: '' };
+    player.onState((s) => (last = s));
+    yt.id = 'vid-a';
+    yt.state = -1;
+    await player.load('vid-a');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(last.status).toBe('loading');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(last).toMatchObject({ status: 'paused', needsTap: true });
     player.destroy();
   });
 });

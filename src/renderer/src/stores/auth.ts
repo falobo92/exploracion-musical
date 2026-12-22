@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import type { GATEWAY_MODELS } from '@shared/types';
 import { api, ApiError, setUnauthorizedHandler } from '@/platform/api';
+import { inPhoneApp, servedByDesk } from '@/platform/device';
 
 /**
- * Acceso a la versión web. La app de escritorio no lo necesita (status 'desktop').
+ * Acceso a la versión web. Las apps no lo necesitan (status 'desktop').
  * Para que la app aparezca al instante, se fía de la cookie «hay sesión» y lo confirma
  * con el servidor en segundo plano.
  */
@@ -25,7 +26,7 @@ interface AuthStore {
   session: SessionInfo | null;
   /** Mensaje si la sesión terminó sola (caducó o se cerró en otro dispositivo). */
   notice: string | null;
-  init(isDesktop: boolean): void;
+  init(open: boolean): void;
   login(user: string, password: string): Promise<void>;
   logout(everywhere?: boolean): Promise<void>;
   changePassword(current: string, next: string): Promise<void>;
@@ -65,12 +66,12 @@ export const useAuth = create<AuthStore>((set, get) => {
   };
   return {
     // Se decide al cargar para no mostrar ni un instante la pantalla equivocada.
-    status: window.atlas ? 'desktop' : hasHint() ? 'in' : 'checking',
+    status: window.atlas || inPhoneApp || servedByDesk ? 'desktop' : hasHint() ? 'in' : 'checking',
     session: null,
     notice: null,
 
-    init: (isDesktop) => {
-      if (isDesktop) {
+    init: (open) => {
+      if (open) {
         set({ status: 'desktop' });
         return;
       }

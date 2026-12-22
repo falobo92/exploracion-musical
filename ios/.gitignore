@@ -1,0 +1,8 @@
+# Todo esto se genera: la interfaz (npm run build:phone), el proyecto (xcodegen) y la compilación.
+Atlas/Web/
+Atlas/Info.plist
+*.xcodeproj/
+build/
+Payload/
+*.ipa
+xcodebuild.log

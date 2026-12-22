@@ -142,6 +142,8 @@ export interface PlayerState {
   error?: string;
   /** YouTube pidió una verificación (captcha o consentimiento) en una ventana aparte. */
   verifying?: boolean;
+  /** El navegador no deja que empiece solo: hay que tocar el vídeo una vez. Solo con el reproductor incrustado. */
+  needsTap?: boolean;
   /** Si lo que suena trae imagen. Sin definir: aún no se sabe (o el reproductor web, que no puede saberlo). */
   hasVideo?: boolean;
   /** Kilobits por segundo del sonido que está llegando de verdad. Solo en el escritorio. */

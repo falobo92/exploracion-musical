@@ -6,6 +6,8 @@ import type { AiChoice, AiJob } from './aiTasks';
 import type { WikiOptions } from './wikipedia';
 import type { WikiSceneArtist, WikiSceneOptions } from './wikiScene';
 import type { SpotifyPkceStatus } from './spotifyPkce';
+import type { DeskPlay, LinkPairing, LinkStatus, LinkWindowRequest } from './link';
+import type { AgentQueue, AgentSync } from './native';
 import type {
   AccountsState,
   AiLimits,
@@ -56,7 +58,7 @@ export interface YtmSearchOptions {
 /**
  * Contrato único de la plataforma. La app de escritorio lo implementa en el proceso
  * principal (con tus sesiones); el modo navegador tiene una versión reducida.
- * Una futura app móvil solo tendría que implementar esta interfaz.
+ * El teléfono implementa esta misma interfaz: solo, y sumando la del computador cuando está emparejado.
  */
 export interface MusicBrainzStatus {
   open: boolean;
@@ -70,7 +72,11 @@ export interface MusicBrainzStatus {
 export type CatalogInvokeResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
 export interface AtlasBridge {
-  platform: 'desktop' | 'web';
+  /**
+   * `phone`: la app de iPhone. `linked`: el navegador del teléfono abriendo lo que sirve tu computador.
+   * En los dos, tus cuentas funcionan; en `web`, no.
+   */
+  platform: 'desktop' | 'web' | 'phone' | 'linked';
 
   accounts: {
     get(): Promise<AccountsState>;
@@ -204,6 +210,13 @@ export interface AtlasBridge {
     seek(seconds: number): Promise<void>;
     setVolume(volume: number): Promise<void>;
     setMuted(muted: boolean): Promise<void>;
+    /**
+     * El teléfono sigue la lista solo, con la pantalla apagada: hay que contarle qué viene.
+     * Quien tiene `queue` avisa en `onAdvance` cuando pasa a otra, y cuenta en `sync` lo que hizo dormida la interfaz.
+     */
+    queue?(queue: AgentQueue): Promise<void>;
+    sync?(): Promise<AgentSync | null>;
+    onAdvance?(listener: (event: { rev: number; index: number; videoId: string }) => void): () => void;
     /** Muestra el vídeo en ese rectángulo (coordenadas de la ventana) u ocúltalo con `null`. */
     setVideoRect(rect: Rect | null): Promise<void>;
     stop(): Promise<void>;
@@ -213,9 +226,31 @@ export interface AtlasBridge {
     onCommand(listener: (command: PlayerCommand) => void): () => void;
   };
 
+  /** Atender a tu teléfono desde este equipo (solo escritorio). */
+  link?: {
+    status(): Promise<LinkStatus>;
+    enable(): Promise<LinkStatus>;
+    disable(): Promise<LinkStatus>;
+    pair(): Promise<LinkPairing>;
+    cancelPairing(): Promise<void>;
+    revoke(id: string): Promise<LinkStatus>;
+    setKeepAwake(on: boolean): Promise<LinkStatus>;
+    /** Cambia el usuario y la contraseña de la página; los teléfonos vuelven a entrar. */
+    setLogin(user: string, password: string): Promise<LinkStatus>;
+    onChange(listener: (status: LinkStatus) => void): () => void;
+    /** El teléfono pide algo que vive en la ventana (biblioteca, cola). */
+    onRequest(listener: (request: LinkWindowRequest) => void): () => void;
+    reply(id: string, ok: boolean, value: unknown): Promise<void>;
+  };
+
+  /** Tu computador visto desde el teléfono. */
+  desk?: DeskBridge;
+
   system: {
     openExternal(url: string): Promise<void>;
     version(): Promise<string>;
+    /** Comparte un archivo de texto con otra app (el menú del teléfono). Donde no existe, se descarga. */
+    share?(name: string, text: string): Promise<void>;
     /** Cambia el tema nativo de la ventana en escritorio (`system`, `light` o `dark`). */
     setTheme?(theme: 'system' | 'light' | 'dark'): Promise<void>;
     /**
@@ -233,6 +268,32 @@ export interface AtlasBridge {
       onChange(listener: (state: UpdateState) => void): () => void;
     };
   };
+}
+
+export interface DeskState {
+  /** Hay un computador emparejado. */
+  paired: boolean;
+  /** Ahora mismo contesta. */
+  online: boolean;
+  name?: string;
+}
+
+export interface DeskBridge {
+  state(): DeskState;
+  /** Vuelve a mirar si contesta. */
+  check(): Promise<DeskState>;
+  /** Empareja con el texto del QR, o con la dirección y el código escritos a mano. */
+  pair(url: string, code: string): Promise<DeskState>;
+  /** Entra con usuario y contraseña (solo la página que sirve el computador). */
+  login?(user: string, password: string): Promise<DeskState>;
+  /** Abre la cámara para leer el QR (solo la app). */
+  scan?(): Promise<string | null>;
+  forget(): Promise<DeskState>;
+  onChange(listener: (state: DeskState) => void): () => void;
+  /** Junta la biblioteca de los dos y devuelve la mezcla. */
+  syncLibrary<T>(data: T): Promise<T>;
+  /** Pone a sonar esta lista en el computador. */
+  play(play: DeskPlay): Promise<void>;
 }
 
 /** Lista de métodos invocables por IPC (`servicio.método`). */
@@ -296,6 +357,15 @@ export type InvokeChannel =
   | 'player.setVideoRect'
   | 'player.stop'
   | 'player.rate'
+  | 'link.status'
+  | 'link.enable'
+  | 'link.disable'
+  | 'link.pair'
+  | 'link.cancelPairing'
+  | 'link.revoke'
+  | 'link.setKeepAwake'
+  | 'link.setLogin'
+  | 'link.reply'
   | 'system.openExternal'
   | 'system.version'
   | 'system.setTheme'
@@ -310,6 +380,8 @@ export const IPC = {
   playerState: 'atlas:player-state',
   playerCommand: 'atlas:player-command',
   updateChanged: 'atlas:update-changed',
+  linkChanged: 'atlas:link-changed',
+  linkRequest: 'atlas:link-request',
   /** Texto de la IA mientras se escribe ({ id, text }). */
   aiDelta: 'atlas:ai-delta',
   /** Eventos que envía el preload de la vista del reproductor. */

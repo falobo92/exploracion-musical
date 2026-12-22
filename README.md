@@ -1,7 +1,7 @@
 # Atlas Sónico
 
-Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux)
-y como **página web privada** en Vercel, con usuario y contraseña.
+Explorador personal de música poco conocida del mundo, como **app de escritorio** (Windows, macOS y Linux),
+como **página para el iPhone**, servida por tu computador, y como **página web privada** en Vercel, con usuario y contraseña.
 Escribe lo que quieres escuchar con tus palabras («punk escocés», «rap japonés», «canciones que conoces sin
 saberlo», «música de comerciales de los 90», «rock sin guitarras»), toca un estilo en el **globo** o ve **al azar**, y elige
 **qué tan conocida** quieres que sea la música. De cada canción ves de dónde es quien la hace y **qué dato está
@@ -170,6 +170,12 @@ solo generan instaladores de prueba en **Actions → Instaladores de escritorio 
 Una vez instalada: Ajustes → Cuentas para tu YouTube Music, y Ajustes → Inteligencia artificial para tu
 Claude, ChatGPT o Gemini (instala antes su herramienta, ver la tabla de arriba).
 
+## En el iPhone
+
+Tu computador sirve Atlas a tu iPhone por una red privada (Tailscale): se abre en Safari, queda en la pantalla de inicio y usa
+sus IA, sus discos y tu biblioteca. Para oír con la pantalla apagada, «Pasar a YouTube o Spotify» lleva la lista a la app
+oficial. [Guía paso a paso](docs/iphone.md).
+
 ## Uso (desarrollo)
 
 Requisitos: Node.js 22 o superior.
@@ -230,12 +236,20 @@ scripts/build-vercel.mjs  Construye la salida para Vercel (Build Output API)
 
 Toda la interfaz habla con la plataforma a través de **`AtlasBridge`** (`src/shared/bridge.ts`).
 
-### Camino a móvil
+### iPhone
 
-La interfaz ya es adaptable (navegación inferior, reproductor compacto y paneles a pantalla completa en
-pantallas chicas). Para una app móvil bastaría con implementar `AtlasBridge` en Capacitor o React Native:
-la lógica de descubrimiento, los datos y las vistas se reutilizan. En móvil no hay herramientas de línea de
-comandos, así que la IA tendría que ir por otra vía (por ejemplo, la API con su propia cuenta).
+La página que abre Safari es la misma interfaz con otra implementación de `AtlasBridge`
+(`src/renderer/src/platform/linkedBridge.ts`): todo lo hace el computador, menos el sonido.
+
+Hay además una [app instalable](docs/iphone-app.md) (`ios/`, `src/renderer/src/platform/phone/`), sin publicar. Tiene tres piezas:
+
+- **La interfaz**, empaquetada dentro de la app.
+- **El agente** (`src/phone/agent.ts`), que vive en la página de YouTube Music y lleva la cola: con la pantalla apagada
+  el teléfono duerme la interfaz, pero no la página que suena.
+- **Una capa nativa** pequeña en Swift: audio, red, llavero y cámara.
+
+El enlace con el computador está en `src/main/link.ts` (servidor), `src/main/tailscale.ts` y `src/shared/link.ts` (qué se puede pedir).
+`npm run build:phone` arma la interfaz y el agente; `npm run phone:sim` la abre en el escritorio.
 
 ## Versión web privada (Vercel)
 
@@ -316,3 +330,4 @@ Redis, se guarda), `ATLAS_REGION` (región de la función; por defecto `gru1`, S
 - MusicBrainz admite una consulta por segundo: la ubicación de artistas en el mapa se completa en segundo plano.
 - En la web, YouTube puede frenar las búsquedas que llegan desde servidores. Si pasa, la app lo dice; lo que ya
   está en caché sigue funcionando y la app de escritorio no se ve afectada.
+- En el iPhone, la página no suena con la pantalla apagada y necesita el computador encendido: [qué funciona](docs/iphone.md#qué-funciona).

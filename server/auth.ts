@@ -1,6 +1,9 @@
 import { createHmac, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { INITIAL_CREDENTIAL, MIN_PASSWORD, normalizeUser, type Credential } from '../src/shared/access';
 import { kv } from './store';
+
+export { MIN_PASSWORD, normalizeUser };
 
 /**
  * Acceso privado a la versión web: un solo usuario, contraseña guardada solo como hash
@@ -11,22 +14,6 @@ import { kv } from './store';
  */
 
 const pbkdf2Async = promisify(pbkdf2);
-
-export interface Credential {
-  /** Usuario en minúsculas (solo se guarda en Redis, nunca en el código). */
-  user?: string;
-  salt: string;
-  hash: string;
-  iterations: number;
-  changedAt?: number;
-}
-
-/** Credencial inicial: hash de «usuario\ncontraseña» con la sal de abajo. */
-const INITIAL: Credential = {
-  salt: 'tlkxyssViF27ll5QXbwY5g',
-  hash: 'uTZJlVi5-Zwh9vmm-tRhlKxlGjgQOPbl7VGt-NbNyQs',
-  iterations: 120_000,
-};
 
 const KEYS = {
   credential: 'atlas:auth:credential',
@@ -41,8 +28,6 @@ export const SESSION_COOKIE = 'atlas_session';
 export const HINT_COOKIE = 'atlas_in';
 const SESSION_DAYS = 30;
 const LIMITS = { perIp: 6, perIpWindowSec: 15 * 60, global: 40, globalWindowSec: 60 * 60 };
-
-export const normalizeUser = (user: string) => user.trim().toLowerCase();
 
 async function derive(user: string, password: string, salt: string, iterations: number): Promise<string> {
   const key = await pbkdf2Async(`${normalizeUser(user)}\n${password}`, salt, iterations, 32, 'sha256');
@@ -148,7 +133,7 @@ export async function usingInitialPassword(): Promise<boolean> {
 
 async function verify(user: string, password: string): Promise<boolean> {
   const credential = await currentCredential();
-  const current = credential ?? INITIAL;
+  const current = credential ?? INITIAL_CREDENTIAL;
   if (credential?.user && credential.user !== normalizeUser(user)) {
     // Igual se calcula el hash para no delatar por tiempo si el usuario existe.
     await derive(user, password, current.salt, current.iterations);
@@ -180,8 +165,6 @@ export async function login(user: string, password: string, ip: string): Promise
 }
 
 export type ChangeResult = { ok: true; generation: number } | { ok: false; reason: 'no-storage' | 'invalid' | 'weak' | 'locked' };
-
-export const MIN_PASSWORD = 8;
 
 export async function changePassword(session: Session, current: string, next: string, ip: string): Promise<ChangeResult> {
   const store = kv();

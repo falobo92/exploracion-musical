@@ -203,6 +203,19 @@
     height: 100%;
   }
 
+  /* Lo que tapan la muesca y la barra de inicio del iPhone. En las demás pantallas, nada. */
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  html[data-phone] {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     margin: 0;
     background: var(--paper);

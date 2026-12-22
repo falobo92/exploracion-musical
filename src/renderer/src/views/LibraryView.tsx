@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Disc3, Heart, Pencil, Play, RefreshCw, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Disc3, ExternalLink, Heart, Pencil, Play, RefreshCw, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -7,7 +7,7 @@ import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discover
 import { plural } from '@/lib/format';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
-import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
+import { bridge, errorMessage, hasAccounts, isDesktop } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore, type PastSearch } from '@/stores/explore';
 import { countryOfTrack, useLibrary, type HistoryEntry, type SavedExploration } from '@/stores/library';
@@ -17,6 +17,7 @@ import { usePassport } from '@/hooks/useAtlas';
 import { removeItem, TrackList } from '@/components/tracks';
 import { Record, Sleeve } from '@/components/Record';
 import { DiscoveryArt, type Mix } from '@/components/atlas/DiscoveryArt';
+import { PASS_LABEL } from '@/components/PassTo';
 import { Button, EmptyState, IconButton, PageTitle, Spinner } from '@/components/ui';
 
 /** Desde un cajón vacío: buscar, o dejar que salga cualquier cosa. */
@@ -53,6 +54,11 @@ function ListHeader({ title, subtitle, tracks, label, children }: { title: strin
       </div>
       <div className="flex items-center gap-1.5">
         {children}
+        {!isDesktop && (
+          <IconButton size="sm" label={PASS_LABEL} disabled={!tracks.length} onClick={() => useUi.getState().openDialog('pass', label, tracks)}>
+            <ExternalLink size={15} />
+          </IconButton>
+        )}
         <IconButton size="sm" label="Exportar" disabled={!tracks.length} onClick={() => useUi.getState().openDialog('export', label, tracks)}>
           <Share size={15} />
         </IconButton>
@@ -367,7 +373,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   const name = service === 'youtube' ? 'YouTube Music' : 'Spotify';
 
   useEffect(() => {
-    if (!isDesktop || !account.connected) return;
+    if (!hasAccounts || !account.connected) return;
     let alive = true;
     setLists(null);
     setError(null);
@@ -393,7 +399,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     setOpen(null);
   };
 
-  if (!isDesktop)
+  if (!hasAccounts)
     return <EmptyState title={`${name} está en la app de escritorio`} art={emptyArt(<Disc3 size={32} aria-hidden />)}>En el navegador no se usan cuentas. Abre Atlas Sónico en el escritorio para ver tus listas.</EmptyState>;
   if (!account.connected)
     return (

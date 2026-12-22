@@ -3,7 +3,7 @@ import { Heart } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { isLiked, toggleLike } from '@/lib/likes';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts, isPhone } from '@/platform/bridge';
 import { useExternal } from '@/stores/external';
 import { useLibrary } from '@/stores/library';
 import { IconButton } from './ui';
@@ -21,12 +21,16 @@ export function HeartIcon({ track, favorite, size }: { track: Track; favorite: b
 export function HeartButton({ track, favorite, size, hint = '' }: { track: Track; favorite: boolean; size: number; hint?: string }) {
   const liked = useExternal((s) => isLiked(s.liked, track));
   const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const last = useRef(-DOUBLE);
   const click = (e: MouseEvent) => {
     const toggle = () => useLibrary.getState().toggleFavorite(track);
     // Con el teclado (detail 0) y en la web, donde no hay sesión de YouTube, cada pulsación cuenta sola.
-    if (!isDesktop || !e.detail) return void toggle();
+    if (!hasAccounts || !e.detail) return void toggle();
     clearTimeout(waiting.current);
-    if (e.detail === 2) return void toggleLike(track);
+    // Con el dedo, cada toque llega como si fuera el primero: se cuentan aquí.
+    const again = isPhone && e.timeStamp - last.current < DOUBLE;
+    last.current = again ? -DOUBLE : e.timeStamp;
+    if (e.detail === 2 || again) return void toggleLike(track);
     if (e.detail > 2) return;
     if (!favorite && !liked) return void toggle();
     waiting.current = setTimeout(toggle, DOUBLE);
@@ -35,7 +39,7 @@ export function HeartButton({ track, favorite, size, hint = '' }: { track: Track
   return (
     <IconButton
       aria-label={single}
-      label={isDesktop ? `${single}\nDoble clic: ${liked ? 'quitar el «Me gusta» de' : '«Me gusta» en'} YouTube Music` : single}
+      label={hasAccounts ? `${single}\n${isPhone ? 'Doble toque' : 'Doble clic'}: ${liked ? 'quitar el «Me gusta» de' : '«Me gusta» en'} YouTube Music` : single}
       onClick={click}
     >
       <HeartIcon track={track} favorite={favorite} size={size} />

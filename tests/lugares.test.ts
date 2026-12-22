@@ -10,7 +10,7 @@ import { sceneIntent } from '@/lib/sceneIntent';
 import { trackTrust } from '@/lib/trust';
 import { canonicalQuery, searchKey } from '@/lib/searchQuery';
 
-vi.mock('@/platform/bridge', () => ({ bridge: { ai: {} }, errorMessage: String, isDesktop: true, isLoginError: () => false }));
+vi.mock('@/platform/bridge', () => ({ bridge: { ai: {} }, errorMessage: String, isDesktop: true, hasAccounts: true, isLoginError: () => false }));
 const { baseNote } = await import('@/lib/exploreRun');
 
 const read = (text: string) => {

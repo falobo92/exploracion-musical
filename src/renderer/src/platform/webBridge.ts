@@ -32,6 +32,11 @@ interface WebAiStatus {
   keys?: Partial<Record<CompatAiId, KeyStatus>>;
 }
 
+export const openSpotify: AtlasBridge['spotify']['open'] = async ({ uri, query }) => {
+  const url = uri ? `https://open.spotify.com/${uri.split(':').slice(1).join('/')}` : `https://open.spotify.com/search/${encodeURIComponent(query ?? '')}`;
+  window.open(url, '_blank', 'noopener');
+};
+
 export function createWebBridge(): AtlasBridge {
   const mb = new MusicBrainzClient((url, init) => fetch(url, init));
   const wikidata = new WikidataClient((url, init) => fetch(url, init));
@@ -92,12 +97,7 @@ export function createWebBridge(): AtlasBridge {
       myPlaylists: desktopOnly('Tus listas de Spotify'),
       playlistTracks: desktopOnly('Abrir listas de Spotify'),
       createPlaylist: desktopOnly('Guardar en Spotify'),
-      open: async ({ uri, query }) => {
-        const url = uri
-          ? `https://open.spotify.com/${uri.split(':').slice(1).join('/')}`
-          : `https://open.spotify.com/search/${encodeURIComponent(query ?? '')}`;
-        window.open(url, '_blank', 'noopener');
-      },
+      open: openSpotify,
     },
     musicbrainz: {
       artists: (q) => mb.artists(q),

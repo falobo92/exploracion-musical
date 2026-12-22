@@ -5,22 +5,26 @@ import type { AiProviderId, AiProviderStatus } from './types';
  * Qué IA puede usar cada aparato y cuál conviene. Las herramientas con cuenta (Claude Code, Codex,
  * Antigravity) son programas del computador; las que van con clave funcionan en cualquier parte.
  */
-export type AiDevice = 'desktop' | 'web' | 'phone';
+/** `linked`: un teléfono con tu computador a mano, que le presta sus programas. */
+export type AiDevice = 'desktop' | 'web' | 'phone' | 'linked';
+
+const withComputer = (device: AiDevice) => device === 'desktop' || device === 'linked';
 
 const CLIS: AiProviderId[] = ['claude', 'chatgpt', 'gemini'];
 export const isCli = (id: string): boolean => (CLIS as string[]).includes(id);
 
 /** Por qué no se puede usar aquí (null = sí se puede). */
 export function lockedOn(device: AiDevice, id: AiProviderId): string | null {
-  if (isCli(id)) return device === 'desktop' ? null : 'Solo en la app de escritorio';
-  if (id === 'ollama') return device === 'phone' ? 'Solo en un computador' : null;
-  if (id === 'gateway') return device === 'desktop' ? 'Solo en la web' : null;
+  if (isCli(id)) return withComputer(device) ? null : device === 'phone' ? 'Con tu computador conectado' : 'Solo en la app de escritorio';
+  if (id === 'ollama') return device === 'phone' ? 'Con tu computador conectado' : null;
+  if (id === 'gateway') return withComputer(device) ? 'Solo en la web' : null;
   return null;
 }
 
 /** Orden de «Automática»: en el computador, tus cuentas; en lo demás, las claves gratis. */
 const AUTO: Record<AiDevice, AiProviderId[]> = {
   desktop: ['claude', 'chatgpt', 'gemini', 'geminiKey', 'groq', 'openrouter', 'ollama'],
+  linked: ['claude', 'chatgpt', 'gemini', 'geminiKey', 'groq', 'openrouter', 'ollama'],
   web: ['geminiKey', 'groq', 'openrouter', 'gateway', 'ollama'],
   phone: ['geminiKey', 'groq', 'openrouter', 'gateway'],
 };

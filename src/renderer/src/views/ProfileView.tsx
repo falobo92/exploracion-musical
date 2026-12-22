@@ -7,7 +7,7 @@ import { cx } from '@/lib/cx';
 import { formatAgo, plural } from '@/lib/format';
 import { locateArtists } from '@/lib/enrich';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { useExternal } from '@/stores/external';
@@ -160,7 +160,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
     ['Favoritas', input.favorites.length],
     ['Canciones guardadas', input.saved.reduce((n, s) => n + s.tracks.length, 0)],
   ];
-  if (isDesktop || external.liked.length || external.playlists.length) {
+  if (hasAccounts || external.liked.length || external.playlists.length) {
     rows.push(['Me gusta de YouTube Music', external.liked.length], ['Canciones de tus listas', external.playlists.length]);
   }
   return (
@@ -175,7 +175,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
         ))}
       </dl>
       <div className="mt-4 text-[14.5px] text-ink-2">
-        {isDesktop ? (
+        {hasAccounts ? (
           connected ? (
             <div className="flex flex-wrap items-center gap-3">
               <Button size="sm" onClick={() => void external.importLibrary()} disabled={external.status === 'loading'} icon={external.status === 'loading' ? <Spinner size={13} /> : <RefreshCw size={13} />}>

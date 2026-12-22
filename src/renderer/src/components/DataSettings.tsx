@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { cacheClear, cacheCount } from '@/lib/cache';
 import { knowledgeClear, knowledgeStats } from '@/lib/knowledge';
 import { syncNow, useSync } from '@/lib/syncEngine';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts } from '@/platform/bridge';
 import { useAuth } from '@/stores/auth';
 import { useExplore } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
@@ -53,7 +53,7 @@ export function DataSettings() {
           Vaciar
         </Button>
       </div>
-      {!isDesktop && (
+      {!hasAccounts && (
         <div className="flex items-center justify-between gap-4 py-3.5">
           <div>
             <div className="text-[15px] font-semibold text-ink">Sincronización entre dispositivos</div>

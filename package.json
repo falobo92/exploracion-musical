@@ -23,7 +23,9 @@
     "data:discogs": "node scripts/build-discogs.mjs",
     "data:countries": "node scripts/build-countries.mjs",
     "data:genres": "node scripts/build-genres.mjs",
-    "build:vercel": "node scripts/build-vercel.mjs"
+    "build:vercel": "node scripts/build-vercel.mjs",
+    "build:phone": "vite build --config vite.phone.config.ts && vite build --config vite.phone.config.ts --mode agent",
+    "phone:sim": "npm run build:phone && electron scripts/phone-sim/main.mjs"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",

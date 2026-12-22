@@ -5,6 +5,7 @@ import { cleanYears } from '@shared/searchIntent';
 import { cleanCrateQuery } from '@shared/crates';
 import { IPC, decodeBridgeError, encodeBridgeError, type InvokeChannel, type CatalogInvokeResult, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
 import type { AiProviderId, ArtistLookup, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
+import { KEY_IDS } from '@shared/aiApi';
 import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
 import { MusicBrainzClient, musicBrainzRetryAt } from '@shared/musicbrainz';
 import { BandcampClient } from '@shared/bandcamp';
@@ -21,6 +22,7 @@ import { SpotifyService } from './spotify';
 import { AccountsManager } from './accounts';
 import { PlayerController } from './player';
 import { Updater } from './updater';
+import { LinkHost } from './linkHost';
 import { isAppUrl, isSpotifyUri, isWebUrl } from './urls';
 
 app.setName('Atlas Sónico');
@@ -30,6 +32,9 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
+
+/** Las IA de este equipo que se le pueden pedir desde el teléfono. */
+const AI_IDS = new Set<AiProviderId>(['claude', 'chatgpt', 'gemini', 'ollama', ...KEY_IDS]);
 
 const STATE_FILE = () => join(app.getPath('userData'), 'window-state.json');
 
@@ -136,7 +141,7 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
-function registerIpc(win: BrowserWindow): { player: PlayerController; updater: Updater } {
+function registerIpc(win: BrowserWindow): { player: PlayerController; updater: Updater; link: LinkHost } {
   const ses = getServicesSession();
   const youtube = new YouTubeService(ses);
   const spotify = new SpotifyService(ses);
@@ -284,6 +289,16 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'player.stop': () => player.stop(),
     'player.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => player.rate(videoId, rating),
 
+    'link.status': () => link.status(),
+    'link.enable': () => link.enable(),
+    'link.disable': () => link.disable(),
+    'link.pair': () => link.pair(),
+    'link.cancelPairing': () => link.cancelPairing(),
+    'link.revoke': (id: unknown) => link.revoke(String(id ?? '')),
+    'link.setKeepAwake': (on: unknown) => link.setKeepAwake(on === true),
+    'link.setLogin': (user: unknown, password: unknown) => link.setLogin(String(user ?? ''), String(password ?? '')),
+    'link.reply': (id: unknown, ok: unknown, value: unknown) => link.reply(String(id ?? ''), ok === true, value),
+
     'system.openExternal': (url: string) => {
       if (isWebUrl(url)) return shell.openExternal(url);
       return undefined;
@@ -299,6 +314,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       await player.stop().catch(() => undefined);
       if (options?.sessions) {
         await forgetKeys();
+        await link.forget();
         await accounts.logout('youtube').catch(() => undefined);
         await accounts.logout('spotify').catch(() => undefined);
         player.reloadPage();
@@ -313,6 +329,19 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'system.updateCheck': () => updater.check(),
     'system.updateInstall': () => updater.install(),
   };
+
+  // El teléfono usa esta misma tabla, pero solo lo que permite `LINK_CHANNELS`; el texto de la IA va a él, no a la ventana.
+  const link = new LinkHost(
+    async (channel, args, onDelta) => {
+      if (channel !== 'ai.run') return (handlers[channel] as (...a: unknown[]) => unknown)(...args);
+      const clean = sanitizeJob(args[0]);
+      const provider = args[1] as AiProviderId;
+      if (!clean || !AI_IDS.has(provider)) throw new Error(encodeBridgeError('UNSUPPORTED', 'Tarea de IA inválida.'));
+      return aiRun(provider, clean, choiceOf(args[2]), String(args[3]), onDelta, ollamaRunner);
+    },
+    (request) => send(IPC.linkRequest, request),
+    (status) => send(IPC.linkChanged, status),
+  );
 
   let reportedMusicBrainzPause: number | undefined;
   let reportedWikidataPause: number | undefined;
@@ -356,16 +385,18 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
   ipcMain.on(IPC.playerViewEvent, (event, payload: { type: string }) => {
     if (player.isPlayerFrame(event.senderFrame) && typeof payload?.type === 'string') player.handleViewEvent(payload);
   });
-  return { player, updater };
+  return { player, updater, link };
 }
 
 app.whenReady().then(() => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   mainWindow = createWindow();
-  const { player, updater } = registerIpc(mainWindow);
+  const { player, updater, link } = registerIpc(mainWindow);
   updater.start();
+  link.resume();
   mainWindow.on('close', () => {
     updater.stop();
+    link.stop();
     player.destroy();
     stopAi();
   });

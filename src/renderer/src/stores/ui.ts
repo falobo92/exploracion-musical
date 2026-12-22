@@ -7,12 +7,12 @@ import { countryByCode, type ContinentCode } from '@/data/countries';
 /** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
 export type View = 'explore' | 'library' | 'profile' | 'settings';
 export type LibraryTab = 'favorites' | 'saved' | 'history' | 'youtube' | 'spotify';
-export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'data' | 'keys' | 'about';
+export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'phone' | 'data' | 'keys' | 'about';
 /** Panel lateral: «Reproduciendo» (vídeo + cola) o «Sobre la canción» (ficha con IA). */
 export type SidePanel = 'now' | 'info' | null;
 
 export interface DialogState {
-  type: 'save' | 'export';
+  type: 'save' | 'export' | 'pass';
   title: string;
   tracks: Track[];
   /** Exportar una búsqueda: su consulta canónica y su nota van en el JSON. */

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { api, ApiError } from '@/platform/api';
-import { useLibrary, type LibraryData } from '@/stores/library';
+import { libraryData, useLibrary, type LibraryData } from '@/stores/library';
 import { mergeLibrary, normalizeLibrary, sameLibrary, trimForSync } from './librarySync';
 
 /**
@@ -14,18 +14,7 @@ export const useSync = create<{ status: SyncStatus; lastAt: number; error?: stri
 
 let active: { stop: () => void; syncNow: () => Promise<void> } | null = null;
 
-function localData(): LibraryData {
-  const s = useLibrary.getState();
-  return normalizeLibrary({
-    favorites: s.favorites,
-    history: s.history,
-    saved: s.saved,
-    artistCountry: s.artistCountry,
-    stamps: s.stamps,
-    removed: s.removed,
-    historyClearedAt: s.historyClearedAt,
-  });
-}
+const localData = () => normalizeLibrary(libraryData());
 
 /** Arranca la sincronización (una vez, solo en la web con Redis conectado). */
 export function startSync(): () => void {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { ApiError } from '@/platform/api';
 import { useAuth } from '@/stores/auth';
@@ -9,6 +9,10 @@ import { Button, Spinner } from './ui';
 export function LoginScreen() {
   const notice = useAuth((s) => s.notice);
   const login = useAuth((s) => s.login);
+  return <LoginForm login={login} notice={notice} explain={(e) => (e instanceof ApiError ? e.message : 'No pude conectar. Revisa tu internet.')} />;
+}
+
+export function LoginForm({ login, notice, explain, children }: { login: (user: string, password: string) => Promise<unknown>; notice?: string | null; explain: (error: unknown) => string; children?: ReactNode }) {
   const [user, setUser] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -26,7 +30,7 @@ export function LoginScreen() {
     try {
       await login(user, password);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'No pude conectar. Revisa tu internet.');
+      setError(explain(e));
       setPassword('');
     } finally {
       setBusy(false);
@@ -84,6 +88,7 @@ export function LoginScreen() {
         <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-3 w-full">
           {busy ? <Spinner size={16} /> : 'Entrar'}
         </Button>
+        {children}
       </form>
     </div>
   );

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'claude/**']
-    paths-ignore: ['**.md', 'server/**', 'scripts/build-vercel.mjs', 'vercel.json']
+    paths-ignore: ['**.md', 'server/node.ts', 'scripts/build-vercel.mjs', 'vercel.json', 'ios/**', 'src/phone/**', 'vite.phone.config.ts', '.github/workflows/iphone.yml']
 
 concurrency:
   group: desktop-${{ github.ref }}
@@ -95,7 +95,7 @@ jobs:
       - name: Borrar versiones antiguas (quedan las 5 más recientes)
         run: |
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
-            --jq 'sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+            --jq 'map(select(.tagName | startswith("v"))) | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
           while read -r tag; do
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
           done

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Globe } from 'lucide-react';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts } from '@/platform/bridge';
 import { startSync } from '@/lib/syncEngine';
 import { locateArtists } from '@/lib/enrich';
 import { followQueue } from '@/lib/queuePlace';
@@ -8,6 +8,7 @@ import { markScrolling } from '@/lib/motion';
 import { useExplore } from '@/stores/explore';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
+import { answerPhone, startDesk } from '@/stores/desk';
 import { usePlayer } from '@/stores/player';
 import { useUpdates } from '@/stores/updates';
 import { useUi } from '@/stores/ui';
@@ -87,8 +88,11 @@ export default function Shell() {
     };
   }, []);
   useEffect(() => {
-    if (!isDesktop && storage) return startSync();
+    if (!hasAccounts && storage) return startSync();
   }, [storage]);
+  // El teléfono busca a su computador; el computador contesta a sus teléfonos.
+  useEffect(() => startDesk(), []);
+  useEffect(() => answerPhone(), []);
   useEffect(() => {
     if (!roomForPanel) useUi.getState().setPanel(null);
   }, [view, roomForPanel]);
@@ -97,7 +101,7 @@ export default function Shell() {
   // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.
   const page = view === 'library' || view === 'settings';
   return (
-    <div className="flex h-full flex-col bg-paper text-ink">
+    <div className="flex h-full flex-col bg-paper pt-[var(--safe-top)] text-ink">
       <div className="relative min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={null}><Stage /></Suspense>
         <main

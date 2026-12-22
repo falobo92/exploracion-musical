@@ -1,5 +1,5 @@
 import { modelChoices, resolveChoice } from '@shared/aiModels';
-import { isDesktop } from '@/platform/bridge';
+import { hasAccounts } from '@/platform/bridge';
 import { useAccounts, useActiveAi } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
@@ -23,12 +23,12 @@ export function AiLine() {
   const name = useAiName();
   const usage = useUsageSummary(ai?.id);
   const checked = useAccounts((s) => s.aiChecked);
-  if (!checked && isDesktop) return null;
+  if (!checked && hasAccounts) return null;
   return (
     <p className="mt-10 border-t border-line pt-4 text-[13.5px] leading-relaxed text-ink-3">
       {ai ? `${name} propone canciones y los catálogos las comprueban.${usage ? ` ${usage}.` : ''} ` : 'Las canciones vienen de los catálogos y las notas de Wikipedia. '}
       <button type="button" onClick={() => useUi.getState().showSettings('ai')} className="link text-ink-2 hover:text-ink">
-        {ai ? 'Cambiar modelo' : isDesktop ? 'Conectar tu IA' : 'Activar Gemini'}
+        {ai ? 'Cambiar modelo' : hasAccounts ? 'Conectar tu IA' : 'Activar Gemini'}
       </button>
     </p>
   );

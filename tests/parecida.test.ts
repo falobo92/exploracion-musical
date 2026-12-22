@@ -5,7 +5,7 @@ import type { Track } from '@shared/types';
 vi.mock('@/lib/enrich', () => ({ locateArtists: vi.fn(), measureAudience: vi.fn() }));
 vi.mock('@/platform/bridge', async () => {
   const ytm = { radio: vi.fn(async () => []), search: vi.fn(async () => []), artistSongs: vi.fn(async () => []) };
-  return { bridge: { ytm }, isDesktop: true, errorMessage: (e: Error) => e.message };
+  return { bridge: { ytm }, isDesktop: true, hasAccounts: true, errorMessage: (e: Error) => e.message };
 });
 vi.mock('@/lib/exploreRun', async (actual) => ({ ...(await actual<typeof import('@/lib/exploreRun')>()), runExploration: vi.fn(async () => ({ tracks: [], note: { title: '', interpretation: '', chips: [], story: '', storyStatus: 'none', method: '', countries: [] } })) }));
 

@@ -1,0 +1,93 @@
+# La app de iPhone (.ipa sin firma: la firma quien la instala).
+# Solo se arma al lanzarla a mano. Desde main se publica como «pre-release» iphone-2.0.N, que no pasa a ser la
+# «latest» (la que mira el actualizador de escritorio); desde otra rama queda como archivo descargable.
+name: App para iPhone
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: iPhone
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Armar la interfaz y el agente
+        run: npm run build:phone
+      - name: Generar el proyecto de Xcode
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: Compilar
+        working-directory: ios
+        run: |
+          set -o pipefail
+          if ! xcodebuild -project AtlasSonico.xcodeproj -scheme AtlasSonico -configuration Release \
+              -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+              MARKETING_VERSION=2.0.${{ github.run_number }} CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              build > xcodebuild.log 2>&1; then
+            echo "── Errores ──"
+            grep -E "error:" xcodebuild.log | sort -u || true
+            echo "── Final del registro ──"
+            tail -n 80 xcodebuild.log
+            exit 1
+          fi
+      - name: Empaquetar el .ipa
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/AtlasSonico.app Payload/
+          zip -qry AtlasSonico.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AtlasSonico-iPhone
+          path: ios/AtlasSonico.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AtlasSonico-iPhone
+          path: dist
+      - name: Publicar la versión
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          VERSION: 2.0.${{ github.run_number }}
+        run: |
+          notes=$(printf '%s\n' "$MESSAGE" | grep -vE '^(Co-Authored-By|Claude-Session):' || true)
+          gh release create "iphone-$VERSION" dist/AtlasSonico.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Atlas Sónico para iPhone $VERSION" \
+            --notes "${notes:-App de Atlas Sónico para iPhone (sin firma).}" \
+            --prerelease --latest=false
+      - name: Borrar versiones antiguas de iPhone (quedan las 3 más nuevas)
+        run: |
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
+            --jq '[.[].tagName | select(startswith("iphone-"))] | sort_by(split(".") | last | tonumber) | reverse | .[3:] | .[]' |
+          while read -r tag; do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done
