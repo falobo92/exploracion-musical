@@ -105,6 +105,7 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const list = (items: TrustCheck[]) => new Intl.ListFormat('es').format(items.map((c) => names[c.what]));
   const said = relevant.filter((c) => c.state === 'said');
   if (t.kept) return { level: 'yours', checks, gap: '' };
+  if (t.match?.near) return { level: t.match.tier, checks, gap: '', reason: t.match.why[0], short: true };
   if (asked.strictPremise && t.evidence?.status === 'verified') return { level: missing.length ? 'open' : 'checked', checks, gap: missing.length ? `Falta confirmar ${list(missing)}` : '', reason: t.evidence.claim, ...(missing.length ? { short: true } : {}) };
   if (asked.strictPremise && t.match) return { level: t.match.tier, checks, gap: '', reason: t.match.why[0], short: true };
   const gap = missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';
@@ -202,8 +203,16 @@ export function byTrust(tracks: Track[], asked: Asked | undefined, trusts = aske
   // Si a todas les falta lo mismo, se dice una vez en el encabezado y no fila por fila.
   const gaps = new Set(open.map((i) => trusts![i].gap));
   const doubtful = { title: 'Por confirmar', gap: gaps.size === 1 ? [...gaps][0] : '', items: open };
-  const strong = trusts ? all.filter((i) => trusts[i].level === 'strong') : [];
-  const maybe = trusts ? all.filter((i) => trusts[i].level === 'maybe') : [];
+  // «Cueca» y «con toques de cueca» no son lo mismo: van en su propio grupo.
+  const near = trusts ? all.filter((i) => trusts[i].level !== 'yours' && tracks[i].match?.near) : [];
+  const strong = trusts ? all.filter((i) => trusts[i].level === 'strong' && !tracks[i].match?.near) : [];
+  const maybe = trusts ? all.filter((i) => trusts[i].level === 'maybe' && !tracks[i].match?.near) : [];
+  if (near.length && !strong.length && !maybe.length) return [
+    { title: '', gap: '', items: sure },
+    { ...doubtful, doubt: true },
+    { title: `Con toques de ${tracks[near[0]].match!.near}`, gap: 'Cercanas al estilo', items: near },
+    { title: 'Agregadas por ti', gap: '', items: yours },
+  ].filter((g) => g.items.length);
   if (strong.length || maybe.length) return [
     { title: 'Con fuentes', gap: '', items: sure },
     { title: 'Muy afines', gap: 'Coinciden por varios caminos', items: strong },

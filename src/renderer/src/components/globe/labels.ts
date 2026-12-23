@@ -84,11 +84,13 @@ export interface LabelOptions {
   results?: boolean;
   /** Solo nombres de país, sin estilos (en «Lo que escucho»). */
   names?: boolean;
+  /** Cuántos nombres, como mucho, con el mundo a la vista. */
+  most?: number;
   /** Sube cada punto hasta el relieve (y el país levantado) cuando está activo el 3D. */
   raise?: (at: Vec) => Vec;
 }
 
-export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height, world, forced, hidden, shown, results, names, raise }: LabelOptions): Placed[] {
+export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height, world, forced, hidden, shown, results, names, raise, most: limit = 11 }: LabelOptions): Placed[] {
   const taken: Box[] = [...blocked];
   const out: Placed[] = [];
   const near = camera.radius / (world ?? Math.max(300, Math.min(width, height) * 0.62));
@@ -98,7 +100,7 @@ export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height
     const { place, styles } = label;
     if (hidden.has(place.id)) continue;
     const must = forced.has(place.id);
-    if (!must && worldView && (results || out.length >= 11)) break;
+    if (!must && worldView && (results || out.length >= limit)) break;
     const at = project(camera, axes, raise ? raise(place.at) : place.at);
     // Se conservan un poco más los que ya están visibles, sin dejar texto semitransparente en el borde.
     const minDepth = shown.has(place.id) ? 0.21 : 0.26;

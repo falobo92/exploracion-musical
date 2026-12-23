@@ -233,7 +233,9 @@ function catalogTags(t: Track): string[] | undefined {
  */
 async function keepVerified(criteria: Criteria, tracks: Track[], note: ExploreNote, save: boolean): Promise<void> {
   const request = describeRequest(criteria);
-  await rememberTracks(tracks, { tagsOf: catalogTags, sceneGenre: request.plan?.genre });
+  await rememberTracks(tracks.filter((t) => !t.match?.near), { tagsOf: catalogTags, sceneGenre: request.plan?.genre });
+  // Las que solo rozan el estilo no lo acreditan.
+  await rememberTracks(tracks.filter((t) => t.match?.near), { tagsOf: catalogTags });
   if (!save || !tracks.length) return;
   const ai = aiSignature();
   await saveSearch({
@@ -487,7 +489,7 @@ export const useExplore = create<ExploreStore>()(
               : note.strictPremise
               ? `No encontré canciones para «${note.strictPremise}», ni en fuentes ni en listas parecidas.${note.leftOut.length ? ' Lo que apareció y no calzaba está abajo.' : ' Prueba con otras palabras.'}`
               : note.strictGenres?.length
-              ? 'No encontré canciones de artistas de esta escena que cumplan los filtros elegidos. Puedes reintentar la exploración o cambiar la popularidad o época.'
+              ? `No encontré canciones de este estilo ni inspiradas en él que cumplan los filtros elegidos.${note.leftOut.length ? ' Abajo está lo que apareció y por qué quedó fuera.' : ' Puedes reintentar o abrir los filtros.'}`
               : 'No encontré canciones que cumplan todos los criterios. Prueba con un período más amplio o cambia los filtros.',
           });
           else {
@@ -844,7 +846,7 @@ export const useExplore = create<ExploreStore>()(
               changed = true;
               continue;
             }
-            if (info.genreTags?.length && strictGenres && !note?.abroad && !t.titleSays && t.genreSource !== 'discogs' && !matchesGenre(info.genreTags, strictGenres) &&
+            if (info.genreTags?.length && strictGenres && !note?.abroad && !t.titleSays && !t.match?.near && t.genreSource !== 'discogs' && !matchesGenre(info.genreTags, strictGenres) &&
               !(t.genreSource === 'wikipedia' && info.aboutSource === 'wikidata')) {
               removedByGenre++;
               gone.push({ track: t, why: 'genre' });

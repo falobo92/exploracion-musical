@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
+import { askForYou, askNew } from '@/lib/askFirst';
 import { formatAgo, plural } from '@/lib/format';
 import { locateArtists } from '@/lib/enrich';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
@@ -30,8 +31,7 @@ function seeded(seed: number): () => number {
 }
 
 function discover(countryCode?: string) {
-  void useExplore.getState().discoverNew(countryCode);
-  useUi.getState().setView('explore');
+  askNew(countryCode);
 }
 
 const Heading = ({ children, aside }: { children: ReactNode; aside?: ReactNode }) => (
@@ -232,10 +232,7 @@ export function ProfileView() {
     <>
       <div className="mt-6 flex flex-wrap gap-2.5 max-md:mt-2">
         <Button variant="primary" size="lg" onClick={() => discover()} onPointerEnter={() => useExplore.getState().prepareNew()}>Un país nuevo</Button>
-        <Button size="lg" onClick={() => {
-          void useExplore.getState().forYou();
-          useUi.getState().setView('explore');
-        }}>Una mezcla para mí</Button>
+        <Button size="lg" onClick={askForYou}>Una mezcla para mí</Button>
       </div>
       {ranked.length > 0 && <><Heading>De dónde más escuchas</Heading><TopCountries ranked={ranked} covers={covers} /></>}
       <Destinations codes={destinations} onReroll={() => setSeed((s) => s + 1)} />

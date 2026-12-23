@@ -72,6 +72,8 @@ export interface Picture {
   playing?: string | null;
   /** En «Lo que escucho» solo brillan los lugares escuchados. */
   quiet?: boolean;
+  /** Sin ningún punto: los lugares ya llevan su marcador. */
+  bare?: boolean;
   labels: Array<{ placed: Placed; alpha: number }>;
   /** Ciudades con canciones o músicos: se tocan. */
   spots: ShownSpot[];
@@ -86,7 +88,7 @@ export interface Picture {
 }
 
 export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
-  const { camera, width, height, palette, heat, lit, found, hover, playing, quiet, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
+  const { camera, width, height, palette, heat, lit, found, hover, playing, quiet, bare, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
   const { radius } = camera;
   const axes = axesOf(camera);
   const whole = Math.PI * 2;
@@ -98,7 +100,7 @@ export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
   // En un globo chico, como el del teléfono, los puntos se achican para no taparlo.
   const small = Math.max(0.45, Math.min(1, radius / 450));
   const named = new Set(labels.filter((l) => l.placed.align === 'center' && l.alpha > 0.4).map((l) => l.placed.label.place.id));
-  for (const place of PLACES) {
+  for (const place of bare ? [] : PLACES) {
     if (named.has(place.id)) continue;
     if (lights && !place.region && CITY_CODES.has(place.country)) continue;
     const p = project(camera, axes, raise ? raise(place.at) : place.at);

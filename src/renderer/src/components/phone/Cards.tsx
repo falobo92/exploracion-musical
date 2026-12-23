@@ -4,6 +4,7 @@ import { cityName } from '@shared/cities';
 import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
+import { playFrom } from '@/lib/go';
 import { flyCover, reducedMotion } from '@/lib/motion';
 import { splitTitle } from '@/lib/title';
 import { trackTrust, type Asked } from '@/lib/trust';
@@ -17,11 +18,14 @@ import { againLabel, repeatSearch } from '../atlas/Results';
 import { HeartButton } from '../HeartButton';
 import { trackMenuItems } from '../tracks';
 import { Artwork, IconButton, Menu, SleevePrint, Spinner } from '../ui';
+import { Unplaced, useStops } from './covers';
 import { useRoom } from './Home';
+import { SiftButton } from './SiftSheet';
 
 /** Por qué está en la lista, en una frase. Sin motivo guardado no se inventa ninguno. */
 export function whyHere(track: Track, asked: Asked): string {
   const trust = trackTrust(track, asked);
+  if (track.match?.near) return `Con toques de ${track.match.near}. ${track.match.why[0]}`;
   return track.note || trust.reason || track.about || trust.gap || (track.album ? `Del disco «${track.album}».` : '');
 }
 
@@ -60,7 +64,7 @@ const Card = memo(function Card({ track, place, why, state, front, onPlay }: { t
   );
 });
 
-/** Los resultados, de a una canción: al pasar la tarjeta, el mundo vuela a su lugar y, si ya suena la lista, suena esa. */
+/** Los resultados, de a una canción: al pasar la tarjeta, el mundo va a su lugar. Lo que suena no cambia hasta que se toca. */
 export function PhoneCards() {
   const room = useRoom();
   const order = useOrder();
@@ -78,11 +82,14 @@ export function PhoneCards() {
   const leftOut = note?.leftOut?.length ?? 0;
   /** La última página no es una canción, sino cómo seguir. */
   const [ending, setEnding] = useState(false);
+  const { unplaced } = useStops(order, cityOf);
   const found = order.findIndex((t) => t.id === card);
   const front = ending ? order.length : Math.max(0, found);
   const scroller = useRef<HTMLDivElement>(null);
   const live = useRef({ order, front, title });
   live.current = { order, front, title };
+  const atEnd = useRef(ending);
+  atEnd.current = ending;
 
   const places = useMemo(() => new Map(order.map((t) => {
     const country = countryByCode(countryOfTrack(t, cache))?.name;
@@ -100,10 +107,12 @@ export function PhoneCards() {
   const before = useRef(current);
   useEffect(() => {
     if (before.current === current) return;
+    const last = before.current;
     before.current = current;
-    if (!current || !order.some((t) => t.id === current)) return;
-    setEnding(false);
-    if (useUi.getState().card !== current || usePlayer.getState().wants) useUi.getState().setCard(current);
+    if (!current || atEnd.current || !order.some((t) => t.id === current)) return;
+    // Al pasar a la siguiente, la tarjeta acompaña solo si estaba en la que sonaba: a quien mira otra no se le quita.
+    const { card } = useUi.getState();
+    if (card === current || card === last) useUi.getState().setCard(current, true);
   }, [current, order]);
 
   const step = () => {
@@ -128,20 +137,12 @@ export function PhoneCards() {
     let touching = false;
     const settle = () => {
       if (touching) return;
-      const { order, front, title } = live.current;
+      const { order, front } = live.current;
       const at = Math.max(0, Math.min(order.length, Math.round(el.scrollLeft / step())));
       if (at === front) return;
       const track = order[at];
       setEnding(!track);
       if (!track) return;
-      const player = usePlayer.getState();
-      const playing = player.current()?.id;
-      // Si suena otra cosa, mirar las tarjetas no la interrumpe.
-      if (player.wants && playing !== track.id && order.some((t) => t.id === playing)) {
-        const queued = player.queue.findIndex((t) => t.id === track.id);
-        if (queued >= 0) player.jumpTo(queued);
-        else player.playList(order, at, title);
-      }
       useUi.getState().setCard(track.id);
     };
     const wait = () => {
@@ -163,26 +164,28 @@ export function PhoneCards() {
     };
   }, []);
 
-  const play = useCallback((track: Track) => {
-    const player = usePlayer.getState();
-    if (player.current()?.id === track.id) player.toggle();
-    else player.playList(live.current.order, live.current.order.findIndex((t) => t.id === track.id), live.current.title);
-    useUi.getState().setCard(track.id);
-  }, []);
+  // Tocar algo en el mapa trae su tarjeta también desde el final de la lista.
+  const turn = useUi((s) => s.cardTurn);
+  useEffect(() => setEnding(false), [turn]);
+
+  const play = useCallback((track: Track) => playFrom(track, live.current.order, live.current.title), []);
 
   const only = order.length < all;
   return (
     <div className="orbit">
       <div ref={room} className="orbit-panel !px-0">
+        <Unplaced tracks={unplaced} front={ending ? null : card} />
         <div className="flex items-center justify-between gap-3 px-[18px]">
           <span className="num flex min-w-0 items-center gap-2 text-[15px] text-ink-2" aria-live="polite">
             {!order.length ? <><Spinner size={13} /><span className="truncate">{progress || 'Buscando…'}</span></>
-              : front < order.length ? <><span className="shrink-0">{front + 1} de {order.length}</span><span className="truncate text-place">{places.get(order[front].id)}</span>{running && <Spinner size={13} />}</>
+              : front < order.length ? <><span className="shrink-0">{front + 1} de {order.length}{only && <span className="text-ink-3"> ({all} en total)</span>}</span>{running && <Spinner size={13} />}</>
               : <span>Fin de la lista</span>}
           </span>
-          {only ? <button type="button" className="min-h-11 shrink-0 text-[15px] text-ink-2" onClick={() => useUi.getState().setResultPlace(null)}>Ver todas</button>
-            : running && !order.length ? <button type="button" className="min-h-11 shrink-0 text-[15px] text-ink-2" onClick={() => useExplore.getState().cancel()}>Detener</button>
-            : <button type="button" className="flex min-h-11 shrink-0 items-center gap-1.5 text-[15px] text-ink-2" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden />Ver lista</button>}
+          {running && !order.length ? <button type="button" className="min-h-11 shrink-0 text-[15px] text-ink-2" onClick={() => useExplore.getState().cancel()}>Detener</button>
+            : <span className="flex shrink-0 gap-5">
+              <SiftButton className="flex min-h-11 items-center gap-1.5 text-[15px] text-ink-2" />
+              <button type="button" className="flex min-h-11 items-center gap-1.5 text-[15px] text-ink-2" aria-label="Ver lista" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden />Lista</button>
+            </span>}
         </div>
         <div ref={scroller} className="song-cards" role="group" aria-roledescription="carrusel" aria-label={title} tabIndex={0} onClick={(e) => {
           // Las que asoman a los lados se traen con un toque.

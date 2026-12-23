@@ -4,6 +4,8 @@ import { regionById } from '@shared/regions';
 import type { ExportSearch } from '@/lib/export';
 import { countryByCode, type ContinentCode } from '@/data/countries';
 import type { Detent } from '@/lib/atlasLayout';
+import type { Asking } from '@/lib/askFirst';
+import { NO_SIFT, type Sift } from '@/lib/sift';
 
 /** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
 export type View = 'explore' | 'library' | 'profile' | 'settings';
@@ -43,7 +45,14 @@ interface UiState {
   /** Teléfono: la canción de la tarjeta que está al frente; el globo viaja a su lugar. */
   card: string | null;
   cardTurn: number;
-  setCard(id: string | null): void;
+  /** La puso la música al avanzar, no la persona: el globo no se mueve si ya lo giraron. */
+  cardAuto: boolean;
+  setCard(id: string | null, auto?: boolean): void;
+  /** Lo que se dejó a la vista de lo encontrado. */
+  sift: Sift;
+  setSift(patch: Partial<Sift>): void;
+  /** Teléfono: la búsqueda que espera que se confirmen sus filtros. */
+  asking: Asking | null;
   /** Teléfono: hasta dónde sube la hoja sobre el mundo. */
   sheet: Detent;
   setSheet(sheet: Detent): void;
@@ -128,7 +137,11 @@ export const useUi = create<UiState>((set, get) => ({
   setListing: (listing) => set({ listing, sheet: listing ? 'full' : 'half' }),
   card: null,
   cardTurn: 0,
-  setCard: (card) => set({ card, cardTurn: get().cardTurn + 1 }),
+  cardAuto: false,
+  setCard: (card, auto = false) => set({ card, cardAuto: auto, cardTurn: get().cardTurn + 1 }),
+  sift: NO_SIFT,
+  setSift: (patch) => set({ sift: { ...get().sift, ...patch } }),
+  asking: null,
   sheet: 'half',
   setSheet: (sheet) => get().sheet !== sheet && set({ sheet }),
   sheetRoom: 0,
@@ -143,7 +156,7 @@ export const useUi = create<UiState>((set, get) => ({
   pane: 'places',
   setPane: (pane) => set({ pane }),
   resultRevision: 0,
-  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false })),
+  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false, sift: NO_SIFT, asking: null })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,

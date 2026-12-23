@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { greatCircle, clampLat, drag, ease, flight, musicRoute, trackFlight, radiusFor, radiusForDisc, tiltFor, unproject, zoomAt, axesOf, project, type Camera } from '@/lib/globe';
+import { clampLat, drag, ease, fling, flight, gripOf, musicRoute, trackFlight, radiusFor, radiusForDisc, tiltFor, unproject, zoomAt, axesOf, project, type Camera } from '@/lib/globe';
 import { PLACES, angle, placeById, shapeAt, toLatLng, toVec, type Vec, type View } from '@/lib/worldGeometry';
 import { cityName } from '@shared/cities';
 import jetUrl from '@/assets/globe/avion.webp?url';
@@ -31,6 +31,10 @@ export interface Pin {
   height: number;
   /** Radio del lugar, en radianes: si en pantalla es más chico que el nombre, el nombre sube y lo deja ver. Sin él, va centrado. */
   reach?: number;
+  /** Un punto propio (una ciudad). Con él, el marcador va clavado: no se corre para esquivar a otros. */
+  at?: Vec;
+  /** Qué marcador va encima. */
+  z?: number;
   content: ReactNode;
 }
 
@@ -48,6 +52,8 @@ export interface Sounding {
   /** Su etiqueta, junto al punto. */
   width: number;
   height: number;
+  /** Su carátula ya está en el mapa: sin etiqueta ni punto. */
+  marked?: boolean;
   content: ReactNode;
 }
 
@@ -70,8 +76,12 @@ export interface GlobeProps {
   aimed?: string | null;
   /** Qué punto queda en el centro. `led`: el globo llegó solo hasta ahí, no lo giró la persona. */
   onAim?: (at: Vec, led: boolean) => void;
-  /** Las paradas de la lista, en orden: se unen con una línea punteada. */
-  tour?: Vec[];
+  /** Solo el mundo y los marcadores: sin estilos, nombres ni puntos. */
+  bare?: boolean;
+  /** Hasta dónde se acerca al seguir a la música (veces el tamaño del mundo entero). */
+  near?: number;
+  /** El acercamiento cambió de escalón (píxeles por radián): los marcadores se juntan o se separan. */
+  onScale?: (radius: number) => void;
   /** Hacia dónde mirar; sin nada, el mundo entero. Cambia al cambiar `focusKey`. */
   focus: View | null;
   focusKey: string;
@@ -134,7 +144,7 @@ export function Globe(props: GlobeProps) {
   useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home, visit: engine.visit }), [engine]);
   useLayoutEffect(() => engine.start(), [engine]);
   // Todo lo que cambia lo que se ve pide un cuadro; el encuadre, un viaje.
-  useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active, props.aimed, props.tour]);
+  useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active, props.aimed, props.bare]);
   useLayoutEffect(() => engine.layout(Boolean(live.current.compact)), [engine, inset.left, inset.right, inset.top, inset.bottom, props.vast]);
   useEffect(() => engine.look(), [engine, intent, focusKey, active]);
   useEffect(() => engine.idle(Boolean(spin && active)), [engine, spin, active]);
@@ -160,8 +170,9 @@ export function Globe(props: GlobeProps) {
             if (el) pinEls.current.set(pin.key, el);
             else pinEls.current.delete(pin.key);
           }}
-          className="absolute top-0 left-0 z-[3] will-change-transform"
-          style={{ width: pin.width, height: pin.height }}
+          data-pin
+          className="absolute top-0 left-0 will-change-transform"
+          style={{ width: pin.width, height: pin.height, zIndex: pin.z ?? 3 }}
         >
           {pin.content}
         </div>
@@ -229,7 +240,12 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   let lastIntent = live.current.intent;
   let lastFocus = live.current.focusKey;
   let glide: { dx: number; dy: number } | null = null;
-  let held: { x: number; y: number; at: number; moved: number } | null = null;
+  let held: { x: number; y: number; /** Ya es un arrastre, no un toque. */ dragging: boolean; /** Empezó sobre un marcador. */ pin: boolean; /** Hubo dos dedos: al soltar no sale despedido. */ pinched: boolean; grip: number; points: Array<{ x: number; y: number; at: number }> } | null = null;
+  /** El giro que sigue al soltar conserva el paso del gesto. */
+  let grip = 1;
+  /** Las barras cambiaron de tamaño con el dedo puesto: se acomoda al soltar. */
+  let late = false;
+  let step = NaN;
   let spinning = false;
   let spinUntil = 0;
   /** La persona lo movió: cambiar el tamaño de la ventana no le quita lo que estaba mirando. */
@@ -242,6 +258,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   let fxDirty = false;
   /** Fracción de la resolución mientras se mueve: baja si la máquina no llega, sube si sobra. */
   let quality = 1;
+  /** Cuadros con menos nitidez, para ver si sirvió. Cambiarla de a poco hacía vibrar los bordes. */
+  let reduced = 0;
   let gap = 16;
   let wheelUntil = 0;
   let settleTimer = 0;
@@ -414,6 +432,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   function mode() {
     if (!width || kindNow() === kind) return;
     kind = kindNow();
+    [quality, reduced, gap] = [1, 0, 16];
     fade();
     dropScene();
     repaint();
@@ -422,7 +441,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
 
   const raiser = () => (glReady && gl ? (at: Vec) => gl!.raise(at, camera.radius) : undefined);
   /** La cámara se está moviendo: si la máquina no llega, se pinta con algo menos de resolución. */
-  const inMotion = (now: number) => Boolean(trip || glide || (held && held.moved >= 4) || now < wheelUntil);
+  const inMotion = (now: number) => Boolean(trip || glide || held?.dragging || now < wheelUntil);
 
   function drawFx(now: number) {
     const ctx = layer(parts.effects.current);
@@ -433,7 +452,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const position = fx.draw(ctx, {
       camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, core: palette.ink, shade: palette.shade,
       // Sin ciudad, el punto caería sobre el nombre del país: ya lo señala la etiqueta.
-      place: sounding && (sounding.exact || !pins.some((pin) => pin.place === sounding.place)) ? sounding.at : undefined,
+      place: sounding && !sounding.marked && (sounding.exact || !pins.some((pin) => pin.place === sounding.place)) ? sounding.at : undefined,
     });
     const jet = parts.jet.current;
     if (jet && position) {
@@ -461,7 +480,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       if (now >= trip.end) trip = null;
       dirty = again = true;
     } else if (glide) {
-      camera = drag(camera, glide.dx * dt, glide.dy * dt);
+      camera = drag(camera, glide.dx * dt, glide.dy * dt, grip);
       const slow = Math.exp(-dt / 260);
       glide = Math.hypot(glide.dx, glide.dy) < 0.02 ? null : { dx: glide.dx * slow, dy: glide.dy * slow };
       dirty = again = true;
@@ -494,8 +513,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const motion = inMotion(now);
     if (motion && last) {
       gap = gap * 0.8 + dt * 0.2;
-      if (gap > 20) quality = Math.max(0.75, quality - 0.02);
-      else if (gap < 17.5) quality = Math.min(1, quality + 0.02);
+      // Un solo escalón, y solo si alivia: con el ahorro de batería iOS va a 30 cuadros haga lo que haga.
+      if (!reduced && gap > 23) [quality, reduced] = [0.75, 1];
+      else if (reduced > 0 && quality < 1 && ++reduced > 40 && gap > 23) [quality, reduced] = [1, -1];
     }
     last = now;
     const ctx = dirty || fading ? layer(parts.canvas.current) : null;
@@ -504,6 +524,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       dirty = false;
       render(ctx, dt, motion ? quality : 1);
       aim(now, !motion);
+      scaleOf();
       drawFx(now);
     } else if (fxDirty || (fx.alive && now - lastFx >= 32)) {
       if (fx.route && lastFx < fx.route.end && now >= fx.route.end) ask();
@@ -511,6 +532,15 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     }
     if (again || fading || fx.alive) schedule();
     else last = 0;
+  }
+
+  /** Medio aumento por escalón, con holgura: pellizcar cerca de un límite no los junta y separa sin parar. */
+  function scaleOf() {
+    if (!live.current.onScale || trip) return;
+    const now = Math.log2(camera.radius) * 2;
+    if (Math.abs(now - step) <= 0.7) return;
+    step = Math.round(now);
+    live.current.onScale(2 ** (step / 2));
   }
 
   let fading = false;
@@ -544,7 +574,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     }
     // El punto que suena no se tapa con ningún nombre; los demás, solo si no queda otro sitio.
     const { sounding } = p;
-    if (sounding && (sounding.exact || !p.pins.some((pin) => pin.place === sounding.place))) {
+    if (sounding && !sounding.marked && (sounding.exact || !p.pins.some((pin) => pin.place === sounding.place))) {
       const at = project(camera, axes, raise ? raise(sounding.at) : sounding.at);
       if (at.depth > 0.1) blocked.push([at.x - 10, at.y - 10, at.x + 10, at.y + 10]);
     }
@@ -558,6 +588,16 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const el = parts.pinEls.current.get(pin.key);
       const place = placeById(pin.place);
       if (!el || !place) continue;
+      if (pin.at) {
+        const at = project(camera, axes, raise ? raise(pin.at) : pin.at);
+        // Se desvanece al pasar al otro lado del mundo o bajo la cabecera y las tarjetas.
+        const room = Math.min(at.y - p.inset.top, height - p.inset.bottom - at.y);
+        const alpha = Math.max(0, Math.min(1, (at.depth - 0.1) / 0.14)) * Math.max(0, Math.min(1, (room + 14) / 18));
+        el.style.transform = `translate3d(${at.x + pin.dx}px, ${at.y + pin.dy}px, 0)`;
+        el.style.opacity = String(alpha);
+        el.style.visibility = alpha > 0.02 ? '' : 'hidden';
+        continue;
+      }
       const at = project(camera, axes, raise ? raise(place.at) : place.at);
       let alpha = Math.max(0, Math.min(1, (at.depth - 0.12) / 0.2));
       const reach = (pin.reach ?? Infinity) * camera.radius;
@@ -584,7 +624,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     placeSound(axes, blocked, obstacles);
     placeSpots(axes, blocked);
 
-    labels = placeLabels(camera, axes, {
+    labels = p.bare ? [] : placeLabels(camera, axes, {
+      most: p.aimed ? 6 : undefined,
       blocked, width, height, world: worldNow(), forced: p.named, results: p.found.size > 0, names: p.plain, raise,
       hidden: new Set([...p.pins.map((pin) => pin.place), ...(p.aimed ? [p.aimed] : [])]),
       shown: new Set([...alphas].filter(([, v]) => v.alpha > 0.3).map(([id]) => id)),
@@ -612,38 +653,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     paint(ctx, {
       camera, width, height, palette, heat: p.heat, lit: p.lit, found: p.found, hover: overPlace() ?? p.hover ?? null, playing: soundingCountry(),
       spots: shownSpots, hoverSpot: hit?.kind === 'spot' ? hit.id : p.hoverSpot ?? null,
-      quiet: p.plain, labels: [...alphas.values()], hoverLine: hit && 'line' in hit ? hit.line ?? null : null,
+      quiet: p.plain || p.aimed != null, bare: p.bare, labels: [...alphas.values()], hoverLine: hit && 'line' in hit ? hit.line ?? null : null,
       overlay: glReady, lights: lights(), raise,
     });
-    if (p.tour && p.tour.length > 1) paintTour(ctx, axes, p.tour);
-  }
-
-  /** De una parada a la siguiente, por el camino más corto. Se corta donde el mundo da la vuelta. */
-  function paintTour(ctx: CanvasRenderingContext2D, axes: ReturnType<typeof axesOf>, tour: Vec[]) {
-    const raise = raiser();
-    ctx.save();
-    ctx.strokeStyle = palette!.playing;
-    ctx.globalAlpha = 0.5;
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 5]);
-    ctx.beginPath();
-    for (let i = 1; i < tour.length; i++) {
-      const { distance, point } = greatCircle(tour[i - 1], tour[i]);
-      const steps = Math.max(8, Math.ceil(distance * 26));
-      let drawing = false;
-      for (let k = 0; k <= steps; k++) {
-        const at = point(k / steps);
-        const { x, y, depth } = project(camera, axes, raise ? raise(at) : at);
-        if (depth < 0.06) drawing = false;
-        else {
-          if (drawing) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-          drawing = true;
-        }
-      }
-    }
-    ctx.stroke();
-    ctx.restore();
   }
 
   /** La etiqueta de lo que suena, junto a su punto y sin tapar los nombres. Se va con él al otro lado del globo. */
@@ -651,6 +663,11 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const p = live.current;
     const el = parts.tag.current;
     if (!p.sounding || !el) return;
+    if (p.sounding.marked) {
+      el.style.visibility = 'hidden';
+      if (parts.glow.current) parts.glow.current.style.visibility = 'hidden';
+      return;
+    }
     const { at, width: w, height: h, exact, place } = p.sounding;
     const raise = raiser();
     const spot = project(camera, axes, raise ? raise(at) : at);
@@ -810,7 +827,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     ask();
   }
 
-  function zoom(factor: number, at?: { x: number; y: number }) {
+  function zoom(factor: number, at?: { x: number; y: number }, to = at) {
     const { x, y } = at ?? free();
     const radius = Math.max(smallest(), Math.min(DEEPEST, camera.radius * factor));
     const tilt = tiltForRadius(radius);
@@ -820,7 +837,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     live.current.onMoved?.();
     finishReveal();
     if (at) {
-      camera = zoomAt(camera, radius, x, y, tilt);
+      camera = zoomAt(camera, radius, x, y, tilt, to);
       // La rueda llega a golpes: la nitidez vuelve cuando deja de girar.
       wheelUntil = performance.now() + 160;
       window.clearTimeout(settleTimer);
@@ -838,6 +855,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   /** Al cambiar las barras o el tamaño de la ventana, conserva el punto y la escala manuales. */
   function layout(smooth = false) {
     if (!width || !height) return;
+    if (held) {
+      late = true;
+      return;
+    }
     const { x, y } = free();
     const view = trip?.aim ?? camera;
     const [was, world] = [framed, worldNow()];
@@ -911,30 +932,42 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       ask();
     });
 
-    let speed = { dx: 0, dy: 0 };
-    let pinch = 0;
+    /** Los dos dedos: a qué distancia y dónde está su centro. */
+    let pinch: { gap: number; x: number; y: number } | null = null;
+    /** Lo último fue un arrastre: el clic que lo cierra no aprieta el marcador donde empezó. */
+    let dragged = false;
+    const between = () => {
+      const [a, b] = [...touches.values()];
+      return { gap: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     const spot = (e: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
     // Lo que está encima (portadas, botones) responde por sí mismo.
     const own = (e: Event) => e.target === cv || e.target === el;
+    // Desde un marcador también se arrastra el mundo: ocupan demasiado para esquivarlos con el dedo.
+    const onPin = (e: Event) => Boolean((e.target as Element | null)?.closest?.('[data-pin]'));
 
     const down = (e: PointerEvent) => {
-      if (!own(e) || e.button > 0) return;
+      dragged = false;
+      const pin = !own(e) && onPin(e);
+      if ((!own(e) && !pin) || e.button > 0 || touches.size > 1) return;
       led = false;
-      touches.set(e.pointerId, spot(e));
-      el.setPointerCapture(e.pointerId);
+      const at = spot(e);
+      touches.set(e.pointerId, at);
+      // Capturarlo ya se llevaría el toque del marcador: se espera a saber si es un arrastre.
+      if (!pin) el.setPointerCapture(e.pointerId);
       trip = null;
       glide = null;
       spinning = false;
       finishReveal();
-      held = { ...spot(e), at: e.timeStamp, moved: 0 };
-      speed = { dx: 0, dy: 0 };
-      if (touches.size === 2) {
-        const [a, b] = [...touches.values()];
-        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      if (touches.size === 2 && held) {
+        pinch = between();
+        Object.assign(held, { dragging: true, pinched: true, points: [] });
+        return;
       }
+      held = { ...at, dragging: false, pin, pinched: false, grip: gripOf(unproject(camera, at.x, at.y)?.lat ?? camera.lat), points: [{ ...at, at: e.timeStamp }] };
     };
     const move = (e: PointerEvent) => {
       const p = spot(e);
@@ -948,38 +981,44 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const before = touches.get(e.pointerId)!;
       touches.set(e.pointerId, p);
       if (touches.size === 2) {
-        const [a, b] = [...touches.values()];
-        const now = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch) zoom(now / pinch, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        const now = between();
+        if (pinch) zoom(now.gap / pinch.gap, pinch, now);
         pinch = now;
-        if (held) held.moved = 99;
         return;
       }
       if (!held) return;
-      const [dx, dy] = [p.x - before.x, p.y - before.y];
-      held.moved += Math.hypot(dx, dy);
-      if (held.moved < 4) return;
-      if (hit) leave();
-      el.style.cursor = 'grabbing';
-      const dt = Math.max(1, e.timeStamp - held.at);
-      held.at = e.timeStamp;
-      speed = { dx: speed.dx * 0.6 + (dx / dt) * 0.4, dy: speed.dy * 0.6 + (dy / dt) * 0.4 };
-      camera = drag(camera, dx, dy);
-      if (!moved || held.moved - Math.hypot(dx, dy) < 4) live.current.onMoved?.();
-      moved = true;
+      held.points = [...held.points.filter((q) => e.timeStamp - q.at < 120), { ...p, at: e.timeStamp }];
+      if (!held.dragging) {
+        // Un dedo quieto tiembla: hasta salir de aquí sigue siendo un toque. El arrastre empieza donde va, sin tirón.
+        if (Math.hypot(p.x - held.x, p.y - held.y) < (e.pointerType === 'mouse' ? 4 : 9)) return;
+        held.dragging = true;
+        if (!el.hasPointerCapture(e.pointerId)) el.setPointerCapture(e.pointerId);
+        if (hit) leave();
+        el.style.cursor = 'grabbing';
+        live.current.onMoved?.();
+        moved = true;
+        return;
+      }
+      camera = drag(camera, p.x - before.x, p.y - before.y, held.grip);
       ask();
     };
     const up = (e: PointerEvent) => {
       if (!touches.delete(e.pointerId)) return;
-      pinch = 0;
+      pinch = null;
       el.style.cursor = '';
       // Al soltar se vuelve a pintar nítido.
       ask();
       if (!held || touches.size) return;
-      const still = e.timeStamp - held.at > 80;
-      const tap = held.moved < 4 && e.type === 'pointerup';
+      const was = held;
       held = null;
-      if (tap) {
+      dragged = was.dragging;
+      if (late) {
+        late = false;
+        layout(true);
+      }
+      if (!was.dragging) {
+        // El marcador responde solo a su clic.
+        if (was.pin || e.type !== 'pointerup') return;
         const p = spot(e);
         const found = find(p.x, p.y);
         // El globo va a volar: la etiqueta flotante ya no señala lo que hay debajo.
@@ -989,10 +1028,17 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
         else if (found?.kind === 'city') live.current.onCity(found.city);
         else if (found) live.current.onPlace(found.id);
         else live.current.onSea?.();
-      } else if (!still && !calm()) {
-        glide = speed;
+      } else if (!was.pinched && !trip && !calm()) {
+        glide = fling(was.points, e.timeStamp);
+        grip = was.grip;
         ask();
       }
+    };
+    const click = (e: MouseEvent) => {
+      if (!dragged || !e.detail) return;
+      dragged = false;
+      e.stopPropagation();
+      e.preventDefault();
     };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -1017,6 +1063,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       e.preventDefault();
       e.stopPropagation();
     };
+    el.addEventListener('click', click, true);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -1040,6 +1087,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       window.removeEventListener('pageshow', resume);
       window.removeEventListener('resize', resume);
       for (const canvas of layers) canvas.removeEventListener('contextrestored', resume);
+      el.removeEventListener('click', click, true);
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
@@ -1059,13 +1107,15 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       if (trip?.following) trip = null;
       return;
     }
+    // Con el dedo puesto manda el dedo.
+    if (held) return;
     leave();
     spinning = false;
     moved = true;
     finishReveal();
     const area = free();
     const { lat, lng } = toLatLng(sounding.at);
-    const radius = Math.max(worldNow() * 1.9, Math.min(worldNow() * 5, camera.radius));
+    const radius = Math.max(worldNow() * (live.current.near ?? 1.9), Math.min(worldNow() * 5, camera.radius));
     const to = { lat: clampLat(lat), lng, radius, x: area.x, y: area.y, tilt: tiltForRadius(radius), focal: focalFor(height) };
     const now = performance.now();
     const route = fx.route;
@@ -1088,7 +1138,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     finishReveal();
     const area = free();
     const { lat, lng } = toLatLng(at);
-    const radius = Math.max(worldNow() * near, Math.min(worldNow() * Math.max(near, 2.4), camera.radius));
+    const radius = Math.max(worldNow() * near, Math.min(worldNow() * Math.max(near, live.current.near ? 5 : 2.4), camera.radius));
     fly({ lat: clampLat(lat), lng, radius, x: area.x, y: area.y, tilt: tiltForRadius(radius), focal: focalFor(height) });
   }
 

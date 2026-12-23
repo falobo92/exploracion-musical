@@ -5,6 +5,7 @@ import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discovery';
 import { plural } from '@/lib/format';
+import { askAgain, askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
@@ -33,10 +34,7 @@ function ExploreButtons() {
       }}>
         Buscar música
       </Button>
-      <Button onClick={() => {
-        useUi.getState().setView('explore');
-        void useExplore.getState().surprise();
-      }}>
+      <Button onClick={askSurprise}>
         Al azar
       </Button>
     </div>
@@ -343,8 +341,7 @@ function Searches() {
   const days = new Map<string, PastSearch[]>();
   for (const s of searches) days.set(dayLabel(s.at), [...(days.get(dayLabel(s.at)) ?? []), s]);
   const open = (s: PastSearch) => {
-    void useExplore.getState().run({ ...EMPTY_CRITERIA, area: undefined, ...s.criteria });
-    useUi.getState().setView('explore');
+    askAgain(s.title, s.criteria);
   };
   const forget = (s: PastSearch) => {
     useExplore.getState().forgetSearch(s.key);

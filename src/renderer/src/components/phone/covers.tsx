@@ -1,0 +1,98 @@
+import { useMemo } from 'react';
+import { cityName } from '@shared/cities';
+import type { Track } from '@shared/types';
+import { countryByCode } from '@/data/countries';
+import { gather, type Stop } from '@/lib/covers';
+import { cx } from '@/lib/cx';
+import { plural } from '@/lib/format';
+import { playFrom } from '@/lib/go';
+import { splitTitle } from '@/lib/title';
+import { placeById } from '@/lib/worldGeometry';
+import type { CityOf } from '@/hooks/useSpots';
+import { countryOfTrack, useLibrary } from '@/stores/library';
+import { useUi } from '@/stores/ui';
+import { cityKey } from '../globe/cities';
+import type { Pin } from '../globe/Globe';
+import { FONT, widthOf } from '../globe/labels';
+import { Artwork, SleevePrint } from '../ui';
+
+/** Recortado aquí y no en CSS: en el iPhone, un nombre con puntos suspensivos llegó a salir en blanco. */
+export function fit(text: string, width: number, font: string): string {
+  if (widthOf(text, font) <= width) return text;
+  let end = text.length;
+  while (end > 1 && widthOf(`${text.slice(0, end).trimEnd()}…`, font) > width) end--;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
+const Cover = ({ track }: { track: Track }) => (
+  <Artwork src={track.thumbnail} videoId={track.videoId} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} />
+);
+
+/** De dónde viene cada canción, en el orden de la lista: su ciudad si consta y, si no, su país. */
+export function useStops(order: Track[], cityOf: CityOf, region?: { id: string; country: string }): { stops: Stop[]; unplaced: Track[] } {
+  const cache = useLibrary((s) => s.artistCountry);
+  return useMemo(() => {
+    const stops = new Map<string, Stop>();
+    const unplaced: Track[] = [];
+    for (const track of order) {
+      const code = countryOfTrack(track, cache);
+      const place = placeById(region && region.country === code ? region.id : code);
+      if (!place) {
+        // Un país sin sitio en el globo tampoco puede perderse de vista.
+        unplaced.push(track);
+        continue;
+      }
+      const city = cityOf(track);
+      const id = city ? cityKey(city) : place.id;
+      const stop = stops.get(id) ?? { id, name: city ? cityName(city.name)! : place.name, place: place.id, at: city?.at ?? place.at, tracks: [] };
+      stop.tracks.push(track);
+      stops.set(id, stop);
+    }
+    return { stops: [...stops.values()], unplaced };
+  }, [order, cityOf, region, cache]);
+}
+
+const NAME = `600 13px ${FONT}`;
+
+/** Lo encontrado, en su sitio y con su carátula. Tocar una trae su tarjeta; la del frente, si es la única de ahí, suena. */
+export function useCoverPins({ stops, order, front, playing, radius, title }: { stops: Stop[]; order: Track[]; front: string | null; playing?: string; radius: number; title: string }): Pin[] {
+  return useMemo(() => gather(stops, radius, front).map((stop, i): Pin => {
+    const at = stop.tracks.findIndex((t) => t.id === front);
+    const chosen = at >= 0;
+    const sounding = stop.tracks.find((t) => t.id === playing);
+    const face = stop.tracks[at] ?? sounding ?? stop.tracks[0];
+    const next = chosen ? stop.tracks[(at + 1) % stop.tracks.length] : face;
+    const size = chosen ? 60 : 44;
+    const name = chosen ? fit(stop.name, 150, NAME) : '';
+    const width = Math.max(size, Math.ceil(widthOf(name, NAME)) + 8);
+    const country = countryByCode(stop.place)?.name;
+    const where = country && country !== stop.name ? `${stop.name}, ${country}` : stop.name;
+    const said = next === face && chosen ? `Escuchar o pausar ${splitTitle(face.title)[0]}, de ${face.artist}`
+      : stop.tracks.length > 1 ? `${where}: ${plural(stop.tracks.length, 'canción', 'canciones')}. Ver ${splitTitle(next.title)[0]}, de ${next.artist}`
+        : `Ver ${splitTitle(next.title)[0]}, de ${next.artist}, ${where}`;
+    return {
+      key: `cover:${stop.id}`, place: stop.place, at: stop.at, dx: -width / 2, dy: -size / 2, width, height: size + (chosen ? 22 : 0), z: chosen ? 6 : sounding ? 5 : 4 - Math.min(1, i / 60),
+      content: (
+        <button type="button" className={cx('cover-pin', chosen && 'is-front', sounding && 'is-playing')} aria-label={said}
+          onClick={() => (next === face && chosen ? playFrom(face, order, title) : useUi.getState().setCard(next.id))}>
+          <span className="cover-face" style={{ width: size, height: size }}><Cover track={face} /></span>
+          {stop.tracks.length > 1 && <span className="num cover-count" style={{ left: `calc(50% + ${size / 2 - 11}px)` }}>{stop.tracks.length}</span>}
+          {chosen && <span className="cover-name globe-name">{name}</span>}
+        </button>
+      ),
+    };
+  }), [stops, order, front, playing, radius, title]);
+}
+
+/** Las que nadie sabe de dónde son también tienen su sitio: junto al mapa, y se recorren igual. */
+export function Unplaced({ tracks, front }: { tracks: Track[]; front: string | null }) {
+  if (!tracks.length) return null;
+  const at = tracks.findIndex((t) => t.id === front);
+  const next = tracks[(at + 1) % tracks.length];
+  return (
+    <button type="button" className={cx('unplaced', at >= 0 && 'is-front')} aria-label={`Sin lugar: ${plural(tracks.length, 'canción', 'canciones')}. Ver ${splitTitle(next.title)[0]}, de ${next.artist}`} onClick={() => useUi.getState().setCard(next.id)}>
+      <span className="unplaced-covers" aria-hidden>{[...tracks.slice(Math.max(0, at)), ...tracks.slice(0, Math.max(0, at))].slice(0, 3).map((t) => <i key={t.id}><Cover track={t} /></i>)}</span>
+      <span>Sin lugar</span><span className="num text-ink-3">{at >= 0 ? `${at + 1} de ${tracks.length}` : tracks.length}</span>
+    </button>
+  );
+}

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { Track } from '@shared/types';
+import { sift } from '@/lib/sift';
 import { byTrust, type Asked } from '@/lib/trust';
 import { useExplore } from '@/stores/explore';
 import { useLibrary } from '@/stores/library';
@@ -16,6 +17,23 @@ export function useAsked(): Asked {
   );
 }
 
+/** Las canciones que ya sonaron. */
+export function useHeard(): Set<string> {
+  const history = useLibrary((s) => s.history);
+  return useMemo(() => new Set(history.map((h) => h.track.id)), [history]);
+}
+
+/** Lo encontrado, sin lo que se dejó de lado al filtrar. Si ya no queda ninguna, todas. */
+export function useSifted(tracks: Track[]): Track[] {
+  const by = useUi((s) => s.sift);
+  const heard = useHeard();
+  const asked = useAsked();
+  return useMemo(() => {
+    const kept = sift(tracks, by, { asked, heard });
+    return kept.length ? kept : tracks;
+  }, [tracks, by, heard, asked]);
+}
+
 /** Las canciones en el orden en que se ven y suenan: primero lo comprobado. */
 export function useOrder(): Track[] {
   const results = useExplore((s) => s.results);
@@ -23,8 +41,9 @@ export function useOrder(): Track[] {
   const cache = useLibrary((s) => s.artistCountry);
   const cityOf = useCityOf(results);
   const asked = useAsked();
+  const kept = useSifted(results);
   return useMemo(() => {
-    const shown = tracksIn(results, only, cityOf, cache);
+    const shown = tracksIn(kept, only, cityOf, cache);
     return byTrust(shown, asked).flatMap((g) => g.items.map((i) => shown[i]));
-  }, [results, only, cityOf, cache, asked]);
+  }, [kept, only, cityOf, cache, asked]);
 }

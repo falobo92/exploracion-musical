@@ -53,6 +53,7 @@ const ORIGIN: Partial<Record<NonNullable<Track['origin']>, string>> = {
 
 function statusOf(e: Evidence | undefined, match: Track['match']): { icon: ReactNode; text: string } {
   if (e?.status === 'verified') return { icon: <Check size={16} className="text-ok" aria-hidden />, text: e.auto ? 'Comprobada en catálogos' : 'Comprobada con una fuente' };
+  if (match?.near) return { icon: <CircleDashed size={16} className={match.tier === 'strong' ? 'text-ok' : 'text-ink-3'} aria-hidden />, text: `Con toques de ${match.near}${match.tier === 'strong' ? ': varias señales coinciden' : ''}` };
   if (match?.tier === 'strong') return { icon: <CircleDashed size={16} className="text-ok" aria-hidden />, text: 'Muy afín: varias señales coinciden' };
   if (match) return { icon: <CircleDashed size={16} className="text-ink-3" aria-hidden />, text: 'Para explorar: una sola señal' };
   if (e?.status === 'partial') return { icon: <CircleDashed size={16} className="text-warn" aria-hidden />, text: 'Comprobada solo en parte' };

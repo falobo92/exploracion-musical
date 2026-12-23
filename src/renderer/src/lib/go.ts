@@ -30,6 +30,14 @@ export function exploreRegion(region: Region, scene = 'música'): Promise<void> 
   return store.run({ text: `${scene.toLowerCase()} ${region.of}`, countryCode: '', scene: '', decade: '', popularity: store.popularityPinned ? store.criteria.popularity : 'any' });
 }
 
+/** Toca una canción de la lista y siguen las demás; si es la que suena, pausa o sigue. */
+export function playFrom(track: Track, order: Track[], title: string) {
+  const player = usePlayer.getState();
+  if (player.current()?.id === track.id) player.toggle();
+  else player.playList(order, order.findIndex((t) => t.id === track.id), title);
+  useUi.getState().setCard(track.id);
+}
+
 /** Con estas ya se puede empezar a escuchar, aunque sigan llegando. */
 const ENOUGH = 4;
 

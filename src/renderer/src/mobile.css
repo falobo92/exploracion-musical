@@ -162,7 +162,8 @@ html[data-keyboard] .phone-dock { display: none; }
   position: absolute;
   z-index: -1;
   inset: 0 0 -34px;
-  background: linear-gradient(color-mix(in srgb, var(--paper) 88%, transparent), transparent);
+  /* Empieza en negro pleno: el mundo sale de la barra de estado sin un corte. */
+  background: linear-gradient(var(--paper), color-mix(in srgb, var(--paper) 82%, transparent) 45%, transparent);
 }
 .orbit { position: absolute; inset: 0; pointer-events: none; }
 .orbit-panel { position: absolute; bottom: 0; inset-inline: 0; padding: 0 18px 6px; pointer-events: auto; }
@@ -256,6 +257,49 @@ html[data-keyboard] .phone-dock { display: none; }
 .card-buttons { display: flex; }
 .card-buttons button { width: 44px; height: 44px; }
 
+/* Cada hallazgo, en su sitio y con su carátula. */
+.cover-pin { position: relative; display: block; width: 100%; height: 100%; }
+.cover-face {
+  display: block;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  background: var(--sunken);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.45);
+}
+.cover-face img { -webkit-user-drag: none; pointer-events: none; }
+.is-front .cover-face { border: 3px solid var(--color-place); }
+.is-playing .cover-face { border-color: var(--accent); }
+.cover-count { position: absolute; top: -3px; min-width: 20px; height: 20px; padding-inline: 5px; border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
+.cover-name { display: block; margin-top: 3px; font-size: 13px; font-weight: 600; line-height: 19px; text-align: center; white-space: nowrap; color: var(--ink); }
+.cover-name.globe-name::after { display: none; }
+.unplaced {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 14px;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  font-size: 14px;
+  color: var(--ink);
+}
+.unplaced.is-front { border-color: var(--color-place); }
+.unplaced-covers { display: flex; }
+.unplaced-covers i { width: 32px; height: 32px; overflow: hidden; border: 2px solid var(--surface); border-radius: 50%; background: var(--sunken); }
+.unplaced-covers i + i { margin-left: -16px; }
+
+/* Hojas de filtros: antes de buscar y sobre lo encontrado. */
+.phone-sheet fieldset { min-width: 0; }
+.phone-sheet fieldset button { min-height: 44px; }
+.phone-sheet-end { position: sticky; bottom: 0; display: flex; align-items: center; gap: 18px; margin-top: 18px; padding-top: 12px; background: var(--surface); }
+.phone-sheet-end > button:first-child:not(:last-child) { min-height: 48px; flex: none; font-size: 15px; color: var(--ink-2); }
+
 /* La única barra */
 .phone-dock { position: relative; z-index: 30; padding: 6px 12px calc(var(--safe-bottom) * 0.6 + 8px); background: var(--paper); }
 /* Lo que se desplaza se desvanece antes de llegar a la barra. */
@@ -294,7 +338,6 @@ html[data-keyboard] .phone-dock { display: none; }
 html[data-keyboard] .search-column { padding-bottom: 8px; }
 .search-column .search-panel { order: -1; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-inline: 4px; }
 .search-column .search-panel::-webkit-scrollbar { display: none; }
-.filter-row { display: flex; min-height: 46px; max-width: 100%; align-self: flex-start; align-items: center; gap: 10px; padding-inline: 10px; font-size: 15px; color: var(--ink-2); }
 .search-start { padding: 6px 6px 20px; }
 .search-start [aria-haspopup] { min-height: 44px; }
 .search-start h2 { padding: 18px 0 4px; font-size: 15px; font-weight: 500; color: var(--ink-3); }
@@ -365,11 +408,6 @@ html[data-keyboard] .search-column { padding-bottom: 8px; }
 [data-split] .phone-now[data-video] .now-top { grid-column: 1 / -1; }
 [data-split] .now-video { overflow: auto; }
 
-html[data-phone] .search-filters fieldset { min-width: 0; margin-top: 14px; }
-html[data-phone] .search-filters fieldset:first-of-type { margin-top: 6px; }
-html[data-phone] .search-filters fieldset button { min-height: 40px; }
-html[data-phone] .search-filters > :last-child button { min-height: 44px; }
-html[data-phone] .search-filters > :last-child { padding-block: 10px; }
 [data-mobile] #play-queue .crate-text > button { min-width: 44px; min-height: 44px; }
 @container list (width < 640px) {
   [data-mobile] .track-row { grid-template-columns: 56px minmax(0, 1fr) 88px; gap: 8px; }

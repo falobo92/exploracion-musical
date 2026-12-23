@@ -5,14 +5,15 @@ import { shuffle } from '@shared/text';
 import type { KnowledgeSummary } from '@shared/types';
 import { CONTINENTS, COUNTRIES, continentInfo, countryByCode, type ContinentCode } from '@/data/countries';
 import { REGION_SCENES, SCENES } from '@/data/scenes';
+import { askFirst, askForYou, askNew, askPhrase, askPlace, askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { SheetHead, SheetTitle } from '@/components/MobileSheet';
 import { plural } from '@/lib/format';
-import { exploreArea, exploreCountry, exploreRegion, listenTo, openPlaceId } from '@/lib/go';
+import { listenTo, openPlaceId } from '@/lib/go';
 import { hoverIntent } from '@/lib/intent';
 import { useEnter } from '@/lib/motion';
-import { continentFilter } from '@/lib/placeFilter';
+import { continentFilter, describeFilter, patchFrom, type PlaceFilter } from '@/lib/placeFilter';
 import { bridge } from '@/platform/bridge';
 import { usePassport } from '@/hooks/useAtlas';
 import { useExplore } from '@/stores/explore';
@@ -20,7 +21,7 @@ import { useFinds } from '@/stores/finds';
 import { useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
-import { EXAMPLES, SearchBox, submitExplore } from '@/components/Search';
+import { EXAMPLES, SearchBox } from '@/components/Search';
 import { PlacePicker } from '@/components/PlacePicker';
 import { AiLine } from '@/components/atlas/AiLine';
 import { CityPage } from './CityPage';
@@ -138,11 +139,13 @@ export function PlacesMenu({ onLeave }: { /** Antes de irse al lugar elegido. */
       <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} align="end" action="Ver canciones" onDone={(filter) => {
         if (!filter) return;
         onLeave?.();
-        void exploreArea(filter);
+        seeArea(filter);
       }} />
     </>
   );
 }
+
+const seeArea = (filter: PlaceFilter) => askPlace(`Música de ${describeFilter(filter)}`, patchFrom(filter));
 
 /** Lo que la app encontró por su cuenta, con el porqué de cada canción. Se busca con la portada ya quieta. */
 export function Finds() {
@@ -192,9 +195,9 @@ function World() {
   const [turn, setTurn] = useState(() => Math.floor(Math.random() * EXAMPLES.length));
   const ideas = Array.from({ length: 4 }, (_, i) => EXAMPLES[(turn + i) % EXAMPLES.length]);
   const starts = [
-    { mix: 'random', title: 'Al azar', detail: 'Una escena sorpresa', go: () => useExplore.getState().surprise(), hover: {} },
-    { mix: 'world', title: 'Un país nuevo', detail: 'Un lugar por descubrir', go: () => useExplore.getState().discoverNew(), hover: hoverIntent(() => useExplore.getState().prepareNew(), 200) },
-    { mix: 'personal', title: 'Para mí', detail: known ? 'Según tus gustos' : 'Según tus favoritas', go: () => useExplore.getState().forYou(), hover: {} },
+    { mix: 'random', title: 'Al azar', detail: 'Una escena sorpresa', go: askSurprise, hover: {} },
+    { mix: 'world', title: 'Un país nuevo', detail: 'Un lugar por descubrir', go: () => askNew(), hover: hoverIntent(() => useExplore.getState().prepareNew(), 200) },
+    { mix: 'personal', title: 'Para mí', detail: known ? 'Según tus gustos' : 'Según tus favoritas', go: askForYou, hover: {} },
   ] as const;
   const mobile = useIsMobile();
   return (
@@ -231,7 +234,7 @@ function World() {
         <section className="discovery-section">
           <h2 className="mb-2">Recientes</h2>
           {recent.slice(0, 3).map((r) => (
-            <button key={r.text} type="button" className="group flex min-h-10 w-full items-center gap-3 text-left text-ink-2 hover:text-ink" onClick={() => void useExplore.getState().run(r.criteria)}>
+            <button key={r.text} type="button" className="group flex min-h-10 w-full items-center gap-3 text-left text-ink-2 hover:text-ink" onClick={() => askFirst(r.text, r.criteria, { text: r.text })}>
               <History size={16} aria-hidden className="shrink-0 text-ink-3" />
               <span className="min-w-0 flex-1 truncate">{r.text}</span>
               <ArrowUpRight size={16} aria-hidden className="shrink-0 text-ink-3 group-hover:text-accent-text" />
@@ -246,7 +249,7 @@ function World() {
         </div>
         <div className="flex flex-wrap gap-2" aria-live="polite">
           {ideas.map((idea) => (
-            <button key={idea} type="button" className="idea" onClick={() => submitExplore(idea)} {...hoverIntent(() => useExplore.getState().prefetch({ text: idea }))}>{idea}</button>
+            <button key={idea} type="button" className="idea" onClick={() => askPhrase(idea)} {...hoverIntent(() => useExplore.getState().prefetch({ text: idea }))}>{idea}</button>
           ))}
         </div>
       </section>
@@ -283,9 +286,9 @@ function Continent({ code }: { code: ContinentCode }) {
     <>
       <PlaceHead title={continentInfo(code)!.label} big="text-[clamp(35px,4vw,60px)]" disabled={running} onPlay={() => void listenTo(filter)}
         detail={<>{rows.length} lugares{heard ? `. Has escuchado música de ${heard}.` : '. Todavía no has escuchado ninguno.'}</>}>
-        <Button size="lg" disabled={running} onClick={() => void exploreArea(filter)}>Ver canciones</Button>
+        <Button size="lg" disabled={running} onClick={() => seeArea(filter)}>Ver canciones</Button>
         <button ref={anchor} type="button" aria-haspopup="dialog" aria-expanded={picking} disabled={running} className="flex min-h-11 items-center gap-1.5 px-2 text-[15px] font-medium text-ink-2 hover:text-accent-text disabled:opacity-50" onClick={() => setPicking(!picking)}>Elegir países <ChevronDown size={14} aria-hidden /></button>
-        <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} value={filter} action="Ver canciones" onDone={(next) => next && void exploreArea(next)} />
+        <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} value={filter} action="Ver canciones" onDone={(next) => next && seeArea(next)} />
       </PlaceHead>
       <div className="mt-8 max-md:mt-3">{rows.map((r) => <PlaceRow key={r.id} id={r.id} name={r.name} detail={r.styles.join(', ')} heard={passport.get(r.id)} />)}</div>
     </>
@@ -367,7 +370,7 @@ function PlacePage({ id }: { id: string }) {
         detail={region
           ? region.id === 'rapa-nui' ? 'Isla de Pascua. Pertenece a Chile y su música es polinesia.' : `${country.name}. Los artistas se comprueban por su ciudad, no solo por el país.`
           : heard ? `La has escuchado ${plural(heard, 'vez', 'veces')}.` : 'Todavía no has escuchado nada de aquí.'}>
-        <Button size="lg" disabled={running} onClick={() => void (region ? exploreRegion(region) : exploreCountry(code))}>Ver canciones</Button>
+        <Button size="lg" disabled={running} onClick={() => (region ? askPlace(name, { text: `música ${region.of}`, countryCode: '' }) : askPlace(name, { countryCode: code }))}>Ver canciones</Button>
         {!region && <IconButton size="lg" label={`Otro lugar de ${continentInfo(country.continent)!.label}`} onClick={another} className="border border-line-2"><Dices size={18} /></IconButton>}
       </PlaceHead>
       {styles.length > 0 && (

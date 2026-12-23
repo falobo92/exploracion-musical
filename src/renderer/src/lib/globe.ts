@@ -86,23 +86,44 @@ export const radiusForDisc = (disc: number, focal: number) => (disc * (disc + Ma
 /** El horizonte se mantiene casi de frente, incluso a la escala de una ciudad. */
 export const tiltFor = (radius: number, world: number) => 9 * RAD * smooth(Math.log(radius / world / 1.18) / Math.log(3));
 
-/** Cambia el tamaño dejando quieto lo que hay bajo el puntero. */
-export function zoomAt(camera: Camera, radius: number, x: number, y: number, tilt = camera.tilt): Camera {
+/** Cambia el tamaño dejando quieto lo que hay bajo el puntero (o llevándolo a `to`, si los dedos también se corrieron). */
+export function zoomAt(camera: Camera, radius: number, x: number, y: number, tilt = camera.tilt, to = { x, y }): Camera {
   const held = unproject(camera, x, y);
-  let next = { ...camera, radius, tilt };
-  if (!held) return next;
+  const plain = { ...camera, radius, tilt };
+  if (!held) return plain;
+  let next = plain;
   for (let i = 0; i < 6; i++) {
-    const now = unproject(next, x, y);
-    if (!now) break;
+    const now = unproject(next, to.x, to.y);
+    // Cerca del borde o de los polos la cuenta no converge: mejor no corregir que dar un salto.
+    if (!now) return plain;
     next = { ...next, lat: clampLat(next.lat + held.lat - now.lat), lng: wrap(next.lng + turn(held.lng, now.lng)) };
   }
-  return next;
+  const moved = Math.hypot(next.lat - camera.lat, turn(next.lng, camera.lng) * Math.cos(camera.lat * RAD));
+  const fair = 8 + (Math.hypot(to.x - x, to.y - y) + Math.hypot(x - camera.x, y - camera.y) * Math.abs(radius / camera.radius - 1)) * 3 / (Math.min(radius, camera.radius) * RAD);
+  return moved > fair ? plain : next;
 }
 
+/** Cuánta longitud gira por píxel según la latitud que se tomó: fijo durante todo el gesto, no se acelera al acercarse a un polo. */
+export const gripOf = (lat: number) => Math.max(0.45, Math.cos(lat * RAD));
+
 /** Gira arrastrando: el globo sigue al dedo. */
-export function drag(camera: Camera, dx: number, dy: number): Camera {
+export function drag(camera: Camera, dx: number, dy: number, grip = gripOf(camera.lat)): Camera {
   const degrees = 1 / (camera.radius * RAD);
-  return { ...camera, lat: clampLat(camera.lat + (dy * degrees) / Math.cos(camera.tilt)), lng: wrap(camera.lng - (dx * degrees) / Math.max(0.35, Math.cos(camera.lat * RAD))) };
+  return { ...camera, lat: clampLat(camera.lat + (dy * degrees) / Math.cos(camera.tilt)), lng: wrap(camera.lng - (dx * degrees) / grip) };
+}
+
+/** La velocidad con que se soltó, en px/ms: se mide en los últimos toques. iOS entrega varios en el mismo instante y entre dos sueltos salía cualquier cosa. */
+export function fling(points: Array<{ x: number; y: number; at: number }>, released: number): { dx: number; dy: number } | null {
+  const last = points.at(-1);
+  if (!last || released - last.at > 60) return null;
+  const first = points.find((p) => last.at - p.at <= 90)!;
+  const time = last.at - first.at;
+  if (time < 12) return null;
+  const [dx, dy] = [(last.x - first.x) / time, (last.y - first.y) / time];
+  const speed = Math.hypot(dx, dy);
+  if (speed < 0.08) return null;
+  const most = Math.min(1, 1.7 / speed);
+  return { dx: dx * most, dy: dy * most };
 }
 
 /** Radio con el que un encuadre llena un hueco de ese tamaño. */

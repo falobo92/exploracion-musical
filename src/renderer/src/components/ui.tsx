@@ -601,7 +601,7 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
         role="dialog"
         aria-modal
         aria-label={title}
-        className="w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:max-h-[calc(95dvh-var(--safe-top))] sm:rounded-2xl sm:p-7 max-sm:flex max-sm:max-h-[min(95dvh,calc(var(--app-height,100dvh)-var(--safe-top,0px)))] max-sm:min-h-0 max-sm:flex-col max-sm:overflow-hidden max-sm:pt-3 max-sm:pb-[max(16px,var(--safe-bottom,0px))]"
+        className="outline-none w-full animate-rise overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 shadow-card sm:max-h-[calc(95dvh-var(--safe-top))] sm:rounded-2xl sm:p-7 max-sm:flex max-sm:max-h-[min(95dvh,calc(var(--app-height,100dvh)-var(--safe-top,0px)))] max-sm:min-h-0 max-sm:flex-col max-sm:overflow-hidden max-sm:pt-3 max-sm:pb-[max(16px,var(--safe-bottom,0px))]"
         style={{ maxWidth: width }}
       >
         <div className="mb-4 max-sm:mb-2 max-sm:flex max-sm:shrink-0 max-sm:items-center max-sm:justify-between max-sm:gap-2">

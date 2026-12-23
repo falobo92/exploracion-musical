@@ -11,7 +11,7 @@ import { countryByCode } from '@/data/countries';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { activeAi, AiRunError, authorLine, runAi } from './ai';
-import { artistKeyOf, describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
+import { applyPopularity, artistKeyOf, describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 import { searchedArtist } from './relevance';
 import { sceneIntent } from './sceneIntent';
@@ -21,6 +21,7 @@ import { premiseOf, type Premise } from './premise';
 import { isNamed, plausible, proven, withEvidence, type Asked } from './trust';
 import { avoids, isExcluded, isHateMusic, mentionsAny } from './quality';
 import { describeCodes, describeFilter, filterChip, ofPlace, placeScope } from './placeFilter';
+import { findTouches, isBroad, isPlainly, styleOf, touchIn } from './touches';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
 /** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
@@ -418,10 +419,25 @@ const likenessPremise = (interp: Interpretation): Premise => ({
 export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ tracks: Track[]; note: ExploreNote }> {
   const typed = criteria.text;
   let interp = typed.trim() ? interpret(typed) : null;
+  const special = Boolean(hooks.surprise || hooks.known);
+  // «Rock con toques de cueca»: el estilo es la cueca, y el lugar y lo demás, los de quien la toma.
+  let said = special || interp?.likeTo ? null : touchIn(typed);
+  const taken = said && interpret(said.of);
+  if (said && !taken?.genres?.length && !/^(?:m[uú]sica|ritmos?|cantos?|danzas?)\s/i.test(said.of)) {
+    // «Inspirado en Víctor Jara» habla de una persona: es lo mismo que pedir algo parecido.
+    const alike = said.host ? null : interpret(`música parecida a ${said.of}`);
+    if (alike?.likeTo) interp = alike;
+    said = null;
+  }
+  const touch = said && taken ? { host: styleOf(interpret(said.host || ' ')), of: styleOf(taken) || (normalize(said.of).split(' ').length <= 4 ? said.of.toLowerCase() : '') } : null;
+  if (touch?.of && interp && taken) {
+    const who = said?.host ? interpret(said.host) : null;
+    interp = { ...interp, area: interp.area ?? taken.area, places: who?.places ?? [], countries: who?.countries ?? [], genres: taken.genres, rest: [], free: false, styleFrom: undefined, summary: `Inspirada en ${touch.of} o con toques suyos` };
+  }
+  const touching = touch?.of ? touch : null;
   // Un nombre escrito no hereda el país ni la década que quedaron marcados en el mapa (ni para la IA).
   criteria = scopeCriteria(criteria, interp);
-  const special = Boolean(hooks.surprise || hooks.known);
-  const premise = special ? null : interp?.likeTo ? likenessPremise(interp) : premiseOf(criteria, interp);
+  const premise = special || touching ? null : interp?.likeTo ? likenessPremise(interp) : premiseOf(criteria, interp);
   let strictName: ExploreNote['strictName'];
   let alternatives: ExploreNote['alternatives'];
   if (premise && interp) {
@@ -453,7 +469,12 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   const scope = placeScope(criteria, interp);
   const place = !scope.several && scope.strict.length === 1 ? countryByCode(scope.strict[0]) : undefined;
   const surprise = Boolean(hooks.surprise) && !criteria.text.trim() && !criteria.scene;
-  const scenePlan = sceneIntent(criteria, interp);
+  const scenePlan = touching ? null : sceneIntent(criteria, interp);
+  /** El estilo cuyos ecos también sirven. Una época de formación o «emergentes» son datos: ahí no se estira nada. */
+  const style = touching?.of ?? (scenePlan?.genres.length && !strictName && !scenePlan.emerging && !scenePlan.bands && !scenePlan.formation && !scenePlan.formed ? styleOf(interp) || scenePlan.genres[0] : '');
+  const echoes = Boolean(style) && (Boolean(touching) || scope.origin.length > 0 || !isBroad(style));
+  /** Lo que tu IA propuso como cercano y no como el estilo mismo. */
+  const touched: AiPick[] = [];
   let note = baseNote(criteria, interp);
   if (surprise) note = { ...note, title: 'Sorpresa', surprise: true };
   const subjective = strictName ? [] : subjectiveOf(interp);
@@ -507,6 +528,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
         manyPlaces: scope.several || undefined,
         notFrom: scope.filter?.mode === 'except' ? describeCodes(scope.filter.codes) : undefined,
         styleFrom: scope.asked.length ? describeCodes(scope.asked) : undefined,
+        touches: echoes ? style : undefined,
+        touchOnly: Boolean(touching) || undefined,
         scene: criteria.scene || undefined,
         decade: criteria.decade || interp?.decade || undefined,
         popularity: criteria.popularity,
@@ -551,7 +574,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
             const id = normalize(`${pick.artist}::${pick.title}`);
             if (seen.has(id) || seen.size >= 50) return;
             seen.add(id);
-            onPick(pick);
+            if (pick.touch && echoes && !touching) touched.push(pick);
+            else onPick(pick);
           },
           // La descripción va primero: se muestra en cuanto está completa, sin esperar las canciones.
           (_, story) => {
@@ -763,6 +787,28 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     }
   }
 
+  /** Lo inspirado en el estilo, para lo que falte. `have`: lo que ya está en la lista. */
+  const nearby = async (have: Track[], picks?: (onPick: (pick: AiPick) => void) => Promise<void>) => {
+    const songs = new Set(have.map((t) => `${leadOf(t)}|${songKey(t.title)}`));
+    const fresh = (list: Track[]) => list.filter((t) => !songs.has(`${leadOf(t)}|${songKey(t.title)}`));
+    hooks.onProgress?.(`Buscando también lo inspirado en ${style}…`);
+    const found = await findTouches({
+      bridge, style, host: touching?.host || undefined, interp: interp ?? interpret(style)!,
+      artistsFrom: scope.strict.length ? scope.strict : undefined, abroad: scope.origin.length > 0,
+      years: scenePlan?.released ?? interp?.intent?.released ?? (interp?.decade || criteria.decade ? { from: Number(interp?.decade || criteria.decade), to: Number(interp?.decade || criteria.decade) + 9 } : undefined),
+      count: criteria.count, popularity: criteria.popularity, picks, variant: hooks.variant, signal: hooks.signal,
+      exclude: (t) => isExcluded(t.artist, [...(interp?.excludeArtists ?? []), ...(hooks.avoidArtists ?? [])]) || avoids(t, interp?.avoid ?? []),
+      onProgress: hooks.onProgress,
+      onUpdate: (list) => { if (!hooks.signal?.aborted) hooks.onPartial?.([...have, ...fresh(list)].slice(0, criteria.count)); },
+    });
+    return { ...found, tracks: fresh(found.tracks) };
+  };
+  let around: Awaited<ReturnType<typeof nearby>> | undefined;
+  if (touching) {
+    around = await nearby([], source ? (onPick) => source!.run({ onMeta: () => undefined, onPick }) : undefined);
+    if (!around.tracks.length && around.silent) throw new Error('YouTube Music no responde y no pude buscar canciones. Vuelve a intentarlo en un momento.');
+  }
+
   let tracks = sceneTracks;
   let method = sceneMethod;
   let selection: string | undefined;
@@ -770,7 +816,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   let droppedOtherCountry: number | undefined;
   let droppedExamples: string[] | undefined;
 
-  if (extra === undefined && sceneTracks.length < criteria.count && !hooks.signal?.aborted) await complete();
+  if (!touching && extra === undefined && sceneTracks.length < criteria.count && !hooks.signal?.aborted) await complete();
   if (extra) {
     tracks = together();
     method = [sceneMethod, describeMethod(criteria, extra.log)].filter(Boolean).join(' ');
@@ -825,14 +871,33 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   const { kept, short } = proven(tracks, wants());
   // Lo que cumple va primero. Si no alcanza, lo que solo espera un dato completa la lista, dicho así:
   // solo queda fuera lo que un dato contradice o lo que no tiene ninguno a favor.
-  const fill = strictName || note.abroad ? [] : short.filter((t) => plausible(t, wants()));
-  const listed = [...kept, ...fill].slice(0, criteria.count);
+  // Lejos de su cuna, casi nadie escribe que la suya es la variante de allá: basta con que conste quién es y qué hace.
+  const settled = (t: Track) => !scope.strict.length || Boolean(t.countryCode && !t.countryUnchecked && scope.strict.includes(t.countryCode));
+  const fill = strictName ? [] : short.filter((t) => plausible(t, wants()) && (!note.abroad || (settled(t) && (t.titleSays || t.genreSource))));
+  const own = (t: Track) => !touching && settled(t) && isPlainly(t, style);
+  // Se titula «Cueca…» y es de donde se pidió: que el catálogo no conteste no la hace otra cosa.
+  const have = new Set([...kept, ...fill].map((t) => t.id));
+  const titled = !echoes || touching ? [] : applyPopularity((extra?.leftOut ?? []).filter((r) => r.why === 'unsure' && own(r.track) && !have.has(r.track.id)).map((r): Track => ({ ...r.track, titleSays: r.track.titleSays ?? 'style' })), criteria.popularity, criteria.count).kept;
+  const sure = touching ? [] : [...kept, ...fill, ...titled];
+  if (!touching && echoes && sure.length < criteria.count && !hooks.signal?.aborted) {
+    // Si este camino falla, lo ya encontrado se queda.
+    around = await nearby(sure, touched.length ? async (onPick) => touched.forEach(onPick) : undefined).catch((error: unknown) => {
+      if (hooks.signal?.aborted) throw error;
+      console.warn('[explorar] No pude buscar lo cercano al estilo', error);
+      return undefined;
+    });
+  }
+  const named = (around?.tracks ?? []).filter(own).map((t): Track => ({ ...t, match: undefined, evidence: undefined, titleSays: 'style' }));
+  const echo = (around?.tracks ?? []).filter((t) => !own(t));
+  const listed = [...sure, ...named, ...echo].slice(0, criteria.count);
+  if (around?.method && echo.length) patch({ method: [note.method, `Completé con lo inspirado en ${style}. ${around.method}`].filter(Boolean).join(' ') });
   patch({
     leftOut: mergeLeftOut(
       listed, [],
       short.map((track): LeftOut => ({ track, why: strictName && !isNamed(track, strictName) ? 'other' : 'unsure' })),
       kept.slice(criteria.count).map((track): LeftOut => ({ track, why: 'spare' })),
-      sceneLeftOut, extra?.leftOut,
+      [...named, ...echo].map((track): LeftOut => ({ track, why: 'spare' })),
+      sceneLeftOut, extra?.leftOut, around?.leftOut,
     ),
   });
   return { tracks: withEvidence(listed, wants(), typed.trim() || note.title), note };

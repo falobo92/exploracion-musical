@@ -1,4 +1,5 @@
 import { Moon, Search, Shuffle } from 'lucide-react';
+import { askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { pauseHere, useKeepListening, useSilencedNotice } from '@/lib/keepListening';
 import { openSearch } from '@/lib/openSearch';
@@ -7,7 +8,6 @@ import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { PlayButton, usePhase } from '../PlayerBar';
-import { FilterButton } from '../Search';
 import { Artwork, IconButton, SleevePrint } from '../ui';
 
 function Playing() {
@@ -49,8 +49,7 @@ export function PhoneDock() {
       {playing ? <Playing /> : (
         <div className="phone-pill" role="group" aria-label="Buscar música">
           <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 pl-3 text-left text-[16px] text-ink-2" onClick={() => openSearch()}><Search size={19} aria-hidden className="shrink-0" /><span className="truncate">Sonido, país o época</span></button>
-          <IconButton label="Al azar" disabled={busy} onClick={() => void useExplore.getState().surprise()}><Shuffle size={19} /></IconButton>
-          <FilterButton hero={false} text="" />
+          <IconButton label="Al azar" disabled={busy} onClick={() => askSurprise()}><Shuffle size={19} /></IconButton>
         </div>
       )}
     </div>

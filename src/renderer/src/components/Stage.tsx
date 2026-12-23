@@ -13,7 +13,9 @@ import { describeListening, heatLevel } from '@/lib/listening';
 import { CONTINENT_VIEWS, placeById, shapeOf, viewOf, type View } from '@/lib/worldGeometry';
 import { useListening, usePassport, useResultMarkers } from '@/hooks/useAtlas';
 import { useCities, useCityOf, useSoundingPlace, type CityOf } from '@/hooks/useSpots';
-import { useOrder } from '@/hooks/useShown';
+import { useOrder, useSifted } from '@/hooks/useShown';
+import type { Stop } from '@/lib/covers';
+import { fit, useCoverPins, useStops } from './phone/covers';
 import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
@@ -36,6 +38,11 @@ interface Focus {
   /** Ciudad elegida. */
   city?: City;
 }
+
+/** Cuánto se acerca el mundo a cada tarjeta. */
+const NEAR = 0.7;
+const NONE: Stop[] = [];
+const NO_SPOTS: Spot[] = [];
 
 const WORLD: Focus = { key: 'world', view: null, place: null };
 
@@ -83,20 +90,20 @@ function useFocus(markers: Array<{ code: string; count: number }>, citiesReady: 
 
 /** El nombre del lugar pedido, en su sitio; con varios países, el de cada uno con cuántas canciones trae. */
 /** Un país de los resultados: se tocan para ver solo lo suyo. */
-function usePins(focus: Focus, markers: Array<{ code: string; count: number }>, phone: boolean, on: boolean, pick: (code: string) => void, /** Con tarjetas: sin contar de a una. */ brief: boolean): Pin[] {
+function usePins(focus: Focus, markers: Array<{ code: string; count: number }>, phone: boolean, on: boolean, pick: (code: string) => void): Pin[] {
   const results = useExplore((s) => s.results);
   const cache = useLibrary((s) => s.artistCountry);
   return useMemo(() => {
     if (!on || !results.length || focus.city) return [];
     const pin = (id: string, name: string, size: number, count: number, reach: number | undefined, label: string, onClick: () => void): Pin => {
       const said = plural(count, 'canción', 'canciones');
-      const [width, height] = [Math.ceil(Math.max(widthOf(name, `600 ${size}px ${FONT}`), brief && count < 2 ? 0 : widthOf(said, `500 13px ${FONT}`))) + 12, Math.round(size * 1.15) + (brief && count < 2 ? 0 : 20)];
+      const [width, height] = [Math.ceil(Math.max(widthOf(name, `600 ${size}px ${FONT}`), widthOf(said, `500 13px ${FONT}`))) + 12, Math.round(size * 1.15) + 20];
       return {
         key: id, place: id, dx: -width / 2, dy: -height / 2, width, height, reach,
         content: (
           <button type="button" onClick={onClick} aria-label={label} className="globe-name block w-full text-center whitespace-nowrap">
             <span className="block leading-[1.15] font-semibold tracking-[-0.01em]" style={{ fontSize: size }}>{name}</span>
-            {(count > 1 || !brief) && <span className="num block text-[13px] leading-5 font-medium">{said}</span>}
+            <span className="num block text-[13px] leading-5 font-medium">{said}</span>
           </button>
         ),
       };
@@ -114,7 +121,7 @@ function usePins(focus: Focus, markers: Array<{ code: string; count: number }>, 
       placed.push(spot.at);
       return [pin(code, spot.name, phone ? 14 : 16, count, undefined, `Ver ${count === 1 ? 'la canción' : `las ${count} canciones`} de ${spot.name}`, () => pick(code))];
     });
-  }, [on, results, cache, focus.place, focus.city, markers, phone, pick, brief]);
+  }, [on, results, cache, focus.place, focus.city, markers, phone, pick]);
 }
 
 /** Las canciones de una ciudad van delante y el resto las sigue. Si ya suena una de ella, pasa a la siguiente. */
@@ -163,10 +170,11 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact
     if (!place) return undefined;
     const title = splitTitle(track.title)[0];
     const name = city ? `${cityName(city.name)}, ${country}` : `${place.name}${sure ? '' : '?'}`;
-    const nameWidth = widthOf(name, `600 14px ${FONT}`);
-    // En el teléfono, el título ya está en el minirreproductor.
-    const width = compact ? Math.min(200, Math.ceil(nameWidth) + 58)
-      : Math.min(250, Math.ceil(Math.max(nameWidth, widthOf(title, `480 13px ${FONT}`))) + 54);
+    // En el teléfono, el título ya está en el minirreproductor: basta la ciudad, recortada aquí y no en CSS.
+    const font = `600 14px ${FONT}`;
+    const short = compact ? fit(city ? cityName(city.name)! : name, 130, font) : name;
+    const nameWidth = widthOf(short, font);
+    const width = compact ? Math.ceil(nameWidth) + 58 : Math.min(250, Math.ceil(Math.max(nameWidth, widthOf(title, `480 13px ${FONT}`))) + 54);
     const said = city ? `Artista de ${name}` : sure ? `Artista de ${name}; su ciudad no consta` : `${place.name}, sin confirmar`;
     return {
       place: id, at: city?.at ?? place.at, exact: Boolean(city), key: track.id, active, width, height: compact ? 34 : 48,
@@ -174,9 +182,8 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact
         <button type="button" className="sound-tag" title={said} aria-label={`Suena ${title}, de ${track.artist}. Abrir ${city ? cityName(city.name) : place.name}`}
           onClick={() => (city ? useUi.getState().openCity(city.code, city.name) : openPlaceId(id))}>
           <AudioLines size={17} aria-hidden className="shrink-0 text-accent-text" />
-          {/* Sin recorte salvo que no quepa: en el iPhone, el nombre recortado llegó a salir en blanco. */}
-          <span className={cx('leading-[1.3]', compact && width < 200 ? 'shrink-0' : 'min-w-0')}>
-            <span className={cx('block text-[14px] font-semibold', !(compact && width < 200) && 'truncate')}>{name}</span>
+          <span className={cx('leading-[1.3]', compact ? 'shrink-0' : 'min-w-0')}>
+            <span className={cx('block text-[14px] font-semibold', !compact && 'truncate')}>{short}</span>
             {!compact && <span className="block truncate text-[13px] text-ink-2">{title}</span>}
           </span>
         </button>
@@ -192,7 +199,7 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const panel = useUi((s) => s.panel);
   const hover = useUi((s) => s.hoverPlace);
   const hasPlayer = usePlayer((s) => s.queue.length > 0);
-  const results = useExplore((s) => s.results);
+  const results = useSifted(useExplore((s) => s.results));
   const asked = regionById(useExplore((s) => s.note?.strictRegion));
   const markers = useResultMarkers(results, asked?.id);
   const passport = usePassport();
@@ -232,17 +239,18 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     : { left: columnWidth(width) + 28, right: panel && width >= 1100 ? 412 : 0, top: 70, bottom: hasPlayer ? 112 : 60 }),
   [mobile, top, sheetRoom, width, panel, hasPlayer]);
   const cache = useLibrary((s) => s.artistCountry);
-  // Con tarjetas, tocar un país pasa a su próxima canción; con la lista, deja solo las suyas.
-  const pick = useCallback((code: string) => {
-    const ui = useUi.getState();
-    if (!cards) return ui.setResultPlace(code);
-    const from = order.findIndex((t) => t.id === ui.card);
-    const next = [...order.slice(from + 1), ...order.slice(0, from + 1)].find((t) => countryOfTrack(t, cache) === code);
-    if (next) ui.setCard(next.id);
-  }, [cards, order, cache]);
-  const placed = usePins(focus, markers, mobile, showing, pick, cards);
-  // En las tarjetas, lo que suena ya lleva su etiqueta: sin el nombre dos veces.
-  const pins = useMemo(() => (cards && sounding ? placed.filter((pin) => pin.place !== sounding.place) : placed), [cards, sounding, placed]);
+  const pick = useCallback((code: string) => useUi.getState().setResultPlace(code), []);
+  const names = usePins(focus, markers, mobile, showing && !cards, pick);
+  const [scale, setScale] = useState(200);
+  const card = useUi((s) => (cards ? s.card : null));
+  const playing = usePlayer((s) => s.queue[s.index]?.id);
+  const { stops } = useStops(order, cityOf, asked);
+  const title = useExplore((s) => s.note?.title ?? 'Exploración');
+  const covers = useCoverPins({ stops: cards ? stops : NONE, order, front: card, playing, radius: scale, title });
+  const pins = cards ? covers : names;
+  // Con las carátulas a la vista, lo que suena ya se ve en la suya.
+  const marked = cards;
+  const heardAt = useMemo(() => (sounding && marked ? { ...sounding, marked } : sounding), [sounding, marked]);
 
   const heat = useMemo(() => {
     const source = profile ? new Map([...stats].map(([code, row]) => [code, row.score])) : passport;
@@ -299,7 +307,6 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     if (at) globe.current?.visit(at);
   }, [dial, tuneTurn]);
   // La tarjeta del frente: si es la que suena, se acompaña al avión; si no, se va directo a su lugar.
-  const card = useUi((s) => (cards ? s.card : null));
   const cardTurn = useUi((s) => s.cardTurn);
   const cardPlace = useMemo(() => {
     const track = card ? results.find((t) => t.id === card) : undefined;
@@ -307,32 +314,29 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     const place = placeById(asked && asked.country === code ? asked.id : code);
     return track && place ? { at: cityOf(track)?.at ?? place.at } : undefined;
   }, [card, results, cache, cityOf, asked]);
-  // La vuelta de la lista: cada parada distinta, en el orden en que suena.
-  const tour = useMemo(() => {
-    if (!cards) return undefined;
-    const stops: Array<NonNullable<typeof cardPlace>['at']> = [];
-    for (const track of order) {
-      const at = cityOf(track)?.at ?? placeById(countryOfTrack(track, cache))?.at;
-      if (at && !stops.includes(at)) stops.push(at);
-    }
-    return stops.slice(0, 24);
-  }, [cards, order, cache, cityOf]);
+  /** La cámara sigue donde la dejó la tarjeta: si después consta la ciudad, se afina. Al girar el globo, manda la persona. */
+  const steady = useRef(false);
   const cardAt = useRef(cardPlace);
   cardAt.current = cardPlace;
   const cardKey = cardPlace?.at.join();
+  const seen = useRef(-1);
   useEffect(() => {
     if (!cards || !card) return;
+    const fresh = seen.current !== cardTurn;
+    seen.current = cardTurn;
+    if (!steady.current && (!fresh || useUi.getState().cardAuto)) return;
     if (usePlayer.getState().current()?.id === card && usePlayer.getState().wants) setFollowFrom(intent);
     else {
       setFollowFrom(null);
-      if (cardAt.current) globe.current?.visit(cardAt.current.at, 1.25);
+      if (cardAt.current) globe.current?.visit(cardAt.current.at, NEAR);
     }
+    steady.current = true;
     // El destino manda; la intención cambia sola con cada búsqueda.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cards, card, cardTurn, cardKey]);
 
   const where = useRef<HTMLSpanElement>(null);
-  const aim = (at: NonNullable<typeof tour>[number], led: boolean) => {
+  const aim = (at: View['center'], led: boolean) => {
     if (where.current) where.current.textContent = coordinates(at);
     const id = led ? null : tunedAt(at);
     if (id) useUi.getState().setTuned(id);
@@ -346,6 +350,8 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
 
   const toggleFollow = () => {
     setTouched(true);
+    steady.current = true;
+    if (cards && playing && order.some((t) => t.id === playing)) return useUi.getState().setCard(playing);
     setFollowFrom(following ? null : intent);
   };
   const describeSpot = (id: string) => {
@@ -388,7 +394,9 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         compact={mobile}
         vast={dial || cards}
         aimed={dial ? tuned ?? '' : null}
-        tour={tour}
+        bare={cards}
+        near={cards ? NEAR : undefined}
+        onScale={cards ? setScale : undefined}
         onAim={dial ? aim : undefined}
         focus={focus.view}
         focusKey={focus.key}
@@ -400,9 +408,9 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         found={found}
         named={named}
         hover={hover}
-        sounding={sounding}
+        sounding={heardAt}
         pins={pins}
-        spots={spots}
+        spots={cards ? NO_SPOTS : spots}
         hoverSpot={hoverSpot}
         plain={profile}
         flat={flat}
@@ -411,7 +419,7 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         describeSpot={describeSpot}
         onSpot={onSpot}
         onCity={(city) => useUi.getState().openCity(city.code, city.name)}
-        onMoved={() => { setTouched(true); setFollowFrom(null); }}
+        onMoved={() => { steady.current = false; setTouched(true); setFollowFrom(null); }}
         onPlace={onPlace}
         onStyle={(id, style) => (dial ? useUi.getState().tune(id, style) : void listenTo(id, style))}
         onSea={() => !profile && !showing && useUi.getState().mapUp()}
@@ -423,7 +431,8 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
       )}
       {/* La sombra sobre la que se lee la columna: de arriba abajo, sin cortes. */}
       {active && !mobile && <div aria-hidden className="veil pointer-events-none absolute inset-y-0 left-0 z-[1] w-[calc(var(--column)+110px)]" />}
-      {active && (sounding || (following && hasPlayer)) && (
+      {/* En el teléfono solo aparece para volver a lo que suena. */}
+      {active && (orbit ? sounding && !following : sounding || (following && hasPlayer)) && (
         <button
           type="button"
           aria-label="Seguir avión"

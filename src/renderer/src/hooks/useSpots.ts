@@ -5,6 +5,7 @@ import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { CITIES, cityKey, findCity, loadCities, type City } from '@/components/globe/cities';
 import { identityKey } from '@/lib/identity';
+import { UNPLACED } from '@/lib/sift';
 import { bridge } from '@/platform/bridge';
 import { artistKey, countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
@@ -105,13 +106,14 @@ export function placesOf(tracks: Track[], cityOf: CityOf, cache: Record<string, 
 }
 
 /** Las canciones de un lugar de los resultados. Sin lugar, o si ya no queda ninguna, todas. */
-export function tracksIn(tracks: Track[], place: string | null, cityOf: CityOf, cache: Record<string, string>): Track[] {
+export function tracksIn(tracks: Track[], place: string | null, cityOf: CityOf, cache: Record<string, string>, /** Sin «todas» de repuesto. */ exact = false): Track[] {
   if (!place) return tracks;
   const code = regionById(place)?.country ?? place;
   const own = tracks.filter((t) => {
+    if (place === UNPLACED) return !countryByCode(countryOfTrack(t, cache));
     if (!place.includes('|')) return countryOfTrack(t, cache) === code;
     const city = cityOf(t);
     return Boolean(city && cityKey(city) === place);
   });
-  return own.length ? own : tracks;
+  return own.length || exact ? own : tracks;
 }

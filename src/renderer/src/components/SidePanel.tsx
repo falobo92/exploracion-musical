@@ -3,6 +3,7 @@ import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffl
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
+import { askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { trackUrl } from '@/lib/export';
@@ -353,8 +354,7 @@ function NowPlaying({ video }: { video: boolean }) {
           <p className="text-[15px] text-ink-2">Cuando suene algo, aquí verás el disco, de dónde viene y qué sigue.</p>
           <Button className="mt-4" icon={<Dices size={16} />} onClick={() => {
             if (window.innerWidth < 1100) useUi.getState().setPanel(null);
-            useUi.getState().setView('explore');
-            void useExplore.getState().surprise();
+            askSurprise();
           }}>Al azar</Button>
         </div>
       )}

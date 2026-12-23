@@ -23,6 +23,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DialogHost, Toasts } from '@/components/Overlays';
 import { PhoneArea } from '@/components/MobileSheet';
 import { PhoneDock } from '@/components/phone/Dock';
+import { AskSheet } from '@/components/phone/AskSheet';
 import { PhoneNow } from '@/components/phone/Now';
 import { PhoneTop } from '@/components/phone/Top';
 import { SearchScreen } from '@/components/phone/SearchScreen';
@@ -164,6 +165,7 @@ export default function Shell() {
           <div className="shrink-0" inert={Boolean(panel) || searching}><PhoneDock /></div>
           {searching && <SearchScreen />}
           <PhoneNow />
+          <AskSheet />
         </>
       )}
       <Toasts mobile={mobile} />

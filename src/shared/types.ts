@@ -106,7 +106,7 @@ export interface Track {
   /** Por qué responde a la búsqueda, con sus fuentes. */
   evidence?: Evidence;
   /** Ninguna fuente lo demuestra entero, pero hay señales: por varios caminos a la vez o por uno solo, con sus motivos. */
-  match?: { tier: 'strong' | 'maybe'; why: string[] };
+  match?: { tier: 'strong' | 'maybe'; why: string[]; /** No es el estilo pedido, sino algo que lo toca: cuál. */ near?: string };
   /** La búsqueda la había dejado fuera y la persona la agregó: ninguna comprobación la vuelve a quitar. */
   kept?: boolean;
   /** Tempo aproximado (pulsaciones por minuto), estimado por IA o verificado. */
@@ -372,6 +372,8 @@ export interface AiPick {
   bpm?: number;
   /** Instrumentos destacados estimados por la IA. */
   instruments?: string[];
+  /** No es el estilo pedido: se inspira en él o lo roza. */
+  touch?: boolean;
 }
 
 /** Descripción estructurada de la escena o criterio elegido. */

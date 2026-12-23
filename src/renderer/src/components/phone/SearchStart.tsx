@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, Earth, Heart, Shuffle } from 'lucide-react';
 import { CONTINENTS, COUNTRIES } from '@/data/countries';
+import { askForYou, askNew, askSurprise } from '@/lib/askFirst';
 import { coverage } from '@/lib/listening';
 import { useListening } from '@/hooks/useAtlas';
 import { useExplore } from '@/stores/explore';
@@ -20,9 +21,9 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
     return total - heard;
   }, [stats]);
   const starts = [
-    { icon: Shuffle, title: 'Al azar', detail: 'Una escena sorpresa', go: () => useExplore.getState().surprise() },
-    { icon: Earth, title: 'Un país nuevo', detail: left ? `Quedan ${left} por escuchar` : 'Ya los escuchaste todos', go: () => useExplore.getState().discoverNew() },
-    { icon: Heart, title: 'Para mí', detail: known ? 'Desde tus favoritas y escuchas' : 'Guarda favoritas y aprenderá de ti', go: () => useExplore.getState().forYou() },
+    { icon: Shuffle, title: 'Al azar', detail: 'Una escena sorpresa', go: askSurprise },
+    { icon: Earth, title: 'Un país nuevo', detail: left ? `Quedan ${left} por escuchar` : 'Ya los escuchaste todos', go: () => askNew() },
+    { icon: Heart, title: 'Para mí', detail: known ? 'Desde tus favoritas y escuchas' : 'Guarda favoritas y aprenderá de ti', go: askForYou },
   ];
   const visit = (go: () => void) => () => {
     onLeave();
@@ -34,7 +35,7 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
       <h2>Déjate llevar</h2>
       <div className="rows">
         {starts.map(({ icon: Icon, title, detail, go }) => (
-          <button key={title} type="button" disabled={busy} className="!gap-4" onClick={visit(() => void go())}>
+          <button key={title} type="button" disabled={busy} className="!gap-4" onClick={go}>
             <Icon size={21} aria-hidden className="shrink-0 text-ink-2" />
             <span className="min-w-0 flex-1"><b>{title}</b><span className="num">{detail}</span></span>
             <ChevronRight size={17} aria-hidden className="shrink-0 text-ink-3" />

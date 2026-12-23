@@ -5,6 +5,7 @@ import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { countryByAi } from '@/lib/origins';
+import { askFirst } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
@@ -71,8 +72,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       label: `Más como ${artist}`,
       icon: <Search size={15} />,
       onSelect: () => {
-        ui.setView('explore');
-        void useExplore.getState().run({ text: `música parecida a ${artist}`, countryCode: '', scene: '' });
+        askFirst(`Música parecida a ${artist}`, { text: `música parecida a ${artist}`, countryCode: '', scene: '' }, { text: `música parecida a ${artist}` });
       },
     },
     {

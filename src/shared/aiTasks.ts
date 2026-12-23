@@ -74,6 +74,9 @@ export interface PicksInput {
   notFrom?: string;
   /** De dónde es el estilo, cuando se busca a quienes lo hacen en otra parte. */
   styleFrom?: string;
+  /** Se admite lo que se inspira en este estilo. Con `touchOnly`, es justo lo que se pide. */
+  touches?: string;
+  touchOnly?: boolean;
   scene?: string;
   /** De qué debe tratar, con otras formas de decirlo y las escenas donde es central. */
   theme?: { label: string; words: string[]; scenes: string[] };
@@ -184,6 +187,7 @@ interface PickNeeds {
   debut: boolean;
   tempo: boolean;
   instruments: boolean;
+  touch: boolean;
 }
 
 /** Los campos de una canción, en el orden en que se piden: el disco va antes que la seguridad, para que la apoye. */
@@ -199,6 +203,7 @@ const PICK_FIELDS: Array<{ key: string; schema: unknown; sample: string; help: s
   { key: 'genre', schema: stringProp, sample: '"…"', help: 'subgénero concreto' },
   { key: 'bpm', schema: { type: 'integer' }, sample: '0', help: 'tempo aproximado, 0 si no lo sabes', when: 'tempo' },
   { key: 'instruments', schema: stringList, sample: '[]', help: 'hasta 3 que se oigan en ella, en español', when: 'instruments' },
+  { key: 'touch', schema: { type: 'boolean' }, sample: 'false', help: 'true si no es ese estilo, sino que se inspira en él o lo roza', when: 'touch' },
   { key: 'why', schema: stringProp, sample: '"…"', help: 'de 6 a 12 palabras con algo propio de esta canción (un sonido, un hecho), sin elogios' },
 ];
 
@@ -206,7 +211,7 @@ const fieldsFor = (needs: PickNeeds) => PICK_FIELDS.filter((f) => !f.when || nee
 
 /** Los datos que hacen falta según la petición: pedirlos siempre alarga cada respuesta casi a la mitad. */
 function needsOf(input: PicksInput): PickNeeds {
-  return { debut: !input.lean && Boolean(debutYears(input)), tempo: Boolean(input.tempo), instruments: Boolean(input.instruments) };
+  return { debut: !input.lean && Boolean(debutYears(input)), tempo: Boolean(input.tempo), instruments: Boolean(input.instruments), touch: Boolean(input.touches && !input.touchOnly) };
 }
 
 export function picksSchema(input: PicksInput): Record<string, unknown> {
@@ -352,6 +357,8 @@ export function buildPicksPrompt(input: PicksInput, maxPicks = Infinity): string
         ? `- Lugar: ${place}. Cada artista nació o se formó en alguno de esos países; reparte la lista entre varios.`
         : place ? `- Lugar: ${place}${input.country ? ` (${input.country})` : ''}. Todos los artistas nacieron o se formaron ahí; no basta con que vivan o canten sobre el lugar.` : '',
     input.styleFrom ? `- El estilo es el de ${input.styleFrom}, pero ningún artista es de ahí: busca a quienes lo grabaron desde otros países. No lo cambies por la variante local de cada país.` : '',
+    input.touches && input.touchOnly ? `- No hace falta que sean de ese estilo: vale lo que se inspira en él o lleva toques suyos (${input.touches}), desde cualquier género. Fusiones, homenajes, citas, músicos que lo estudiaron, estilos que descienden de él. Sé imaginativo al elegir y concreto en "why": qué toma de él (un ritmo, un instrumento, una melodía).` : '',
+    input.touches && !input.touchOnly ? `- Primero las que cumplen enteras. Si no recuerdas suficientes, completa con música inspirada en ese estilo (${input.touches}) o con toques suyos: fusiones, homenajes, músicos que lo estudiaron, estilos que descienden de él. Marca esas con "touch": true y di en "why" qué toman de él. Las demás condiciones valen igual.` : '',
     input.scene ? `- Escena: ${input.scene}. El artista debe pertenecer a ella; que el título o el nombre lleven esa palabra no cuenta.` : '',
     input.theme ? `- Tema: ${input.theme.label}. Cuenta por lo que dice la canción o por lo que defiende quien la hace, aunque no use esa palabra (${input.theme.words.join(', ')}). No basta con que el título la lleve. Mira también en ${input.theme.scenes.join(', ')}, y fuera de lo más obvio.` : '',
     input.theme ? '- En "why" di en concreto qué la une al tema: qué cuenta su letra o qué postura tiene el artista, en menos de 14 palabras.' : '',
@@ -608,6 +615,8 @@ export function sanitizeJob(raw: unknown): AiJob | null {
           manyPlaces: r.manyPlaces === true || undefined,
           notFrom: opt(r.notFrom, 160),
           styleFrom: opt(r.styleFrom, 80),
+          touches: opt(r.touches, 80),
+          touchOnly: r.touchOnly === true || undefined,
           scene: opt(r.scene, 120),
           theme: themeRef(r.theme),
           like: opt(r.like, 80),
@@ -858,6 +867,7 @@ function toPick(o: Record<string, unknown>): AiPick | null {
     why: str(o.why ?? o.note, 400) || undefined,
     ...(bpm ? { bpm } : {}),
     ...(instruments.length ? { instruments } : {}),
+    ...(o.touch === true || o.touch === 'true' ? { touch: true } : {}),
   };
 }
 

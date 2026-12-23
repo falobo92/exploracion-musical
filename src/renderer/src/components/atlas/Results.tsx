@@ -6,6 +6,7 @@ import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
 import type { Popularity, Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
+import { askNew, askPhrase } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { hasAnyFilter, POPULARITY, popularityInfo } from '@/lib/discovery';
 import { retryArtistVerification } from '@/lib/enrich';
@@ -18,7 +19,8 @@ import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks
 import { trackTrust } from '@/lib/trust';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { openSearch } from '@/lib/openSearch';
-import { useAsked } from '@/hooks/useShown';
+import { SiftButton } from '../phone/SiftSheet';
+import { useAsked, useSifted } from '@/hooks/useShown';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useActiveAi } from '@/stores/accounts';
 import { shownQuery, useExplore } from '@/stores/explore';
@@ -139,6 +141,8 @@ function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): s
   if (!strict || !tracks.length) return count;
   const levels = tracks.map((t) => trackTrust(t, asked).level);
   const checked = levels.filter((l) => l === 'checked').length;
+  const near = tracks.filter((t) => t.match?.near && !t.kept);
+  if (near.length) return [count, checked && `${checked} ${checked === 1 ? 'comprobada' : 'comprobadas'}`, `${near.length} con toques de ${near[0].match!.near}`].filter(Boolean).join(', ');
   const strong = levels.filter((l) => l === 'strong').length;
   if (strong || levels.includes('maybe')) return [count, checked && `${checked} con fuentes`, strong && `${strong} muy ${strong === 1 ? 'afín' : 'afines'}`].filter(Boolean).join(', ');
   if (checked === tracks.length) return `${count}, todas comprobadas${where}`;
@@ -169,7 +173,7 @@ function Directions({ items, title, className }: { items?: Array<{ label: string
     <section className={className}>
       <h2 className="text-[14.5px] text-ink-3">{title}</h2>
       <div className="mt-2 flex flex-wrap gap-2">
-        {items.map((d) => <button key={d.text} type="button" onClick={() => void useExplore.getState().run({ text: d.text })} className="min-h-10 rounded-full border border-line-2 px-4 text-left text-[14.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink active:bg-sunken">{d.label}</button>)}
+        {items.map((d) => <button key={d.text} type="button" onClick={() => askPhrase(d.text)} className="min-h-10 rounded-full border border-line-2 px-4 text-left text-[14.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink active:bg-sunken">{d.label}</button>)}
       </div>
     </section>
   );
@@ -304,7 +308,8 @@ export function Results() {
   const cache = useLibrary((s) => s.artistCountry);
   const only = useUi((s) => s.resultPlace);
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
-  const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
+  const kept = useSifted(results);
+  const displayed = useMemo(() => sortTracks(tracksIn(kept, only, cityOf, cache), sort), [kept, only, cityOf, cache, sort]);
   const meant = note?.strictPremise && centuryMeant(note.strictPremise);
   const asked = useAsked();
   // El tempo casi nunca se pide: ordenar por él solo se ofrece si hay datos.
@@ -361,6 +366,7 @@ export function Results() {
         <div className="sheet-actions">
           {running && <button type="button" className={CHIP} onClick={() => useExplore.getState().cancel()}><Square size={13} className="fill-current" aria-hidden />Detener</button>}
           {displayed.length > 0 && <>
+            {results.length > 1 && <SiftButton className={CHIP} />}
             <button type="button" className={CHIP} onClick={save}><BookMarked size={16} aria-hidden />Guardar</button>
             {another && <button type="button" className={CHIP} disabled={another.disabled} onClick={another.onSelect}>{another.icon}{another.label}</button>}
             {story}
@@ -377,7 +383,7 @@ export function Results() {
         )}
         {read && <p className="mt-1 text-[14.5px] text-ink-3">{read}</p>}
         {note?.alternatives?.map((a) => (
-          <p key={a.text} className="mt-1 text-[14.5px] text-ink-3">¿Buscabas <button type="button" className="link hover:text-ink" onClick={() => void useExplore.getState().run({ text: a.text })}>{a.label}</button>?</p>
+          <p key={a.text} className="mt-1 text-[14.5px] text-ink-3">¿Buscabas <button type="button" className="link hover:text-ink" onClick={() => askPhrase(a.text)}>{a.label}</button>?</p>
         ))}
         {!running && results.length > 0 && (note?.cachedAt || note?.knowledge) && (
           <p className="mt-1 text-[14px] text-ink-3">
@@ -413,7 +419,7 @@ export function Results() {
       {!mobile && story}
       {displayed.length > 0 ? (
         <>
-          <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
+          {!mobile && <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />}
           <TrackList tracks={displayed} label={title} asked={asked} className={mobile ? 'mt-2' : 'mt-5'} menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
           {!running && <Directions items={note?.directions} title="Seguir por aquí" className="mt-9" />}
           {!running && <MissingData key={`datos-${title}`} tracks={results} />}
@@ -441,11 +447,11 @@ export function Results() {
           <p>{error || (status === 'error' ? 'La búsqueda no terminó.' : 'Prueba con menos palabras o cambia los filtros.')}</p>
           <div className="mt-5 flex flex-wrap gap-2">
             {meant ? (
-              <Button variant="primary" onClick={() => void useExplore.getState().run({ text: meant })}>Buscar «{meant}»</Button>
+              <Button variant="primary" onClick={() => askPhrase(meant)}>Buscar «{meant}»</Button>
             ) : status === 'error' ? (
               <Button variant="primary" onClick={() => void (note?.city ? listenToCity(note.city.code, note.city.name) : personal ? useExplore.getState().forYou() : useExplore.getState().run())}>Reintentar</Button>
             ) : personal ? (
-              <Button variant="primary" onClick={() => void useExplore.getState().discoverNew()}>Descubrir un país nuevo</Button>
+              <Button variant="primary" onClick={() => askNew()}>Descubrir un país nuevo</Button>
             ) : popularity !== 'any' ? (
               <Button variant="primary" onClick={() => void useExplore.getState().run({ popularity: 'any' })}>
                 Quitar filtro de popularidad

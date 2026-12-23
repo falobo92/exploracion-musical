@@ -44,6 +44,18 @@ export interface AffinityOptions {
   picks?: (onPick: (pick: AiPick) => void) => Promise<void>;
   /** Canciones que una fuente une con un tema vecino («de protesta» para «antisistema»). */
   neighbours?: (onSong: (track: Track, theme: Theme) => void) => Promise<void>;
+  /** Qué buscar, si ya se sabe. */
+  plans?: { lists: string[]; songs: string[] };
+  /** Estilos hermanos: canciones cuyo título los nombra. */
+  kin?: Array<{ query: string; word: string; says: string }>;
+  /**
+   * Quien no consta de dónde es espera fuera: `always`, siempre (lejos de la cuna de un estilo, lo probable es
+   * que sea de allí); `titles`, si además solo lo trae una palabra de su título. Lo que propone tu IA y los
+   * estilos hermanos, que son de otra parte, no esperan.
+   */
+  placed?: 'always' | 'titles';
+  /** Cuánto se espera a los caminos sin IA, en ms. */
+  patience?: number;
   exclude?: (t: Track) => boolean;
   variant?: number;
   signal?: AbortSignal;
@@ -164,6 +176,9 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
     identifying = Promise.all([identifying, job]);
   };
 
+  const kinSays = new Set((options.kin ?? []).map((k) => k.says));
+  const kinOf = (signals: Signal[], placed: 'always' | 'titles') => placed === 'always' && signals.some((s) => kinSays.has(s.says)) && !signals.some((s) => s.kind === 'title');
+
   /* ───────── Qué tan afín es ───────── */
   interface Judged { track: Track; score: number; strong: boolean; order: number }
   const judge = (c: Candidate): Judged | { track: Track; why: WhyOut } => {
@@ -208,7 +223,8 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
         if (from.includes(track.countryCode)) facts++;
         else if (options.artistsFrom?.length || premise.artistPlaces.length || !c.signals.some((s) => s.kind === 'list' || s.kind === 'ai')) return { track, why: 'country' };
         else gaps++;
-      } else gaps++;
+      } else if (options.placed && !(track.countryHint && track.origin === 'ai' && from.includes(track.countryHint)) && !kinOf(signals, options.placed) && (options.placed === 'always' || signals.every((s) => s.kind === 'title'))) return { track, why: 'unsure' };
+      else gaps++;
     }
     if (premise.years) {
       const year = track.year && !track.estimatedYear ? track.year : undefined;
@@ -258,7 +274,7 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
   const step = (job: () => Promise<void>) => job().catch(() => undefined);
 
   /* ───────── Los caminos ───────── */
-  const plans = plansFor(premise, interp);
+  const plans = options.plans ?? plansFor(premise, interp);
   const rotate = <T>(items: T[]) => { const by = (options.variant ?? 0) % Math.max(1, items.length); return [...items.slice(by), ...items.slice(0, by)]; };
 
   /** Listas hechas por personas: quien las armó ya decidió qué canciones hablan de eso. */
@@ -305,6 +321,15 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
       const found = await bridge.ytm.search(query, { limit: 25, kinds: ['song'] });
       if (aborted()) return;
       for (const t of found) add({ ...t, origin: t.origin ?? 'ytm-search', note: `Encontrada buscando «${query}»` }, saysIt(t.title) ? titleSign(t) : saysIt(t.album ?? '') ? { kind: 'title', says: `Lo dice su disco, «${t.album}»` } : null, { styled: premise.genres.length > 0 && saysStyle(`${t.title} ${t.album ?? ''}`) });
+      arrived();
+    })));
+  };
+
+  const fromKin = async () => {
+    await Promise.all((options.kin ?? []).map(({ query, word, says }) => step(async () => {
+      const found = await bridge.ytm.search(query, { limit: 20, kinds: ['song'] });
+      if (aborted()) return;
+      for (const t of found) if (flat(`${t.title} ${t.album ?? ''}`).includes(flat(word)) && (word.includes('cumbia') || !/\b(?:cumbia|salsa|bolero|merengue)\b/i.test(t.title))) add({ ...t, origin: t.origin ?? 'ytm-search', note: `Encontrada buscando «${query}»` }, { kind: 'scene', says });
       arrived();
     })));
   };
@@ -451,7 +476,7 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
   // Ningún camino retiene a los demás: lo que no llegó a tiempo queda fuera de esta vuelta.
   const stopped = new Promise<void>((r) => signal?.addEventListener('abort', () => r(), { once: true }));
   const within = (ms: number, job: Promise<unknown>) => Promise.race([job, stopped, new Promise((r) => setTimeout(r, ms))]);
-  await Promise.all([within(24_000, Promise.all([fromLists, fromTitles, fromSpotify, fromTags, fromNeighbours, fromLikeness].map(step))), within(120_000, step(fromAi))]);
+  await Promise.all([within(options.patience ?? 24_000, Promise.all([fromLists, fromTitles, fromKin, fromSpotify, fromTags, fromNeighbours, fromLikeness].map(step))), within(120_000, step(fromAi))]);
   identify();
   await within(6000, identifying);
   clearTimeout(queued);
