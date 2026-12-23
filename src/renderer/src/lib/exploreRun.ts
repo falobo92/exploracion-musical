@@ -1,5 +1,5 @@
 import { mergeLeftOut, type LeftOut } from './leftOut';
-import { PicksReader, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
+import { parseDoubts, PicksReader, readLeads, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
 import type { WikiKind } from '@shared/wikipedia';
 import type { Track } from '@shared/types';
 import { regionById } from '@shared/regions';
@@ -13,6 +13,10 @@ import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria }
 import { interpret, type Interpretation } from './interpret';
 import { searchedArtist } from './relevance';
 import { sceneIntent } from './sceneIntent';
+import { findByEvidence, namedBy } from './evidence';
+import { premiseOf, type Premise } from './premise';
+import { isNamed, proven, withEvidence, type Asked } from './trust';
+import { avoids } from './quality';
 import { describeCodes, describeFilter, filterChip, ofPlace, placeScope } from './placeFilter';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
@@ -47,6 +51,12 @@ export interface ExploreNote {
   strictGenres?: string[];
   /** Período explícito exigido (se conserva para descartar años fuera de rango y marcar «sin año»). */
   strictPeriod?: { from: number; to: number };
+  /** Lo que una fuente debe demostrar de cada canción («canciones de películas chilenas»). */
+  strictPremise?: string;
+  /** Se buscó por su nombre: solo entra ese artista, o la canción que se llama así. */
+  strictName?: { artist?: string; title?: string };
+  /** Lo pedido que es una opinión y ninguna fuente comprueba («el ánimo», «el parecido»). */
+  subjective?: string[];
   /** Artistas descartados por ser de otro país (incluidos los detectados en segundo plano). */
   droppedOtherCountry?: number;
   /** Ejemplos «Artista (País)» descartados por país. */
@@ -202,14 +212,83 @@ export async function wikiStory(c: Criteria, interp: Interpretation | null): Pro
 /** Las notas guardadas antes de diciembre de 2026 repetían las dos primeras canciones de la lista. */
 export const cleanStory = (story: string): string => story.split(/\n{2,}/).map((p) => p.trim()).filter((p) => p && !p.startsWith('Para empezar, escucha')).join('\n\n');
 
+/** Lo que se pidió y solo se puede apreciar escuchando: se dice, y nunca cuenta como comprobado. */
+export function subjectiveOf(interp: Interpretation | null): string[] {
+  if (!interp) return [];
+  return [
+    interp.activity && 'el momento',
+    interp.mood && 'el ánimo',
+    interp.likeness && 'el parecido',
+    interp.chips.some((c) => /^instrumental/i.test(c)) && 'que sea instrumental',
+    interp.avoid.length && `que no tenga ${interp.avoid[0]}`,
+  ].filter((x): x is string => Boolean(x));
+}
+
+/** Una premisa que ningún catálogo comprueba: se investiga en las fuentes y solo entra lo que ellas demuestran. */
+async function runPremise(premise: Premise, criteria: Criteria, interp: Interpretation, hooks: ExploreHooks, base: ExploreNote): Promise<{ tracks: Track[]; note: ExploreNote }> {
+  const scope = placeScope(criteria, interp);
+  let note: ExploreNote = { ...base, strictPremise: premise.text, storyStatus: 'none', subjective: undefined, interpretation: 'Solo canciones que una fuente une con lo que pediste.' };
+  const patch = (p: Partial<ExploreNote>) => {
+    note = { ...note, ...p };
+    if (!hooks.signal?.aborted) hooks.onNote?.(note);
+  };
+  patch({});
+  const ai = activeAi();
+  const avoidArtists = [...new Set([...(interp.excludeArtists ?? []), ...(hooks.avoidArtists ?? [])])];
+  const out = new Set(avoidArtists.map(normalize));
+  const result = await findByEvidence({
+    bridge, premise, count: criteria.count, popularity: criteria.popularity,
+    artistsFrom: criteria.area ? scope.strict : undefined,
+    variant: hooks.variant, signal: hooks.signal, onProgress: hooks.onProgress, onPartial: hooks.onPartial,
+    exclude: (t) => out.has(normalize(t.artist.split(',')[0])) || avoids(t, interp.avoid),
+    leads: ai ? async () => {
+      try {
+        const answer = await runAi({ task: 'leads', input: { text: premise.text, count: Math.min(40, criteria.count + 10), avoidArtists: avoidArtists.slice(0, 60) } }, { signal: hooks.signal });
+        return readLeads(answer.text);
+      } catch (error) {
+        if (!hooks.signal?.aborted) patch({ aiProblem: `${errorMessage(error)} Seguí solo con las fuentes.` });
+        return [];
+      }
+    } : undefined,
+    judge: ai ? async (items) => parseDoubts((await runAi({ task: 'doubts', input: { text: premise.text, items } }, { signal: hooks.signal })).text, items.length) : undefined,
+  });
+  hooks.signal?.throwIfAborted();
+  if (result.unreachable) throw new Error('No pude abrir las fuentes que demuestran esta búsqueda. Revisa tu conexión y vuelve a intentarlo.');
+  if (!result.tracks.length && result.unsearched) throw new Error('Encontré canciones que cumplen, pero YouTube Music no responde y no pude buscar sus grabaciones. Vuelve a intentarlo en un momento.');
+  let leftOut = result.leftOut;
+  if (result.tracks.length < criteria.count) {
+    // Lo que aparece solo por sus palabras se deja a la vista, sin darlo por bueno.
+    const loose = await bridge.ytm.search(criteria.text, { limit: 15, kinds: ['song'] }).catch(() => [] as Track[]);
+    leftOut = [...leftOut, ...loose.map((track): LeftOut => ({ track, why: 'unproven' }))];
+  }
+  if (result.unsearched) patch({ interpretation: 'YouTube Music dejó de responder y la lista quedó corta. Prueba «Buscar de nuevo» en un momento.' });
+  patch({ method: result.method, sceneSources: result.sources.length ? result.sources.slice(0, 12) : undefined, leftOut: mergeLeftOut(result.tracks, [], leftOut) });
+  return { tracks: result.tracks, note };
+}
+
 /**
  * Una exploración completa: nota (tu IA o Wikipedia) + canciones. No toca la interfaz:
  * avisa por los `hooks`, así sirve igual para lo que ves y para preparar algo en segundo plano.
  */
 export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ tracks: Track[]; note: ExploreNote }> {
-  const interp = criteria.text.trim() ? interpret(criteria.text) : null;
+  const typed = criteria.text;
+  let interp = typed.trim() ? interpret(typed) : null;
   // Un nombre escrito no hereda el país ni la década que quedaron marcados en el mapa (ni para la IA).
   criteria = scopeCriteria(criteria, interp);
+  // ¿Pide algo que ningún catálogo comprueba? Entonces se demuestra con fuentes, salvo que sea un nombre.
+  const premise = hooks.surprise || hooks.known ? null : premiseOf(criteria, interp);
+  let strictName: ExploreNote['strictName'];
+  if (premise && interp) {
+    hooks.onNote?.(baseNote(criteria, interp));
+    hooks.onProgress?.('Entendiendo lo que pides…');
+    strictName = (await namedBy(bridge, premise, typed, hooks.signal)) ?? undefined;
+    if (!strictName) return runPremise(premise, criteria, interp, hooks, baseNote(criteria, interp));
+    // «Canciones de Violeta Parra» se busca como «Violeta Parra».
+    if (strictName.artist && strictName.artist !== criteria.text) {
+      criteria = { ...criteria, text: strictName.artist };
+      interp = interpret(strictName.artist);
+    }
+  }
   const country = countryByCode(criteria.countryCode);
   // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
   const scope = placeScope(criteria, interp);
@@ -218,6 +297,8 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   const scenePlan = sceneIntent(criteria, interp);
   let note = baseNote(criteria, interp);
   if (surprise) note = { ...note, title: 'Sorpresa', surprise: true };
+  const subjective = strictName ? [] : subjectiveOf(interp);
+  note = { ...note, strictName, subjective: subjective.length ? subjective : undefined, strictCountries: scope.strict.length ? scope.strict : undefined, strictRegion: interp?.regionId, strictPeriod: interp?.intent?.released };
   if (scenePlan) {
     note = {
       ...note,
@@ -231,6 +312,10 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     if (!hooks.signal?.aborted) hooks.onNote?.(note);
   };
   hooks.onNote?.(note);
+  /** Lo pedido, para separar lo demostrado de lo que falta. */
+  const wants = (): Asked => ({ ...note, popularity: criteria.popularity });
+  /** Mientras se busca, solo se enseña lo que ya cumple: nada entra para salir después. */
+  const showProven = (tracks: Track[]) => hooks.onPartial?.(proven(tracks, wants()).kept);
 
   /** Wikipedia: tema sin IA, o respaldo cuando la IA falla (el aviso de la IA se conserva). */
   const fromWikipedia = async (problem?: string) => {
@@ -400,7 +485,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       onProgress: hooks.onProgress,
       onPartial: (partial) => {
         extraTracks = partial;
-        hooks.onPartial?.(together());
+        showProven(together());
       },
       exclude: known || previous.size || sceneArtists.size
         ? (t) => {
@@ -503,7 +588,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
       onUpdate: (partial, meta) => {
         sceneTracks = partial;
         if (meta.sources.length) sceneSources = meta.sources;
-        hooks.onPartial?.(together());
+        showProven(together());
       },
     });
     sceneTracks = sceneResult.tracks;
@@ -554,8 +639,14 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     patch({ story: context, storyStatus: context ? 'done' : 'none', source: context && author ? { kind: 'ai', label: author } : undefined });
   }
   const artist = searchedArtist(criteria.text, tracks);
-  if (artist) patch({ title: artist, interpretation: `Canciones de ${artist}`, chips: ['Artista'] });
-  const strictGenres = !artist && scenePlan?.genres.length ? scenePlan.genres : undefined;
+  if (artist || strictName?.artist) patch({ title: artist ?? strictName!.artist!, interpretation: `Canciones de ${artist ?? strictName!.artist}`, chips: ['Artista'] });
+  // Un artista buscado por su nombre: si faltan canciones suyas, se piden a su propia página.
+  if (strictName?.artist && tracks.filter((t) => isNamed(t, strictName!)).length < criteria.count && !hooks.signal?.aborted) {
+    const own = await bridge.ytm.artistSongs(strictName.artist, criteria.count).catch(() => [] as Track[]);
+    const ids = new Set(tracks.map((t) => t.id));
+    tracks = [...tracks.filter((t) => isNamed(t, strictName!)), ...own.filter((t) => !ids.has(t.id) && isNamed(t, strictName!)), ...tracks.filter((t) => !isNamed(t, strictName!))];
+  }
+  const strictGenres = !artist && !strictName && scenePlan?.genres.length ? scenePlan.genres : undefined;
   patch({
     method: [method, strictGenres && tracks.length < criteria.count
       ? `Encontré ${tracks.length} de ${criteria.count} canciones con evidencia de la escena y compatibles con los filtros elegidos.`
@@ -571,7 +662,16 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     strictRegion: interp?.regionId,
     droppedOtherCountry,
     droppedExamples,
-    leftOut: mergeLeftOut(tracks, [], sceneLeftOut, extra?.leftOut),
   });
-  return { tracks, note };
+  const { kept, short } = proven(tracks, wants());
+  const listed = kept.slice(0, criteria.count);
+  patch({
+    leftOut: mergeLeftOut(
+      listed, [],
+      short.map((track): LeftOut => ({ track, why: strictName && !isNamed(track, strictName) ? 'other' : 'unsure' })),
+      kept.slice(criteria.count).map((track): LeftOut => ({ track, why: 'spare' })),
+      sceneLeftOut, extra?.leftOut,
+    ),
+  });
+  return { tracks: withEvidence(listed, wants(), typed.trim() || note.title), note };
 }

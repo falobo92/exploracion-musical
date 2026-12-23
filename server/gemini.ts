@@ -320,7 +320,7 @@ function generationConfig(
   task: AiJob['task'],
   schema: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  const temperature = task === 'info' || task === 'places' ? 0.35 : task === 'picks' ? 0.5 : 0.65;
+  const temperature = task === 'info' || task === 'places' || task === 'leads' || task === 'doubts' ? 0.35 : task === 'picks' ? 0.5 : 0.65;
   const config: Record<string, unknown> = { maxOutputTokens: 8192, temperature };
   if (schema) {
     config.responseMimeType = 'application/json';

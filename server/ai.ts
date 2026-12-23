@@ -241,7 +241,7 @@ async function runGateway(job: AiJob, choice: AiChoice | undefined, ctx: AiConte
   const model = pickModel(choice?.model);
   const prompt = buildPrompt(job);
   const jsonMode = Boolean(schemaFor(job));
-  const temperature = job.task === 'info' || job.task === 'places' ? 0.35 : job.task === 'picks' ? 0.5 : 0.65;
+  const temperature = job.task === 'info' || job.task === 'places' || job.task === 'leads' || job.task === 'doubts' ? 0.35 : job.task === 'picks' ? 0.5 : 0.65;
   let sent = false;
   const run = (): Promise<AiResult> => {
     const timeout = AbortSignal.timeout(52_000);

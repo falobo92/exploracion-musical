@@ -132,7 +132,7 @@ function useCatalogStatus(active: boolean): { status?: MusicBrainzStatus; second
 /** Cuántas hay y cuántas están comprobadas. */
 function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): string {
   const count = plural(tracks.length, 'canción', 'canciones');
-  const strict = Boolean(asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
+  const strict = Boolean(asked.strictPremise || asked.strictName || asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
   if (!strict || !tracks.length) return count;
   const checked = tracks.filter((t) => trackTrust(t, asked).level === 'checked').length;
   if (checked === tracks.length) return `${count}, todas comprobadas${where}`;
@@ -148,7 +148,7 @@ function Standing({ tracks, asked, running, short, requested, rest }: { tracks: 
   if (rest && (running || !short) && !again && !(status?.open && !running && unplaced > 0)) return null;
   return (
     <p className={cx('num text-ink-2', rest ? 'text-[14.5px]' : 'text-[15.5px]')}>
-      {!rest && <>{countOf(tracks, asked, running, ' en catálogos')}.</>}
+      {!rest && <>{countOf(tracks, asked, running, asked.strictPremise ? ' con fuentes' : ' en catálogos')}.</>}
       {!running && short && ` Pediste ${requested}: no encontré más que lo cumplan.`}
       {status?.open && !running && unplaced > 0 && ` MusicBrainz no responde ahora${seconds > 5 ? `; vuelve en ${seconds} s` : ''}.`}
       {again && <> <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar las que faltan</button></>}
@@ -278,8 +278,8 @@ export function Results() {
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
   const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
   const asked = useMemo<Asked>(
-    () => ({ strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
-    [note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
+    () => ({ strictPremise: note?.strictPremise, strictName: note?.strictName, subjective: note?.subjective, strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
+    [note?.strictPremise, note?.strictName, note?.subjective, note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
   );
   // El tempo casi nunca se pide: ordenar por él solo se ofrece si hay datos.
   const sorts = useMemo(() => TRACK_SORT_OPTIONS.filter((o) => !o.value.startsWith('bpm') || results.filter((t) => t.bpm).length >= 3), [results]);
@@ -348,7 +348,7 @@ export function Results() {
         </div>
       )}
       <div className={mobile ? 'mt-1' : 'mt-4'}>
-        {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
+        {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean((note?.strictGenres?.length || note?.strictPremise) && results.length < requested)} requested={requested} />}
         {leftOut.length > 0 && (
           <p className="text-[14.5px] text-ink-3">
             <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que ${running ? 'van quedando' : 'quedaron'} fuera`}</button>

@@ -5,6 +5,7 @@ import { bridge } from '@/platform/bridge';
 import { artistKey, useLibrary } from '@/stores/library';
 import { useExplore, type LateTrackUpdate } from '@/stores/explore';
 import { artistKeyOf, knownAudience, probeArtistFame } from './discovery';
+import { underReview } from './leftOut';
 import { countryByAi } from './origins';
 import { artistReferences, chooseIdentity, chooseTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
@@ -41,9 +42,10 @@ function artistDetails(list?: ArtistIdentity[], track?: Track): LateTrackUpdate 
 export function locateArtists(tracks: Track[], max = 50): void {
   const cache = useLibrary.getState().artistCountry;
   const explore = useExplore.getState();
-  const visible = new Set(explore.results.map((t) => t.id));
-  const references = artistReferences([...explore.results, ...tracks]);
-  const profiles = knownIdentities(explore.results.map((t) => t.artist), references);
+  const listed = underReview(useExplore.getState());
+  const visible = new Set(listed.map((t) => t.id));
+  const references = artistReferences([...listed, ...tracks]);
+  const profiles = knownIdentities(listed.map((t) => t.artist), references);
   const cachedUpdates: Record<string, LateTrackUpdate> = {};
   let added = 0;
   for (const t of tracks) {
@@ -79,7 +81,7 @@ export async function measureAudience(tracks: Track[]): Promise<void> {
   const names = [...new Map(pendingAudience.map((t) => [artistKeyOf(t.artist), t.artist.split(',')[0].trim()])).values()];
   const publish = () => {
     const patches = new Map<string, Partial<Track>>();
-    for (const t of useExplore.getState().results) {
+    for (const t of underReview(useExplore.getState())) {
       const audience = t.audience ? undefined : knownAudience(t.artist);
       if (audience && !(t.nameShared && !t.artistId)) patches.set(t.id, { audience });
     }
@@ -117,7 +119,7 @@ export function enrichCredits(tracks: Track[], max = 2): void {
 
 async function checkArtists(): Promise<void> {
   // La selección visible va antes que una importación de toda la biblioteca.
-  const visible = new Set(useExplore.getState().results.map((t) => artistKey(t.artist)));
+  const visible = new Set(underReview(useExplore.getState()).map((t) => artistKey(t.artist)));
   const batch = [...pending].sort(([a], [b]) => Number(visible.has(b)) - Number(visible.has(a))).slice(0, IDENTIFY_BATCH);
   let failure: unknown;
   const onError = (error: unknown) => { failure = error; };
@@ -157,7 +159,7 @@ function publishArtists(lists: Map<string, ArtistIdentity[]>, retry = false): vo
   if (Object.keys(codes).length) useLibrary.getState().setArtistCountries(codes);
   const explore = useExplore.getState();
   const updates: Record<string, LateTrackUpdate> = {};
-  for (const t of explore.results) {
+  for (const t of underReview(useExplore.getState())) {
     if (t.countryCode && !t.countryUnchecked && !countryByAi(t)) continue;
     const entry = patches.get(artistKey(t.artist));
     if (!entry) continue;

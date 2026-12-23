@@ -306,7 +306,7 @@ describe('discover', () => {
     const ai: AiSource = {
       run: async ({ onMeta, onPick }) => {
         onMeta({ title: 'Rock con zampoñas', interpretation: '', queries: [], countries: ['BO'], avoid: ['guitarra'] });
-        onPick({ artist: 'Los Kjarkas', title: 'Llorando se fue', countryCode: 'BO', why: 'Clásico andino' });
+        onPick({ artist: 'Los Kjarkas', title: 'Llorando se fue', genre: 'rock andino', countryCode: 'BO', why: 'Clásico andino' });
         await new Promise((r) => setTimeout(r, 5));
         onPick({ artist: 'Nadie', title: 'Inventada' });
       },
@@ -318,7 +318,8 @@ describe('discover', () => {
     expect(tracks[0]).toMatchObject({ videoId: 'k', note: 'Clásico andino', origin: 'ai', countryCode: 'BO' });
     expect(log).toMatchObject({ aiPicks: 2, aiVerified: 1 });
     expect(tracks.some((x) => x.videoId === 'g')).toBe(false);
-    expect(tracks.some((x) => x.videoId === 'z')).toBe(true);
+    // Salió por sus palabras y nadie dice qué estilo hace: no se da por rock.
+    expect(tracks.some((x) => x.videoId === 'z')).toBe(false);
   });
 
   it('lo que salió de una búsqueda sugerida por la IA no cuenta como propuesto por ella', async () => {
@@ -579,7 +580,7 @@ describe('búsquedas que antes fallaban', () => {
       radios.push(videoId);
       return Array.from({ length: 6 }, (_, i) => song(`${videoId}-r${i}`, `Parecido ${videoId} ${i}`, `Tema ${i}`));
     };
-    const { tracks } = await discover({ ...EMPTY_CRITERIA, text: 'shoegaze', popularity: 'any', count: 10 }, { bridge, accounts });
+    const { tracks } = await discover({ ...EMPTY_CRITERIA, text: 'música para estudiar', popularity: 'any', count: 10 }, { bridge, accounts });
     expect(radios.sort()).toEqual(['s1', 's2']);
     expect(tracks).toHaveLength(10);
     expect(tracks.filter((x) => x.origin === 'ytm-radio').length).toBeGreaterThan(0);

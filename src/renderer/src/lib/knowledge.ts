@@ -87,7 +87,7 @@ export const ttlFor = (tracks: Track[]) => (selectionIsCertain(tracks) ? CERTAIN
 
 /** La pista sin lo que solo vale para la búsqueda en que apareció. */
 function portable(t: Track): Track {
-  const { countryUnchecked: _c, popularityUnchecked: _p, countryHint: _h, note: _n, origin: _o, kept: _k, ...rest } = t;
+  const { countryUnchecked: _c, popularityUnchecked: _p, countryHint: _h, note: _n, origin: _o, kept: _k, evidence: _e, ...rest } = t;
   return rest;
 }
 
@@ -168,6 +168,8 @@ export function pickFromKnown(rows: KnownTrack[], req: PoolRequest): Track[] | n
       ...row.track,
       countryCode: row.countryCode,
       countrySource: row.countrySource,
+      // Sus estilos constan en un catálogo: por eso está en esta base.
+      genreSource: row.track.genreSource && row.track.genreSource !== 'ai' ? row.track.genreSource : row.countrySource === 'youtube' ? undefined : row.countrySource,
       ...(row.year ? { year: row.year, estimatedYear: false } : {}),
       ...(freshViews ? { views: row.views } : {}),
     };

@@ -172,7 +172,7 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
   let firstMs: number | undefined;
   /** Para elegir canciones: tres plazos independientes. Para escena web: solo el plazo total absoluto (300 s). */
   const budget =
-    job.task === 'picks'
+    job.task === 'picks' || job.task === 'leads'
       ? picksBudget(provider.id, job.input.count, choice.effort)
       : job.task === 'scene'
         ? sceneBudget()

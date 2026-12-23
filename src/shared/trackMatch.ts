@@ -7,6 +7,8 @@ export function titleKey(title: string): string {
   return normalize(cleanTitle(title))
     // «Canción (con Mon Laferte)», «Tema [with X]», «Tema (part. Y)»: el invitado no es parte del título.
     .replace(/\s*[([](?:con|with|part\.?|participacion de)\s+[^)\]]*[)\]]/gi, '')
+    // «Night Fever (From "Saturday Night Fever" Soundtrack)»: de dónde viene tampoco.
+    .replace(/\s*[([](?:from|de la (?:pelicula|serie|teleserie|telenovela)|tema de la (?:pelicula|serie))\s+[^)\]]*[)\]]/gi, '')
     .replace(/(?:\s+|\s*[([])(?:feat\.?|ft\.?|featuring)\s+.*$/i, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
@@ -57,8 +59,10 @@ export function bestRecording(results: Track[], artist: string, title: string): 
     const embedded = split?.artist && sameArtist(artist, split.artist);
     if (!embedded && !sameArtist(artist, candidate.artist)) continue;
     const actual = titleKey(embedded && split ? split.title : candidate.title);
-    const exact = actual === wanted;
-    if (!exact && actual.replace(VARIANT, '') !== wanted) continue;
+    // «3AM» y «3 AM» son el mismo título.
+    const glued = (s: string) => s.replace(/ /g, '');
+    const exact = glued(actual) === glued(wanted);
+    if (!exact && glued(actual.replace(VARIANT, '')) !== glued(wanted)) continue;
     const score = (exact ? 3 : 1) + (candidate.kind === 'song' ? 1 : 0);
     if (score > highest) {
       best = candidate;

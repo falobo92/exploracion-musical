@@ -82,11 +82,13 @@ export function sceneIntent(
 
   const hasSceneAnchor = Boolean(intent.emerging || intent.bands || intent.formation);
   const countryAndGenre = Boolean(countryCode && genre);
-  const hasLifestyleOnly = Boolean(interp?.activity || interp?.mood) && !hasSceneAnchor && !countryAndGenre;
+  // «Cumbia» a secas: el estilo se exige igual, aunque no haya un lugar que recorrer.
+  const genreOnly = Boolean(genre && !countryCode && !scope.several && textGenres.length && !hasSceneAnchor);
+  const hasLifestyleOnly = Boolean(interp?.activity || interp?.mood) && !hasSceneAnchor && !countryAndGenre && !genreOnly;
   if (hasLifestyleOnly) return null;
 
   // «Cueca de países que no son Chile»: el estilo se exige igual, aunque el lugar sean muchos países.
-  if (!(countryAndGenre || (scope.several && genre) || (hasSceneAnchor && (countryCode || genre || scope.several)))) return null;
+  if (!(genreOnly || countryAndGenre || (scope.several && genre) || (hasSceneAnchor && (countryCode || genre || scope.several)))) return null;
 
   const sceneDecade = !text && selectedScene ? interpret(selectedScene.label).decade ?? interpret(selectedScene.query).decade : undefined;
   const selected = Number(criteria.decade || interp?.decade || sceneDecade);
@@ -119,7 +121,7 @@ export function sceneIntent(
     formation,
     canUseWiki: Boolean(countryCode && genre),
     canUseAiWeb: !scope.several && Boolean(countryCode || genre),
-    several: scope.several,
+    several: scope.several || genreOnly || undefined,
     key,
   };
 }

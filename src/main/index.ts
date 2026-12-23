@@ -13,6 +13,7 @@ import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikipedia';
 import { wikiScene, type WikiSceneOptions } from '@shared/wikiScene';
+import { wikiPages } from '@shared/wikiPages';
 import { Crates } from './crates';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { forgetKeys, keyStatus, knownKey, removeKey, saveKey } from './aiKeys';
@@ -277,6 +278,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       return wikipediaSummary((url, init) => net.fetch(url, init), cleanTopic, opts, userAgent).catch(() => null);
     },
     'knowledge.scene': (options: WikiSceneOptions) => wikiScene(nodeFetch, options, userAgent),
+    'knowledge.pages': (query: unknown) => wikiPages(nodeFetch, query, userAgent),
 
     'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
     'player.prepare': (videoId: string) => player.prepare(videoId),

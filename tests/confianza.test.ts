@@ -89,7 +89,8 @@ describe('confianza de cada canción', () => {
 
   it('dice qué falta, y solo si se pidió', () => {
     expect(trackTrust(song({ countryUnchecked: true }), asked)).toMatchObject({ level: 'open', gap: 'Falta confirmar el origen y el género' });
-    expect(trackTrust(song())).toMatchObject({ level: 'checked', gap: '' });
+    // Sin nada pedido no hay nada comprobado: existir en YouTube Music no es una prueba.
+    expect(trackTrust(song())).toMatchObject({ level: 'plain', gap: '' });
     expect(trackTrust(song({ popularityUnchecked: true }), { popularity: 'hidden' }).gap).toBe('Falta confirmar las reproducciones');
   });
 

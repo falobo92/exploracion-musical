@@ -84,6 +84,17 @@ export interface Interpretation {
   /** Palabras que no se reconocieron (nombres de artistas, canciones, ciudades, subgéneros…). */
   rest: string[];
   /**
+   * Lo pedido que ningún dato de catálogo comprueba por sí solo («películas», «prohibidas», «terremoto»), en
+   * orden. Cada canción debe demostrarlo con una fuente; vacío si todo es origen, estilo, época o ánimo.
+   */
+  open: string[];
+  /** Se pidió música parecida a otra. */
+  likeness?: boolean;
+  /** Se pide un tema («que hablen de…», «sobre…»): lo que sigue es de qué trata la canción, no de dónde es. */
+  topical?: boolean;
+  /** Idioma pedido («quechua»). */
+  language?: string;
+  /**
    * Texto libre: quedan palabras sin reconocer y ningún estilo, instrumento, ánimo ni actividad.
    * Suele ser un artista o una canción («Mauricio Redolés», «Indio Solari»): se busca tal cual, sin
    * convertir «Mauricio» o «Indio» en un país ni aplicar los filtros que quedaron en el mapa.
@@ -1000,6 +1011,16 @@ function parseExcludedArtists(norm: string): string[] {
 const SEMANTIC_CUE_RE =
   /\b(?:en su letra|en la letra|en sus letras|que digan?|que nombren?|que mencionen?|que hablen?|que traten?|que cuenten?|que conozcas|sin saberlo|de comerciales|de peliculas?|de series?|de telenovelas?|de videojuegos?|parecid[oa]s?\s+a|como cuando|inspirad[oa]s?\s+en|homenaje a|dedicad[oa]s?\s+a|sobre el |sobre la |sobre los |sobre las |lyrics?\s+(?:that|about|mentioning))\b/;
 
+/** Delante de aquello de lo que trata la canción. */
+const TOPIC_RE = /\b(?:sobre|acerca de|about|(?:que|which|that)\s+(?:hable|trate|cuente|nombre|mencione|diga|narre|describa)n?(?:\s+(?:de|sobre|a))?|(?:hablan|tratan|cuentan|nombran|mencionan|dicen)(?:\s+(?:de|sobre|a))?|(?:dedicad|inspirad)[oa]s?\s+(?:a|en)|homenaje a|en (?:su|sus|la) letras?)\b/;
+const WHO = new Set(['mujeres', 'mujer', 'women', 'woman', 'female', 'femenina', 'femeninas']);
+/** «Parecida a X»: una afinidad, no un hecho que conste en una fuente. */
+const LIKENESS_RE = /\b(?:parecid[oa]s? a|similar(?:es)? a|al estilo de|del estilo de|tipo |onda |similar to|sounds? like|como cuando)\b/;
+/** Une la frase, pero no es una condición: «que se usan en», «aparecen», «salen». */
+const LINKING = new Set(['sobre', 'acerca', 'about', 'hablen', 'hablan', 'hable', 'traten', 'tratan', 'cuenten', 'cuentan', 'nombren', 'nombran', 'mencionen', 'mencionan', 'digan', 'dicen', 'letra', 'letras',
+  'dedicadas', 'dedicados', 'inspiradas', 'inspirados', 'homenaje', 'aparecen', 'aparezcan', 'salen', 'salgan', 'suenan', 'suenen', 'usadas', 'usados', 'usan', 'usen', 'used', 'featured', 'son', 'sean', 'sea', 'ser', 'fueron',
+  'fue', 'han', 'sido', 'se', 'no', 'su', 'sus', 'al', 'less', 'that', 'were', 'was', 'are', 'is', 'an', 'at', 'alguna', 'algun', 'algunas', 'algunos', 'toda', 'todas', 'todos', 'todo', 'mi', 'me', 'te', 'es', 'grabaciones', 'pistas', 'tracks', 'track', 'tema', 'cosas', 'menos', 'salvo', 'excepto', 'sin']);
+
 // ───────────────────────── intérprete ─────────────────────────
 
 /** Lo que suele ir antes: «de países que no son…», «de artistas de cualquier lugar menos…». */
@@ -1182,6 +1203,9 @@ export function interpret(input: string): Interpretation {
   const decade = period && period.from !== period.to ? undefined : detectDecade(norm, used);
   const periodLabel = period ? yearLabel(period) : '';
 
+  /** Lo que ya explican el lugar, el estilo y la época, sin contar el ánimo ni la actividad. */
+  const facts = used.slice();
+
   // 7) Ánimo y sensación.
   const moodHits: Array<{ pos: number; rule: MoodRule }> = [];
   for (const rule of MOOD_RULES) for (const h of scan(norm, rule.re, used)) moodHits.push({ pos: h.start, rule });
@@ -1199,6 +1223,23 @@ export function interpret(input: string): Interpretation {
   const rest = [...norm.matchAll(/[\p{L}\p{N}]+/gu)]
     .filter((m) => !used.slice(m.index, m.index + m[0].length).some(Boolean) && m[0].length > 1 && !/^\d+$/.test(m[0]) && !FILLER.has(m[0]))
     .map((m) => m[0]);
+  // Lo que hay que demostrar canción por canción. Tras «que hablen de…» todo es tema: «lluvia» no es un ánimo ahí.
+  const topic = TOPIC_RE.exec(norm);
+  const topicAt = topic ? topic.index + topic[0].length : -1;
+  const likeness = LIKENESS_RE.test(norm);
+  const without = new Set(excludeArtists.flatMap((a) => normalize(a).split(/[^\p{L}\p{N}]+/u)));
+  const open = likeness ? [] : uniq([...norm.matchAll(/[\p{L}\p{N}]+/gu)]
+    .filter((m) => {
+      const word = m[0];
+      if (word.length < 2 || /^\d+$/.test(word) || without.has(word)) return false;
+      const about = topicAt >= 0 && m.index >= topicAt;
+      // Quién canta es un dato que se comprueba, aunque para buscar no aporte.
+      if (WHO.has(word)) return true;
+      if (FILLER.has(word) || (!about && LINKING.has(word))) return false;
+      if (about) return true;
+      return !(topicAt >= 0 ? facts : used).slice(m.index, m.index + word.length).some(Boolean);
+    })
+    .map((m) => m[0]));
   const free = rest.length > 0 && styleGenres.length === 0 && foundInstruments.length === 0 && !activity && foundMoods.length === 0 && !feel;
   // En texto libre, un país solo cuenta si se nombra como lugar («música chilena reciente»), no dentro
   // de un nombre («Indio Solari», «Chino y Nacho», «Mauricio Redolés»).
@@ -1479,6 +1520,8 @@ export function interpret(input: string): Interpretation {
       summary: '',
       confidence: 0,
       rest,
+      open,
+      topical: topicAt >= 0 || undefined,
       free: Boolean(text),
     };
   }
@@ -1492,6 +1535,10 @@ export function interpret(input: string): Interpretation {
     area: free && !placeNamed ? undefined : area,
     styleFrom: excluded.length && explicitCountries.some((code) => excluded.includes(code)) ? explicitCountries.filter((code) => excluded.includes(code)) : undefined,
     rest,
+    open,
+    topical: topicAt >= 0 || undefined,
+    language: languages[0]?.name,
+    likeness: likeness || undefined,
     free,
     region,
     regionId: free && !placeNamed ? undefined : exactRegion?.id,

@@ -220,7 +220,7 @@ function requestBody(spec: CompatSpec, model: string, job: AiJob, choice: AiChoi
       { role: 'system', content: SYSTEM_PROMPT },
       { role: 'user', content: buildPrompt(job) },
     ],
-    temperature: job.task === 'picks' ? 0.45 : job.task === 'info' || job.task === 'places' ? 0.35 : 0.65,
+    temperature: job.task === 'picks' ? 0.45 : job.task === 'info' || job.task === 'places' || job.task === 'leads' || job.task === 'doubts' ? 0.35 : 0.65,
     max_tokens: 4000,
     ...(stream ? { stream: true } : {}),
     // Lo que no todos admiten: si lo rechazan, se repite sin ello.

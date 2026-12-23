@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { Check, CircleDashed, CircleHelp, Copy, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, ThumbsUp, Trash2 } from 'lucide-react';
+import { BadgeCheck, Copy, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, ThumbsUp, Trash2 } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
@@ -12,7 +12,7 @@ import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
-import { byTrust, trackTrust, type Asked, type Trust, type TrustState } from '@/lib/trust';
+import { byTrust, trackTrust, type Asked, type Trust } from '@/lib/trust';
 import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
@@ -23,6 +23,7 @@ import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { HeartButton, HeartIcon } from './HeartButton';
 import { Record } from './Record';
+import { TrustList } from './WhySong';
 import { IconButton, Menu, Spinner, type MenuItem } from './ui';
 
 export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[] {
@@ -34,6 +35,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
   const liked = isLiked(useExternal.getState().liked, track);
   const country = countryOfTrack(track, library.artistCountry);
   const artist = track.artist.split(',')[0];
+  const out = useExplore.getState().note?.leftOut?.some((r) => r.track.id === track.id);
   return [
     { label: 'Reproducir ahora', icon: <Play size={15} />, onSelect: () => player.playTrack(track) },
     { label: 'Reproducir a continuación', icon: <ListStart size={15} />, onSelect: () => player.enqueue([track], 'next') },
@@ -53,6 +55,12 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       icon: <ThumbsUp size={15} className={liked ? 'fill-current' : ''} />,
       disabled: !yt.connected || !track.videoId,
       onSelect: () => void toggleLike(track),
+    },
+    {
+      label: out ? 'Por qué quedó fuera' : 'Por qué está aquí',
+      icon: <BadgeCheck size={15} />,
+      onSelect: () => ui.openDialog('why', out ? 'Por qué quedó fuera' : 'Por qué está aquí', [track]),
+      divider: true,
     },
     {
       label: 'Sobre la canción',
@@ -125,40 +133,12 @@ interface RowProps {
   meta?: ReactNode;
 }
 
-const TRUST_ICON: Record<TrustState, ReactNode> = {
-  ok: <Check size={14} className="text-ok" aria-label="Comprobado" />,
-  said: <CircleDashed size={14} className="text-warn" aria-label="Sin confirmar" />,
-  missing: <CircleHelp size={14} className="text-warn" aria-label="Falta el dato" />,
-};
-
-/** De dónde sale cada dato de la canción, línea por línea. */
+/** De dónde sale cada dato de la canción, sin salir de la lista. */
 function Evidence({ track, trust }: { track: Track; trust: Trust }) {
   const why = track.origin === 'ai' && track.note && !track.note.startsWith('Búsqueda') ? track.note : undefined;
   return (
     <div className="pt-1 pb-3">
-      <dl className="grid grid-cols-[18px_88px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-[13.5px]">
-        {trust.checks.map((c) => (
-          <Fragment key={c.what}>
-            <span className="translate-y-0.5">{TRUST_ICON[c.state]}</span>
-            <dt className="text-ink-3">{c.what}</dt>
-            <dd className="text-ink">{c.detail}</dd>
-          </Fragment>
-        ))}
-        {track.instruments?.length ? (
-          <>
-            <span className="translate-y-0.5">{TRUST_ICON[track.instrumentsSource === 'verified' ? 'ok' : 'said']}</span>
-            <dt className="text-ink-3">Instrumentos</dt>
-            <dd className="text-ink">{track.instruments.join(', ')} ({track.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</dd>
-          </>
-        ) : null}
-        {track.bpm ? (
-          <>
-            <span className="translate-y-0.5">{TRUST_ICON[track.bpmSource === 'verified' ? 'ok' : 'said']}</span>
-            <dt className="text-ink-3">Tempo</dt>
-            <dd className="text-ink">{track.bpm} BPM{track.bpmSource === 'verified' ? '' : ', estimado por tu IA'}</dd>
-          </>
-        ) : null}
-      </dl>
+      <TrustList track={track} trust={trust} />
       {why && <p className="prose-note mt-2 max-w-[60ch]">{why}</p>}
     </div>
   );
@@ -195,10 +175,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const views = [track.views !== undefined && `${track.views.toLocaleString('es')} reproducciones en YouTube`, track.audience && `${track.artist.split(',')[0]}: ${formatAudience(track.audience)}`].filter(Boolean).join('\n') || (track.popularityUnchecked ? 'YouTube no da la cifra' : undefined);
 
   const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-[13.5px] text-ink-3 hover:text-ink-2 hover:underline" onClick={() => setDetails(!details)}>{gap}</button>;
-  const items = () => [
-    ...trackMenuItems(track, menuExtra?.(track, index)),
-    ...(trust ? [{ label: details ? 'Ocultar la comprobación' : 'De dónde sale cada dato', icon: <Check size={15} />, onSelect: () => setDetails(!details), divider: true }] : []),
-  ];
+  const items = () => trackMenuItems(track, menuExtra?.(track, index));
 
   return (
     <div

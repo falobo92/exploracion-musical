@@ -3,7 +3,7 @@ import { songKey } from '@shared/trackMatch';
 import type { Track } from '@shared/types';
 
 /** Por qué una canción encontrada no quedó en la lista. */
-export type WhyOut = 'spare' | 'unsure' | 'genre' | 'year' | 'country' | 'popularity' | 'missing';
+export type WhyOut = 'spare' | 'unsure' | 'genre' | 'year' | 'country' | 'popularity' | 'missing' | 'unproven' | 'norecording' | 'other';
 
 export interface LeftOut {
   track: Track;
@@ -15,8 +15,11 @@ export interface LeftOut {
 export const WHY_OUT: Array<{ why: WhyOut | undefined; label: string }> = [
   { why: 'spare', label: 'Cumplían, pero la lista ya estaba llena' },
   { why: 'unsure', label: 'No pude comprobar que cumplan' },
+  { why: 'unproven', label: 'Ninguna fuente demuestra que cumplan lo que pediste' },
+  { why: 'norecording', label: 'Constan en las fuentes, pero no encontré su grabación' },
   { why: undefined, label: 'Salieron de la lista al comprobarlas' },
   { why: 'missing', label: 'Las propuso tu IA, pero no las encontré en YouTube Music' },
+  { why: 'other', label: 'No son de quien buscaste' },
   { why: 'genre', label: 'De otro estilo, según los catálogos' },
   { why: 'year', label: 'De otra época, o sin año' },
   { why: 'country', label: 'De un lugar que no pediste' },
@@ -46,3 +49,8 @@ export function mergeLeftOut(shown: Track[], seen: Iterable<Track>, ...found: Ar
   }
   return out;
 }
+
+/** Lo que quedó fuera solo porque falta comprobarlo: si se comprueba, entra. */
+export const waiting = (note: { leftOut?: LeftOut[] } | null | undefined): Track[] => note?.leftOut?.filter((r) => r.why === 'unsure').map((r) => r.track) ?? [];
+/** Las canciones que la verificación de fondo sigue mirando: las de la lista y las que esperan un dato. */
+export const underReview = (s: { results: Track[]; note?: { leftOut?: LeftOut[] } | null }): Track[] => [...s.results, ...waiting(s.note)];

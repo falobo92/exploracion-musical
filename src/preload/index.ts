@@ -92,6 +92,7 @@ const bridge: AtlasBridge = {
   knowledge: {
     summary: (topic, options) => invoke('knowledge.summary', topic, options),
     scene: (options) => invoke('knowledge.scene', options),
+    pages: (query) => invoke('knowledge.pages', query),
   },
   player: {
     load: (videoId, options) => invoke('player.load', videoId, options),

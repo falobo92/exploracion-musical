@@ -71,7 +71,7 @@ describe('Evidencia de popularidad', () => {
       }
       return opts?.kinds ? picks.filter((t) => q === `${t.artist} ${t.title}`) : [catalog];
     });
-    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'shoegaze', count: 5 }, {
+    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'música para estudiar', count: 5 }, {
       bridge: bridgeWith(search), accounts,
       ai: { async run({ onPick }) { for (const t of picks) onPick({ artist: t.artist, title: t.title }); } },
     });
@@ -143,7 +143,7 @@ describe('Caché de fama', () => {
     const fresh = 'Sondeo nuevo famoso';
     const pool = [...cached, fresh].map((name) => song(name));
     const search = vi.fn<AtlasBridge['ytm']['search']>(async (q, opts) => opts?.kinds?.[0] === 'video' ? [fameVideo(q, 50_000_000)] : pool);
-    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'shoegaze', count: 5 }, { bridge: bridgeWith(search), accounts });
+    const result = discover({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'música para estudiar', count: 5 }, { bridge: bridgeWith(search), accounts });
     await vi.runAllTimersAsync();
     const { tracks } = await result;
     expect(search.mock.calls.filter(([, opts]) => opts?.kinds?.[0] === 'video').map(([q]) => q)).toEqual([fresh]);

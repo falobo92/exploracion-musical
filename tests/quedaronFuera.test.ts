@@ -40,3 +40,21 @@ describe('lo que queda fuera de una búsqueda', () => {
     expect(useExplore.getState().note?.leftOut?.[0].track.kept).toBeUndefined();
   });
 });
+
+describe('una canción sin comprobar entra solo cuando aparece la prueba', () => {
+  const waitingRoom = (track: Track) => useExplore.setState({ results: [song(1, { countryCode: 'CL', countrySource: 'wikidata' })], note: { ...note, leftOut: [{ track, why: 'unsure' as const }] }, status: 'done' });
+  it('con una fuente que confirma el país, pasa a la lista con su evidencia', () => {
+    waitingRoom(song(7, { countryHint: 'CL', origin: 'ai' }));
+    useExplore.getState().applyLateFilter({ 'yt:7': { countryCode: 'CL', countrySource: 'wikidata' } });
+    const { results, note: after } = useExplore.getState();
+    expect(results.map((t) => t.id)).toEqual(['yt:1', 'yt:7']);
+    expect(results[1].evidence).toMatchObject({ status: 'verified', auto: true });
+    expect(after?.leftOut).toEqual([]);
+  });
+  it('si la fuente dice otro país, sigue fuera y con el motivo corregido', () => {
+    waitingRoom(song(7, { countryHint: 'CL', origin: 'ai' }));
+    useExplore.getState().applyLateFilter({ 'yt:7': { countryCode: 'PE', countrySource: 'wikidata' } });
+    expect(useExplore.getState().results.map((t) => t.id)).toEqual(['yt:1']);
+    expect(useExplore.getState().note?.leftOut).toMatchObject([{ track: { id: 'yt:7' }, why: 'country' }]);
+  });
+});

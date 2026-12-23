@@ -74,6 +74,8 @@ export function exportTracks(
           spotifyUri: t.spotifyUri ?? null,
           url: trackUrl(t),
           verified: evidenceOf(t),
+          // Por qué se eligió, con sus fuentes.
+          evidence: t.evidence ?? null,
         })),
       },
       null,

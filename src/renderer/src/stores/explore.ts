@@ -22,8 +22,9 @@ import { matchesGenre, releaseFits } from '@/lib/relevance';
 import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
 import { listeningInput } from '@/hooks/useAtlas';
 import { countryByAi, withOrigins } from '@/lib/origins';
-import { mergeLeftOut, type LeftOut } from '@/lib/leftOut';
+import { mergeLeftOut, waiting, type LeftOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
+import { askedOf, proven, withEvidence } from '@/lib/trust';
 import { SCENES } from '@/data/scenes';
 import { pickAi, useAccounts } from './accounts';
 import { resolveChoice } from '@shared/aiModels';
@@ -215,7 +216,7 @@ const HOUR_MS = 3_600_000;
  * escena quedó corta, un día, porque los catálogos pueden recuperarse. Lo demás, según su certeza.
  */
 const shelfLife = (tracks: Track[], note: ExploreNote, count: number) =>
-  note.aiProblem ? HOUR_MS : note.strictGenres?.length && tracks.length < count ? 24 * HOUR_MS : Infinity;
+  note.aiProblem ? HOUR_MS : (note.strictGenres?.length || note.strictPremise) && tracks.length < count ? 24 * HOUR_MS : Infinity;
 
 /** Estilos del artista en su ficha de catálogo, solo si la ficha es la suya con certeza (mismo país). */
 function catalogTags(t: Track): string[] | undefined {
@@ -358,6 +359,22 @@ function logSearch(searches: PastSearch[], criteria: Criteria): PastSearch[] {
   return [entry, ...searches.filter((s) => s.key !== key)].slice(0, MAX_SEARCHES);
 }
 
+/** Lo que esperaba un dato y ya lo tiene pasa a la lista, mientras quepa. Y cada canción lleva su razón al día. */
+function admit(results: Track[], note: ExploreNote | null, criteria: Criteria): { results: Track[]; note: ExploreNote | null } {
+  if (!note || note.list) return { results, note };
+  const asked = askedOf(note, criteria.popularity);
+  const ready = new Set(proven(waiting(note), asked).kept.map((t) => t.id));
+  const request = criteria.text.trim() || note.title;
+  if (!ready.size) return { results: note.forYou || note.similarTo ? results : withEvidence(results, asked, request), note };
+  const room = Math.max(0, criteria.count - results.filter((t) => !t.kept).length);
+  const come = note.leftOut!.filter((r) => ready.has(r.track.id));
+  const enter = new Set(come.slice(0, room).map((r) => r.track.id));
+  return {
+    results: withEvidence([...results, ...come.slice(0, room).map((r) => r.track)], asked, request),
+    note: { ...note, leftOut: note.leftOut!.filter((r) => !enter.has(r.track.id)).map((r) => (ready.has(r.track.id) ? { ...r, why: 'spare' as const } : r)) },
+  };
+}
+
 /** Corre una exploración sin tocar la interfaz y la guarda en la caché. Se cancela con `abortBackground`. */
 function background(criteria: Criteria): Promise<CachedExploration | null> {
   const key = runKeyOf(criteria);
@@ -464,7 +481,9 @@ export const useExplore = create<ExploreStore>()(
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
           counted(tracks.length);
           if (tracks.length === 0) set({
-            error: note.strictGenres?.length
+            error: note.strictPremise
+              ? `Ninguna fuente que pude leer demuestra qué canciones cumplen «${note.strictPremise}».${note.leftOut.length ? ' Lo que apareció sin pruebas está abajo.' : ' Prueba con otras palabras.'}`
+              : note.strictGenres?.length
               ? 'No encontré canciones de artistas de esta escena que cumplan los filtros elegidos. Puedes reintentar la exploración o cambiar la popularidad o época.'
               : 'No encontré canciones que cumplan todos los criterios. Prueba con un período más amplio o cambia los filtros.',
           });
@@ -474,8 +493,9 @@ export const useExplore = create<ExploreStore>()(
             shown = { criteria, save };
             void keepVerified(criteria, tracks, note, save);
           }
-          locateArtists(tracks);
-          void measureAudience(tracks);
+          const review = [...tracks, ...waiting(note)];
+          locateArtists(review, 60);
+          void measureAudience(review);
         } catch (error) {
           if (!live()) return;
           const message = errorMessage(error);
@@ -760,7 +780,11 @@ export const useExplore = create<ExploreStore>()(
 
         patchTrack: (id, patch) => set({ results: get().results.map((t) => (t.id === id ? { ...t, ...patch } : t)) }),
 
-        patchTracks: (patches) => set({ results: get().results.map((t) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t)) }),
+        patchTracks: (patches) => {
+          const fix = (t: Track) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t);
+          const { results, note } = get();
+          set(admit(results.map(fix), note?.leftOut?.some((r) => r.why === 'unsure' && patches.has(r.track.id)) ? { ...note, leftOut: note.leftOut.map((r) => (r.why === 'unsure' ? { ...r, track: fix(r.track) } : r)) } : note, get().criteria));
+        },
 
         keep: (id, wanted = true) => {
           const { results, note } = get();
@@ -775,8 +799,10 @@ export const useExplore = create<ExploreStore>()(
         },
 
         applyLateFilter: (updates) => {
-          const current = get().results;
+          const listed = get().results;
           const note = get().note;
+          const waits = new Set(waiting(note).map((t) => t.id));
+          const current = [...listed, ...waiting(note)];
           if (!current.length) return { removed: 0 };
           const strictCountries = note?.strictCountries?.length ? note.strictCountries : undefined;
           const strictGenres = note?.strictGenres?.length ? note.strictGenres : undefined;
@@ -852,7 +878,10 @@ export const useExplore = create<ExploreStore>()(
           }
 
           if (!changed) return { removed: 0 };
-          const removed = current.length - nextResults.length;
+          // Lo que esperaba fuera sigue fuera hasta que `admit` lo deje entrar.
+          const still = new Map(nextResults.filter((t) => waits.has(t.id)).map((t) => [t.id, t]));
+          if (waits.size) nextResults.splice(0, nextResults.length, ...nextResults.filter((t) => !waits.has(t.id)));
+          const removed = listed.length - nextResults.length;
           let nextNote = note;
           if (note && (removed > 0 || (verifiedChanged && strictCountries))) {
             const newDropped = droppedCountryArtists.size;
@@ -880,16 +909,20 @@ export const useExplore = create<ExploreStore>()(
             }
             nextNote = {
               ...note,
-              leftOut: gone.length ? mergeLeftOut(nextResults, [], gone, note.leftOut) : note.leftOut,
               selection: selection || undefined,
               droppedOtherCountry: droppedOtherCountry || undefined,
               droppedExamples: droppedExamples.length ? droppedExamples : undefined,
             };
           }
+          if (nextNote?.leftOut || gone.length) {
+            const rows = nextNote?.leftOut?.map((r) => (still.has(r.track.id) ? { ...r, track: still.get(r.track.id)! } : r)).filter((r) => !gone.some((g) => g.track.id === r.track.id));
+            nextNote = nextNote && { ...nextNote, leftOut: gone.length ? mergeLeftOut(nextResults, [], gone, rows) : rows };
+          }
+          const next = admit(nextResults, nextNote, get().criteria);
           set({
-            results: nextResults,
-            note: nextNote,
-            ...(removed > 0 && nextResults.length === 0
+            ...next,
+            ...(next.results.length && get().error ? { error: null } : {}),
+            ...(removed > 0 && next.results.length === 0
               ? { error: 'Al comprobar los datos en segundo plano, no quedaron canciones que cumplan todos los filtros.' }
               : {}),
           });

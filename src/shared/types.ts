@@ -17,6 +17,35 @@ export type DiscoveryOrigin =
   | 'ai'
   | 'manual';
 
+/** Una fuente que se puede abrir, y qué dice de la canción. */
+export interface EvidenceSource {
+  /** «Sexo con amor, en Wikipedia». */
+  label: string;
+  url: string;
+  /** Lo que demuestra: «La nombra en «Banda sonora»». */
+  says: string;
+  /** Las palabras de la fuente. */
+  quote?: string;
+}
+
+/** Por qué una canción responde a lo que se pidió. Se guarda con ella. */
+export interface Evidence {
+  /** Lo que se pidió. */
+  premise: string;
+  /** Por qué lo cumple, en una frase. */
+  claim: string;
+  /** De qué va la obra, el hecho o el artista que la une con lo pedido. */
+  context?: string;
+  sources: EvidenceSource[];
+  /** La canción que nombra la fuente y la grabación que suena. */
+  match: { asked: { artist: string; title: string }; found: { artist: string; title: string; album?: string }; kind: 'exact' | 'variant' | 'artist' };
+  /** `verified`: una fuente lo dice entero. `partial`: consta solo una parte. `insufficient`: nada lo demuestra. */
+  status: 'verified' | 'partial' | 'insufficient';
+  /** Se dedujo de los datos de la canción en los catálogos: se rehace si cambian. */
+  auto?: true;
+  checkedAt: number;
+}
+
 export interface Track {
   /** Id estable dentro de la app: `yt:<videoId>` si ya es reproducible, o `q:<artista-título>` si aún no. */
   id: string;
@@ -72,6 +101,8 @@ export interface Track {
   popularityUnchecked?: boolean;
   /** Entró sin poder confirmar el país del artista en el catálogo (búsqueda estricta por país). */
   countryUnchecked?: boolean;
+  /** Por qué responde a la búsqueda, con sus fuentes. */
+  evidence?: Evidence;
   /** La búsqueda la había dejado fuera y la persona la agregó: ninguna comprobación la vuelve a quitar. */
   kept?: boolean;
   /** Tempo aproximado (pulsaciones por minuto), estimado por IA o verificado. */

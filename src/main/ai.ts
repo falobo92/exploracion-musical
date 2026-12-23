@@ -1197,7 +1197,7 @@ export async function aiRun(
     ? buildPicksPrompt(job.input, 8)
     : buildPrompt(job);
   const schema = schemaFor(job);
-  const temperature = job.task === 'info' || job.task === 'places' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65;
+  const temperature = job.task === 'info' || job.task === 'places' || job.task === 'leads' || job.task === 'doubts' ? 0.35 : job.task === 'picks' ? 0.45 : 0.65;
   const isScene = job.task === 'scene';
   if (provider === 'ollama') {
     if (isScene) throw new Error(encodeBridgeError('UNSUPPORTED', 'Ollama no admite investigación web de escenas.'));

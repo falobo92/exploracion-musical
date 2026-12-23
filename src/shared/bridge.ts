@@ -4,6 +4,7 @@ import type { KeyProviderId, KeyStatus } from './aiApi';
 import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
 import type { WikiOptions } from './wikipedia';
+import type { WikiDoc, WikiPageQuery } from './wikiPages';
 import type { WikiSceneArtist, WikiSceneOptions } from './wikiScene';
 import type { SpotifyPkceStatus } from './spotifyPkce';
 import type { DeskPlay, LinkPairing, LinkStatus, LinkWindowRequest } from './link';
@@ -201,6 +202,8 @@ export interface AtlasBridge {
     summary(topic: string, options?: string | WikiOptions): Promise<KnowledgeSummary | null>;
     /** Candidatos de una escena; W2-5 los incorpora al puente con caché. */
     scene?(options: WikiSceneOptions): Promise<WikiSceneArtist[]>;
+    /** Artículos y categorías con su texto, para comprobar en ellos lo pedido. */
+    pages?(query: WikiPageQuery): Promise<WikiDoc[]>;
   };
 
   player: {
@@ -352,6 +355,7 @@ export type InvokeChannel =
   | 'ai.removeKey'
   | 'knowledge.summary'
   | 'knowledge.scene'
+  | 'knowledge.pages'
   | 'player.load'
   | 'player.prepare'
   | 'player.play'

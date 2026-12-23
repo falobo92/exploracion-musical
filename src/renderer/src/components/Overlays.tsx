@@ -13,6 +13,7 @@ import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { PASS_LABEL, PassTo } from './PassTo';
+import { WhySong } from './WhySong';
 import { Button, Modal, Spinner } from './ui';
 
 /* ─────────────── Avisos ─────────────── */
@@ -257,9 +258,10 @@ export function DialogHost() {
     <Modal
       open={Boolean(dialog)}
       onClose={close}
-      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : 'Exportar lista') : ''}
+      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : dialog.type === 'why' ? dialog.title : 'Exportar lista') : ''}
     >
       {dialog?.type === 'save' && <SaveDialog title={dialog.title} tracks={dialog.tracks} />}
+      {dialog?.type === 'why' && <WhySong track={dialog.tracks[0]} />}
       {dialog?.type === 'pass' && <PassTo title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} search={dialog.search} />}
     </Modal>
