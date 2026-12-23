@@ -3,7 +3,6 @@ import { RefreshCw } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
-import { cx } from '@/lib/cx';
 import { formatAgo, plural } from '@/lib/format';
 import { locateArtists } from '@/lib/enrich';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
@@ -14,6 +13,7 @@ import { useExternal } from '@/stores/external';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { useListening } from '@/hooks/useAtlas';
+import { MobileSheet, SheetHead, SheetTitle } from '@/components/MobileSheet';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Sleeve } from '@/components/Record';
 import { Button, IconButton, Spinner } from '@/components/ui';
@@ -227,31 +227,39 @@ export function ProfileView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const heard = cov.heard ? `Has escuchado ${plural(cov.heard, 'país', 'países')}` : 'Tu mapa musical';
+  const content = (
+    <>
+      <div className="mt-6 flex flex-wrap gap-2.5 max-md:mt-2">
+        <Button variant="primary" size="lg" onClick={() => discover()} onPointerEnter={() => useExplore.getState().prepareNew()}>Un país nuevo</Button>
+        <Button size="lg" onClick={() => {
+          void useExplore.getState().forYou();
+          useUi.getState().setView('explore');
+        }}>Una mezcla para mí</Button>
+      </div>
+      {ranked.length > 0 && <><Heading>De dónde más escuchas</Heading><TopCountries ranked={ranked} covers={covers} /></>}
+      <Destinations codes={destinations} onReroll={() => setSeed((s) => s + 1)} />
+      <Heading>Por continente</Heading>
+      <Continents rows={cov.byContinent} />
+      <Sources input={input} />
+    </>
+  );
+  if (mobile) return (
+    <MobileSheet label="Lo que escucho">
+      <SheetHead><SheetTitle title={heard} detail={cov.heard ? `Quedan ${cov.total - cov.heard} por oír` : 'Escucha 30 segundos para iluminar un país'} /></SheetHead>
+      {content}
+    </MobileSheet>
+  );
   return (
-    <section
-      aria-label="Lo que escucho"
-      className={cx('pointer-events-none flex h-full flex-col', !mobile && 'w-[calc(var(--column)+48px)]')}
-    >
-      <div data-scroll
-        className={cx('phone-profile fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto pb-12', mobile ? 'bg-paper px-5 pt-5' : 'w-full pt-6 pr-3 pl-9')}>
-        <h1 className="display text-[clamp(38px,4vw,64px)] text-ink">{cov.heard ? `Has escuchado ${plural(cov.heard, 'país', 'países')}` : 'Tu mapa musical'}</h1>
+    <section aria-label="Lo que escucho" className="pointer-events-none flex h-full w-[calc(var(--column)+48px)] flex-col">
+      <div data-scroll className="fade-y pointer-events-auto min-h-0 w-full flex-1 overflow-y-auto pt-6 pr-3 pb-12 pl-9">
+        <h1 className="display text-[clamp(38px,4vw,64px)] text-ink">{heard}</h1>
         <p className="mt-4 text-[15.5px] text-ink-2">
           {cov.heard
             ? `De ${plural(continents, 'continente', 'continentes')}. Cuanto más escuchas un país, más se enciende. Quedan ${cov.total - cov.heard} por oír.`
             : 'Escucha una canción durante 30 segundos para iluminar su país en el globo.'}
         </p>
-        <div className="mt-6 flex flex-wrap gap-2.5">
-          <Button variant="primary" size="lg" onClick={() => discover()} onPointerEnter={() => useExplore.getState().prepareNew()}>Un país nuevo</Button>
-          <Button size="lg" onClick={() => {
-            void useExplore.getState().forYou();
-            useUi.getState().setView('explore');
-          }}>Una mezcla para mí</Button>
-        </div>
-        {ranked.length > 0 && <><Heading>De dónde más escuchas</Heading><TopCountries ranked={ranked} covers={covers} /></>}
-        <Destinations codes={destinations} onReroll={() => setSeed((s) => s + 1)} />
-        <Heading>Por continente</Heading>
-        <Continents rows={cov.byContinent} />
-        <Sources input={input} />
+        {content}
       </div>
     </section>
   );

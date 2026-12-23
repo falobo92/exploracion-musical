@@ -108,6 +108,8 @@ export interface AtlasBridge {
     /** Las canciones de un disco (`PageRelease.id`). */
     album?(id: string): Promise<Track[]>;
     suggestions(input: string): Promise<string[]>;
+    /** Una lista de paso con estos vídeos, sin cuenta, para abrirla en la app de YouTube Music. Solo la página la necesita. */
+    passList?(videoIds: string[]): Promise<string | null>;
     myPlaylists(): Promise<PlaylistSummary[]>;
     likedSongs(limit?: number): Promise<Track[]>;
     createPlaylist(title: string, description: string, videoIds: string[]): Promise<CreatedPlaylist>;

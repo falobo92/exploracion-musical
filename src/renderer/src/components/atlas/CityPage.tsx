@@ -13,7 +13,7 @@ import { genresOf } from '@/lib/identity';
 import { bridge } from '@/platform/bridge';
 import { useUi } from '@/stores/ui';
 import { Button, Spinner } from '@/components/ui';
-import { Section } from './Places';
+import { PlaceHead, Section } from './Places';
 
 const FIRST = 12;
 
@@ -84,17 +84,13 @@ export function CityPage({ code, name }: { code: string; name: string }) {
   const country = countryByCode(code)?.name;
   return (
     <>
-      <h1 className={cx('display text-ink', said.length > 14 ? 'text-[clamp(32px,3.5vw,50px)]' : 'text-[clamp(40px,4.8vw,70px)]')}>{said}</h1>
-      <p className="mt-4 text-[15.5px] text-ink-2">
-        {country}.{' '}
-        {found === 'failed' ? 'No se pudo leer el catálogo de músicos.' : found && `${plural(found.total, 'músico', 'músicos')} de aquí en el catálogo.`}
-      </p>
+      <PlaceHead title={said} big={said.length > 14 ? 'text-[clamp(32px,3.5vw,50px)]' : 'text-[clamp(40px,4.8vw,70px)]'} play="Escuchar la ciudad"
+        onPlay={artists.length + others.length > 0 ? () => void listenToCity(code, name) : undefined}
+        detail={<>{country}.{' '}{found === 'failed' ? 'No se pudo leer el catálogo de músicos.' : found && `${plural(found.total, 'músico', 'músicos')} de aquí en el catálogo.`}</>}>
+        {artists.length + others.length > 0 && <Button size="lg" onClick={() => void listenToCity(code, name, false)}>Ver canciones</Button>}
+      </PlaceHead>
       {artists.length + others.length > 0 && (
         <>
-          <div className="mt-6 flex flex-wrap items-center gap-2.5">
-            <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={() => void listenToCity(code, name)}>Escuchar la ciudad</Button>
-            <Button size="lg" onClick={() => void listenToCity(code, name, false)}>Ver canciones</Button>
-          </div>
           {artists.length > 0 && <Section title="Músicos de aquí">
             {styles.length > 1 && (
               <div role="group" aria-label="Filtrar por estilo" className="mb-3 flex flex-wrap gap-1.5">

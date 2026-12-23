@@ -3,6 +3,7 @@ import type { Track } from '@shared/types';
 import { regionById } from '@shared/regions';
 import type { ExportSearch } from '@/lib/export';
 import { countryByCode, type ContinentCode } from '@/data/countries';
+import type { Detent } from '@/lib/atlasLayout';
 
 /** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
 export type View = 'explore' | 'library' | 'profile' | 'settings';
@@ -27,6 +28,15 @@ export interface Toast {
 }
 
 interface UiState {
+  /** Teléfono: hasta dónde sube la hoja sobre el mundo. */
+  sheet: Detent;
+  setSheet(sheet: Detent): void;
+  /** Lo que la hoja le tapa al mundo, en píxeles, cuando está quieta. */
+  sheetRoom: number;
+  setSheetRoom(room: number): void;
+  /** Se está arrastrando: lo que tapaba por completo vuelve a verse. */
+  sheetMoving: boolean;
+  setSheetMoving(moving: boolean): void;
   view: View;
   settingsSection: SettingsSection;
   panel: SidePanel;
@@ -92,6 +102,12 @@ interface UiState {
 let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
+  sheet: 'half',
+  setSheet: (sheet) => get().sheet !== sheet && set({ sheet }),
+  sheetRoom: 0,
+  setSheetRoom: (sheetRoom) => get().sheetRoom !== sheetRoom && set({ sheetRoom }),
+  sheetMoving: false,
+  setSheetMoving: (sheetMoving) => get().sheetMoving !== sheetMoving && set({ sheetMoving }),
   view: 'explore',
   settingsSection: 'ai',
   panel: null,
@@ -100,21 +116,21 @@ export const useUi = create<UiState>((set, get) => ({
   pane: 'places',
   setPane: (pane) => set({ pane }),
   resultRevision: 0,
-  beginResults: () => set((s) => ({ pane: 'results', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null })),
+  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
   mapCity: null,
   openCity: (code, name) => {
     get().setMapCountry(code);
-    set({ view: 'explore', pane: 'places', mapCity: name });
+    set({ view: 'explore', pane: 'places', mapCity: name, sheet: 'half' });
   },
   resultPlace: null,
-  setResultPlace: (resultPlace) => set({ resultPlace }),
+  setResultPlace: (resultPlace) => set({ resultPlace, ...(get().sheet === 'peek' ? { sheet: 'half' as const } : {}) }),
   hoverTrack: null,
   setHoverTrack: (hoverTrack) => get().hoverTrack !== hoverTrack && set({ hoverTrack }),
   locate: 0,
-  showSounding: () => set({ locate: get().locate + 1, view: get().view === 'profile' ? 'profile' : 'explore' }),
+  showSounding: () => set({ locate: get().locate + 1, ...(get().sheet === 'full' ? { sheet: 'half' as const } : {}), view: get().view === 'profile' ? 'profile' : 'explore' }),
   hoverPlace: null,
   picking: null,
   setPicking: (picking) => set({ picking }),
@@ -122,7 +138,7 @@ export const useUi = create<UiState>((set, get) => ({
   openPlace: (code, region = null) => {
     get().setMapCountry(code);
     // Rapa Nui y Hawái se miran con la Polinesia, no con el continente de su país.
-    set({ view: 'explore', pane: 'places', mapRegion: region, ...(regionById(region ?? undefined)?.continent ? { mapContinent: regionById(region!)!.continent! } : {}) });
+    set({ view: 'explore', pane: 'places', sheet: 'half', mapRegion: region, ...(regionById(region ?? undefined)?.continent ? { mapContinent: regionById(region!)!.continent! } : {}) });
   },
   toasts: [],
   dialog: null,
@@ -131,11 +147,11 @@ export const useUi = create<UiState>((set, get) => ({
   overlays: 0,
   pushOverlay: () => set({ overlays: get().overlays + 1 }),
   popOverlay: () => set({ overlays: Math.max(0, get().overlays - 1) }),
-  setView: (view) => set({ view, settingsSection: 'ai' }),
+  setView: (view) => set({ view, settingsSection: 'ai', ...(get().view !== view ? { sheet: 'half' as const } : {}) }),
   showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
   setPanel: (panel) => set({ panel }),
   togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
-  setMapContinent: (mapContinent) => set({ mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
+  setMapContinent: (mapContinent) => set({ sheet: 'half', mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
   setMapCountry: (code) => set({ mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
   mapUp: () => {
     const { mapCountry, mapContinent, mapRegion, mapCity } = get();

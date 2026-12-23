@@ -263,6 +263,11 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
             if (!ALBUM_ID.test(id)) return fail(400, 'BAD_REQUEST', 'Disco inválido.');
             return json(await yt.album(id), 200, browserCache);
           }
+          case '/api/yt/pass': {
+            const ids = (q.get('v') ?? '').split(',');
+            if (ids.length > 50 || !ids.every((id) => /^[\w-]{11}$/.test(id))) return fail(400, 'BAD_REQUEST', 'Vídeos inválidos.');
+            return json({ list: await yt.passList(ids) });
+          }
           case '/api/yt/suggest':
             return json(await yt.suggestions((q.get('q') ?? '').slice(0, 120)), 200, browserCache);
         }

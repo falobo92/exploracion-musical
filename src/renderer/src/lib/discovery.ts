@@ -1469,8 +1469,9 @@ export async function discover(
               avoid = [...new Set([...avoid, ...meta.avoid])];
               // Las búsquedas que sugiere la IA completan la selección (se lanzan ya, sin esperar).
               if (signal.aborted || rules.focused || semanticWithAi) return;
+              // Son hallazgos de YouTube Music, no canciones que la IA haya propuesto: ella no sabe de dónde son.
               for (const q of meta.queries.slice(0, 2)) {
-                aiQueries.push(searchJob(q, { countryHint: meta.countries[0], note: `Búsqueda sugerida por tu IA: «${q}»`, origin: 'ai' }, perTarget + 6, true));
+                aiQueries.push(searchJob(q, { countryHint: meta.countries[0], note: `Búsqueda sugerida por tu IA: «${q}»`, origin: 'ytm-search' }, perTarget + 6, true));
               }
             },
             onPick: (pick) => {

@@ -1,15 +1,16 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, Dices, ExternalLink, GripVertical, ListMusic, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type TouchEvent } from 'react';
+import { ChevronRight, Dices, ExternalLink, GripVertical, ListMusic, ListX, Moon, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
+import { pauseHere, useKeepListening } from '@/lib/keepListening';
 import { listeningLinks } from '@/lib/listenOutside';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
 import { isLiked, toggleLike } from '@/lib/likes';
-import { flyCover } from '@/lib/motion';
+import { flyCover, reducedMotion } from '@/lib/motion';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { bridge, hasAccounts, isDesktop, isEmbedded } from '@/platform/bridge';
@@ -276,25 +277,30 @@ function Transport() {
   );
 }
 
+/** Una página de iPhone se calla al bloquear la pantalla; la app oficial, con tu plan, no. */
 function ListenOutside({ track }: { track: Track }) {
+  const outside = useKeepListening();
+  const [music, spotify] = listeningLinks(track);
+  const songs = outside?.songs ?? 1;
   return (
-    <section className="listen-outside" aria-label="Escuchar en otra app">
-      <div className="flex items-center justify-between gap-1">
-        <h4 className="text-[15px] font-semibold">Con la pantalla bloqueada</h4>
-        <button type="button" className="min-h-11 shrink-0 text-[13px] font-medium text-accent-text" onClick={passQueue}>Pasar cola</button>
+    <section className="listen-outside" aria-label="Seguir con la pantalla apagada">
+      <a href={outside?.url() ?? music.href} target="_blank" rel="noopener noreferrer"
+        className="flex min-h-[58px] items-center gap-3.5 rounded-2xl bg-sunken px-4 py-2.5 active:opacity-80"
+        onClick={(e) => {
+          if (outside) e.currentTarget.href = outside.url();
+          pauseHere();
+        }}>
+        <Moon size={20} aria-hidden className="shrink-0 text-accent-text" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15.5px] font-semibold">Seguir con la pantalla apagada</span>
+          <span className="num block text-[13.5px] leading-snug text-ink-2">{songs > 1 ? `En YouTube Music, con las ${songs} de la cola` : music.label.startsWith('Buscar') ? music.label : 'Esta canción, en YouTube Music'}</span>
+        </span>
+        <ExternalLink aria-hidden size={16} className="shrink-0 text-ink-3" />
+      </a>
+      <div className="flex items-center justify-between px-1">
+        <a href={spotify.href} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-[14px] text-ink-2 active:text-ink" onClick={pauseHere}>{spotify.label === 'Spotify' ? 'Abrir en Spotify' : spotify.label}</a>
+        <button type="button" className="min-h-11 text-[14px] text-ink-2 active:text-ink" onClick={passQueue}>Pasar como lista</button>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        {listeningLinks(track).map(({ label, href }) => (
-          <a key={href} href={href} target="_blank" rel="noopener noreferrer"
-            className="flex min-h-11 items-center justify-center gap-1.5 rounded-2xl border border-line-2 px-2 py-1 text-center text-[14px] leading-tight font-medium active:bg-sunken"
-            onClick={() => {
-              if (usePlayer.getState().wants) usePlayer.getState().toggle();
-            }}>
-            {label}<ExternalLink aria-hidden size={14} className="shrink-0 text-ink-3" />
-          </a>
-        ))}
-      </div>
-      <p className="mt-2 text-[13px] leading-snug text-ink-3">Abre la canción en tu app si tu plan lo permite. Atlas conserva tu cola.</p>
     </section>
   );
 }
@@ -427,6 +433,39 @@ function useRecordTrip(open: boolean) {
   return panel;
 }
 
+/** En el teléfono el reproductor también se cierra bajándolo con el dedo desde la cabecera. */
+function useSwipeDown(panel: RefObject<HTMLElement | null>, close: () => void) {
+  const from = useRef<{ x: number; y: number; at: number } | null>(null);
+  const settle = (el: HTMLElement, y: string, done?: () => void) => {
+    const ms = reducedMotion() ? 0 : 200;
+    el.style.transition = `transform ${ms}ms ease-out`;
+    el.style.transform = y;
+    window.setTimeout(() => {
+      done?.();
+      el.style.transition = '';
+      el.style.transform = '';
+    }, ms);
+  };
+  return {
+    onTouchStart: (e: TouchEvent) => { from.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, at: e.timeStamp }; },
+    onTouchMove: (e: TouchEvent) => {
+      const el = panel.current;
+      if (!el || !from.current) return;
+      const down = e.touches[0].clientY - from.current.y;
+      if (down > 6 && down > Math.abs(e.touches[0].clientX - from.current.x)) el.style.transform = `translate3d(0, ${down}px, 0)`;
+    },
+    onTouchEnd: (e: TouchEvent) => {
+      const el = panel.current;
+      const start = from.current;
+      from.current = null;
+      if (!el?.style.transform || !start) return;
+      const down = e.changedTouches[0].clientY - start.y;
+      if (down > 130 || (down > 36 && down / Math.max(1, e.timeStamp - start.at) > 0.5)) settle(el, 'translate3d(0, 100%, 0)', close);
+      else settle(el, 'translate3d(0, 0, 0)');
+    },
+  };
+}
+
 export function SidePanel({ floating }: { floating: boolean }) {
   const panel = useUi((s) => s.panel);
   const hasPlayer = usePlayer((s) => s.queue.length > 0);
@@ -441,6 +480,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
     return () => previous?.focus({ preventScroll: true });
   }, [visible, floating, aside]);
   const video = useVideo(current);
+  const swipe = useSwipeDown(aside, () => useUi.getState().setPanel(null));
   if (!panel) return null;
   return (
     <>
@@ -454,7 +494,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
         style={{ bottom: mobile ? 0 : hasPlayer ? 112 : 28 }}
       >
         <Glow src={current?.thumbnail} videoId={current?.videoId} at="460px 340px at 50% 90px" />
-        <div className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
+        <div {...(mobile ? swipe : {})} className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
           <div role="tablist" onKeyDown={choiceKeys} aria-label="Panel" className="flex min-w-0 gap-5">
             {(
               [

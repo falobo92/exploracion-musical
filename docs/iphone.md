@@ -37,8 +37,8 @@ En horizontal, el globo ocupa la izquierda y la lista queda a la derecha. Si tie
 ## Escuchar
 
 - En Safari, toca la portada del minirreproductor para abrir **Suena ahora**. Ahí puedes adelantar, pausar, marcar una favorita y ver la **Cola**. La primera vez, el navegador puede pedir que toques el vídeo para empezar.
-- Para escuchar en segundo plano o bloquear la pantalla, toca **YouTube Music** o **Spotify** en *Suena ahora*. Si Atlas desconoce el identificador de la grabación, el botón indica que buscará por artista y título. Elige la canción en la otra app y comprueba que esté sonando antes de bloquear. Depende de la app, de tu cuenta y de tu plan.
-- Para enviar varias canciones, toca **Pasar cola**. Incluye la que suena y las que vienen después. En los resultados, la opción está en el menú de tres puntos de la lista.
+- **Con la pantalla apagada:** el iPhone calla las páginas al salir de ellas o bloquear, y YouTube no permite evitarlo. Toca la **luna** junto a *Reproducir* (o *Seguir con la pantalla apagada* en *Suena ahora*): se abre YouTube Music con tu cola, hasta 50 canciones, desde la que suena, y Atlas queda en pausa. Con YouTube Premium y la app instalada sigue sonando bloqueado. Es una lista de paso: no se guarda en tu cuenta y dura unas horas. Si no se pudo preparar, abre solo la canción.
+- Para enviar varias canciones, toca **Pasar como lista**. Incluye la que suena y las que vienen después. En los resultados, la opción está en el menú de tres puntos de la lista.
 - El [reproductor de YouTube integrado](https://developers.google.com/youtube/terms/developer-policies) requiere la página visible. Atlas guarda en el teléfono la posición y hasta 300 canciones alrededor de la actual, si hay espacio. Al volver, pulsa **Reproducir** para continuar donde dejaste Atlas. La posición de la otra app se gestiona por separado.
 
 ## Seguridad

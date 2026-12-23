@@ -227,8 +227,8 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
       if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
       throw new AiRunError(problem, problem === 'invalid'
         ? `${provider.label} respondió en un formato que no pude leer.`
-        : job.task === 'picks' || job.task === 'scene'
-          ? `${provider.label} devolvió una lista vacía.`
+        : result.text.trim()
+          ? `${provider.label} no recordó canciones seguras para esto, así que busqué en YouTube Music y en los catálogos.`
           : `${provider.label} terminó sin devolver texto.`);
     }
     if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);

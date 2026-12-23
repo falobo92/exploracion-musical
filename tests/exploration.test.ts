@@ -176,22 +176,24 @@ it('un flujo activo llega hasta el total y entonces se corta', async () => {
   expect(lastUsage()).toMatchObject({ ok: false, failure: 'total' });
 });
 
-it('una lista vacía es un fallo visible, no un éxito', async () => {
+it('una lista vacía se avisa sin culpar a la conexión, y no cuenta como éxito', async () => {
   vi.mocked(bridge.ai.run).mockResolvedValueOnce({ text: '{"picks":[],"queries":[]}', model: 'modelo', ms: 10 });
   const { note } = await runExploration(criteria);
-  expect(note.aiProblem).toContain('lista vacía');
+  expect(note.aiProblem).toContain('no recordó canciones seguras');
+  expect(note.aiEmpty).toBe(true);
   expect(lastUsage()).toMatchObject({ ok: false, failure: 'empty', model: undefined });
 });
 
 it('si la IA no entrega canciones, su explicación no se muestra como interpretación', async () => {
   const text = JSON.stringify({
-    title: 'Post-punk chileno',
+    title: 'Voces bajo la lluvia',
     interpretation: 'No incluyo selección de canciones porque no tengo verificados suficientes títulos.',
     picks: [],
   });
   vi.mocked(bridge.ai.run).mockResolvedValueOnce({ text, model: 'modelo', ms: 10 });
   const { note } = await runExploration({ ...EMPTY_CRITERIA, text: 'post-punk chileno', popularity: 'any' as const });
-  expect(note.aiProblem).toContain('lista vacía');
+  expect(note.aiProblem).toContain('no recordó canciones seguras');
+  expect(note.title).not.toBe('Voces bajo la lluvia');
   expect(note.interpretation).not.toContain('No incluyo');
 });
 

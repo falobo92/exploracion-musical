@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, History, MapPin, Play, Search, Slid
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
-import { countryByCode } from '@/data/countries';
+import { CONTINENTS, countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { DECADES } from '@/data/styles';
 import { POPULARITY, hasAnyFilter, mergeCriteria, popularityInfo } from '@/lib/discovery';
@@ -116,7 +116,8 @@ const KIND_ICON = { recent: History, suggest: Search, example: Search, place: Ma
  * El buscador: una frase, un país, una isla o un estilo, todo en el mismo campo. Nunca hay dos a la
  * vista: en el inicio va grande en la columna; en lo demás, en la barra de arriba.
  */
-export function SearchBox({ hero = false }: { hero?: boolean }) {
+export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el teléfono, lo que abre la barra: el logo o volver. */ lead?: ReactNode }) {
+  const mobile = useIsMobile();
   const text = useExplore((s) => s.criteria.text);
   const running = useExplore((s) => s.status === 'running');
   const [draft, setDraft] = useState(hero ? '' : text);
@@ -130,7 +131,8 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   }, [text, hero]);
 
   const items = useSuggestions(draft, focused);
-  const showList = open && focused && items.length > 0;
+  // En el teléfono la búsqueda ocupa la pantalla: sus sugerencias no se cierran por separado.
+  const showList = (open || mobile) && focused && items.length > 0;
   useOverlay(showList);
   useEffect(() => setActive(-1), [draft, focused]);
   useEffect(() => {
@@ -180,16 +182,17 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         }}
         className={cx(
           'flex items-center rounded-full border transition-colors focus-within:border-ink-3',
-          hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4',
+          hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4 max-md:h-12 max-md:pl-0.5',
         )}
       >
-        {focused && (
-          <button type="button" className="phone-search-end -ml-3 hidden size-11 shrink-0 items-center justify-center"
+        {mobile && !focused && lead}
+        {mobile && focused && (
+          <button type="button" className="grid size-11 shrink-0 place-items-center"
             aria-label="Cerrar búsqueda" onMouseDown={(e) => e.preventDefault()} onClick={() => input()?.blur()}>
             <ArrowLeft size={20} />
           </button>
         )}
-        <Search size={hero ? 19 : 16} aria-hidden className={cx('search-glass mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />
+        {!mobile && <Search size={hero ? 19 : 16} aria-hidden className={cx('search-glass mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />}
         <input
           id="search-input"
           value={draft}
@@ -198,7 +201,6 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             setOpen(true);
           }}
           onFocus={(e) => {
-            if (hero) e.currentTarget.closest('[data-mobile] [data-scroll]')?.scrollTo({ top: 0 });
             setFocused(true);
             setOpen(true);
             if (!hero) e.target.select();
@@ -219,12 +221,12 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
               useExplore.getState().forgetRecent(items[active].text);
             } else if (e.key === 'Escape') {
               e.stopPropagation();
-              if (showList) setOpen(false);
+              if (showList && !mobile) setOpen(false);
               else if (draft && hero) setDraft('');
               else input()?.blur();
             }
           }}
-          placeholder={hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
+          placeholder={mobile ? '¿Qué quieres escuchar?' : hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
           enterKeyHint="search"
           title="Escríbelo como lo dirías: «punk escocés de los 70», «para dormir, sin voz» (Ctrl K)"
           aria-keyshortcuts="Control+k Meta+k"
@@ -253,12 +255,13 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
       </form>
       {hero && <PlaceChip className="mt-3 ml-1 max-w-full" />}
 
+      {(mobile ? focused : showList) && <div className="search-panel" onMouseDown={mobile ? (e) => e.preventDefault() : undefined}>
       {showList && (
         <ul
           id={listId}
           role="listbox"
           aria-label="Sugerencias"
-          className="absolute inset-x-0 top-full z-40 mt-2 max-h-[min(420px,50dvh)] animate-fade overflow-y-auto rounded-2xl border border-line-2 bg-surface p-1.5 shadow-card"
+          className={mobile ? 'px-2' : 'absolute inset-x-0 top-full z-40 mt-2 max-h-[min(420px,50dvh)] animate-fade overflow-y-auto rounded-2xl border border-line-2 bg-surface p-1.5 shadow-card'}
           onMouseDown={(e) => e.preventDefault()}
         >
           {items.map((item, i) => {
@@ -287,6 +290,38 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           })}
         </ul>
       )}
+      {mobile && !draft.trim() && <SearchStart onPick={(idea) => choose({ text: idea, kind: 'example' })} onPlace={() => input()?.blur()} />}
+      </div>}
+    </div>
+  );
+}
+
+/** Con el campo vacío, en el teléfono: por dónde empezar sin escribir. */
+function SearchStart({ onPick, onPlace }: { onPick: (idea: string) => void; onPlace: () => void }) {
+  const [ideas] = useState(() => {
+    const from = Math.floor(Math.random() * EXAMPLES.length);
+    return Array.from({ length: 6 }, (_, i) => EXAMPLES[(from + i) % EXAMPLES.length]);
+  });
+  return (
+    <div className="px-5 pt-3 pb-6">
+      <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Prueba con</h2>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {ideas.map((idea) => <button key={idea} type="button" className="idea" onClick={() => onPick(idea)}>{idea}</button>)}
+      </div>
+      <h2 className="mt-6 text-[17px] font-semibold tracking-[-0.02em]">Explora un continente</h2>
+      <div className="mt-1.5 grid grid-cols-2 gap-x-4">
+        {CONTINENTS.filter((c) => c.code !== 'AN').map((c) => (
+          <button key={c.code} type="button" className="flex min-h-11 items-center gap-2.5 text-left text-[15.5px] text-ink-2 active:text-ink" onClick={() => {
+            onPlace();
+            const ui = useUi.getState();
+            ui.setView('explore');
+            ui.setPane('places');
+            ui.setMapContinent(c.code);
+          }}>
+            <MapPin size={16} aria-hidden className="shrink-0 text-accent-text" />{c.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

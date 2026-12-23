@@ -1,3 +1,4 @@
+import { trackTrust } from '@/lib/trust';
 import { describe, expect, it, vi } from 'vitest';
 import type { AtlasBridge } from '@shared/bridge';
 import type { ArtistIdentity, Track } from '@shared/types';
@@ -319,6 +320,27 @@ describe('discover', () => {
     expect(tracks.some((x) => x.videoId === 'g')).toBe(false);
     expect(tracks.some((x) => x.videoId === 'z')).toBe(true);
   });
+
+  it('lo que salió de una búsqueda sugerida por la IA no cuenta como propuesto por ella', async () => {
+    const bridge = fakeBridge({
+      search: (q) => /micronesia/i.test(q)
+        ? [
+            t('yt:m1', 'Parker Legends', 'I Won’t Let You Go', { videoId: 'm1', durationSec: 200, kind: 'song' }),
+            t('yt:m2', 'ZWEII', 'Never let u go', { videoId: 'm2', durationSec: 190, kind: 'song' }),
+          ]
+        : [],
+    });
+    bridge.musicbrainz.identify = async () => { throw new Error('MusicBrainz no responde'); };
+    // Escribe el tema y dos búsquedas, pero no se atreve con ninguna canción.
+    const ai: AiSource = { run: async ({ onMeta }) => onMeta({ title: 'Voces e islas de Micronesia', interpretation: '', queries: ['chuukese music micronesia'], countries: ['FM'], avoid: [] }) };
+    const { tracks, log } = await discover({ ...EMPTY_CRITERIA, countryCode: 'FM', popularity: 'any', count: 10 }, { bridge, accounts, ai }, () => 0.3);
+    expect(log.aiVerified).toBe(0);
+    expect(tracks.length).toBeGreaterThan(0);
+    for (const track of tracks) {
+      expect(track.origin).not.toBe('ai');
+      expect(trackTrust(track, { strictCountries: ['FM'] })).toMatchObject({ level: 'open', gap: 'Falta confirmar el origen' });
+    }
+  }, 20_000);
 
   it('se detiene al cancelar y devuelve lo que tenía', async () => {
     const controller = new AbortController();

@@ -128,13 +128,6 @@
     margin-inline: auto;
     padding-top: 0;
   }
-  .discovery-title {
-    font-size: 8.75cqw;
-    font-stretch: 90%;
-    margin-bottom: 18px;
-    letter-spacing: -0.04em;
-  }
-  .discovery-title span { display: inline; }
   .discovery-section { margin-top: 18px; }
   .discovery-section h2 { font-size: 18px; }
   .mixes { margin-top: 6px; }

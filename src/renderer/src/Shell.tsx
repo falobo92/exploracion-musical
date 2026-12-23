@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Globe } from 'lucide-react';
 import { hasAccounts } from '@/platform/bridge';
 import { startSync } from '@/lib/syncEngine';
@@ -13,14 +13,15 @@ import { usePlayer } from '@/stores/player';
 import { useUpdates } from '@/stores/updates';
 import { useUi } from '@/stores/ui';
 import { useIsMobile, useMediaQuery } from '@/hooks/useMediaQuery';
-import { useStageSize } from './hooks/useViewport';
-import { PHONE_HEADER, phoneLayout } from './lib/atlasLayout';
+import { useStageSize } from '@/hooks/useViewport';
+import { PHONE_HEADER, phoneLayout } from '@/lib/atlasLayout';
 import { useShortcuts } from '@/hooks/useShortcuts';
 import { cx } from '@/lib/cx';
 import { useEnter } from '@/lib/motion';
 import { MobileTabs, NAV, TitleBar } from '@/components/Chrome';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DialogHost, Toasts } from '@/components/Overlays';
+import { PhoneArea } from '@/components/MobileSheet';
 import { MiniPlayer, PlayerBar } from '@/components/PlayerBar';
 import { SidePanel } from '@/components/SidePanel';
 import { Spinner } from '@/components/ui';
@@ -63,11 +64,12 @@ export default function Shell() {
   const roomForPanel = useMediaQuery('(min-width: 1100px)');
   const panel = useUi((s) => s.panel);
   const hasPlayer = usePlayer((s) => s.queue.length > 0);
-  const [collapsed, setCollapsed] = useState(false);
   const [searching, setSearching] = useState(false);
   const results = useUi((s) => s.pane === 'results' && s.view === 'explore');
   const area = useStageSize(mobile);
-  const phone = phoneLayout(area.width, area.height, results);
+  const phoneTop = area.safeTop + PHONE_HEADER;
+  const phone = phoneLayout(area.width, area.height, phoneTop);
+  const room = useMemo(() => ({ floats: phone.floats, full: phone.full, half: phone.half }), [phone.floats, phone.full, phone.half]);
   const storage = useAuth((s) => s.session?.storage ?? false);
 
   useEffect(() => {
@@ -110,14 +112,18 @@ export default function Shell() {
 
   // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.
   const page = view === 'library' || view === 'settings';
-  const canShowMap = !page && phone.fits;
-  const showMap = canShowMap && !collapsed && !searching;
-  // El lienzo empieza debajo de la cabecera. Si los dos se superponen,
-  // algunos navegadores recortan la parte inferior de la textura WebGL.
-  const canvasHeight = Math.max(144, phone.mapHeight - PHONE_HEADER);
+  // Con la hoja arriba del todo el mundo no se ve: deja de pintarse cuando termina de subir.
+  const raised = useUi((s) => s.sheet === 'full' && !s.sheetMoving) && phone.floats;
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    if (!raised) return setCovered(false);
+    const timer = window.setTimeout(() => setCovered(true), 420);
+    return () => window.clearTimeout(timer);
+  }, [raised]);
+  const showMap = !page && (phone.floats || phone.split) && !searching && !(raised && covered);
   return (
     <div
-      className="atlas-shell relative flex h-full flex-col bg-paper pt-[var(--safe-top)] text-ink"
+      className={cx('atlas-shell relative flex h-full flex-col bg-paper text-ink', !mobile && 'pt-[var(--safe-top)]')}
       data-mobile={mobile || undefined}
       data-searching={mobile && searching || undefined}
       data-split={mobile && phone.split || undefined}
@@ -125,32 +131,34 @@ export default function Shell() {
       onBlurCapture={(e) => { if (e.target.id === 'search-input') setSearching(false); }}
     >
       <div ref={area.ref} inert={mobile && Boolean(panel)} className="stage-area relative min-h-0 flex-1 overflow-hidden">
-        <div className={mobile ? 'absolute left-0' : 'contents'}
-          style={mobile ? { top: PHONE_HEADER, width: phone.mapWidth, height: canvasHeight, visibility: showMap ? 'visible' : 'hidden' } : undefined}
+        {/* En el teléfono el mundo llega a los bordes de la pantalla, también bajo la barra de estado. */}
+        <div className={mobile ? 'absolute bottom-0 left-0 z-0' : 'contents'}
+          style={mobile ? { top: phone.split ? phoneTop : 0, width: phone.mapWidth, visibility: showMap ? 'visible' : 'hidden' } : undefined}
           aria-hidden={mobile && !showMap || undefined}
         >
-          <Suspense fallback={null}><Stage mapHeight={mobile ? canvasHeight : undefined} hidden={mobile && !showMap} /></Suspense>
+          <Suspense fallback={null}><Stage top={mobile ? (phone.split ? 0 : phoneTop) : undefined} hidden={mobile && !showMap} /></Suspense>
         </div>
         <main
           className={cx('absolute inset-x-0 top-16', page ? 'z-10' : 'pointer-events-none z-10')}
           // Las páginas terminan sobre el reproductor; la columna del globo, también.
           style={mobile ? {
-            top: showMap && !phone.split ? phone.mapHeight : PHONE_HEADER,
-            bottom: 0, left: showMap && phone.split ? phone.mapWidth : 0,
+            top: phoneTop, bottom: 0, left: !page && phone.split ? phone.mapWidth : 0,
           } : { bottom: hasPlayer ? 112 : 0, right: page && panel && roomForPanel ? 424 : 0 }}
         >
-          <div key={view} className={cx('h-full', enter)}>
-            <ErrorBoundary key={view} label={view}>
-              <Suspense fallback={<ViewLoading />}>
-                {view === 'explore' && <AtlasView />}
-                {view === 'profile' && <ProfileView />}
-                {view === 'library' && <LibraryView />}
-                {view === 'settings' && <SettingsView />}
-              </Suspense>
-            </ErrorBoundary>
-          </div>
+          <PhoneArea value={room}>
+            <div key={view} className={cx('h-full', enter)}>
+              <ErrorBoundary key={view} label={view}>
+                <Suspense fallback={<ViewLoading />}>
+                  {view === 'explore' && <AtlasView />}
+                  {view === 'profile' && <ProfileView />}
+                  {view === 'library' && <LibraryView />}
+                  {view === 'settings' && <SettingsView />}
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </PhoneArea>
         </main>
-        <TitleBar mapVisible={showMap} onToggleMap={canShowMap ? () => setCollapsed(!collapsed) : undefined} />
+        <TitleBar />
         {!mobile && <SidePanel floating={!roomForPanel} />}
         {!mobile && <PlayerBar />}
       </div>

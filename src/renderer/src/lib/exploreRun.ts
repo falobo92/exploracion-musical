@@ -8,7 +8,7 @@ import { bridge, errorMessage } from '@/platform/bridge';
 import { countryByCode } from '@/data/countries';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
-import { activeAi, authorLine, runAi } from './ai';
+import { activeAi, AiRunError, authorLine, runAi } from './ai';
 import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 import { searchedArtist } from './relevance';
@@ -26,6 +26,8 @@ export interface ExploreNote {
   source?: { kind: 'ai' | 'wikipedia'; label: string; url?: string };
   /** Aviso si la IA falló. */
   aiProblem?: string;
+  /** La IA contestó bien, pero sin canciones de las que estuviera segura: no es una falla. */
+  aiEmpty?: boolean;
   /** Cómo se armó la selección (sin IA, a partir de lo que se hizo). */
   method: string;
   /** Quiénes suenan: ciudades, estilos y épocas, con datos comprobados. */
@@ -280,6 +282,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     });
     // Lo que Atlas entendió por su cuenta: vuelve si la IA no entrega canciones (su resumen no es fiable).
     const ownInterpretation = note.interpretation;
+    const ownTitle = note.title;
     source = {
       run: async ({ onMeta, onPick }) => {
         aiStarted = true;
@@ -337,8 +340,10 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
         } catch (error) {
           if (hooks.signal?.aborted) return;
           const problem = errorMessage(error);
+          if (error instanceof AiRunError && error.kind === 'empty' && consumed.trim()) patch({ aiEmpty: true });
           // Sin canciones, el modelo a veces escribe en «interpretation» por qué no propuso nada: no se muestra.
-          if (!seen.size && note.interpretation !== ownInterpretation) patch({ interpretation: ownInterpretation });
+          // Tampoco su título: nombraría una selección que no hizo.
+          if (!seen.size && (note.interpretation !== ownInterpretation || note.title !== ownTitle)) patch({ interpretation: ownInterpretation, title: ownTitle });
           // Si el texto se cortó, se conserva la descripción que alcanzó a escribirse.
           const partial = context || reader.partialStory();
           if (partial) {

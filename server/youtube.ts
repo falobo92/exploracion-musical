@@ -108,6 +108,14 @@ export function suggestions(input: string): Promise<string[]> {
   return cached(cacheKey('suggest', q), 7 * DAY, async () => ytSuggestions(await youtube(), q).catch(() => []), { keep: nonEmpty });
 }
 
+/** YouTube arma una lista de paso, sin cuenta y por unas horas, y responde con una redirección a ella. */
+export async function passList(ids: string[]): Promise<string | null> {
+  const response = await timedFetch(`https://www.youtube.com/watch_videos?video_ids=${ids.join(',')}`, { redirect: 'manual' });
+  await response.body?.cancel().catch(() => undefined);
+  const list = /[?&]list=([\w-]{10,80})/.exec(response.headers.get('location') ?? '')?.[1];
+  return list ?? null;
+}
+
 /** Calienta el cliente al arrancar la instancia (la primera búsqueda sale antes). */
 export function warmUp(): void {
   void youtube().catch(() => undefined);

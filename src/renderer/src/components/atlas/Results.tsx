@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookMarked, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
@@ -29,24 +29,64 @@ import { listenToCity } from '@/lib/cityMusic';
 import { useLibrary } from '@/stores/library';
 import { TrackList, byTrust, removeItem, type Asked } from '@/components/tracks';
 import { PASS_LABEL } from '@/components/PassTo';
-import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
+import { SheetHead, SheetTitle } from '@/components/MobileSheet';
+import { Button, IconButton, Menu, Modal, type MenuItem } from '@/components/ui';
 
+/** Las acciones de la lista en el teléfono: una fila que se desliza. */
+const CHIP = 'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-4 text-[14px] font-medium text-ink active:bg-sunken disabled:opacity-45';
 const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 const paragraphsOf = (note: ExploreNote) => cleanStory(note.story).split('\n\n').filter(Boolean);
 
-/** Lo que se sabe de lo que pediste: el texto con su fuente, y los avisos de la IA. */
-function Note({ note }: { note: ExploreNote }) {
+/** La historia se lee en una hoja aparte en el teléfono para no desplazar la lista. */
+function SelectionStory({ note, mobile }: { note: ExploreNote; mobile: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (note.storyStatus !== 'done') return null;
+  const paragraphs = paragraphsOf(note);
+  if (!paragraphs.length) return null;
+  const source = note.source;
+  const content = (
+    <>
+      <div className="prose-note py-2">{paragraphs.map((p, i) => <p key={i}>{p}</p>)}</div>
+      {source && <p className="mb-3 text-[13.5px] text-ink-3">
+        {source.url ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(source.url!)}>{source.label}</button> : source.label}
+      </p>}
+    </>
+  );
+  if (!mobile) return (
+    <details className="group mt-3 border-b border-line pb-2">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[14px] font-medium text-ink-2 hover:text-ink">
+        <BookOpen size={16} aria-hidden /> Sobre esta selección
+        <ChevronDown size={16} className="ml-auto transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      {content}
+    </details>
+  );
+  return (
+    <>
+      <button type="button" aria-label="Sobre esta selección" aria-haspopup="dialog" aria-expanded={open}
+        className={CHIP}
+        onClick={() => setOpen(true)}>
+        <BookOpen size={16} aria-hidden />Historia
+      </button>
+      <Modal open={open} title={note.title} onClose={() => setOpen(false)}>
+        <article className="selection-text">{content}</article>
+      </Modal>
+    </>
+  );
+}
+
+/** Avisos durante la búsqueda, incluso si no hay historia. */
+function NoteStatus({ note }: { note: ExploreNote }) {
   const ai = useActiveAi();
   const saved = useSettings((s) => (ai ? s.aiChoices[ai.id] : undefined));
   const effort = ai ? resolveChoice(ai, saved).effort : undefined;
   const slow = Boolean(ai && effort && ['high', 'xhigh', 'max'].includes(effort) && /tiempo|tardó|dejó de responder/i.test(note.aiProblem ?? ''));
-  const paragraphs = paragraphsOf(note);
   return (
     <>
       {note.aiProblem && (
-        <p className="mt-3 text-[14.5px] text-warn">
+        <p className={cx('mt-3 text-[14.5px]', note.aiEmpty ? 'text-ink-3' : 'text-warn')}>
           {note.aiProblem}{' '}
-          {slow ? (
+          {note.aiEmpty ? null : slow ? (
             <button type="button" className="link" onClick={() => {
               const quick = DEFAULT_CHOICES[ai!.id];
               setAiChoice(ai!.id, { model: quick.model, effort: quick.effort });
@@ -60,18 +100,6 @@ function Note({ note }: { note: ExploreNote }) {
         </p>
       )}
       {note.storyStatus === 'loading' && <p className="mt-3 text-[14.5px] text-ink-3" aria-live="polite">{ai ? `${ai.label} está escribiendo la nota…` : 'Buscando contexto…'}</p>}
-      {note.storyStatus === 'done' && paragraphs.length > 0 && (
-        <details className="group mt-3 border-b border-line pb-2">
-          <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[14px] font-medium text-ink-2 hover:text-ink">
-            <BookOpen size={16} aria-hidden /> Sobre esta selección
-            <ChevronDown size={16} className="ml-auto transition-transform group-open:rotate-180" aria-hidden />
-          </summary>
-          <div className="prose-note py-2">{paragraphs.map((p, i) => <p key={i}>{p}</p>)}</div>
-          {note.source && <p className="mb-3 text-[13.5px] text-ink-3">
-            {note.source.url ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(note.source!.url!)}>{note.source.label}</button> : note.source.label}
-          </p>}
-        </details>
-      )}
     </>
   );
 }
@@ -101,20 +129,26 @@ function useCatalogStatus(active: boolean): { status?: MusicBrainzStatus; second
   return { status, seconds: status?.open && status.retryAt ? Math.max(0, Math.ceil((status.retryAt - now) / 1000)) : 0 };
 }
 
+/** Cuántas hay y cuántas están comprobadas. */
+function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): string {
+  const count = plural(tracks.length, 'canción', 'canciones');
+  const strict = Boolean(asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
+  if (!strict || !tracks.length) return count;
+  const checked = tracks.filter((t) => trackTrust(t, asked).level === 'checked').length;
+  if (checked === tracks.length) return `${count}, todas comprobadas${where}`;
+  if (checked) return `${count}, ${checked} ${checked === 1 ? 'comprobada' : 'comprobadas'}${where}`;
+  return running ? count : `${count}, ninguna comprobada todavía`;
+}
+
 /** Una línea que dice cuánto se puede confiar en la lista, y qué hacer si falta algo. */
-function Standing({ tracks, asked, running, short, requested }: { tracks: Track[]; asked: Asked; running: boolean; short: boolean; requested: number }) {
-  const trusts = tracks.map((t) => trackTrust(t, asked));
-  const checked = trusts.filter((t) => t.level === 'checked').length;
+function Standing({ tracks, asked, running, short, requested, rest }: { tracks: Track[]; asked: Asked; running: boolean; short: boolean; requested: number; /** Solo lo que falta: la cuenta ya está en la cabecera. */ rest?: boolean }) {
   const unplaced = tracks.filter((t) => t.countryUnchecked).length;
   const { status, seconds } = useCatalogStatus(running || unplaced > 0);
-  const strict = Boolean(asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
-  const count = plural(tracks.length, 'canción', 'canciones');
-  const proof = checked === tracks.length ? ', todas comprobadas en catálogos' : checked ? `, ${checked} ${checked === 1 ? 'comprobada' : 'comprobadas'} en catálogos` : running ? '' : ', ninguna comprobada todavía';
   const again = !running && unplaced > 0 && !seconds;
+  if (rest && (running || !short) && !again && !(status?.open && !running && unplaced > 0)) return null;
   return (
-    <p className="num text-[15.5px] text-ink-2">
-      {count}
-      {strict && tracks.length > 0 ? proof : ''}.
+    <p className={cx('num text-ink-2', rest ? 'text-[14.5px]' : 'text-[15.5px]')}>
+      {!rest && <>{countOf(tracks, asked, running, ' en catálogos')}.</>}
       {!running && short && ` Pediste ${requested}: no encontré más que lo cumplan.`}
       {status?.open && !running && unplaced > 0 && ` MusicBrainz no responde ahora${seconds > 5 ? `; vuelve en ${seconds} s` : ''}.`}
       {again && <> <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar las que faltan</button></>}
@@ -188,7 +222,7 @@ function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: numb
 const REACH: Record<Popularity, string> = { hidden: 'hasta 50 mil', cult: '50 mil a 1 M', any: 'sin filtro', known: 'más de 1 M' };
 
 /** Qué tan conocida se quiere la música. Se cambia aquí mismo y la búsqueda (o la lista parecida) se rehace. */
-function PopularityPick({ running, compact }: { running: boolean; compact?: boolean }) {
+function PopularityPick({ running, chip }: { running: boolean; chip?: boolean }) {
   const popularity = useExplore((s) => s.criteria.popularity);
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -201,14 +235,14 @@ function PopularityPick({ running, compact }: { running: boolean; compact?: bool
     void store.run({ popularity: id });
   };
   return (
-    <div className="text-[14px]">
-      {compact ? <IconButton ref={anchor} label={`Popularidad: ${popularityInfo(popularity).label}`} active={open || popularity !== 'any'} aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)}>
-        <SlidersHorizontal size={17} />
-      </IconButton> : <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
+    <div className="shrink-0 text-[14px]">
+      {chip ? <button ref={anchor} type="button" className={CHIP} aria-label={`Popularidad: ${popularityInfo(popularity).label}`} aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)}>
+        <SlidersHorizontal size={16} aria-hidden />{popularity === 'any' ? 'Popularidad' : popularityInfo(popularity).label}
+      </button> : <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
         Popularidad: <span className="font-medium text-ink">{popularityInfo(popularity).label}</span>
         <ChevronDown size={14} aria-hidden />
       </button>}
-      <Menu anchor={anchor.current} open={open} align={compact ? 'end' : 'start'} onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
+      <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
     </div>
   );
 }
@@ -234,6 +268,7 @@ export function Results() {
   const [showOut, setShowOut] = useState(false);
   const openOut = () => {
     setShowOut(true);
+    useUi.getState().setSheet('full');
     requestAnimationFrame(() => document.getElementById('left-out')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
   useEffect(() => setSort('relevance'), [note?.title]);
@@ -265,7 +300,9 @@ export function Results() {
   const home = useUi((s) => !s.mapCountry && !s.mapContinent);
   const returnToMap = () => useUi.getState().setPane('places');
   const personal = note?.forYou && !running && !results.length;
-  const story = note && <Note key={note.title} note={note} />;
+  // La historia y los datos pendientes deben tener identidades distintas aunque
+  // procedan de la misma búsqueda. Las claves repetidas dejaban filas huérfanas.
+  const story = note && <SelectionStory key={`historia-${note.title}`} note={note} mobile={mobile} />;
   const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones';
 
   const another: MenuItem | null = note?.list && base
@@ -276,14 +313,42 @@ export function Results() {
   const pass = { label: PASS_LABEL, icon: <ExternalLink size={15} />, onSelect: () => useUi.getState().openDialog('pass', title, displayed) };
   const popularityPick = !note?.forYou && !note?.city;
   const shortcuts = [another, !isDesktop ? pass : null].filter((item): item is MenuItem => item !== null);
+  const heading = running && !note ? capitalize(text) || 'Buscando' : title;
+  const save = () => useUi.getState().openDialog('save', title, displayed);
+  const moreMenu = (
+    <>
+      <IconButton ref={more} size={mobile ? 'lg' : 'md'} label={mobile ? 'Más opciones de la lista' : 'Ordenar y exportar'} active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={mobile ? 20 : 18} /></IconButton>
+      <Menu anchor={more.current} open={menu} align={mobile ? 'end' : 'start'} onClose={() => setMenu(false)} items={[
+        ...(mobile && !isDesktop ? [pass] : []),
+        ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
+        { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
+      ]} />
+    </>
+  );
   return (
     <>
       {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-[14px] text-ink-2 hover:text-accent-text" onClick={returnToMap}>
         <ArrowLeft size={16} aria-hidden />{home ? 'Volver al atlas' : 'Volver al lugar'}
       </button>}
-      <h1 className={cx('results-title display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{running && !note ? capitalize(text) || 'Buscando' : title}</h1>
-      <div className="mt-4">
-        {results.length > 0 && <Standing tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
+      {mobile ? (
+        <SheetHead>
+          <SheetTitle title={heading} list={title} onPlay={displayed.length ? listen : undefined} aside={displayed.length > 0 && moreMenu}
+            detail={running ? <span aria-live="polite">{progress || 'Buscando…'}</span> : results.length ? countOf(results, asked, false) : undefined} />
+        </SheetHead>
+      ) : <h1 className={cx('results-title display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{heading}</h1>}
+      {mobile && (displayed.length > 0 || running) && (
+        <div className="sheet-actions">
+          {running && <button type="button" className={CHIP} onClick={() => useExplore.getState().cancel()}><Square size={13} className="fill-current" aria-hidden />Detener</button>}
+          {displayed.length > 0 && <>
+            <button type="button" className={CHIP} onClick={save}><BookMarked size={16} aria-hidden />Guardar</button>
+            {another && <button type="button" className={CHIP} disabled={another.disabled} onClick={another.onSelect}>{another.icon}{another.label}</button>}
+            {story}
+            {popularityPick && <PopularityPick running={running} chip />}
+          </>}
+        </div>
+      )}
+      <div className={mobile ? 'mt-1' : 'mt-4'}>
+        {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean(note?.strictGenres?.length && results.length < requested)} requested={requested} />}
         {leftOut.length > 0 && (
           <p className="text-[14.5px] text-ink-3">
             <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que ${running ? 'van quedando' : 'quedaron'} fuera`}</button>
@@ -297,7 +362,7 @@ export function Results() {
           </p>
         )}
       </div>
-      {running && (
+      {running && !mobile && (
         <div className="mt-4 flex items-center gap-3 text-[14.5px] text-ink-2" aria-live="polite">
           <div className="loading-line h-1 w-14 shrink-0 rounded-full bg-line-2" />
           <span className="min-w-0 flex-1 truncate">{progress || 'Buscando…'}</span>
@@ -307,28 +372,25 @@ export function Results() {
       <div role="status" className="sr-only" aria-atomic="true">
         {!running && (results.length ? `${title}. ${plural(results.length, 'canción', 'canciones')}.` : error || 'Sin resultados.')}
       </div>
-      {!displayed.length && story}
-
-      {displayed.length > 0 ? (
+      {!mobile && displayed.length > 0 && (
         <>
           <div className="results-actions mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
-            <Button size="lg" onClick={() => useUi.getState().openDialog('save', title, displayed)}>Guardar</Button>
-            {mobile && popularityPick && <PopularityPick running={running} compact />}
-            <IconButton ref={more} label={mobile ? 'Más opciones de la lista' : 'Ordenar y exportar'} active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={18} /></IconButton>
-            <Menu anchor={more.current} open={menu} onClose={() => setMenu(false)} items={[
-              ...(mobile ? shortcuts : []),
-              ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
-              { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
-            ]} />
+            <Button size="lg" onClick={save}>Guardar</Button>
+            {moreMenu}
           </div>
-          {!mobile && <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
             {shortcuts.map((item) => <Button key={item.label} icon={item.icon} disabled={item.disabled} onClick={item.onSelect}>{item.label}</Button>)}
             {popularityPick && <PopularityPick running={running} />}
-          </div>}
-          {story}
+          </div>
+        </>
+      )}
+      {note && <NoteStatus note={note} />}
+      {!mobile && story}
+      {displayed.length > 0 ? (
+        <>
           <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
-          {!running && <MissingData key={title} tracks={results} />}
+          {!running && <MissingData key={`datos-${title}`} tracks={results} />}
           <TrackList tracks={displayed} label={title} asked={asked} className={mobile ? 'mt-2' : 'mt-5'} menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
           {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
           {places.length > 0 && !region && (

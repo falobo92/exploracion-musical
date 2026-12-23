@@ -19,11 +19,10 @@ import { Button, Modal, Spinner } from './ui';
 
 export function Toasts({ mobile }: { mobile: boolean }) {
   const toasts = useUi((s) => s.toasts);
-  // En el teléfono no tapa las pestañas ni el botón de cerrar del panel.
-  const below = useUi((s) => s.panel !== null);
+  // En el teléfono no tapa el buscador, las pestañas ni el botón de cerrar del panel.
   return (
     <div
-      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? cx('inset-x-3', below ? 'top-[calc(var(--safe-top)+64px)]' : 'top-[calc(var(--safe-top)+12px)]') : 'bottom-[116px] left-1/2 w-[400px] -translate-x-1/2')}
+      className={cx('pointer-events-none fixed z-[60] flex flex-col gap-2', mobile ? 'inset-x-3 top-[calc(var(--safe-top)+66px)]' : 'bottom-[116px] left-1/2 w-[400px] -translate-x-1/2')}
       aria-live="polite"
     >
       {toasts.map((t) => (

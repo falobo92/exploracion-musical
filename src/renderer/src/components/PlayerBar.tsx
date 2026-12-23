@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ChevronUp, FileText, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { FileText, ListMusic, Moon, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { useCoverTint } from '@/lib/coverTint';
 import { cx } from '@/lib/cx';
+import { pauseHere, useKeepListening, useSilencedNotice } from '@/lib/keepListening';
 import { phaseOf, upNext, type Next, type Phase } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { nextSentence, nextWords } from '@/lib/upNextText';
@@ -245,6 +246,8 @@ export function MiniPlayer() {
   const next = useUpNext();
   const position = usePlayer((s) => s.state.position);
   const duration = usePlayer((s) => s.state.duration);
+  const outside = useKeepListening();
+  useSilencedNotice(outside);
   if (!current) return null;
   const waiting = phase === 'finding' || phase === 'loading';
   const pct = duration > 0 && !waiting ? Math.min(100, (position / duration) * 100) : 0;
@@ -261,10 +264,14 @@ export function MiniPlayer() {
             <div className="truncate text-[14.5px] font-semibold">{splitTitle(current.title)[0]}</div>
             <div className="truncate text-[13px] text-ink-2">{current.artist}</div>
           </div>
-          <ChevronUp size={17} aria-hidden className="ml-auto shrink-0 text-ink-3 min-[560px]:hidden" />
           {/* Lo que sigue, solo si cabe. */}
           <div className="ml-auto max-w-[44%] truncate pl-3 text-[12.5px] text-ink-3 max-[559px]:hidden">{nextSentence(next)}</div>
         </button>
+        {outside && (
+          <a href={outside.url()} target="_blank" rel="noopener noreferrer" aria-label="Seguir con la pantalla apagada, en YouTube Music" title="Seguir con la pantalla apagada"
+            className="grid shrink-0 place-items-center rounded-full text-ink-2 active:bg-sunken"
+            onClick={(e) => { e.currentTarget.href = outside.url(); pauseHere(); }}><Moon size={18} aria-hidden /></a>
+        )}
         <PlayButton size="md" />
         <IconButton label="Siguiente" onClick={() => void usePlayer.getState().next()}><SkipForward size={17} className="fill-current" /></IconButton>
       </div>

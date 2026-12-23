@@ -6,6 +6,8 @@ import type { KnowledgeSummary } from '@shared/types';
 import { CONTINENTS, COUNTRIES, continentInfo, countryByCode, type ContinentCode } from '@/data/countries';
 import { REGION_SCENES, SCENES } from '@/data/scenes';
 import { cx } from '@/lib/cx';
+import { useIsMobile } from '@/hooks/useMediaQuery';
+import { SheetHead, SheetTitle } from '@/components/MobileSheet';
 import { plural } from '@/lib/format';
 import { exploreArea, exploreCountry, exploreRegion, listenTo, openPlaceId } from '@/lib/go';
 import { hoverIntent } from '@/lib/intent';
@@ -94,6 +96,27 @@ function Trail() {
   );
 }
 
+/** Cómo empieza la página de un lugar. En el teléfono, el nombre y «Escuchar» van en la cabecera de la hoja. */
+export function PlaceHead({ title, detail, play = 'Escuchar', disabled, onPlay, big, children }: { title: string; detail?: ReactNode; play?: string; disabled?: boolean; onPlay?: () => void; big: string; /** Lo demás que se puede hacer aquí. */ children?: ReactNode }) {
+  const mobile = useIsMobile();
+  if (mobile) return (
+    <>
+      <SheetHead><SheetTitle title={title} detail={detail} disabled={disabled} onPlay={onPlay} /></SheetHead>
+      {children && <div className="sheet-actions">{children}</div>}
+    </>
+  );
+  return (
+    <>
+      <h1 className={cx('display text-ink', big)}>{title}</h1>
+      <p className="mt-4 text-[15.5px] text-ink-2">{detail}</p>
+      {onPlay && <div className="mt-6 flex flex-wrap items-center gap-2.5 max-[361px]:gap-1">
+        <Button variant="primary" size="lg" disabled={disabled} icon={<Play size={16} className="fill-current" />} onClick={onPlay}>{play}</Button>
+        {children}
+      </div>}
+    </>
+  );
+}
+
 /* ─────────────── Inicio ─────────────── */
 
 function PlacesMenu() {
@@ -166,15 +189,26 @@ function World() {
     { mix: 'world', title: 'Un país nuevo', detail: 'Un lugar por descubrir', go: () => useExplore.getState().discoverNew(), hover: hoverIntent(() => useExplore.getState().prepareNew(), 200) },
     { mix: 'personal', title: 'Para mí', detail: known ? 'Según tus gustos' : 'Según tus favoritas', go: () => useExplore.getState().forYou(), hover: {} },
   ] as const;
+  const mobile = useIsMobile();
   return (
     <div className="discovery">
-      <h1 className="discovery-title">¿Qué quieres <span>escuchar?</span></h1>
-      <SearchBox hero />
+      {mobile ? (
+        // El buscador ya está arriba, sobre el mundo: la hoja empieza por lo que se puede tocar.
+        <SheetHead>
+          <div className="flex items-center justify-between">
+            <h1 className="sheet-name display text-ink">Descubre</h1>
+            <PlacesMenu />
+          </div>
+        </SheetHead>
+      ) : <>
+        <h1 className="discovery-title">¿Qué quieres <span>escuchar?</span></h1>
+        <SearchBox hero />
+      </>}
       <section className="discovery-section">
-        <div className="flex items-center justify-between">
+        {!mobile && <div className="flex items-center justify-between">
           <h2>Descubre</h2>
           <PlacesMenu />
-        </div>
+        </div>}
         <div className="mixes">
           {starts.map((item) => (
             <button key={item.mix} type="button" disabled={running} onClick={() => void item.go()} {...item.hover} className="mix group min-w-0 text-left disabled:opacity-50">
@@ -240,15 +274,13 @@ function Continent({ code }: { code: ContinentCode }) {
   const [picking, setPicking] = useState(false);
   return (
     <>
-      <h1 className="display text-[clamp(35px,4vw,60px)] text-ink">{continentInfo(code)!.label}</h1>
-      <p className="mt-4 text-[15.5px] text-ink-2">{rows.length} lugares{heard ? `. Has escuchado música de ${heard}.` : '. Todavía no has escuchado ninguno.'}</p>
-      <div className="mt-6 flex flex-wrap items-center gap-2.5 max-[361px]:gap-1">
-        <Button variant="primary" size="lg" disabled={running} icon={<Play size={16} className="fill-current" />} onClick={() => void listenTo(filter)}>Escuchar</Button>
+      <PlaceHead title={continentInfo(code)!.label} big="text-[clamp(35px,4vw,60px)]" disabled={running} onPlay={() => void listenTo(filter)}
+        detail={<>{rows.length} lugares{heard ? `. Has escuchado música de ${heard}.` : '. Todavía no has escuchado ninguno.'}</>}>
         <Button size="lg" disabled={running} onClick={() => void exploreArea(filter)}>Ver canciones</Button>
         <button ref={anchor} type="button" aria-haspopup="dialog" aria-expanded={picking} disabled={running} className="flex min-h-11 items-center gap-1.5 px-2 text-[15px] font-medium text-ink-2 hover:text-accent-text disabled:opacity-50" onClick={() => setPicking(!picking)}>Elegir países <ChevronDown size={14} aria-hidden /></button>
         <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} value={filter} action="Ver canciones" onDone={(next) => next && void exploreArea(next)} />
-      </div>
-      <div className="mt-8">{rows.map((r) => <PlaceRow key={r.id} id={r.id} name={r.name} detail={r.styles.join(', ')} heard={passport.get(r.id)} />)}</div>
+      </PlaceHead>
+      <div className="mt-8 max-md:mt-3">{rows.map((r) => <PlaceRow key={r.id} id={r.id} name={r.name} detail={r.styles.join(', ')} heard={passport.get(r.id)} />)}</div>
     </>
   );
 }
@@ -323,17 +355,14 @@ function PlacePage({ id }: { id: string }) {
   };
   return (
     <>
-      <h1 className={cx('display text-ink', name.length > 16 ? 'text-[clamp(32px,3.5vw,50px)]' : 'text-[clamp(40px,4.8vw,70px)]')}>{name}</h1>
-      <p className="mt-4 text-[15.5px] text-ink-2">
-        {region
+      <PlaceHead title={name} big={name.length > 16 ? 'text-[clamp(32px,3.5vw,50px)]' : 'text-[clamp(40px,4.8vw,70px)]'} disabled={running}
+        onPlay={() => void (region ? listenTo(region.id) : listenTo(code))}
+        detail={region
           ? region.id === 'rapa-nui' ? 'Isla de Pascua. Pertenece a Chile y su música es polinesia.' : `${country.name}. Los artistas se comprueban por su ciudad, no solo por el país.`
-          : heard ? `La has escuchado ${plural(heard, 'vez', 'veces')}.` : 'Todavía no has escuchado nada de aquí.'}
-      </p>
-      <div className="mt-6 flex flex-wrap items-center gap-2.5 max-[361px]:gap-1">
-        <Button variant="primary" size="lg" disabled={running} icon={<Play size={16} className="fill-current" />} onClick={() => void (region ? listenTo(region.id) : listenTo(code))}>Escuchar</Button>
+          : heard ? `La has escuchado ${plural(heard, 'vez', 'veces')}.` : 'Todavía no has escuchado nada de aquí.'}>
         <Button size="lg" disabled={running} onClick={() => void (region ? exploreRegion(region) : exploreCountry(code))}>Ver canciones</Button>
         {!region && <IconButton size="lg" label={`Otro lugar de ${continentInfo(country.continent)!.label}`} onClick={another} className="border border-line-2"><Dices size={18} /></IconButton>}
-      </div>
+      </PlaceHead>
       {styles.length > 0 && (
         <Section title="Estilos musicales">
           {styles.map((label) => <StyleRow key={label} place={id} label={label} disabled={running} />)}

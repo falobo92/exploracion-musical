@@ -58,8 +58,8 @@ export interface GlobeProps {
   ref?: Ref<GlobeHandle>;
   /** Lo que tapan los paneles: el globo se centra en el resto. */
   inset: Inset;
-  /** El lienzo móvil termina donde empieza la lista, por encima de las barras inferiores. */
-  mapHeight?: number;
+  /** En el teléfono: los botones ocupan menos y el encuadre acompaña a la hoja. */
+  compact?: boolean;
   /** Hacia dónde mirar; sin nada, el mundo entero. Cambia al cambiar `focusKey`. */
   focus: View | null;
   focusKey: string;
@@ -123,7 +123,7 @@ export function Globe(props: GlobeProps) {
   useLayoutEffect(() => engine.start(), [engine]);
   // Todo lo que cambia lo que se ve pide un cuadro; el encuadre, un viaje.
   useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active]);
-  useLayoutEffect(() => engine.layout(), [engine, inset.left, inset.right, inset.top, inset.bottom]);
+  useLayoutEffect(() => engine.layout(Boolean(live.current.compact)), [engine, inset.left, inset.right, inset.top, inset.bottom]);
   useEffect(() => engine.look(), [engine, intent, focusKey, active]);
   useEffect(() => engine.idle(Boolean(spin && active)), [engine, spin, active]);
   useEffect(() => engine.song(), [engine, sounding, active]);
@@ -137,7 +137,6 @@ export function Globe(props: GlobeProps) {
       role="group"
       aria-label="Globo. Flechas para girar, más y menos para acercar. Los mismos lugares están en la lista."
       data-globe
-      style={{ height: props.mapHeight }}
       className={cx('globe absolute inset-0 touch-none overflow-hidden outline-offset-[-4px]', !active && 'invisible', className)}
     >
       <canvas ref={canvas} className="absolute inset-0 z-[1] size-full" aria-hidden />
@@ -244,7 +243,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   const worldNow = () => {
     const area = free();
     if (width > 0 && width < 768) {
-      return worldRadius(Math.max(144, area.w - 92), area.h, focalFor(height));
+      // El mundo asoma un poco por detrás del buscador y de la hoja: más grande y sin cortes a la vista.
+      return worldRadius(area.w * 0.96, area.h * 1.16, focalFor(height));
     }
     return worldRadius(area.w, area.h, focalFor(height));
   };
@@ -489,11 +489,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       [0, 0, width, p.inset.top],
       [0, height - p.inset.bottom, width, height],
     ];
-    if (p.mapHeight) {
-      const mid = (p.inset.top + p.mapHeight) / 2;
-      // El botón de seguimiento completa la columna derecha de controles.
-      const reach = p.sounding || p.following ? 70 : 46;
-      blocked.push([0, mid - 46, 58, mid + 46], [width - 58, mid - reach, width, mid + reach]);
+    if (p.compact) {
+      // Los botones, en una sola columna junto a la hoja; el del avión, solo cuando hay vuelo.
+      blocked.push([width - 62, height - p.inset.bottom - (p.sounding || p.following ? 162 : 108), width, height]);
     } else {
       const right = width - p.inset.right;
       blocked.push([right - 80, height - p.inset.bottom - 194, width, height]);
@@ -588,7 +586,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     const raise = raiser();
     const spot = project(camera, axes, raise ? raise(at) : at);
     const { inset } = p;
-    const inside = spot.x > inset.left && spot.x < width - inset.right && spot.y > inset.top && spot.y < (p.mapHeight ?? height) - inset.bottom;
+    const inside = spot.x > inset.left && spot.x < width - inset.right && spot.y > inset.top && spot.y < height - inset.bottom;
     const flying = fx.route && performance.now() < fx.route.end - 100;
     const alpha = inside && !flying ? Math.max(0, Math.min(1, (spot.depth - 0.1) / 0.16)) : 0;
     // El nombre del país está sobre el punto: la etiqueta va por debajo o por encima de él.
@@ -769,10 +767,12 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   }
 
   /** Al cambiar las barras o el tamaño de la ventana, conserva el punto y la escala manuales. */
-  function layout() {
+  function layout(smooth = false) {
     if (!width || !height) return;
     const { x, y } = free();
     if (camera.x === x && camera.y === y && camera.focal === focalFor(height)) return;
+    // Con la hoja del teléfono, el mundo se acomoda mientras ella se mueve.
+    if (smooth && !trip) return fly(moved ? reframe(camera) : target(), 380);
     if (trip) trip.resized = true;
     camera = moved || trip ? reframe(camera) : target();
     ask();

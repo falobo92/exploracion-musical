@@ -150,7 +150,7 @@ function useSpots(focus: Focus, results: Track[], showing: boolean, cityOf: City
 }
 
 /** Lo que suena, con su etiqueta: el lugar y la canción. */
-function useSounding(region: ReturnType<typeof regionById>, on: boolean): Sounding | undefined {
+function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact: boolean): Sounding | undefined {
   const here = useSoundingPlace();
   const active = usePlayer((s) => s.state.status === 'playing' || s.state.status === 'buffering');
   return useMemo(() => {
@@ -161,26 +161,29 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean): Soundi
     if (!place) return undefined;
     const title = splitTitle(track.title)[0];
     const name = city ? `${cityName(city.name)}, ${country}` : `${place.name}${sure ? '' : '?'}`;
-    const width = Math.min(250, Math.ceil(Math.max(widthOf(name, `600 14px ${FONT}`), widthOf(title, `480 13px ${FONT}`))) + 54);
+    const nameWidth = widthOf(name, `600 14px ${FONT}`);
+    // En el teléfono, el título ya está en el minirreproductor.
+    const width = compact ? Math.min(168, Math.ceil(nameWidth) + 56)
+      : Math.min(250, Math.ceil(Math.max(nameWidth, widthOf(title, `480 13px ${FONT}`))) + 54);
     const said = city ? `Artista de ${name}` : sure ? `Artista de ${name}; su ciudad no consta` : `${place.name}, sin confirmar`;
     return {
-      place: id, at: city?.at ?? place.at, exact: Boolean(city), key: track.id, active, width, height: 48,
+      place: id, at: city?.at ?? place.at, exact: Boolean(city), key: track.id, active, width, height: compact ? 34 : 48,
       content: (
         <button type="button" className="sound-tag" title={said} aria-label={`Suena ${title}, de ${track.artist}. Abrir ${city ? cityName(city.name) : place.name}`}
           onClick={() => (city ? useUi.getState().openCity(city.code, city.name) : openPlaceId(id))}>
           <AudioLines size={17} aria-hidden className="shrink-0 text-accent-text" />
           <span className="min-w-0 leading-[1.3]">
             <span className="block truncate text-[14px] font-semibold">{name}</span>
-            <span className="block truncate text-[13px] text-ink-2">{title}</span>
+            {!compact && <span className="block truncate text-[13px] text-ink-2">{title}</span>}
           </span>
         </button>
       ),
     };
-  }, [here, region, active, on]);
+  }, [here, region, active, on, compact]);
 }
 
 /** El globo, siempre detrás: en el atlas con los estilos escritos; en «Lo que escucho», encendido por tus escuchas. */
-export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: boolean }) {
+export function Stage({ top = 0, hidden }: { /** En el teléfono, lo que ocupa el buscador sobre el globo. */ top?: number; hidden?: boolean }) {
   const view = useUi((s) => s.view);
   const pane = useUi((s) => s.pane);
   const panel = useUi((s) => s.panel);
@@ -207,7 +210,7 @@ export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: bool
   const looked = useFocus(markers, citiesReady);
   const focus = profile ? WORLD : looked;
   const { spots, tracks } = useSpots(focus, results, showing, cityOf, citiesReady && !profile);
-  const sounding = useSounding(asked, active);
+  const sounding = useSounding(asked, active, mobile);
   const pointed = useUi((s) => s.hoverTrack);
   const hoverSpot = useMemo(() => {
     const track = pointed ? results.find((t) => t.id === pointed) : undefined;
@@ -215,10 +218,11 @@ export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: bool
     return city ? cityKey(city) : null;
   }, [pointed, results, cityOf]);
 
+  const sheetRoom = useUi((s) => s.sheetRoom);
   const inset = useMemo(() => (mobile
-    ? { left: 0, right: 0, top: 0, bottom: 4 }
+    ? { left: 0, right: 0, top, bottom: Math.max(4, sheetRoom) }
     : { left: columnWidth(width) + 28, right: panel && width >= 1100 ? 412 : 0, top: 70, bottom: hasPlayer ? 112 : 60 }),
-  [mobile, width, panel, hasPlayer]);
+  [mobile, top, sheetRoom, width, panel, hasPlayer]);
   const pins = usePins(focus, markers, mobile, showing);
 
   const heat = useMemo(() => {
@@ -307,7 +311,7 @@ export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: bool
         className="z-0"
         active={active}
         inset={inset}
-        mapHeight={mapHeight}
+        compact={mobile}
         focus={focus.view}
         focusKey={focus.key}
         intent={intent}
@@ -345,8 +349,8 @@ export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: bool
           aria-pressed={following}
           title={following ? 'Dejar de seguir el avión' : 'Seguir el vuelo entre canciones (G)'}
           className="follow-flight absolute z-20 grid size-11 place-items-center rounded-full border shadow-card backdrop-blur-lg transition-colors"
-          style={mapHeight
-            ? { right: 12, top: (inset.top + mapHeight) / 2 + 24 }
+          style={mobile
+            ? { right: 12, bottom: inset.bottom + 112 }
             : { right: inset.right + 28, bottom: inset.bottom + 206 }}
           onClick={toggleFollow}
         >
@@ -355,9 +359,10 @@ export function Stage({ mapHeight, hidden }: { mapHeight?: number; hidden?: bool
       )}
       {active && (
         <div role="group" aria-label="Controles del globo" className="map-controls pointer-events-none absolute z-10 flex"
-          style={mapHeight ? { insetInline: 12, top: (inset.top + mapHeight) / 2, transform: 'translateY(-50%)', justifyContent: 'space-between' }
+          style={mobile ? { right: 12, bottom: inset.bottom + 14 }
             : { right: inset.right + 28, bottom: inset.bottom, flexDirection: 'column', gap: 10 }}>
-          {[controls.slice(0, 2), controls.slice(2)].map((group, i) => (
+          {/* En el teléfono se acerca con dos dedos: los botones de más y menos sobran. */}
+          {(mobile ? [controls.slice(2)] : [controls.slice(0, 2), controls.slice(2)]).map((group, i) => (
             <div key={i} className="pointer-events-auto flex flex-col overflow-hidden rounded-full border border-line-2/80 bg-surface/85 shadow-card backdrop-blur-md">
               {group.map(({ label, icon: Icon, action }, n) => (
                 <button key={n} type="button" title={label} aria-label={action === toggleFlat ? 'Vista plana' : label} aria-pressed={action === toggleFlat ? flat : undefined} onClick={action}

@@ -122,6 +122,7 @@ export function createWebBridge(): AtlasBridge {
       artistPage: orDesk((name, artistId) => call<ArtistPage | null>('yt/artist-page', { query: { name, artistId } }), parts.ytm.artistPage),
       album: orDesk((id) => call<Track[]>('yt/album', { query: { id } }), parts.ytm.album),
       suggestions: (q) => (q.trim() ? call<string[]>('yt/suggest', { query: { q } }).catch(() => []) : Promise.resolve([])),
+      passList: async (ids) => (await call<{ list: string | null }>('yt/pass', { query: { v: ids.join(',') } })).list,
       myPlaylists: needsDesk('Ver tus listas', parts.ytm.myPlaylists),
       likedSongs: needsDesk('Ver tus «Me gusta»', parts.ytm.likedSongs),
       createPlaylist: needsDesk('Guardar en YouTube Music', parts.ytm.createPlaylist),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, BookMarked, ChevronDown, ChevronUp, Compass, Earth, Map, Moon, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookMarked, Compass, Earth, Moon, Settings, Sun } from 'lucide-react';
 import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
@@ -87,7 +87,7 @@ function TrailButtons() {
   );
 }
 
-export function TitleBar({ mapVisible, onToggleMap }: { mapVisible: boolean; onToggleMap?: () => void }) {
+export function TitleBar() {
   const view = useUi((s) => s.view);
   const [version, setVersion] = useState('');
   useEffect(() => {
@@ -96,35 +96,30 @@ export function TitleBar({ mapVisible, onToggleMap }: { mapVisible: boolean; onT
   const mobile = useIsMobile();
   // En el inicio el buscador va grande en la columna: aquí arriba sobraría.
   const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
-  const results = useUi((s) => s.view === 'explore' && s.pane === 'results');
-  const place = useUi((s) => Boolean(s.mapCountry || s.mapContinent));
+  const inside = useUi((s) => s.view === 'explore' && !home && (s.pane === 'results' || Boolean(s.mapCountry || s.mapContinent)));
   const goHome = () => {
     const ui = useUi.getState();
     ui.setView('explore');
     ui.setPane('places');
     ui.setMapContinent(null);
+    ui.setSheet('half');
     document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
   };
+  /** Por donde se vino; sin recorrido (al abrir la app), un nivel hacia el mundo. */
+  const back = () => {
+    if (goBack()) return;
+    const ui = useUi.getState();
+    if (ui.pane === 'results') ui.setPane('places');
+    else ui.mapUp();
+  };
   if (mobile) {
-    const action = mapVisible ? 'Ocultar mapa' : 'Mostrar mapa';
-    const Fold = mapVisible ? ChevronUp : ChevronDown;
     return (
-      <header className="phone-header absolute inset-x-0 top-0 z-30 flex items-center gap-2 bg-paper">
-        {results ? (
-          <button type="button" onClick={() => useUi.getState().setPane('places')} aria-label={place ? 'Volver al lugar' : 'Volver al atlas'}
-            className="grid size-11 shrink-0 place-items-center"><ArrowLeft size={21} /></button>
-        ) : <button type="button" onClick={goHome} aria-label="Atlas Sónico, ir al inicio"
-          className={cx('flex h-11 shrink-0 items-center gap-2', home ? 'mr-auto pl-2' : 'w-11 justify-center')}>
-          <Logo size={27} />
-          {home && <span className="text-[17px] font-[660] tracking-[-0.04em]">Atlas Sónico</span>}
-        </button>}
-        {!home && <SearchBox />}
-        {onToggleMap && <button type="button" className="map-switch flex h-11 shrink-0 items-center gap-1.5 px-2 text-sm font-medium text-ink-2"
-          onClick={onToggleMap} aria-label={action} aria-expanded={mapVisible}>
-          <Map size={17} aria-hidden />
-          {home && <span>Mapa</span>}
-          <Fold size={15} aria-hidden />
-        </button>}
+      <header className="phone-header pointer-events-none absolute inset-x-0 top-0 z-30">
+        <SearchBox lead={inside ? (
+          <button type="button" onClick={back} aria-label="Volver" className="grid size-11 shrink-0 place-items-center text-ink-2"><ArrowLeft size={21} /></button>
+        ) : (
+          <button type="button" onClick={goHome} aria-label="Atlas Sónico, ir al inicio" className="grid size-11 shrink-0 place-items-center"><Logo size={26} /></button>
+        )} />
       </header>
     );
   }
@@ -189,8 +184,10 @@ export function MobileTabs() {
             onClick={() => {
               const ui = useUi.getState();
               if (ui.panel) ui.setPanel(null);
-              if (active) document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
-              else ui.setView(item.id);
+              if (active) {
+                ui.setSheet('half');
+                document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
+              } else ui.setView(item.id);
             }}
             aria-current={active ? 'page' : undefined}
             aria-label={label} className={cx('flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11.5px]', active ? 'font-semibold text-accent-text' : 'text-ink-3')}

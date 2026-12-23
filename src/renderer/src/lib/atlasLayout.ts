@@ -1,14 +1,36 @@
 /** Lo que mide la columna de la izquierda (la misma cuenta que `--column` en la hoja de estilos). */
 export const columnWidth = (width: number) => Math.max(360, Math.min(496, width * 0.36 + 12));
 
-export const PHONE_HEADER = 50;
+/** El buscador del teléfono con su margen, sin contar la barra de estado. */
+export const PHONE_HEADER = 60;
 
-/** El mapa comparte el alto con la lista en vertical y el ancho en horizontal. */
-export function phoneLayout(width: number, height: number, results: boolean) {
+/** Las tres alturas de la hoja del teléfono: solo el título, media pantalla o la lista entera. */
+export type Detent = 'peek' | 'half' | 'full';
+export const DETENTS: Detent[] = ['peek', 'half', 'full'];
+export type SheetHeights = Record<Detent, number>;
+
+/**
+ * En vertical el mundo ocupa toda la pantalla y la lista flota encima, en una hoja que se arrastra.
+ * En horizontal no hay alto para las dos cosas: van lado a lado.
+ */
+export function phoneLayout(width: number, height: number, top: number) {
   const split = width >= 640 && width > height;
-  const mapWidth = split ? Math.round(width * 0.43) : width;
-  const room = Math.max(0, height - PHONE_HEADER);
-  const mapHeight = split ? height : PHONE_HEADER + Math.round(Math.max(0,
-    Math.min(results ? 200 : 282, room * (results ? 0.31 : 0.39), room - 265)));
-  return { split, mapWidth, mapHeight, fits: mapHeight >= PHONE_HEADER + 144 };
+  const full = Math.max(0, height - top);
+  // Media pantalla, siempre que arriba quede mundo suficiente para reconocer un país.
+  const half = Math.round(Math.min(height * 0.53, Math.max(0, full - 150)));
+  // Con el teclado abierto o una ventana muy baja, solo cabe la lista.
+  const floats = !split && half >= 200;
+  return { split, mapWidth: split ? Math.round(width * 0.43) : width, floats, full, half: floats ? half : full };
+}
+
+/** Qué altura toma la hoja al soltarla: la más cercana a donde la llevaba el impulso (px/ms, hacia arriba positivo). */
+export function settle(height: number, speed: number, at: SheetHeights): Detent {
+  const aim = height + speed * 180;
+  return DETENTS.reduce((best, d) => (Math.abs(at[d] - aim) < Math.abs(at[best] - aim) ? d : best));
+}
+
+/** Más allá de los topes la hoja cede, pero cada vez menos. */
+export function stretch(height: number, at: SheetHeights): number {
+  if (height > at.full) return at.full + (height - at.full) * 0.12;
+  return height < at.peek ? at.peek - (at.peek - height) * 0.25 : height;
 }
