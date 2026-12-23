@@ -10,6 +10,7 @@ import { createFx } from './fx';
 import { clash, forgetWidths, lineAt, placeLabels, styleFont, widthOf, FONT, type Line, type Placed } from './labels';
 import { paint, readPalette, spotSize, type Palette, type ShownSpot, type Spot } from './paint';
 import type { GlobeScene } from './scene';
+import { pixelRatio, surface } from './surface';
 import './globe.css';
 
 export interface Inset {
@@ -191,6 +192,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   let camera: Camera = { lat: 9, lng: -48, radius: 0, x: 0, y: 0, tilt: 0, focal: 1200 };
   let width = 0;
   let height = 0;
+  /** Píxeles de pantalla por píxel CSS con los que se reservaron los lienzos. */
+  let ratio = 1;
   let palette: Palette | undefined;
   let frame = 0;
   let gl: GlobeScene | null = null;
@@ -303,10 +306,21 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     lastPlayingAt = sounding.at;
   };
 
+  const layer = (canvas: HTMLCanvasElement | null) => (canvas && width && height ? surface(canvas, width, height, ratio) : null);
+  /** La ventana pasó a una pantalla de otra densidad: cambia la resolución sin cambiar el tamaño. */
+  function rescaled(): boolean {
+    if (ratio === pixelRatio()) return false;
+    ratio = pixelRatio();
+    gl?.resize(width, height);
+    return true;
+  }
+
   /** Pinta ya, sin esperar al próximo cuadro. */
   function repaint() {
-    const ctx = parts.canvas.current?.getContext('2d');
-    if (!ctx || !width || !live.current.active || document.hidden) return ask();
+    if (!width || !live.current.active || document.hidden) return ask();
+    rescaled();
+    const ctx = layer(parts.canvas.current);
+    if (!ctx) return ask();
     render(ctx, 16, 1);
     drawFx(performance.now());
   }
@@ -390,7 +404,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   const inMotion = (now: number) => Boolean(trip || glide || (held && held.moved >= 4) || now < wheelUntil);
 
   function drawFx(now: number) {
-    const ctx = parts.effects.current?.getContext('2d');
+    const ctx = layer(parts.effects.current);
     if (!ctx) return;
     palette ??= readPalette(parts.box.current!);
     const raise = raiser();
@@ -416,8 +430,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
 
   function draw(now: number) {
     frame = 0;
-    const ctx = parts.canvas.current?.getContext('2d');
-    if (!ctx || !width || !live.current.active || document.hidden) return;
+    if (!width || !live.current.active || document.hidden) return;
+    if (rescaled()) dirty = true;
     const dt = Math.min(50, now - (last || now));
     let again = false;
     if (trip) {
@@ -463,7 +477,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       else if (gap < 17.5) quality = Math.min(1, quality + 0.02);
     }
     last = now;
-    if (dirty || fading) {
+    const ctx = dirty || fading ? layer(parts.canvas.current) : null;
+    if (ctx) {
       lastPaint = now;
       dirty = false;
       render(ctx, dt, motion ? quality : 1);
@@ -793,15 +808,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const first = !width;
       width = el.clientWidth;
       height = el.clientHeight;
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      cv.width = Math.round(width * dpr);
-      cv.height = Math.round(height * dpr);
-      cv.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const over = parts.effects.current!;
-      over.width = cv.width;
-      over.height = cv.height;
-      over.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ratio = pixelRatio();
       if (!width) return;
+      layer(cv);
+      layer(parts.effects.current);
       gl?.resize(width, height);
       if (first) {
         camera = target();
@@ -830,10 +840,20 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
         last = 0;
       } else if (live.current.active) {
         song();
-        ask();
+        resume();
       }
     };
     document.addEventListener('visibilitychange', visibility);
+    /** Al volver, o si el navegador devuelve un lienzo vaciado: se mide de nuevo y se pinta todo. */
+    const resume = () => {
+      if (document.hidden) return;
+      if (el.clientWidth !== width || el.clientHeight !== height) size();
+      else ask();
+    };
+    window.addEventListener('pageshow', resume);
+    window.addEventListener('resize', resume);
+    const layers = [cv, parts.effects.current!];
+    for (const canvas of layers) canvas.addEventListener('contextrestored', resume);
     void document.fonts?.load(`600 16px ${FONT}`).then(() => {
       forgetWidths();
       ask();
@@ -963,6 +983,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       theme.disconnect();
       scheme.removeEventListener('change', recolor);
       document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pageshow', resume);
+      window.removeEventListener('resize', resume);
+      for (const canvas of layers) canvas.removeEventListener('contextrestored', resume);
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);

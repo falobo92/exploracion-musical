@@ -198,6 +198,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       pages: knowledge.pages
         ? (query) => (query.text ? knowledge.pages!(query) : cached(k('wiki.pages.v1', query), 7 * DAY, () => knowledge.pages!(query), notEmpty))
         : undefined,
+      tagged: knowledge.tagged ? (query) => cached(k('lb.tags.v1', query), 14 * DAY, () => knowledge.tagged!(query), notEmpty) : undefined,
     },
   };
 }

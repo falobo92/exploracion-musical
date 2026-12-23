@@ -310,9 +310,8 @@ it('explora Tropicália desde los filtros con Wikipedia si MusicBrainz devuelve 
       { fresh: true, onPartial: (p) => partials.push(p.map((t) => t.id)) },
     );
     expect(bridge.knowledge.scene).toHaveBeenCalledWith(expect.objectContaining({ countryCode: 'BR', genre: 'tropicália' }));
-    // Sin un catálogo que confirme que son de Brasil, espera fuera de la lista con su motivo.
-    expect(tracks).toEqual([]);
-    expect(note.leftOut).toContainEqual({ why: 'unsure', track: expect.objectContaining({ id: genuine.id, countryHint: 'BR', countryUnchecked: true }) });
+    // El estilo consta y solo falta el país: se ofrece por confirmar, nunca como comprobada.
+    expect(tracks).toMatchObject([{ id: genuine.id, countryHint: 'BR', countryUnchecked: true, evidence: { status: 'partial' } }]);
     expect(partials.flat()).not.toContain(genuine.id);
     expect(partials.flat()).not.toContain(unrelated.id);
     expect(note).toMatchObject({ sceneSources: ['Wikipedia'], strictCountries: ['BR'], strictGenres: ['tropicália', 'tropicalismo'] });

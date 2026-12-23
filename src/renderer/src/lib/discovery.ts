@@ -15,7 +15,7 @@ import { plausibleTags } from '@shared/genreEra';
 import { genreId } from '@shared/genreTree';
 import { IDENTIFY_BATCH, artistLookupKey } from '@shared/musicbrainz';
 import { decodeBridgeError } from '@shared/bridge';
-import { asksForCovers, avoids, excludesSound, isSingleTrack, isUsefulList, listFitsExclusion, looksLikeChannel, type SongRules } from './quality';
+import { isExcluded, asksForCovers, avoids, excludesSound, isSingleTrack, isUsefulList, listFitsExclusion, looksLikeChannel, type SongRules } from './quality';
 import { rankTracks } from './ranking';
 import type { LeftOut, WhyOut } from './leftOut';
 import { ageOf, alreadyOut, leadName, pastOf } from './past';
@@ -1049,7 +1049,7 @@ export async function discover(
   const isExcludedArtist = (artist: string): boolean => {
     if (!excludedArtists.length) return false;
     const normArtist = normalize(artist);
-    return excludedArtists.some((ex) => sameArtist(artist, ex) || normArtist.includes(ex));
+    return isExcluded(artist, excludedArtists) || excludedArtists.some((ex) => sameArtist(artist, ex) || normArtist.includes(ex));
   };
 
   const checkPast = (tracks: Track[]) => {

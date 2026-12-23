@@ -65,7 +65,7 @@ describe('consulta canónica', () => {
 
   it('es un JSON sin campos vacíos', () => {
     const query = canonicalQuery({ ...EMPTY_CRITERIA, popularity: 'hidden', text: 'rock chileno' }, interpret('rock chileno'));
-    expect(query).toMatchObject({ v: 3, places: ['CL'], genres: ['rock'], popularity: 'hidden' });
+    expect(query).toMatchObject({ v: 4, places: ['CL'], genres: ['rock'], popularity: 'hidden' });
     expect(query.text).toBeUndefined();
     expect(Object.values(query).every((v) => v !== undefined && !(Array.isArray(v) && !v.length))).toBe(true);
   });

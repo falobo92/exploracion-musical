@@ -216,7 +216,8 @@ const HOUR_MS = 3_600_000;
  * escena quedó corta, un día, porque los catálogos pueden recuperarse. Lo demás, según su certeza.
  */
 const shelfLife = (tracks: Track[], note: ExploreNote, count: number) =>
-  note.aiProblem ? HOUR_MS : (note.strictGenres?.length || note.strictPremise) && tracks.length < count ? 24 * HOUR_MS : Infinity;
+  // Lo afín depende de listas que cambian: se vuelve a mirar a los tres días.
+  note.aiProblem ? HOUR_MS : tracks.length >= count && tracks.some((t) => t.match) ? 72 * HOUR_MS : (note.strictGenres?.length || note.strictPremise) && tracks.length < count ? 24 * HOUR_MS : Infinity;
 
 /** Estilos del artista en su ficha de catálogo, solo si la ficha es la suya con certeza (mismo país). */
 function catalogTags(t: Track): string[] | undefined {
@@ -277,7 +278,7 @@ function knowledgeCanAnswer(plan: ScenePlan | null, interp: Interpretation | nul
   if (!plan?.countryCode || !plan.genres.length || plan.bands || plan.emerging || plan.formation || plan.formed) return false;
   if (!interp) return true;
   if (interp.mood || interp.activity || interp.instruments.length || interp.avoid.length || interp.excludeArtists?.length) return false;
-  if (interp.semantic || interp.free || interp.region) return false;
+  if (interp.semantic || interp.free || interp.region || interp.themes || interp.likeTo) return false;
   // Idioma, «instrumental» o melancolía no constan en la base.
   if (interp.countries.some((c) => c !== plan.countryCode)) return false;
   return !interp.chips.some((c) => /instrumental|melancol/.test(normalize(c)));
@@ -484,7 +485,7 @@ export const useExplore = create<ExploreStore>()(
             error: beforeRecords(centuryIn(note.strictPremise ?? ''))
               ? `Las fuentes que leo no fechan ninguna canción que cumpla «${note.strictPremise}». Es una época anterior a los discos, y pocas canciones de entonces tienen el año anotado.`
               : note.strictPremise
-              ? `Ninguna fuente que pude leer demuestra qué canciones cumplen «${note.strictPremise}».${note.leftOut.length ? ' Lo que apareció sin pruebas está abajo.' : ' Prueba con otras palabras.'}`
+              ? `No encontré canciones para «${note.strictPremise}», ni en fuentes ni en listas parecidas.${note.leftOut.length ? ' Lo que apareció y no calzaba está abajo.' : ' Prueba con otras palabras.'}`
               : note.strictGenres?.length
               ? 'No encontré canciones de artistas de esta escena que cumplan los filtros elegidos. Puedes reintentar la exploración o cambiar la popularidad o época.'
               : 'No encontré canciones que cumplan todos los criterios. Prueba con un período más amplio o cambia los filtros.',

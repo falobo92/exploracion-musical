@@ -1,6 +1,7 @@
 import { genreId } from '@shared/genreTree';
 import { beforeRecords, inYears, type Years } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
+import { isShy, THEMES, type Theme } from '@shared/themes';
 import { sentencesOf, type Doc } from '@shared/wikiSongs';
 import type { WikiLang } from '@shared/wikiPages';
 import { countryByCode } from '@/data/countries';
@@ -108,12 +109,17 @@ export function kin(a: string, b: string): boolean {
 /** Las formas en que una fuente puede decir esa palabra, en cualquiera de sus idiomas. */
 export function formsOf(term: string): string[] {
   const group = groupOf(term);
-  return group ? [...new Set([term, ...group.es, ...group.en])] : [term];
+  if (group) return [...new Set([term, ...group.es, ...group.en])];
+  // De un tema, solo lo que dice lo mismo: su raíz y su nombre en inglés. Lo vecino se busca, pero no demuestra.
+  const theme = themeOf(term);
+  return theme ? [...new Set([term, ...theme.es.filter((f) => kin(f.split(' ')[0], theme.es[0].split(' ')[0]) || theme.es.indexOf(f) === 0), ...theme.en.slice(0, 2).filter((f) => !isShy(f))])] : [term];
 }
+const themeOf = (term: string): Theme | undefined => THEMES.find((t) => [...t.es, ...t.en].includes(term));
 const groupOf = (term: string) => SAME.find((g) => [...g.es, ...g.en].some((w) => !w.includes(' ') && kin(w, term)));
 /** La palabra con que se busca en ese idioma. */
 export function wordIn(term: string, lang: WikiLang): string {
   const group = groupOf(term);
+  if (!group && lang === 'en') return themeOf(term)?.en[0] ?? term;
   if (!group || (lang !== 'es' && lang !== 'en')) return term;
   return group[lang].some((w) => kin(w, term)) ? term : group[lang][0];
 }

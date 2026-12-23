@@ -53,6 +53,7 @@ export function deskParts(desk: LinkClient) {
       summary: (...a) => desk.call('knowledge.summary', a),
       scene: (...a) => desk.call('knowledge.scene', a),
       pages: (...a) => desk.call('knowledge.pages', a),
+      tagged: (...a) => desk.call('knowledge.tagged', a),
     } satisfies AtlasBridge['knowledge'],
     ai: {
       providers: async (): Promise<AiProviderStatus[]> => (await desk.call<{ providers: AiProviderStatus[] }>('ai.status', [])).providers,

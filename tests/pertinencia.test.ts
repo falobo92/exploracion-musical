@@ -192,7 +192,7 @@ describe('un nombre no es una premisa', () => {
   });
   it('«canciones de trenes» no busca al grupo Trenes, salvo que sea conocida por ese nombre', async () => {
     expect(await named('canciones de trenes', [song('Trenes', 'Corazones')])).toBeNull();
-    expect(await named('canciones de shakira', [song('Shakira', 'Inevitable')], true)).toEqual({ artist: 'Shakira' });
+    expect(await named('canciones de shakira', [song('Shakira', 'Inevitable')], true)).toMatchObject({ artist: 'Shakira' });
   });
   it('el nombre buscado se exige a cada resultado', () => {
     const asked = { strictName: { artist: 'Violeta Parra' } };

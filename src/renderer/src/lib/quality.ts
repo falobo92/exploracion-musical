@@ -119,3 +119,22 @@ export function looksLikeChannel(artist: string, countries: string[] = []): bool
     return words.some((w) => w.startsWith(stem) && w.length > country.length);
   });
 }
+
+/** Música de odio: Atlas no la recomienda, aunque alguien la titule «antisistema» o «patriota». */
+const HATE_TAGS = /\b(?:rock against communism|rac|nsbm|national socialist black metal|white power|nazi punk|neo ?nazi|hatecore)\b/;
+// Solo nombres que no comparte ningún artista ajeno a eso.
+const HATE_ACTS = new Set(['skrewdriver', 'whitelaw', 'landser', 'stahlgewitter', 'ultima frontiera', 'zetazeroalfa', 'estirpe imperial', 'division 250', 'batallon de castigo', 'brutal attack', 'bound for glory', 'rahowa', 'prussian blue', 'konkwista 88', 'kolovrat', 'lunikoff verschworung', 'definite hate', 'max resist', 'blue eyed devils']);
+export function isHateMusic(artist: string, tags: string[] = []): boolean {
+  const name = normalize(artist.split(',')[0]).trim();
+  return tags.some((t) => HATE_TAGS.test(normalize(t))) || HATE_ACTS.has(name);
+}
+
+const squash = (s: string) => normalize(s).replace(/^(?:los|las|el|la|the)\s+/, '').replace(/[^\p{L}\p{N}]+/gu, '');
+/** ¿Firma la canción alguien que se pidió no oír? «Ska-P» y «ska p» son lo mismo, y cuenta cualquiera de los que firman. */
+export function isExcluded(artist: string, names: string[]): boolean {
+  if (!names.length) return false;
+  const out = new Set(names.map(squash).filter(Boolean));
+  return out.has(squash(artist)) || artist.split(/,|&|\+|\/|\s+(?:y|e|and|with|con|feat\.?|ft\.?|x|vs\.?)\s+/i).some((a) => out.has(squash(a)));
+}
+/** ¿El nombre de una escena, una lista o una etiqueta lleva algo que no se quiere? «Anarcopunk» también es punk. */
+export const mentionsAny = (text: string, words: string[]): boolean => words.some((w) => normalize(w).length > 3 && normalize(text).includes(normalize(w)));

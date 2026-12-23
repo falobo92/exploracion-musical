@@ -22,7 +22,7 @@ import type { AiPick, AiPlan, AiRunResult, ExploreDescription, Popularity, Track
  */
 
 /** Sube cuando cambian las instrucciones: así no se reutilizan respuestas guardadas con las anteriores. */
-export const AI_PROMPT_VERSION = 11;
+export const AI_PROMPT_VERSION = 12;
 /** Versión independiente del prompt de investigación de escenas (no invalida cachés de picks/fichas). */
 export const SCENE_PROMPT_VERSION = 1;
 /** Versión del prompt de la ficha de una canción. */
@@ -75,6 +75,10 @@ export interface PicksInput {
   /** De dónde es el estilo, cuando se busca a quienes lo hacen en otra parte. */
   styleFrom?: string;
   scene?: string;
+  /** De qué debe tratar, con otras formas de decirlo y las escenas donde es central. */
+  theme?: { label: string; words: string[]; scenes: string[] };
+  /** Artista al que debe parecerse, sin ser él. */
+  like?: string;
   decade?: string;
   popularity: Popularity;
   count: number;
@@ -349,6 +353,9 @@ export function buildPicksPrompt(input: PicksInput, maxPicks = Infinity): string
         : place ? `- Lugar: ${place}${input.country ? ` (${input.country})` : ''}. Todos los artistas nacieron o se formaron ahí; no basta con que vivan o canten sobre el lugar.` : '',
     input.styleFrom ? `- El estilo es el de ${input.styleFrom}, pero ningún artista es de ahí: busca a quienes lo grabaron desde otros países. No lo cambies por la variante local de cada país.` : '',
     input.scene ? `- Escena: ${input.scene}. El artista debe pertenecer a ella; que el título o el nombre lleven esa palabra no cuenta.` : '',
+    input.theme ? `- Tema: ${input.theme.label}. Cuenta por lo que dice la canción o por lo que defiende quien la hace, aunque no use esa palabra (${input.theme.words.join(', ')}). No basta con que el título la lleve. Mira también en ${input.theme.scenes.join(', ')}, y fuera de lo más obvio.` : '',
+    input.theme ? '- En "why" di en concreto qué la une al tema: qué cuenta su letra o qué postura tiene el artista, en menos de 14 palabras.' : '',
+    input.like ? `- Parecido a ${input.like}, sin canciones suyas. En "why" di qué comparten.` : '',
     period ? `- Primera publicación en ${yearLabel(period)}. Una reedición o un remaster de esos años no vale.` : '',
     debut ? `- Proyectos que empezaron en ${yearLabel(debut)}. Un veterano con disco nuevo no vale.` : '',
     searchIntent(input.text).bands ? '- Solo bandas, sin solistas.' : '',
@@ -578,6 +585,13 @@ function trackRef(r: Record<string, unknown>): TrackRef | null {
   };
 }
 
+function themeRef(raw: unknown): PicksInput['theme'] {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const label = s(r.label, 120);
+  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => s(x, 60)).filter(Boolean).slice(0, 8) : []);
+  return label ? { label, words: list(r.words), scenes: list(r.scenes) } : undefined;
+}
+
 /** Comprueba y recorta lo que llega por IPC o por la red: nada de campos libres ni enormes. */
 export function sanitizeJob(raw: unknown): AiJob | null {
   const job = (raw ?? {}) as { task?: unknown; input?: unknown };
@@ -595,6 +609,8 @@ export function sanitizeJob(raw: unknown): AiJob | null {
           notFrom: opt(r.notFrom, 160),
           styleFrom: opt(r.styleFrom, 80),
           scene: opt(r.scene, 120),
+          theme: themeRef(r.theme),
+          like: opt(r.like, 80),
           decade: /^\d{4}$/.test(s(r.decade, 4)) ? s(r.decade, 4) : undefined,
           popularity: POPULARITY.has(r.popularity as Popularity) ? (r.popularity as Popularity) : 'any',
           count,

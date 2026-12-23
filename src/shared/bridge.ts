@@ -4,6 +4,7 @@ import type { KeyProviderId, KeyStatus } from './aiApi';
 import type { Years } from './searchIntent';
 import type { AiChoice, AiJob } from './aiTasks';
 import type { WikiOptions } from './wikipedia';
+import type { TagQuery, TaggedSong } from './listenbrainz';
 import type { WikiDoc, WikiPageQuery } from './wikiPages';
 import type { WikiSceneArtist, WikiSceneOptions } from './wikiScene';
 import type { SpotifyPkceStatus } from './spotifyPkce';
@@ -204,6 +205,8 @@ export interface AtlasBridge {
     scene?(options: WikiSceneOptions): Promise<WikiSceneArtist[]>;
     /** Artículos y categorías con su texto, para comprobar en ellos lo pedido. */
     pages?(query: WikiPageQuery): Promise<WikiDoc[]>;
+    /** Canciones que la comunidad de MusicBrainz etiquetó así. */
+    tagged?(query: TagQuery): Promise<TaggedSong[]>;
   };
 
   player: {
@@ -356,6 +359,7 @@ export type InvokeChannel =
   | 'knowledge.summary'
   | 'knowledge.scene'
   | 'knowledge.pages'
+  | 'knowledge.tagged'
   | 'player.load'
   | 'player.prepare'
   | 'player.play'

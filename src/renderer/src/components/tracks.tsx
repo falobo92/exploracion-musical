@@ -127,6 +127,8 @@ interface RowProps {
   trust?: Trust;
   /** Lo que falta por confirmar, si no lo dice ya el encabezado del grupo. */
   gap?: string;
+  /** Por qué está en una búsqueda por tema. */
+  reason?: string;
   onPlay: (track: Track) => void;
   menuExtra?: (track: Track, index: number) => MenuItem[];
   index: number;
@@ -135,7 +137,7 @@ interface RowProps {
 
 /** De dónde sale cada dato de la canción, sin salir de la lista. */
 function Evidence({ track, trust }: { track: Track; trust: Trust }) {
-  const why = track.origin === 'ai' && track.note && !track.note.startsWith('Búsqueda') ? track.note : undefined;
+  const why = track.origin === 'ai' && track.note && !track.match && !track.note.startsWith('Búsqueda') ? track.note : undefined;
   return (
     <div className="pt-1 pb-3">
       <TrustList track={track} trust={trust} />
@@ -144,7 +146,7 @@ function Evidence({ track, trust }: { track: Track; trust: Trust }) {
   );
 }
 
-const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting, next, position, favorite, country, countrySure = true, region, known, trust, gap, onPlay, menuExtra, meta }: RowProps) {
+const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting, next, position, favorite, country, countrySure = true, region, known, trust, gap, reason, onPlay, menuExtra, meta }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -174,7 +176,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const yearTitle = track.estimatedYear ? 'Año según tu IA, sin confirmar' : undefined;
   const views = [track.views !== undefined && `${track.views.toLocaleString('es')} reproducciones en YouTube`, track.audience && `${track.artist.split(',')[0]}: ${formatAudience(track.audience)}`].filter(Boolean).join('\n') || (track.popularityUnchecked ? 'YouTube no da la cifra' : undefined);
 
-  const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-[13.5px] text-ink-3 hover:text-ink-2 hover:underline" onClick={() => setDetails(!details)}>{gap}</button>;
+  const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-[13.5px] text-ink-3 hover:text-ink-2 hover:underline" title={gap || reason} onClick={() => setDetails(!details)}>{gap || reason}</button>;
   const items = () => trackMenuItems(track, menuExtra?.(track, index));
 
   return (
@@ -229,7 +231,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
               {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
             </span>
           </button>
-          {gap && why}
+          {(gap || reason) && why}
           {meta}
         </div>
         <div className="hidden min-w-0 text-[14.5px] text-ink-2 @min-[640px]/list:block">
@@ -337,6 +339,7 @@ export function TrackList({
                   known={Boolean(region || asked?.strictCountries?.length === 1)}
                   trust={trusts?.[i]}
                   gap={group.gap ? '' : trusts?.[i].gap}
+                  reason={trusts?.[i].reason}
                   onPlay={onPlay}
                   menuExtra={menuExtra}
                   meta={meta?.(track, i)}

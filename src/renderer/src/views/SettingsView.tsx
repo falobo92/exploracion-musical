@@ -14,7 +14,7 @@ import { useSettings } from '@/stores/settings';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useUi, type SettingsSection } from '@/stores/ui';
 import { useUpdates } from '@/stores/updates';
-import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
+import { Artwork, Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
 import { AccessSettings } from '@/components/AccessSettings';
 import { DataSettings } from '@/components/DataSettings';
 import { AiBench } from '@/components/AiBench';
@@ -522,7 +522,10 @@ function ServiceRow({ id, name, text, active }: { id: ServiceId; name: string; t
   return (
     <div className="border-b border-line py-3.5 last:border-0">
       <div className="flex items-center gap-4 max-md:flex-wrap max-md:gap-2">
-        {account.avatar && <img src={account.avatar} alt="" className="size-9 shrink-0 rounded-full object-cover max-sm:hidden" />}
+        {/* La foto caduca o falta: queda la inicial, y las dos filas siguen alineadas. */}
+        <span aria-hidden className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full bg-sunken text-[14px] font-semibold text-ink-2 max-sm:hidden">
+          <Artwork src={account.avatar} className="size-full object-cover" fallback={name[0]} />
+        </span>
         <div className="min-w-0 flex-1 max-md:basis-full">
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-[15px] font-semibold text-ink">{name}</span>

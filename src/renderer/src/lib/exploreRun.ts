@@ -1,7 +1,9 @@
 import { mergeLeftOut, type LeftOut } from './leftOut';
-import { parseDoubts, PicksReader, readLeads, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
+import { parseDoubts, PicksReader, readLeads, type Lead, SceneReader, randomAngle, type AiJob, type SceneAiArtist } from '@shared/aiTasks';
 import type { WikiKind } from '@shared/wikipedia';
-import type { Track } from '@shared/types';
+import type { AiPick, Track } from '@shared/types';
+import { songKey } from '@shared/trackMatch';
+import { themeById } from '@shared/themes';
 import { regionById } from '@shared/regions';
 import { normalize } from '@shared/text';
 import { bridge, errorMessage } from '@/platform/bridge';
@@ -9,14 +11,15 @@ import { countryByCode } from '@/data/countries';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { activeAi, AiRunError, authorLine, runAi } from './ai';
-import { describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
+import { artistKeyOf, describeMethod, discover, scopeCriteria, type AiSource, type Criteria } from './discovery';
 import { interpret, type Interpretation } from './interpret';
 import { searchedArtist } from './relevance';
 import { sceneIntent } from './sceneIntent';
+import { findAffinities } from './affinity';
 import { findByEvidence, namedBy } from './evidence';
 import { premiseOf, type Premise } from './premise';
-import { isNamed, proven, withEvidence, type Asked } from './trust';
-import { avoids } from './quality';
+import { isNamed, plausible, proven, withEvidence, type Asked } from './trust';
+import { avoids, isExcluded, mentionsAny } from './quality';
 import { describeCodes, describeFilter, filterChip, ofPlace, placeScope } from './placeFilter';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
@@ -57,6 +60,10 @@ export interface ExploreNote {
   strictName?: { artist?: string; title?: string };
   /** Lo pedido que es una opinión y ninguna fuente comprueba («el ánimo», «el parecido»). */
   subjective?: string[];
+  /** Otra lectura de lo mismo: un artista que se llama así, o el tema en vez del artista. */
+  alternatives?: Array<{ label: string; text: string }>;
+  /** Por dónde seguir: escenas y temas cercanos. */
+  directions?: Array<{ label: string; text: string }>;
   /** Artistas descartados por ser de otro país (incluidos los detectados en segundo plano). */
   droppedOtherCountry?: number;
   /** Ejemplos «Artista (País)» descartados por país. */
@@ -224,49 +231,184 @@ export function subjectiveOf(interp: Interpretation | null): string[] {
   ].filter((x): x is string => Boolean(x));
 }
 
-/** Una premisa que ningún catálogo comprueba: se investiga en las fuentes y solo entra lo que ellas demuestran. */
-async function runPremise(premise: Premise, criteria: Criteria, interp: Interpretation, hooks: ExploreHooks, base: ExploreNote): Promise<{ tracks: Track[]; note: ExploreNote }> {
+/** Lo que se ofrece para seguir: el mismo tema en sus escenas y los temas de al lado. */
+export function directionsFor(premise: Premise, interp: Interpretation): Array<{ label: string; text: string }> {
+  const themes = interp.themes ?? [];
+  const where = countryByCode([...premise.places, ...premise.artistPlaces][0]);
+  const from = where ? ` de ${where.name}` : '';
+  const style = interp.genres?.length ? interp.chips[0] : '';
+  const scenes = themes.flatMap((t) => t.scenes).filter((s) => normalize(s) !== normalize(style) && !mentionsAny(s, interp.avoid)).slice(0, 4);
+  const near = themes.flatMap((t) => t.near).filter((id) => !themes.some((t) => t.id === id)).slice(0, 2).flatMap((id) => themeById(id) ?? []);
+  return [
+    ...scenes.map((s) => ({ label: `${capitalize(s)}${from}`, text: `${s}${from}` })),
+    ...near.map((t) => ({ label: style ? `${style}, ${t.label.toLowerCase()}` : `${t.label}${from}`, text: `${style || (/(?:ista|brera|sistema)$/i.test(t.label) ? 'música' : 'canciones')} ${/(?:ista|brera|sistema)$/i.test(t.label) ? '' : 'sobre '}${t.label.toLowerCase()}${from}` })),
+  ].filter((d, i, all) => all.findIndex((o) => o.text === d.text) === i);
+}
+
+/**
+ * Una búsqueda que ningún catálogo responde por sí solo: un tema, una obra, un parecido. Se abren todos los
+ * caminos a la vez. Lo que una fuente demuestra va primero; lo que coincide por varios lados, después; y lo
+ * que solo tiene una señal queda para explorar, dicho así. Fuera solo sale lo que un dato contradice.
+ */
+async function runPaths(premise: Premise, criteria: Criteria, interp: Interpretation, hooks: ExploreHooks, base: ExploreNote, name: Promise<ExploreNote['strictName'] | null>): Promise<{ tracks: Track[]; note: ExploreNote }> {
   const scope = placeScope(criteria, interp);
-  let note: ExploreNote = { ...base, strictPremise: premise.text, storyStatus: 'none', subjective: undefined, interpretation: 'Solo canciones que una fuente une con lo que pediste.' };
+  const themes = interp.themes ?? [];
+  const fixed = interp.fixed?.length ? `Busqué «${interp.fixed.map((f) => f.to).join(' ')}». ` : '';
+  let note: ExploreNote = {
+    ...base, strictPremise: premise.text, storyStatus: 'none', subjective: undefined,
+    title: capitalize(premise.text.replace(/^musica(?=\s|$)/i, 'música')) || base.title,
+    interpretation: `${fixed}${themes.length ? `Busqué también en ${new Intl.ListFormat('es').format(themes[0].scenes.filter((s) => !mentionsAny(s, interp.avoid)).slice(0, 3))}.` : interp.likeTo ? `Música afín a ${interp.likeTo}.` : ''}`.trim(),
+    directions: directionsFor(premise, interp),
+  };
   const patch = (p: Partial<ExploreNote>) => {
     note = { ...note, ...p };
     if (!hooks.signal?.aborted) hooks.onNote?.(note);
   };
   patch({});
+  void name.then((found) => {
+    if (found?.artist) patch({ alternatives: [{ label: `al artista ${found.artist}`, text: `"${found.artist}"` }] });
+    else if (found?.title) patch({ alternatives: [{ label: `la canción «${found.title}»`, text: `"${found.title}"` }] });
+  }).catch(() => undefined);
   // De tan lejos no hay canciones fechadas en ninguna fuente: se dice al momento.
   if (premise.years && premise.years.to < 1100) return { tracks: [], note };
+
   const ai = activeAi();
   const avoidArtists = [...new Set([...(interp.excludeArtists ?? []), ...(hooks.avoidArtists ?? [])])];
-  const out = new Set(avoidArtists.map(normalize));
-  const result = await findByEvidence({
-    bridge, premise, count: criteria.count, popularity: criteria.popularity,
-    artistsFrom: criteria.area ? scope.strict : undefined,
-    variant: hooks.variant, signal: hooks.signal, onProgress: hooks.onProgress, onPartial: hooks.onPartial,
-    exclude: (t) => out.has(normalize(t.artist.split(',')[0])) || avoids(t, interp.avoid),
-    leads: ai ? async () => {
-      try {
-        const answer = await runAi({ task: 'leads', input: { text: premise.text, count: Math.min(40, criteria.count + 10), avoidArtists: avoidArtists.slice(0, 60) } }, { signal: hooks.signal });
-        return readLeads(answer.text);
-      } catch (error) {
-        if (!hooks.signal?.aborted) patch({ aiProblem: `${errorMessage(error)} Seguí solo con las fuentes.` });
-        return [];
-      }
-    } : undefined,
+  const exclude = (t: Track) => isExcluded(t.artist, avoidArtists) || avoids(t, interp.avoid);
+  // «Que no sea chilena», «latinoamericana» o lo elegido en el mapa: vale para todos los caminos.
+  const artistsFrom = scope.filter ? scope.strict : undefined;
+  const notFrom = scope.filter?.mode === 'except' ? describeCodes(scope.filter.codes) : undefined;
+  if (artistsFrom) note = { ...note, strictCountries: artistsFrom, strictLabel: scope.label };
+
+  let proved: Track[] = [];
+  let likely: Track[] = [];
+  /** Lo demostrado manda; lo demás completa sin repetir canción. */
+  const together = (): Track[] => {
+    const songs = new Set(proved.map((t) => `${artistKeyOf(t.artist)}|${songKey(t.title)}`));
+    const ids = new Set(proved.map((t) => t.id));
+    return [...proved, ...likely.filter((t) => !ids.has(t.id) && !songs.has(`${artistKeyOf(t.artist)}|${songKey(t.title)}`))];
+  };
+  const show = () => { if (!hooks.signal?.aborted) hooks.onPartial?.(together().slice(0, criteria.count)); };
+
+  // Una sola consulta a tu IA alimenta dos caminos: sus canciones se buscan, y además se intentan demostrar.
+  const byTheme = themes.some((t) => t.id !== 'cine') || Boolean(interp.likeTo);
+  const heard: AiPick[] = [];
+  let leads: Promise<Lead[]> = Promise.resolve([]);
+  const listeners: Array<(pick: AiPick) => void> = [];
+  const propose = (pick: AiPick) => { heard.push(pick); listeners.forEach((l) => l(pick)); };
+  if (ai) {
+    const failed = (error: unknown): Lead[] => {
+      if (!hooks.signal?.aborted) patch({ aiProblem: `${errorMessage(error)} Seguí con los demás caminos.` });
+      return [];
+    };
+    leads = byTheme
+      ? askPicks().then(() => heard.map((p) => ({ artist: p.artist, title: p.title, link: p.why ?? '', pages: [] })), failed)
+      : runAi({ task: 'leads', input: { text: criteria.text.trim() || premise.text, count: Math.min(40, criteria.count + 10), avoidArtists: avoidArtists.slice(0, 60) } }, { signal: hooks.signal }).then((answer) => {
+          const found = readLeads(answer.text);
+          for (const l of found) propose({ artist: l.artist, title: l.title, why: l.link || undefined });
+          return found;
+        }).catch(failed);
+  }
+  async function askPicks(): Promise<void> {
+    const seen = new Set<string>();
+    let consumed = '';
+    const read = () => new PicksReader(
+      () => undefined,
+      (pick) => { const id = normalize(`${pick.artist}::${pick.title}`); if (!seen.has(id)) { seen.add(id); propose(pick); } },
+      (_, story) => patch({ story, storyStatus: 'done', source: { kind: 'ai', label: authorLine(ai!) } }),
+    );
+    let reader = read();
+    const place = countryByCode([...premise.places, ...premise.artistPlaces][0]);
+    patch({ storyStatus: 'loading' });
+    try {
+      const result = await runAi({ task: 'picks', input: {
+        text: criteria.text.trim() || premise.text, notFrom, country: place?.code, placeName: scope.several ? scope.label : place?.name, manyPlaces: scope.several || undefined,
+        theme: themes.length ? { label: themes.map((t) => t.label).join(' y '), words: [...new Set(themes.flatMap((t) => t.es.slice(0, 5)))].slice(0, 8), scenes: [...new Set(themes.flatMap((t) => t.scenes))].slice(0, 6) } : undefined,
+        like: interp.likeTo, decade: criteria.decade || interp.decade || undefined, popularity: criteria.popularity, count: criteria.count, catalogCompletion: true,
+        variant: hooks.variant || undefined, angle: hooks.variant ? randomAngle() : undefined, avoidArtists: avoidArtists.slice(0, 80),
+      } }, { signal: hooks.signal, onText: (text) => {
+        if (!text.startsWith(consumed)) { reader = read(); consumed = ''; }
+        reader.push(text.slice(consumed.length));
+        consumed = text;
+      } });
+      if (reader.story) patch({ story: reader.story, storyStatus: 'done', source: { kind: 'ai', label: authorLine(result.provider, result.model) } });
+    } finally {
+      if (note.storyStatus === 'loading') patch({ storyStatus: 'none' });
+    }
+  }
+
+  // El contexto de Wikipedia, si tu IA no lo escribe: el del tema o el de su escena principal.
+  const story = !ai && themes.length && bridge.knowledge?.summary
+    ? (async () => {
+        for (const topic of [themes[0].scenes[0], themes[0].label]) {
+          const found = await Promise.resolve().then(() => bridge.knowledge.summary(topic, { kind: 'music' })).catch(() => null);
+          if (found) return patch({ story: found.extract, storyStatus: 'done', source: { kind: 'wikipedia', label: `${found.title}, en Wikipedia`, url: found.url } });
+        }
+      })().catch(() => undefined)
+    : Promise.resolve();
+
+  // Se cierra al cancelar, o cuando los demás caminos terminaron y las fuentes siguen sin contestar.
+  const closing = new AbortController();
+  hooks.signal?.addEventListener('abort', () => closing.abort(), { once: true });
+  const quiet: Evidenced = { tracks: [], leftOut: [], sources: [], method: '', unreachable: false, unsearched: 0 };
+  const search = (of: Premise, count: number, more: Partial<Parameters<typeof findByEvidence>[0]>) => findByEvidence({
+    bridge, premise: of, count, popularity: criteria.popularity, artistsFrom, variant: hooks.variant, signal: closing.signal, exclude, ...more,
+  });
+  const byEvidence = !premise.terms.length && (!premise.years || interp.likeTo) ? Promise.resolve(quiet) : search(premise, criteria.count, {
+    onProgress: hooks.onProgress,
+    onPartial: (tracks) => { proved = tracks; show(); },
+    leads: ai ? () => leads : undefined,
     judge: ai ? async (items) => parseDoubts((await runAi({ task: 'doubts', input: { text: premise.text, items } }, { signal: hooks.signal })).text, items.length) : undefined,
   });
+  // El tema de al lado, con las mismas exigencias: «de protesta» para «antisistema». Se dice de cuál se trata.
+  const beside = themes.flatMap((t) => t.near).filter((id) => !themes.some((t) => t.id === id)).slice(0, 2).flatMap((id) => themeById(id) ?? []);
+  const byAffinity = findAffinities({
+    bridge, premise, interp, count: criteria.count, popularity: criteria.popularity, artistsFrom, variant: hooks.variant, signal: hooks.signal, exclude,
+    onProgress: hooks.onProgress,
+    onUpdate: (tracks) => { likely = tracks; show(); },
+    picks: ai ? async (onPick) => { heard.forEach(onPick); listeners.push(onPick); await leads; } : undefined,
+    neighbours: beside.length ? async (onSong) => {
+      await Promise.all(beside.map((theme) => {
+        const sent = new Set<string>();
+        const send = (list: Track[]) => { for (const t of list) if (!sent.has(t.id)) { sent.add(t.id); onSong(t, theme); } };
+        const of = { ...premise, text: `canciones de ${theme.es[0]}`, terms: [theme.es[0]], typed: {}, headed: true, topical: true, onlyArtist: false, ofArtist: false };
+        return search(of, Math.max(4, Math.ceil(criteria.count / 5)), { onPartial: send }).then((r) => send(r.tracks)).catch(() => undefined);
+      }));
+    } : undefined,
+  });
+  byEvidence.catch(() => undefined);
+  const affinity = await byAffinity;
+  // Lo demostrado hasta aquí no se pierde; lo que falta no retiene la lista más de unos segundos.
+  const late = new Promise<Evidenced>((done) => setTimeout(() => done({ ...quiet, tracks: proved, method: 'Las fuentes tardaron demasiado y me quedé con lo que alcanzaron a demostrar.' }), affinity.silent ? 1500 : 12_000));
+  const evidence = await Promise.race([byEvidence.catch(() => quiet), late]);
+  closing.abort();
   hooks.signal?.throwIfAborted();
-  if (result.unreachable) throw new Error('No pude abrir las fuentes que demuestran esta búsqueda. Revisa tu conexión y vuelve a intentarlo.');
-  if (!result.tracks.length && result.unsearched) throw new Error('Encontré canciones que cumplen, pero YouTube Music no responde y no pude buscar sus grabaciones. Vuelve a intentarlo en un momento.');
-  let leftOut = result.leftOut;
-  if (result.tracks.length < criteria.count) {
-    // Lo que aparece solo por sus palabras se deja a la vista, sin darlo por bueno.
-    const loose = await bridge.ytm.search(criteria.text, { limit: 15, kinds: ['song'] }).catch(() => [] as Track[]);
-    leftOut = [...leftOut, ...loose.map((track): LeftOut => ({ track, why: 'unproven' }))];
-  }
-  if (result.unsearched) patch({ interpretation: 'YouTube Music dejó de responder y la lista quedó corta. Prueba «Buscar de nuevo» en un momento.' });
-  patch({ method: result.method, sceneSources: result.sources.length ? result.sources.slice(0, 12) : undefined, leftOut: mergeLeftOut(result.tracks, [], leftOut) });
-  return { tracks: result.tracks, note };
+  await Promise.race([story, new Promise((r) => setTimeout(r, 800))]);
+  await Promise.race([name.catch(() => null), new Promise((r) => setTimeout(r, 800))]);
+  proved = evidence.tracks;
+  likely = affinity.tracks;
+  const all = together();
+  const tracks = all.slice(0, criteria.count);
+  // Un grupo que se llama como el tema («Antisistema»): quizá era eso lo buscado. Se ofrece, no se impone.
+  const twin = !note.alternatives && [...all, ...affinity.leftOut.map((r) => r.track)].map((t) => t.artist.split(',')[0].trim()).find((a) => themes.some((t) => t.es.includes(normalize(a)) || t.en.includes(normalize(a))));
+  if (twin) patch({ alternatives: [{ label: `al artista ${twin}`, text: `"${twin}"` }] });
+  if (!tracks.length && affinity.silent) throw new Error(evidence.unreachable ? 'No contesta ninguna fuente ni YouTube Music. Revisa tu conexión y vuelve a intentarlo.' : 'YouTube Music no responde y no pude buscar canciones. Vuelve a intentarlo en un momento.');
+  if (!tracks.length && evidence.unsearched) throw new Error('Encontré canciones que cumplen, pero YouTube Music no responde y no pude buscar sus grabaciones. Vuelve a intentarlo en un momento.');
+  patch({
+    ...(evidence.unsearched ? { interpretation: 'YouTube Music dejó de responder y la lista quedó corta. Prueba «Buscar de nuevo» en un momento.' } : {}),
+    method: [evidence.method, affinity.method].filter(Boolean).join(' '),
+    sceneSources: evidence.sources.length ? evidence.sources.slice(0, 12) : undefined,
+    leftOut: mergeLeftOut(tracks, [], all.slice(criteria.count).map((track): LeftOut => ({ track, why: 'spare' })), evidence.leftOut, affinity.leftOut),
+  });
+  return { tracks, note };
 }
+type Evidenced = Awaited<ReturnType<typeof findByEvidence>>;
+
+/** «Parecido a Víctor Jara»: no hay nada que demostrar, solo afinidad. */
+const likenessPremise = (interp: Interpretation): Premise => ({
+  text: (interp.said ?? interp.text).trim(), terms: [], typed: {}, places: [], artistPlaces: interp.places, genres: interp.genres ?? [], topical: false, ofArtist: false, onlyArtist: false, name: '', headed: false,
+  years: interp.intent?.released ?? (interp.decade ? { from: Number(interp.decade), to: Number(interp.decade) + 9 } : undefined),
+});
 
 /**
  * Una exploración completa: nota (tu IA o Wikipedia) + canciones. No toca la interfaz:
@@ -277,18 +419,32 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   let interp = typed.trim() ? interpret(typed) : null;
   // Un nombre escrito no hereda el país ni la década que quedaron marcados en el mapa (ni para la IA).
   criteria = scopeCriteria(criteria, interp);
-  // ¿Pide algo que ningún catálogo comprueba? Entonces se demuestra con fuentes, salvo que sea un nombre.
-  const premise = hooks.surprise || hooks.known ? null : premiseOf(criteria, interp);
+  const special = Boolean(hooks.surprise || hooks.known);
+  const premise = special ? null : interp?.likeTo ? likenessPremise(interp) : premiseOf(criteria, interp);
   let strictName: ExploreNote['strictName'];
+  let alternatives: ExploreNote['alternatives'];
   if (premise && interp) {
-    hooks.onNote?.(baseNote(criteria, interp));
+    const base = baseNote(criteria, interp);
+    hooks.onNote?.(base);
     hooks.onProgress?.('Entendiendo lo que pides…');
-    strictName = !premise.terms.length ? undefined : (await namedBy(bridge, premise, typed, hooks.signal)) ?? undefined;
-    if (!strictName) return runPremise(premise, criteria, interp, hooks, baseNote(criteria, interp));
+    const quoted = /^\s*["«“].+["»”]\s*$/.test(typed);
+    // Un tema conocido («antisistema») se busca como tema, aunque alguien se llame así: se ofrece aparte.
+    const name = premise.terms.length ? namedBy(bridge, premise, typed, hooks.signal) : Promise.resolve(null);
+    // «Callejeros» a secas: si la enciclopedia lo conoce como grupo, es el grupo, y el tema queda a un toque.
+    const alone = !premise.headed && !premise.genres.length && !premise.places.length && typed.trim().split(/\s+/).length <= 3;
+    const meant = interp.themes && !quoted && alone ? await name : null;
+    if (interp.likeTo || (interp.themes && !quoted && !meant?.known)) return runPaths(premise, criteria, interp, hooks, base, name);
+    const found = await name;
+    strictName = found ? { artist: found.artist, title: found.title } : undefined;
+    if (strictName?.artist && interp.themes && !quoted) alternatives = [{ label: `canciones sobre ${interp.themes[0].label.toLowerCase()}`, text: `canciones que hablen de ${interp.themes[0].es[0]}` }];
+    if (!strictName) return runPaths(premise, criteria, interp, hooks, base, Promise.resolve(null));
     // «Canciones de Violeta Parra» se busca como «Violeta Parra».
-    if (strictName.artist && strictName.artist !== criteria.text) {
-      criteria = { ...criteria, text: strictName.artist };
-      interp = interpret(strictName.artist);
+    if (strictName.artist) {
+      if (premise.headed && !quoted) alternatives = [{ label: `canciones que hablen de ${premise.name}`, text: `canciones que hablen de ${premise.name}` }];
+      if (strictName.artist !== criteria.text) {
+        criteria = { ...criteria, text: strictName.artist };
+        interp = interpret(strictName.artist);
+      }
     }
   }
   const country = countryByCode(criteria.countryCode);
@@ -300,7 +456,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   let note = baseNote(criteria, interp);
   if (surprise) note = { ...note, title: 'Sorpresa', surprise: true };
   const subjective = strictName ? [] : subjectiveOf(interp);
-  note = { ...note, strictName, subjective: subjective.length ? subjective : undefined, strictCountries: scope.strict.length ? scope.strict : undefined, strictRegion: interp?.regionId, strictPeriod: interp?.intent?.released };
+  note = { ...note, alternatives, strictName, subjective: subjective.length ? subjective : undefined, strictCountries: scope.strict.length ? scope.strict : undefined, strictRegion: interp?.regionId, strictPeriod: interp?.intent?.released };
   if (scenePlan) {
     note = {
       ...note,
@@ -666,7 +822,10 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
     droppedExamples,
   });
   const { kept, short } = proven(tracks, wants());
-  const listed = kept.slice(0, criteria.count);
+  // Lo que cumple va primero. Si no alcanza, lo que solo espera un dato completa la lista, dicho así:
+  // solo queda fuera lo que un dato contradice o lo que no tiene ninguno a favor.
+  const fill = strictName || note.abroad ? [] : short.filter((t) => plausible(t, wants()));
+  const listed = [...kept, ...fill].slice(0, criteria.count);
   patch({
     leftOut: mergeLeftOut(
       listed, [],

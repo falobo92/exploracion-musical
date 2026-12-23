@@ -221,7 +221,7 @@ function otherVersion(f: Found, t: Track): boolean {
  * «Los Prisioneros», «Gracias a la vida» o «canciones de Violeta Parra» son nombres: los cumple el artista o la
  * canción que se llama así. «Canciones de lluvia» no, aunque exista un artista llamado Lluvia.
  */
-export async function namedBy(bridge: AtlasBridge, premise: Premise, raw: string, signal?: AbortSignal): Promise<{ artist?: string; title?: string } | null> {
+export async function namedBy(bridge: AtlasBridge, premise: Premise, raw: string, signal?: AbortSignal): Promise<{ artist?: string; title?: string; /** La enciclopedia dice que es un artista. */ known?: true } | null> {
   const { name } = premise;
   if (!name || name.split(/\s+/).length > 7 || premise.topical) return null;
   const quoted = /^\s*["«“].+["»”]\s*$/.test(raw);
@@ -238,7 +238,7 @@ export async function namedBy(bridge: AtlasBridge, premise: Premise, raw: string
   if (artist && proper) return { artist };
   // En minúsculas, lo decide la enciclopedia: «shakira» es una cantante; «lluvia», no.
   const known = artist ? await bridge.knowledge.summary(name, { kind: 'artist' }).catch(() => null) : null;
-  if (artist && known) return { artist };
+  if (artist && known) return { artist, known: true };
   if (premise.headed) return null;
   // Sin más pistas, una palabra corriente no es un nombre solo porque alguien se llame así.
   if (artist && name.split(/\s+/).length === 1) return { artist };

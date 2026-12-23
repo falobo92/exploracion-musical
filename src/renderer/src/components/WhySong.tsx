@@ -51,8 +51,10 @@ const ORIGIN: Partial<Record<NonNullable<Track['origin']>, string>> = {
   ai: 'La propuso tu IA.',
 };
 
-function statusOf(e: Evidence | undefined): { icon: ReactNode; text: string } {
+function statusOf(e: Evidence | undefined, match: Track['match']): { icon: ReactNode; text: string } {
   if (e?.status === 'verified') return { icon: <Check size={16} className="text-ok" aria-hidden />, text: e.auto ? 'Comprobada en catálogos' : 'Comprobada con una fuente' };
+  if (match?.tier === 'strong') return { icon: <CircleDashed size={16} className="text-ok" aria-hidden />, text: 'Muy afín: varias señales coinciden' };
+  if (match) return { icon: <CircleDashed size={16} className="text-ink-3" aria-hidden />, text: 'Para explorar: una sola señal' };
   if (e?.status === 'partial') return { icon: <CircleDashed size={16} className="text-warn" aria-hidden />, text: 'Comprobada solo en parte' };
   return { icon: <CircleHelp size={16} className="text-ink-3" aria-hidden />, text: 'Sin comprobar' };
 }
@@ -74,9 +76,9 @@ export function WhySong({ track: given }: { track: Track }) {
   const listed = results.find((t) => t.id === given.id) ?? out?.track;
   const track = listed ?? given;
   const e = track.evidence;
-  const status = statusOf(e);
+  const status = statusOf(e, track.match);
   const trust = trackTrust(track, listed && note ? askedOf(note, criteria.popularity) : {});
-  const same = e && !e.auto;
+  const same = e && !e.auto && !track.match;
   const open = (url: string) => void bridge.system.openExternal(url);
   return (
     <div className="flex flex-col gap-5 text-[15px] text-ink">
@@ -85,7 +87,7 @@ export function WhySong({ track: given }: { track: Track }) {
         <p className="flex items-center gap-2 text-[14px] font-medium">{status.icon}{status.text}</p>
         {out && <p className="mt-2 text-ink-2">Quedó fuera: {(WHY_OUT.find((w) => w.why === out.why)?.label ?? '').replace(/^\p{Lu}/u, (c) => c.toLowerCase())}.</p>}
         {e?.premise && <p className="mt-2 text-ink-2">Pediste «{e.premise}».</p>}
-        <p className="mt-1 text-[16.5px] leading-snug">{e ? `${e.claim}.` : out ? 'No encontré una fuente que demuestre que cumple lo que pediste.' : ORIGIN[track.origin ?? 'manual'] ?? 'No salió de una búsqueda: nadie pidió que cumpliera nada.'}</p>
+        {track.match ? <ul className="mt-1 flex flex-col gap-1 text-[16.5px] leading-snug">{track.match.why.map((w) => <li key={w}>{w}</li>)}</ul> : <p className="mt-1 text-[16.5px] leading-snug">{e ? `${e.claim}.` : out ? 'No encontré una fuente que demuestre que cumple lo que pediste.' : ORIGIN[track.origin ?? 'manual'] ?? 'No salió de una búsqueda: nadie pidió que cumpliera nada.'}</p>}
         {e?.context && <p className="mt-2 text-ink-2">{e.context}</p>}
       </div>
       {e && e.sources.length > 0 && (

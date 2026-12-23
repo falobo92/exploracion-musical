@@ -12,7 +12,7 @@ import { cleanTemporalRest } from './sceneIntent';
  */
 export interface SearchQuery {
   /** Cambia cuando el motor busca de otra forma: lo guardado con la anterior se vuelve a armar. */
-  v: 3;
+  v: 4;
   /** Frase normalizada, solo si lleva algo que los campos no recogen (un nombre, una región, una idea abierta). */
   text?: string;
   /** Lo elegido en el mapa. */
@@ -69,7 +69,7 @@ export function canonicalQuery(criteria: Criteria, interp: Interpretation | null
   };
   const scope = placeScope(criteria, interp);
   const query: SearchQuery = {
-    v: 3,
+    v: 4,
     text: interp && needsLiteralText(interp) ? normalize(interp.text) || undefined : undefined,
     map: map.country || map.scene || map.decade ? map : undefined,
     area: scope.filter && `${scope.filter.mode === 'only' ? '+' : '-'}${scope.filter.codes.join(',')}`,

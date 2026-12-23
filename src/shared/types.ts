@@ -103,6 +103,8 @@ export interface Track {
   countryUnchecked?: boolean;
   /** Por qué responde a la búsqueda, con sus fuentes. */
   evidence?: Evidence;
+  /** Ninguna fuente lo demuestra entero, pero hay señales: por varios caminos a la vez o por uno solo, con sus motivos. */
+  match?: { tier: 'strong' | 'maybe'; why: string[] };
   /** La búsqueda la había dejado fuera y la persona la agregó: ninguna comprobación la vuelve a quitar. */
   kept?: boolean;
   /** Tempo aproximado (pulsaciones por minuto), estimado por IA o verificado. */

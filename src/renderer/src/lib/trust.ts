@@ -21,11 +21,13 @@ export interface TrustCheck {
 }
 
 export interface Trust {
-  /** `checked`: todo lo pedido consta en un catálogo. `partial`: algo lo dice solo tu IA. `open`: falta un dato pedido. `plain`: no se pidió nada que una fuente pueda comprobar. `yours`: la agregaste tú. */
-  level: 'checked' | 'partial' | 'open' | 'plain' | 'yours';
+  /** `checked`: todo lo pedido consta en un catálogo. `partial`: algo lo dice solo tu IA. `open`: falta un dato pedido. `plain`: no se pidió nada que una fuente pueda comprobar. `yours`: la agregaste tú. `strong`: ninguna fuente lo afirma entero, pero varias señales coinciden. `maybe`: una sola señal. */
+  level: 'checked' | 'partial' | 'open' | 'plain' | 'yours' | 'strong' | 'maybe';
   checks: TrustCheck[];
   /** Lo que falta, en una línea («Falta confirmar el origen»). Vacío si no falta nada. */
   gap: string;
+  /** Qué la une a una búsqueda por tema, en una línea. */
+  reason?: string;
   /** Falta un dato pedido, o solo lo dice tu IA: no entra en la lista por sí sola. */
   short?: boolean;
 }
@@ -49,6 +51,7 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
     const e = t.evidence;
     checks.push(e?.status === 'verified' && !e.auto
       ? { what: 'Petición', state: 'ok', detail: e.claim }
+      : t.match ? { what: 'Petición', state: 'said', detail: t.match.why.join('; ') }
       : { what: 'Petición', state: 'missing', detail: `ninguna fuente demuestra que cumpla «${asked.strictPremise}»` });
   }
   if (asked.strictName) {
@@ -102,6 +105,8 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const list = (items: TrustCheck[]) => new Intl.ListFormat('es').format(items.map((c) => names[c.what]));
   const said = relevant.filter((c) => c.state === 'said');
   if (t.kept) return { level: 'yours', checks, gap: '' };
+  if (asked.strictPremise && t.evidence?.status === 'verified') return { level: missing.length ? 'open' : 'checked', checks, gap: missing.length ? `Falta confirmar ${list(missing)}` : '', reason: t.evidence.claim, ...(missing.length ? { short: true } : {}) };
+  if (asked.strictPremise && t.match) return { level: t.match.tier, checks, gap: '', reason: t.match.why[0], short: true };
   const gap = missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';
   return { level, checks, gap, ...(relevant.some((c) => c.state !== 'ok') ? { short: true } : {}) };
 }
@@ -112,6 +117,13 @@ export const askedOf = (note: ExploreNote | null, popularity: string): Asked => 
 /** ¿Es del artista buscado, o la canción que se llama así? */
 export function isNamed(t: Pick<Track, 'artist' | 'title'>, name: { artist?: string; title?: string }): boolean {
   return Boolean((name.artist && t.artist.split(/,| & | y | feat\.? | ft\.? /i).some((a) => leadArtist(name.artist!, a.trim()))) || (name.title && titleKey(t.title) === titleKey(name.title)));
+}
+
+/** Le falta un dato, pero otro sí consta (o lo dice tu IA): se ofrece por confirmar. Sin ninguno, es solo una coincidencia de palabras. */
+export function plausible(t: Track, asked: Asked): boolean {
+  const wanted: Array<TrustCheck['what']> = [...(asked.strictCountries?.length || asked.strictRegion ? ['Origen' as const] : []), ...(asked.strictGenres?.length ? ['Género' as const] : []), ...(asked.strictPeriod ? ['Año' as const] : [])];
+  const facts = trackTrust(t, asked).checks.filter((c) => wanted.includes(c.what));
+  return !facts.length || facts.some((c) => c.state === 'ok' || c.state === 'said');
 }
 
 /** Separa lo que demuestra cumplir lo pedido de lo que aún no. Lo que agregó la persona se queda. */
@@ -190,6 +202,15 @@ export function byTrust(tracks: Track[], asked: Asked | undefined, trusts = aske
   // Si a todas les falta lo mismo, se dice una vez en el encabezado y no fila por fila.
   const gaps = new Set(open.map((i) => trusts![i].gap));
   const doubtful = { title: 'Por confirmar', gap: gaps.size === 1 ? [...gaps][0] : '', items: open };
+  const strong = trusts ? all.filter((i) => trusts[i].level === 'strong') : [];
+  const maybe = trusts ? all.filter((i) => trusts[i].level === 'maybe') : [];
+  if (strong.length || maybe.length) return [
+    { title: 'Con fuentes', gap: '', items: sure },
+    { title: 'Muy afines', gap: 'Coinciden por varios caminos', items: strong },
+    { title: 'Para explorar', gap: 'Una sola señal las une a lo que pediste', items: maybe },
+    { ...doubtful, doubt: true },
+    { title: 'Agregadas por ti', gap: '', items: yours },
+  ].filter((g) => g.items.length);
   if (!open.length && !yours.length) return [{ title: '', gap: '', items: all }];
   return [
     ...(sure.length ? [{ title: '', gap: '', items: sure }] : []),

@@ -8,6 +8,7 @@ import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { SYSTEM_PROMPT, buildPrompt, schemaFor } from '@shared/aiTasks';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { wikiScene } from '@shared/wikiScene';
+import { taggedSongs } from '@shared/listenbrainz';
 import { wikiPages } from '@shared/wikiPages';
 import { api, call, callStream } from './api';
 import { createDesk } from './desk';
@@ -231,6 +232,7 @@ export function createWebBridge(): AtlasBridge {
       summary: (topic, options) => wikipediaSummary((url, init) => fetch(url, init), topic, options).catch(() => null),
       scene: (options) => wikiScene((url, init) => fetch(url, init), options),
       pages: (query) => wikiPages((url, init) => fetch(url, init), query),
+      tagged: (query) => taggedSongs((url, init) => fetch(url, init), query),
     },
     player: {
       load: (id, o) => getPlayer().load(id, o),

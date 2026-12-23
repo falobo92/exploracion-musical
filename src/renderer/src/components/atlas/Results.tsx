@@ -135,7 +135,10 @@ function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): s
   const count = plural(tracks.length, 'canción', 'canciones');
   const strict = Boolean(asked.strictPremise || asked.strictName || asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
   if (!strict || !tracks.length) return count;
-  const checked = tracks.filter((t) => trackTrust(t, asked).level === 'checked').length;
+  const levels = tracks.map((t) => trackTrust(t, asked).level);
+  const checked = levels.filter((l) => l === 'checked').length;
+  const strong = levels.filter((l) => l === 'strong').length;
+  if (strong || levels.includes('maybe')) return [count, checked && `${checked} con fuentes`, strong && `${strong} muy ${strong === 1 ? 'afín' : 'afines'}`].filter(Boolean).join(', ');
   if (checked === tracks.length) return `${count}, todas comprobadas${where}`;
   if (checked) return `${count}, ${checked} ${checked === 1 ? 'comprobada' : 'comprobadas'}${where}`;
   return running ? count : `${count}, ninguna comprobada todavía`;
@@ -150,10 +153,23 @@ function Standing({ tracks, asked, running, short, requested, rest }: { tracks: 
   return (
     <p className={cx('num text-ink-2', rest ? 'text-[14.5px]' : 'text-[15.5px]')}>
       {!rest && <>{countOf(tracks, asked, running, asked.strictPremise ? ' con fuentes' : ' en catálogos')}.</>}
-      {!running && short && ` Pediste ${requested}: no encontré más que lo cumplan.`}
+      {!running && short && ` Pediste ${requested}: no encontré más que se acerquen a lo que buscas.`}
       {status?.open && !running && unplaced > 0 && ` MusicBrainz no responde ahora${seconds > 5 ? `; vuelve en ${seconds} s` : ''}.`}
       {again && <> <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar las que faltan</button></>}
     </p>
+  );
+}
+
+/** Otras búsquedas a un toque: por dónde seguir, o la otra lectura de lo que se escribió. */
+function Directions({ items, title, className }: { items?: Array<{ label: string; text: string }>; title: string; className?: string }) {
+  if (!items?.length) return null;
+  return (
+    <section className={className}>
+      <h2 className="text-[14.5px] text-ink-3">{title}</h2>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {items.map((d) => <button key={d.text} type="button" onClick={() => void useExplore.getState().run({ text: d.text })} className="min-h-10 rounded-full border border-line-2 px-4 text-left text-[14.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink active:bg-sunken">{d.label}</button>)}
+      </div>
+    </section>
   );
 }
 
@@ -351,12 +367,15 @@ export function Results() {
       )}
       <div className={mobile ? 'mt-1' : 'mt-4'}>
         {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean((note?.strictGenres?.length || note?.strictPremise) && results.length < requested)} requested={requested} />}
-        {leftOut.length > 0 && (
+        {leftOut.length > 0 && !running && results.length < requested && (
           <p className="text-[14.5px] text-ink-3">
-            <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que ${running ? 'van quedando' : 'quedaron'} fuera`}</button>
+            <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que quedaron fuera`}</button>
           </p>
         )}
         {read && <p className="mt-1 text-[14.5px] text-ink-3">{read}</p>}
+        {note?.alternatives?.map((a) => (
+          <p key={a.text} className="mt-1 text-[14.5px] text-ink-3">¿Buscabas <button type="button" className="link hover:text-ink" onClick={() => void useExplore.getState().run({ text: a.text })}>{a.label}</button>?</p>
+        ))}
         {!running && results.length > 0 && (note?.cachedAt || note?.knowledge) && (
           <p className="mt-1 text-[14px] text-ink-3">
             {note.knowledge ? 'Armada con canciones que ya se comprobaron en otras búsquedas.' : `Guardada ${formatAgo(note.cachedAt!)}.`}{' '}
@@ -392,9 +411,10 @@ export function Results() {
       {displayed.length > 0 ? (
         <>
           <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
-          {!running && <MissingData key={`datos-${title}`} tracks={results} />}
           <TrackList tracks={displayed} label={title} asked={asked} className={mobile ? 'mt-2' : 'mt-5'} menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
-          {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
+          {!running && <Directions items={note?.directions} title="Seguir por aquí" className="mt-9" />}
+          {!running && <MissingData key={`datos-${title}`} tracks={results} />}
+          {leftOut.length > 0 && !running && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
           {places.length > 0 && !region && (
             <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">
               <span className="text-[14.5px] text-ink-3">Seguir por</span>
@@ -430,6 +450,7 @@ export function Results() {
             ) : null}
             <Button onClick={() => document.getElementById('search-input')?.focus()}>Nueva búsqueda</Button>
           </div>
+          <Directions items={note?.directions} title="Prueba por aquí" className="mt-7" />
           {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
         </div>
       )}
