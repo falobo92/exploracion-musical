@@ -26,6 +26,7 @@ import { findTouches, isBroad, isPlainly, styleOf, touchIn } from './touches';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 import { fitsSound, gatherFacts, noFacts, withSound } from './soundProof';
 import { findBySound, moreFrom } from './soundSearch';
+import type { Mix } from './mix';
 
 /** La nota que acompaña cada exploración: qué se entendió, un texto sobre el estilo y el criterio. */
 export interface ExploreNote {
@@ -82,6 +83,8 @@ export interface ExploreNote {
   cachedAt?: number;
   /** Se armó al instante con canciones ya comprobadas en búsquedas anteriores (sin buscar de nuevo). */
   knowledge?: boolean;
+  /** «Tu mezcla»: lo elegido, para poder repetirla. */
+  mix?: Mix;
   /** Exploración «Absolutamente nuevo». */
   novelty?: boolean;
   /** Playlist «Para mí» basada en gustos y escuchas (sin repetir conocidos). */

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { phoneDisc, vastDisc } from '@/lib/atlasLayout';
-import { anyStation, coordinates, stylesOf, tunedAt } from '@/lib/tuner';
+import { anyStation, stylesOf, tunedAt } from '@/lib/tuner';
 import { placeById, toVec } from '@/lib/worldGeometry';
 import { useUi } from '@/stores/ui';
 
@@ -21,10 +21,6 @@ describe('La mira del globo', () => {
       expect(place.region).toBeFalsy();
       expect(stylesOf(place).length).toBeGreaterThanOrEqual(3);
     }
-  });
-  it('escribe las coordenadas en español', () => {
-    expect(coordinates(toVec(-15.2, -47))).toBe('15° S, 47° O');
-    expect(coordinates(toVec(36, 138))).toBe('36° N, 138° E');
   });
 });
 

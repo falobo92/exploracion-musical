@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Dices, Earth, Heart, History, MapPin, Moon, Play, Search, Sparkles, Sun, X } from 'lucide-react';
+import { ArrowRight, Dices, Earth, Eraser, Heart, History, Moon, Play, Search, Sparkles, Sun, X } from 'lucide-react';
 import { normalize } from '@shared/text';
 import { askMadness, askNew, askForYou, askPhrase, askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
@@ -113,6 +113,14 @@ export function CommandPalette() {
           },
         },
         {
+          id: 'act:clear',
+          group: 'Acciones rápidas',
+          label: 'Limpiar el mapa',
+          hint: 'Empieza de cero, con un lugar a la vez',
+          icon: Eraser,
+          run: () => useUi.getState().clearMap(),
+        },
+        {
           id: 'act:theme',
           group: 'Navegación',
           label: theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro',
@@ -153,7 +161,7 @@ export function CommandPalette() {
         group: 'En el globo',
         label: place.name,
         hint: place.detail,
-        icon: place.style ? Play : MapPin,
+        icon: place.style ? Play : Earth,
         run: () => {
           close();
           if (place.style) {

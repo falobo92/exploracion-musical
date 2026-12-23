@@ -19,7 +19,9 @@ Elige una principal y, si hace falta, hasta dos de apoyo. Nunca las cargues toda
 | Ajustes, biblioteca, tablas y vistas densas | `impeccable` (operate) | `ui-ux-pro-max` |
 | Criticar o refinar algo existente | `impeccable` (critique-rubric, quieter, distill) | |
 | Animación o transición | `animate` | `animation-performance` |
-| Arrastrar, deslizar, hojas del teléfono | `gestures` | `animation-performance` |
+| Cualquier pantalla del teléfono | `telefono` | `gestures` |
+| El globo: color, relieve, zoom, avión | `globo` | `animation-performance` |
+| Arrastrar, deslizar, hojas del teléfono | `gestures` | `telefono`, `animation-performance` |
 | Acabado: alineación, estados, bordes, iconos | `make-interfaces-feel-better` | `impeccable` (polish) |
 | Auditar accesibilidad y buenas prácticas | `web-design-guidelines` | `design-foundations` (revision), `ver.mjs` |
 | Textos, errores, estados vacíos | `impeccable` (clarify, harden) | |

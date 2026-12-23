@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { DEFAULT_CHOICES } from '@shared/aiModels';
 import type { AiChoice } from '@shared/aiTasks';
 import type { AiProviderId } from '@shared/types';
+import { cleanMix, EMPTY_MIX, type Mix } from '@/lib/mix';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -27,6 +28,10 @@ interface SettingsState {
   aiTasteSummary: boolean;
   /** Con clave: si la IA elegida falla o agota el cupo, probar las otras gratuitas conectadas. */
   aiBackup: boolean;
+  /** El mapa limpio se recorre con diez segundos de cada parada. */
+  roamSound: boolean;
+  /** Con qué se arma el recorrido del mapa limpio. */
+  mix: Mix;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
 }
 
@@ -45,6 +50,8 @@ const DEFAULTS = {
   aiWebScene: false,
   aiTasteSummary: false,
   aiBackup: true,
+  roamSound: false,
+  mix: EMPTY_MIX,
 };
 
 /** Ajustes de versiones anteriores (un campo por IA) → modelo + razonamiento. */
@@ -80,6 +87,8 @@ export function migrateSettings(old: Record<string, unknown> | undefined): Parti
     aiWebScene: typeof s.aiWebScene === 'boolean' ? s.aiWebScene : DEFAULTS.aiWebScene,
     aiTasteSummary: typeof s.aiTasteSummary === 'boolean' ? s.aiTasteSummary : DEFAULTS.aiTasteSummary,
     aiBackup: typeof s.aiBackup === 'boolean' ? s.aiBackup : DEFAULTS.aiBackup,
+    roamSound: s.roamSound === true,
+    mix: cleanMix(s.mix),
   };
 }
 

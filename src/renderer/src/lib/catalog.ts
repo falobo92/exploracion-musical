@@ -62,6 +62,15 @@ function shuffled<T>(list: T[], random: () => number): T[] {
  */
 const findable = (row: Row) => Boolean(row.channel) || !(row.flags & SHARED || (!(row.flags & STREAMS) && !distinctiveName(row.name)));
 
+interface Index {
+  names: Map<string, number>;
+  channels: Map<string, number>;
+  items: Map<string, number>;
+}
+
+/** Un respiro: el navegador atiende los toques y dibuja antes de seguir. */
+const breathe = () => new Promise<void>((done) => setTimeout(done));
+
 export class LocalCatalog {
   readonly date: string;
   readonly size: number;
@@ -70,7 +79,7 @@ export class LocalCatalog {
   #places: string[];
   /** Primera y última línea de cada país. */
   #countries = new Map<string, [number, number]>();
-  #index: { names: Map<string, number>; channels: Map<string, number>; items: Map<string, number> } | null = null;
+  #index: Index | null = null;
 
   constructor(text: string, private readonly random: () => number = Math.random) {
     this.#lines = text.split('\n');
@@ -210,11 +219,12 @@ export class LocalCatalog {
     return { artists: rows.filter(known).map((row) => row.identity()), others: rows.filter((row) => !known(row)).map((row) => row.identity()), total };
   }
 
-  #lookup() {
-    if (this.#index) return this.#index;
+  /** Ordena los cien mil nombres. Por tramos, para que quien quiera pueda ceder el hilo entre uno y otro. */
+  *#building(): Generator<void, Index> {
     const names = new Map<string, number>();
     const channels = new Map<string, number>();
     const items = new Map<string, number>();
+    let done = 0;
     for (const [from, to] of this.#countries.values()) {
       for (let i = from; i < to; i++) {
         const line = this.#lines[i];
@@ -222,11 +232,32 @@ export class LocalCatalog {
         const parts = line.split('|');
         items.set(parts[6], i);
         if (parts[7]) channels.set(`UC${parts[7]}`, i);
+        if (++done % 1500 === 0) yield;
         if (parseInt(parts[1], 16) & SHARED) continue;
         for (const name of line.slice(0, cut).split(';')) names.set(nameKey(name), i);
       }
     }
-    return (this.#index = { names, channels, items });
+    return { names, channels, items };
+  }
+
+  #lookup() {
+    if (this.#index) return this.#index;
+    const work = this.#building();
+    let step = work.next();
+    while (!step.done) step = work.next();
+    return (this.#index = step.value);
+  }
+
+  /** Deja el índice hecho sin congelar la pantalla: de corrido son 250 ms justo al abrir. */
+  async prepare(rest: () => Promise<void> = breathe): Promise<void> {
+    if (this.#index) return;
+    const work = this.#building();
+    let step = work.next();
+    while (!step.done) {
+      await rest();
+      step = work.next();
+    }
+    this.#index ??= step.value;
   }
 
   /**
@@ -262,5 +293,9 @@ export function loadCatalog(): Promise<LocalCatalog> {
 
 export const localCatalog: NonNullable<AtlasBridge['catalog']> = {
   artists: async (query) => (await loadCatalog()).artists(query),
-  identify: async (artists) => (await loadCatalog()).identify(artists),
+  identify: async (artists) => {
+    const catalog = await loadCatalog();
+    await catalog.prepare();
+    return catalog.identify(artists);
+  },
 };

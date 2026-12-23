@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Earth, History, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
@@ -97,7 +97,7 @@ function useSuggestions(draft: string, enabled: boolean): Suggestion[] {
   }, [q, draft, recent, remote]);
 }
 
-const KIND_ICON = { recent: History, suggest: Search, example: Search, place: MapPin, style: Play } as const;
+const KIND_ICON = { recent: History, suggest: Search, example: Search, place: Earth, style: Play } as const;
 
 /**
  * El buscador: una frase, un país, una isla o un estilo, todo en el mismo campo. Nunca hay dos a la
@@ -300,7 +300,7 @@ function PlaceChip({ className, compact }: { className?: string; compact?: boole
       onClick={() => useExplore.getState().setCriteria({ countryCode: '', area: undefined, scene: '' })}
       className={cx('inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-3 text-note text-ink-2 transition-colors hover:border-ink-3 hover:text-ink', className)}
     >
-      <MapPin size={13} aria-hidden className="shrink-0 text-place" />
+      <Earth size={13} aria-hidden className="shrink-0 text-place" />
       <span className="truncate">{short}</span>
       <X size={13} aria-hidden className="shrink-0" />
     </button>

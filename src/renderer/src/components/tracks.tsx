@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { BadgeCheck, Copy, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, ThumbsUp, Trash2 } from 'lucide-react';
+import { BadgeCheck, Compass, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, Share, ThumbsUp, Trash2 } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
@@ -12,6 +12,7 @@ import { formatAudience, formatViews } from '@/lib/format';
 import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext } from '@/lib/playback';
+import { askSameYear } from '@/lib/sameYear';
 import { splitTitle } from '@/lib/title';
 import { byTrust, trackTrust, type Asked, type Trust } from '@/lib/trust';
 import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
@@ -37,11 +38,11 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
   const country = countryOfTrack(track, library.artistCountry);
   const artist = track.artist.split(',')[0];
   const out = useExplore.getState().note?.leftOut?.some((r) => r.track.id === track.id);
+  // Solo lo que se puede hacer ahora: tocar la fila ya la reproduce, y lo que no está disponible no ocupa sitio.
   return [
-    { label: 'Reproducir ahora', icon: <Play size={15} />, onSelect: () => player.playTrack(track) },
     { label: 'Reproducir a continuación', icon: <ListStart size={15} />, onSelect: () => player.enqueue([track], 'next') },
     { label: 'Añadir a la cola', icon: <ListEnd size={15} />, onSelect: () => player.enqueue([track], 'end') },
-    { label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track), disabled: !hasAccounts },
+    ...(hasAccounts ? [{ label: 'Radio a partir de esta', icon: <Radio size={15} />, onSelect: () => void player.startRadio(track) }] : []),
     {
       label: fav ? 'Quitar de favoritas' : 'Guardar en favoritas',
       icon: <Heart size={15} className={fav ? 'fill-current' : ''} />,
@@ -51,12 +52,11 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       },
       divider: true,
     },
-    {
+    ...(yt.connected && track.videoId ? [{
       label: liked ? 'Quitar «Me gusta» de YouTube Music' : 'Me gusta en YouTube Music',
       icon: <ThumbsUp size={15} className={liked ? 'fill-current' : ''} />,
-      disabled: !yt.connected || !track.videoId,
       onSelect: () => void toggleLike(track),
-    },
+    }] : []),
     {
       label: out ? 'Por qué quedó fuera' : 'Por qué está aquí',
       icon: <BadgeCheck size={15} />,
@@ -68,6 +68,11 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       icon: <FileText size={15} />,
       onSelect: () => ui.showInfo(track),
     },
+    ...(track.year && country ? [{
+      label: `${track.estimatedYear ? 'Esos años' : track.year.slice(0, 4)}, en otro lugar`,
+      icon: <Compass size={15} />,
+      onSelect: () => void (askSameYear(track) || ui.toast('No sé bien de qué año es esta canción.', 'info')),
+    }] : []),
     {
       label: `Más como ${artist}`,
       icon: <Search size={15} />,
@@ -75,26 +80,17 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
         askFirst(`Música parecida a ${artist}`, { text: `música parecida a ${artist}`, countryCode: '', scene: '' }, { text: `música parecida a ${artist}` });
       },
     },
-    {
-      label: country ? `Ver ${countryByCode(country)?.name ?? country} en el mapa` : 'País desconocido',
+    ...(country ? [{
+      label: `Ver ${countryByCode(country)?.name ?? country} en el mapa`,
       icon: <Earth size={15} />,
-      disabled: !country,
-      onSelect: () => ui.openPlace(country!),
-    },
-    { label: 'Abrir en YouTube Music', icon: <ExternalLink size={15} />, onSelect: () => void bridge.system.openExternal(trackUrl(track)), divider: true },
+      onSelect: () => ui.openPlace(country),
+    }] : []),
+    { label: 'Compartir', icon: <Share size={15} />, onSelect: () => ui.openDialog('share', 'Compartir', [track]), divider: true },
+    { label: 'Abrir en YouTube Music', icon: <ExternalLink size={15} />, onSelect: () => void bridge.system.openExternal(trackUrl(track)) },
     {
       label: track.spotifyUri ? 'Abrir en Spotify' : 'Buscar en Spotify',
       icon: <ExternalLink size={15} />,
       onSelect: () => void bridge.spotify.open(track.spotifyUri ? { uri: track.spotifyUri } : { query: `${track.artist} ${track.title}` }).catch((e) => ui.toast(errorMessage(e), 'error')),
-    },
-    {
-      label: 'Copiar enlace',
-      icon: <Copy size={15} />,
-      onSelect: () =>
-        void navigator.clipboard
-          .writeText(trackUrl(track))
-          .then(() => ui.toast('Enlace copiado', 'success'))
-          .catch(() => ui.toast('No pude copiar el enlace', 'error')),
     },
     ...extra,
   ];
@@ -221,11 +217,14 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
               {name}
               {rest && <span className="font-normal text-ink-3"> {rest}</span>}
             </span>
-            <span className="block truncate text-label text-ink-3">
-              {next && <span className="text-accent-text">Sigue: </span>}
-              {track.artist}
-              {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
-              {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
+            {/* Si no cabe todo, cede el artista: el país y su duda se leen siempre. */}
+            <span className="flex text-label text-ink-3">
+              <span className="truncate">
+                {next && <span className="text-accent-text">Sigue: </span>}
+                {track.artist}
+                {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
+              </span>
+              {place && (!known || (!countrySure && !gap)) && <span className="flex max-w-[65%] shrink-0 whitespace-pre @min-[640px]/list:hidden"><span className="truncate">, {place}</span>{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
             </span>
           </button>
           {(gap || reason) && why}

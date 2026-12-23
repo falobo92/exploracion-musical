@@ -24,6 +24,7 @@ import { countryListening, knownMusic, nextDestinations } from '@/lib/listening'
 import { listeningInput } from '@/hooks/useAtlas';
 import { passportCounts } from './library';
 import { countryByAi, withOrigins } from '@/lib/origins';
+import { cleanMix, describeMix, freeStyles, isActive, mixChips, type Mix } from '@/lib/mix';
 import { mergeLeftOut, waiting, type LeftOut, type WhyOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
 import { askedOf, proven, withEvidence } from '@/lib/trust';
@@ -104,6 +105,8 @@ interface ExploreStore {
   forYou(): Promise<void>;
   /** Playlist «✦ Locura»: mezcla global de máxima variedad sin repetir país, continente, década ni estilo. */
   madness(flavor?: MadnessFlavor): Promise<void>;
+  /** «Tu mezcla»: como la Locura, pero con las familias, estilos, años y carácter elegidos. */
+  mix(mix: Mix): Promise<void>;
   /** Elige de antemano el próximo destino de «Nuevo para mí». Solo decide: no consulta nada. */
   prepareNew(): void;
   /**
@@ -524,6 +527,86 @@ export const useExplore = create<ExploreStore>()(
         }
       };
 
+      /** La Locura y «Tu mezcla»: la misma forma de armar, con otro mazo. */
+      const blend = async (flavor: MadnessFlavor, mix?: Mix) => {
+        const prevArtists = (mix ? get().note?.mix : get().note?.madness)
+          ? [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60)
+          : [];
+        runId++;
+        controller?.abort();
+        cancelPendingRun();
+        abortBackground();
+        forgetShown();
+        const local = new AbortController();
+        controller = local;
+        const live = () => controller === local;
+        const count = get().criteria.count || DEFAULT_COUNT;
+        const info = MADNESS_FLAVORS.find((f) => f.id === flavor) ?? MADNESS_FLAVORS[0];
+        /** Lo que la nota dice desde el primer momento. */
+        const about = mix
+          ? { title: 'Tu mezcla', interpretation: describeMix(mix), chips: mixChips(mix), mix, strictPeriod: mix.years ?? undefined }
+          : { title: 'Locura', interpretation: '', chips: [info.label], madness: flavor };
+        useUi.getState().beginResults();
+        // Los filtros de una búsqueda anterior no dicen nada de la mezcla.
+        if (mix) set({ criteria: { ...EMPTY_CRITERIA, count } });
+        set({
+          status: 'running',
+          progress: 'Preparando una mezcla de máxima variedad…',
+          error: null,
+          results: [],
+          note: { ...about, story: '', storyStatus: 'done', method: '', countries: [] },
+          base: null,
+        });
+        try {
+          const input = listeningInput();
+          const res = await buildMadness({
+            bridge,
+            count,
+            flavor,
+            mix,
+            avoidArtists: prevArtists,
+            heard: new Set(passportCounts(input.history, input.artistCountry).keys()),
+            known: knownMusic(input).artists,
+            signal: local.signal,
+            onProgress: (progress) => live() && set({ progress }),
+            onPartial: (partial) => live() && set({ results: partial }),
+          });
+          if (!live()) return;
+          set({
+            results: res.tracks,
+            status: 'done',
+            progress: '',
+            note: {
+              ...about,
+              chips: mix ? about.chips : [info.label, ...(res.usedAi ? ['IA y catálogos'] : ['Catálogos y escenas'])],
+              story: '',
+              storyStatus: 'done',
+              method: mix && isActive(mix)
+                ? [
+                    'Sale de las escenas del atlas que entran en tu mezcla, alternando países.',
+                    ...(mix.moods.includes('chaos') || freeStyles(mix).length ? ['Los cruces son búsquedas: que ese estilo se haga en ese país puede no estar confirmado.'] : []),
+                    ...(mix.years ? ['Lo fechado fuera de tus años se descarta; lo que no tiene fecha queda por confirmar.'] : []),
+                  ].join(' ')
+                : `Cada canción queda lo más lejos posible de la anterior: otro continente, otra época y otro estilo cuando se puede. Primero entran las rarezas de Bandcamp y del archivo${res.usedAi ? ', y las ideas de tu IA' : ''}; el resto se completa con escenas del atlas, una por país.`,
+              countries: res.countries,
+              stalled: res.stalled || undefined,
+            },
+            error: res.tracks.length === 0 ? (res.stalled ? 'YouTube está frenando las búsquedas. Prueba de nuevo en unos minutos.' : mix ? 'No encontré canciones para tu mezcla. Prueba con más años o más familias.' : 'No encontré canciones para la mezcla. Prueba de nuevo.') : null,
+          });
+          if (res.tracks.length) {
+            locateArtists(res.tracks);
+            void measureAudience(res.tracks);
+          }
+        } catch (error) {
+          if (!live()) return;
+          const message = errorMessage(error);
+          set({ status: 'error', error: message, progress: '' });
+          useUi.getState().toast(message, 'error');
+        } finally {
+          if (live()) controller = null;
+        }
+      };
+
       return {
         criteria: EMPTY_CRITERIA,
         results: [],
@@ -563,6 +646,8 @@ export const useExplore = create<ExploreStore>()(
 
         again: async () => {
           set({ variant: get().variant + 1 });
+          const mixed = get().note?.mix;
+          if (mixed) return get().mix(mixed);
           if (get().note?.madness) return get().madness(get().note!.madness);
           if (get().note?.forYou) return get().forYou();
           const from = get().base;
@@ -683,82 +768,9 @@ export const useExplore = create<ExploreStore>()(
           }
         },
 
-        madness: async (flavor = 'balanced') => {
-          const prevArtists = get().note?.madness
-            ? [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60)
-            : [];
-          runId++;
-          controller?.abort();
-          cancelPendingRun();
-          abortBackground();
-          forgetShown();
-          const local = new AbortController();
-          controller = local;
-          const live = () => controller === local;
-          const count = get().criteria.count || DEFAULT_COUNT;
-          const info = MADNESS_FLAVORS.find((f) => f.id === flavor) ?? MADNESS_FLAVORS[0];
-          useUi.getState().beginResults();
-          set({
-            status: 'running',
-            progress: 'Preparando una mezcla de máxima variedad…',
-            error: null,
-            results: [],
-            note: {
-              title: 'Locura',
-              interpretation: '',
-              chips: [info.label],
-              story: '',
-              storyStatus: 'done',
-              method: '',
-              countries: [],
-              madness: flavor,
-            },
-            base: null,
-          });
-          try {
-            const input = listeningInput();
-            const res = await buildMadness({
-              bridge,
-              count,
-              flavor,
-              avoidArtists: prevArtists,
-              heard: new Set(passportCounts(input.history, input.artistCountry).keys()),
-              known: knownMusic(input).artists,
-              signal: local.signal,
-              onProgress: (progress) => live() && set({ progress }),
-              onPartial: (partial) => live() && set({ results: partial }),
-            });
-            if (!live()) return;
-            set({
-              results: res.tracks,
-              status: 'done',
-              progress: '',
-              note: {
-                title: 'Locura',
-                interpretation: '',
-                chips: [info.label, ...(res.usedAi ? ['IA y catálogos'] : ['Catálogos y escenas'])],
-                story: '',
-                storyStatus: 'done',
-                method: `Cada canción queda lo más lejos posible de la anterior: otro continente, otra época y otro estilo cuando se puede. Primero entran las rarezas de Bandcamp y del archivo${res.usedAi ? ', y las ideas de tu IA' : ''}; el resto se completa con escenas del atlas, una por país.`,
-                countries: res.countries,
-                madness: flavor,
-                stalled: res.stalled || undefined,
-              },
-              error: res.tracks.length === 0 ? (res.stalled ? 'YouTube está frenando las búsquedas. Prueba de nuevo en unos minutos.' : 'No encontré canciones para la mezcla. Prueba de nuevo.') : null,
-            });
-            if (res.tracks.length) {
-              locateArtists(res.tracks);
-              void measureAudience(res.tracks);
-            }
-          } catch (error) {
-            if (!live()) return;
-            const message = errorMessage(error);
-            set({ status: 'error', error: message, progress: '' });
-            useUi.getState().toast(message, 'error');
-          } finally {
-            if (live()) controller = null;
-          }
-        },
+        madness: (flavor = 'balanced') => blend(flavor),
+
+        mix: (mix) => blend('balanced', cleanMix(mix)),
 
         similar: async (tracks, title, popularity) => {
           // Si se pide otra vez sobre la misma lista, tampoco se repite lo que acaba de salir.

@@ -5,7 +5,7 @@ import { arrowVolume } from '@/lib/volume';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useLibrary } from '@/stores/library';
-import { useUi, type View } from '@/stores/ui';
+import { isRoaming, useUi, type View } from '@/stores/ui';
 
 const VIEWS: View[] = ['explore', 'library', 'profile', 'settings'];
 
@@ -77,6 +77,7 @@ export function useShortcuts() {
         case 'Escape':
           if (ui.panel) ui.setPanel(null);
           else if (ui.record) ui.openRecord(null);
+          else if (isRoaming(ui)) ui.leaveRoam();
           else if (ui.view === 'explore' && ui.pane === 'places') ui.mapUp();
           else if (ui.view === 'explore' && ui.resultPlace) ui.setResultPlace(null);
           break;

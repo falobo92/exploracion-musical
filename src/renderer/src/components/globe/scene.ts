@@ -2,12 +2,13 @@ import albedoUrl from '@/assets/globe/albedo.webp?url';
 import relief from '@/assets/globe/relieve.webp?url';
 import type { Camera } from '@/lib/globe';
 import { SHAPES, placeById, toLatLng, turn, type Vec } from '@/lib/worldGeometry';
-import { bakeLand, bakeSea, bakeTerrain, type Land, type Photo, type Rgb, type Tones } from './bake';
+import type { Tones } from './bake';
+import { rgbOf } from './color';
 import { CITIES } from './cities';
-import { coastDistance, heightAt, heightsFrom, type Grid } from './field';
+import { buildEarth, type Earth, type EarthJob } from './earth';
+import { heightAt } from './field';
 import { SOUND_CASE, SOUND_LINE, worthTracing } from './flat';
 import { SCREEN, createOutlines, type Outline, type Outlines } from './outlines';
-import { rasterLand } from './raster';
 import * as glsl from './shaders';
 import { viewBasis } from './view';
 import { program, target, texture, type Program, type Uniforms } from './webgl';
@@ -22,13 +23,6 @@ const FOUND = 0.26;
 const UNITS = { uLandTex: 0, uSeaTex: 1, uTerrain: 2, uState: 3, uTintTex: 4, uHigh: 5, uMask: 6, uLines: 7 };
 
 /* ─────────────── Lo que se calcula una sola vez ─────────────── */
-
-interface Earth {
-  grid: Grid;
-  coast: Grid;
-  photo: Photo;
-  terrain: Uint8Array;
-}
 
 const pause = () =>
   new Promise<void>((done) => {
@@ -51,59 +45,68 @@ async function run<T>(work: Generator<void, T>): Promise<T> {
   return step.value;
 }
 
-const loadImage = async (src: string): Promise<HTMLImageElement> => {
+/**
+ * Una imagen ya abierta. Por `fetch` el navegador la abre en otro hilo; desde un <img>, en este, y son
+ * 300 ms con la pantalla quieta. El escritorio abre la página desde un archivo, donde `fetch` no llega.
+ */
+async function bitmap(src: string, options?: ImageBitmapOptions): Promise<ImageBitmap> {
+  if (location.protocol !== 'file:') {
+    try {
+      const response = await fetch(src);
+      if (response.ok) return await createImageBitmap(await response.blob(), options);
+    } catch {
+      // Queda el camino de siempre.
+    }
+  }
   const image = new Image();
   image.src = src;
   await image.decode();
-  return image;
-};
+  return createImageBitmap(image, options);
+}
 
-async function build(): Promise<Earth> {
-  const [image, satellite] = await Promise.all([loadImage(relief), loadImage(albedoUrl)]);
-  const [width, height] = [image.naturalWidth, image.naturalHeight];
-  const [wide, tall] = [satellite.naturalWidth, satellite.naturalHeight];
-  const canvas = Object.assign(document.createElement('canvas'), { width: wide, height: tall });
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(image, 0, 0);
-  const grid = heightsFrom(ctx.getImageData(0, 0, width, height).data, width, height);
-  await pause();
-  ctx.drawImage(satellite, 0, 0);
-  const data = ctx.getImageData(0, 0, wide, tall).data;
-  await pause();
-  const land = await run(rasterLand(SHAPES, wide, tall));
-  const photo = { width: wide, height: tall, data, cover: land };
-  // La distancia a la costa solo tiñe el mar, que es suave: con un cuarto de la foto sobra.
-  const [across, down] = [wide / 4, tall / 4];
-  const solid = new Uint8Array(across * down);
-  for (let j = 0; j < down; j++) {
-    for (let i = 0; i < across; i++) {
-      let cover = 0;
-      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) cover += land[(j * 4 + y) * wide + i * 4 + x];
-      solid[j * across + i] = cover > 110 * 16 ? 1 : 0;
-    }
-    if (j % 64 === 63) await pause();
+/** Los dos mapas, listos para entregar a otro hilo. El navegador ya los tiene en caché al cambiar de tema. */
+const sources = () => Promise.all([bitmap(relief), bitmap(albedoUrl)]);
+
+const SHAPE_LAND = SHAPES.map(({ polygons }) => ({ polygons }));
+
+async function inWorker(tones: Tones): Promise<Earth> {
+  const [low, photo] = await sources();
+  const worker = new Worker(new URL('./earth.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<Earth>((done, fail) => {
+      worker.onmessage = (e: MessageEvent<Earth>) => done(e.data);
+      worker.onerror = (e) => fail(new Error(e.message || 'El hilo del globo no arrancó.'));
+      const job: EarthJob = { relief: low, albedo: photo, shapes: SHAPE_LAND, tones };
+      worker.postMessage(job, [low, photo]);
+    });
+  } finally {
+    // La foto abierta son 33 MB: se va con su hilo.
+    worker.terminate();
   }
-  const coast = await run(coastDistance(solid, across, down));
-  const terrain = await run(bakeTerrain(grid));
-  return { grid, coast, photo, terrain };
+}
+
+async function build(tones: Tones): Promise<Earth> {
+  try {
+    return await inWorker(tones);
+  } catch (error) {
+    console.info('El globo se calcula sin hilo aparte:', error);
+    const [low, photo] = await sources();
+    return buildEarth({ relief: low, albedo: photo, shapes: SHAPE_LAND, tones }, run);
+  }
 }
 
 /** El mapa de alturas fino. Pesa más que el resto: llega después, y el globo ya se ve mientras. */
 const loadHeights = async (): Promise<ImageBitmap> => {
   const { default: url } = await import('@/assets/globe/alturas.avif?url');
-  return createImageBitmap(await loadImage(url), { colorSpaceConversion: 'none' });
+  return bitmap(url, { colorSpaceConversion: 'none' });
 };
 
-let earth: Promise<Earth> | undefined;
-/** El color de la tierra y del mar del último tema calculado: con dos a la vez serían 66 MB guardados. */
-let painted: { key: string; maps: Promise<{ land: Land; sea: Uint8Array }> } | undefined;
+/** El globo del último tema calculado: guardar los dos a la vez duplicaría la memoria. */
+let painted: { key: string; earth: Promise<Earth> } | undefined;
 
 /* ─────────────── La escena ─────────────── */
 
-const hex = (css: CSSStyleDeclaration, name: string): Rgb => {
-  const n = parseInt(css.getPropertyValue(name).trim().slice(1), 16);
-  return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-};
+const hex = (css: CSSStyleDeclaration, name: string) => rgbOf(css.getPropertyValue(name));
 
 /** Cuánto se exagera el relieve: más de cerca, sin pasar de unos 80 píxeles. */
 export const reliefFor = (radius: number) => {
@@ -148,7 +151,6 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
   const goals = new Float32Array(stateData.length);
   const stateBytes = new Uint8Array(stateData.length);
   let data: Earth | undefined;
-  let maps: { land: Land; sea: Uint8Array } | undefined;
   let draw: {
     globe: Program;
     cities: Program;
@@ -183,12 +185,12 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
 
   /** Sube a la gráfica el color del tema actual. */
   function uploadMaps() {
-    if (!draw || !data || !maps) return;
+    if (!draw || !data) return;
+    const { land, sea } = data;
     for (const unit of [UNITS.uLandTex, UNITS.uTintTex, UNITS.uSeaTex]) if (draw.textures[unit]) gl.deleteTexture(draw.textures[unit]!);
-    const { width, height } = data.photo;
-    draw.textures[UNITS.uLandTex] = texture(gl, UNITS.uLandTex, width, height, maps.land.tone, { single: true, smooth: true });
-    draw.textures[UNITS.uTintTex] = texture(gl, UNITS.uTintTex, width / 4, height / 4, maps.land.tint, { smooth: true });
-    draw.textures[UNITS.uSeaTex] = texture(gl, UNITS.uSeaTex, data.coast.width, data.coast.height, maps.sea, { smooth: true });
+    draw.textures[UNITS.uLandTex] = texture(gl, UNITS.uLandTex, land.width, land.height, land.tone, { single: true, smooth: true });
+    draw.textures[UNITS.uTintTex] = texture(gl, UNITS.uTintTex, land.width / 4, land.height / 4, land.tint, { smooth: true });
+    draw.textures[UNITS.uSeaTex] = texture(gl, UNITS.uSeaTex, sea.width, sea.height, sea.data, { smooth: true });
   }
 
   /** Programas, texturas y puntos: al empezar y cada vez que se recupera el contexto. */
@@ -244,17 +246,14 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     }
   }
 
-  const ready = (earth ??= build())
-    .then(async (built) => {
-      if (dead) return;
-      upload(built);
-      await theme();
-      if (dead) return;
+  const ready = theme()
+    .then(() => {
+      if (dead || !draw) return;
       onChange(true);
       void sharpen();
     })
     .catch((error) => {
-      earth = undefined;
+      painted = undefined;
       console.error('No se pudo preparar el globo 3D:', error);
       if (!dead) onChange(false);
     });
@@ -276,13 +275,13 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
 
   /** Lee los colores del tema y, si cambian, pinta de nuevo la tierra y el mar. */
   async function theme() {
-    if (!data) return;
     const css = getComputedStyle(host);
     const number = (name: string) => Number(css.getPropertyValue(name));
     const light = number('--globe-mode-light') > 0.5;
     const next: Tones = {
       light,
       low: hex(css, '--globe-land-low'),
+      mid: hex(css, '--globe-land-mid'),
       high: hex(css, '--globe-land-high'),
       seaDeep: hex(css, '--globe-sea-deep'),
       seaLit: hex(css, '--globe-sea-lit'),
@@ -290,15 +289,13 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
     };
     const key = JSON.stringify(next);
     tones = key;
-    if (painted?.key !== key) {
-      const { photo, coast, grid } = data;
-      painted = { key, maps: run(bakeLand(photo, grid, next)).then(async (land) => ({ land, sea: await run(bakeSea(photo, coast, next)) })) };
-    }
-    const baked = await painted.maps;
+    if (painted?.key !== key) painted = { key, earth: build(next) };
+    const built = await painted.earth;
     // Mientras se calculaba pudo cambiar el tema o desmontarse.
     if (dead || tones !== key) return;
-    if (baked !== maps) {
-      maps = baked;
+    if (!draw) upload(built);
+    else if (built !== data) {
+      data = built;
       uploadMaps();
     }
     look = {
@@ -438,7 +435,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
   return {
     canvas,
     ready,
-    theme: () => void theme(),
+    theme: () => void theme().catch((error) => console.error('No se pudo cambiar el color del globo:', error)),
     countries,
     settle,
     set reveal(value: number) {
@@ -461,7 +458,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       canvas.height = Math.round(height * size.dpr);
     },
     render({ camera, width, height, world, scale }: Frame) {
-      if (!draw || !maps) return;
+      if (!draw || !look.uCity) return;
       // Con menos resolución se pinta en la esquina del lienzo y se estira: sin volver a reservar memoria.
       if (scale !== scaled) {
         scaled = scale;

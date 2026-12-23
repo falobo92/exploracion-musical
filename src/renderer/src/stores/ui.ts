@@ -5,6 +5,8 @@ import type { ExportSearch } from '@/lib/export';
 import { countryByCode, type ContinentCode } from '@/data/countries';
 import type { Detent } from '@/lib/atlasLayout';
 import type { Asking } from '@/lib/askFirst';
+import { reducedMotion } from '@/lib/motion';
+import type { Stop } from '@/lib/roam';
 import { NO_SIFT, type Sift } from '@/lib/sift';
 
 /** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
@@ -15,7 +17,7 @@ export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'phone' | 'd
 export type SidePanel = 'now' | 'info' | null;
 
 export interface DialogState {
-  type: 'save' | 'export' | 'pass' | 'why';
+  type: 'save' | 'export' | 'pass' | 'why' | 'share' | 'journey';
   title: string;
   tracks: Track[];
   /** Exportar una búsqueda: su consulta canónica y su nota van en el JSON. */
@@ -29,7 +31,19 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+/** Dónde se estaba antes de limpiar el mapa: al salir se vuelve tal cual. */
+type Before = Pick<UiState, 'pane' | 'mapContinent' | 'mapCountry' | 'mapRegion' | 'mapCity' | 'resultPlace' | 'record' | 'tuned' | 'listing' | 'panel'>;
+
 interface UiState {
+  /** El mapa está limpio y propone un lugar a la vez, que es el sintonizado. `auto`: pasa solo al siguiente. */
+  roam: { auto: boolean; seen: string[]; /** Lo recorrido, para poder volver; `at` es la parada actual. */ stops: Stop[]; at: number; before: Before } | null;
+  clearMap(): void;
+  /** Pone la siguiente propuesta sin tocar si avanza sola o no. */
+  roamTo(id: string, style: string, cross?: boolean): void;
+  /** Un paso por lo ya recorrido. `false`: no hay más en ese sentido. */
+  roamStep(by: 1 | -1): boolean;
+  setRoamAuto(auto: boolean): void;
+  leaveRoam(): void;
   /** El disco abierto sobre el globo: su carátula, su historia y lo demás que suena ahí. */
   record: Track | null;
   openRecord(track: Track | null): void;
@@ -41,10 +55,10 @@ interface UiState {
   /** Teléfono: la pantalla de buscar está abierta. */
   searching: boolean;
   setSearching(searching: boolean): void;
-  /** Teléfono: el lugar que quedó en la mira del globo, y el estilo que se tocó de él. */
+  /** Teléfono: el lugar que quedó al frente del globo, y el estilo que se tocó de él. */
   tuned: { id: string; style?: string } | null;
   setTuned(id: string): void;
-  /** Lleva la mira a un lugar. `turn` cambia en cada pedido, aunque sea el mismo. */
+  /** Pone un lugar al frente. `turn` cambia en cada pedido, aunque sea el mismo. */
   tune(id: string, style?: string): void;
   tuneTurn: number;
   /** Teléfono: los resultados como lista, en vez de tarjetas sobre el globo. */
@@ -134,7 +148,40 @@ interface UiState {
 
 let nextToast = 1;
 
+/** El mapa limpio se ve solo en el inicio: con una búsqueda o un lugar abiertos espera detrás, para poder volver a él. */
+export const isRoaming = (s: UiState) => Boolean(s.roam) && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent;
+
 export const useUi = create<UiState>((set, get) => ({
+  roam: null,
+  clearMap: () => {
+    const { roam, pane, mapContinent, mapCountry, mapRegion, mapCity, resultPlace, record, tuned, listing, panel } = get();
+    set({
+      roam: { auto: !reducedMotion(), seen: [], stops: [], at: -1, before: roam?.before ?? { pane, mapContinent, mapCountry, mapRegion, mapCity, resultPlace, record, tuned, listing, panel } },
+      view: 'explore', pane: 'places', mapContinent: null, mapCountry: null, mapRegion: null, mapCity: null, resultPlace: null,
+      record: null, tuned: null, listing: false, panel: null, searching: false, commandOpen: false, hoverPlace: null, hoverTrack: null, sheet: 'half',
+    });
+  },
+  roamTo: (id, style, cross) => {
+    const roam = get().roam;
+    if (!roam) return;
+    const stops = [...roam.stops.slice(0, roam.at + 1), { id, style, cross }].slice(-60);
+    set({ roam: { ...roam, seen: [...roam.seen, id], stops, at: stops.length - 1 }, tuned: { id, style }, record: null, tuneTurn: get().tuneTurn + 1 });
+  },
+  roamStep: (by) => {
+    const { roam, tuneTurn } = get();
+    const stop = roam?.stops[roam.at + by];
+    if (!roam || !stop) return false;
+    set({ roam: { ...roam, at: roam.at + by }, tuned: { id: stop.id, style: stop.style }, record: null, tuneTurn: tuneTurn + 1 });
+    return true;
+  },
+  setRoamAuto: (auto) => {
+    const roam = get().roam;
+    if (roam && roam.auto !== auto) set({ roam: { ...roam, auto } });
+  },
+  leaveRoam: () => {
+    const roam = get().roam;
+    if (roam) set({ ...roam.before, roam: null });
+  },
   record: null,
   // La ficha y el disco abierto cuentan lo mismo: nunca van los dos a la vez.
   openRecord: (record) => set(record ? { record, panel: null, view: 'explore', hoverTrack: null } : { record: null }),

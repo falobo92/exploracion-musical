@@ -7,6 +7,7 @@
 import { SHAPES } from '@/lib/worldGeometry';
 import { SOUND_CASE, SOUND_LINE, markOf, worthTracing } from './flat';
 import { SCREEN, createOutlines } from './outlines';
+import { rgbOf } from './color';
 import { readPalette, type Palette } from './paint';
 import type { Countries, Frame, GlobeScene } from './scene';
 import { viewBasis } from './view';
@@ -45,10 +46,7 @@ void main() {
 }
 `;
 
-const rgb = (hex: string): [number, number, number] => {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
-};
+const rgb = rgbOf;
 
 export function createScene(host: HTMLElement, onChange: (ready: boolean) => void, onDirty: () => void): GlobeScene {
   const canvas = document.createElement('canvas');

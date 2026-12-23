@@ -22,8 +22,9 @@
   --globe-star: #d4deed;
   --globe-atmos: #86b4d6;
   --globe-atmos-warm: #d9a884;
-  --globe-land-low: #2b3532;
-  --globe-land-high: #b8b2a6;
+  --globe-land-low: #3c4b47;
+  --globe-land-mid: #7f7a6b;
+  --globe-land-high: #c4beb2;
   --globe-outline: #f4ece0;
   --globe-playing: #8ec5ff;
   --globe-city: #ffca7a;
@@ -60,6 +61,7 @@
   --globe-atmos: #6fa9da;
   --globe-atmos-warm: #e8c7a8;
   --globe-land-low: #bcae86;
+  --globe-land-mid: #d3c7a8;
   --globe-land-high: #ece4d0;
   --globe-outline: #26221c;
   --globe-playing: #0b4f9e;
@@ -97,6 +99,7 @@
     --globe-atmos: #6fa9da;
     --globe-atmos-warm: #e8c7a8;
     --globe-land-low: #bcae86;
+    --globe-land-mid: #d3c7a8;
     --globe-land-high: #ece4d0;
     --globe-outline: #26221c;
   --globe-playing: #0b4f9e;
@@ -134,10 +137,11 @@
   pointer-events: none;
 }
 .globe-tip {
+  /* Por encima de carátulas, etiquetas y avión: es lo que se está leyendo. */
+  z-index: 1000;
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 500;
   max-width: 260px;
   padding: 8px 12px;
   border-radius: var(--radius-lg);
@@ -163,7 +167,6 @@
 .globe-jet {
   z-index: 600;
   pointer-events: none;
-  filter: drop-shadow(0 0 1px rgb(12 17 30 / 0.8)) drop-shadow(0 2px 2px rgb(8 15 25 / 0.45));
   will-change: transform;
 }
 /* Donde suena la música: un resplandor que respira despacio. En pausa se queda quieto. */
@@ -224,9 +227,14 @@
   border-color: color-mix(in srgb, var(--accent) 78%, var(--surface));
   color: var(--accent-text);
 }
-/* El avión solo lleva sus colores mientras se lo sigue. */
-.follow-flight:not([aria-pressed='true']) .jet { filter: grayscale(1) brightness(1.7); }
-:root[data-theme='light'] .follow-flight:not([aria-pressed='true']) .jet { filter: grayscale(1) brightness(0.7); }
+/* Sobre el mapa, papel claro con filo oscuro: se distingue igual en el desierto que en el mar. */
+.jet-body { fill: #f6f3ec; stroke: rgb(10 15 24 / 0.6); stroke-width: 1.8; stroke-linejoin: round; paint-order: stroke; }
+.jet-shade { fill: rgb(10 15 24 / 0.16); }
+.jet-tint { fill: var(--accent); }
+/* En el botón es un icono más: una tinta, y el color solo mientras se lo sigue. */
+.follow-flight .jet-body { fill: currentColor; stroke: none; }
+.follow-flight .jet-shade { fill: none; }
+.follow-flight:not([aria-pressed='true']) .jet-tint { fill: currentColor; }
 .follow-flight:hover {
   border-color: var(--ink-3);
 }

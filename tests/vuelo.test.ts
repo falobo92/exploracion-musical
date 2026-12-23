@@ -65,7 +65,7 @@ describe('el vuelo entre dos canciones', () => {
     };
     const frame = (now: number, lng = 0) => fx.draw(ctx as CanvasRenderingContext2D, {
       camera: { ...camera(0, lng), tilt: 0 }, width: 1080, height: 780, now,
-      raise: (point) => point, color: '#f60', core: '#fff', shade: '#000',
+      raise: (point) => point, color: '#f60', shade: '#000',
     });
     const route = musicRoute(toVec(0, -15), toVec(0, 15), 0)!;
     fx.travel(route);

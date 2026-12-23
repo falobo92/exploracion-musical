@@ -2,13 +2,17 @@ import { useEffect } from 'react';
 import { useMediaQuery } from './useMediaQuery';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
+import { useTaste } from '@/stores/taste';
 import { useCoverTint } from '@/lib/coverTint';
 import { soundColor } from '@/lib/soundColor';
 
 /** Pone el color de lo que suena en toda la app. Sin música, vuelve el de reposo. */
 export function useSoundColor(): void {
-  const src = usePlayer((s) => s.queue[s.index]?.thumbnail);
-  const videoId = usePlayer((s) => s.queue[s.index]?.videoId);
+  // En el paseo suena el fragmento, no lo que quedó en pausa.
+  const tasted = useTaste((s) => s.art);
+  const queued = usePlayer((s) => s.queue[s.index]?.thumbnail);
+  const queuedId = usePlayer((s) => s.queue[s.index]?.videoId);
+  const [src, videoId] = tasted ? [tasted, undefined] : [queued, queuedId];
   const tint = useCoverTint(src, videoId);
   const theme = useSettings((s) => s.theme);
   const systemLight = useMediaQuery('(prefers-color-scheme: light)');

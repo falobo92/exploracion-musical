@@ -6,11 +6,14 @@
 
 import type { Grid } from './field';
 
-export type Rgb = [number, number, number];
+import type { Rgb } from './color';
+
+export type { Rgb };
 
 export interface Tones {
   light: boolean;
   low: Rgb;
+  mid: Rgb;
   high: Rgb;
   seaDeep: Rgb;
   seaLit: Rgb;
@@ -53,6 +56,7 @@ export function* bakeLand({ data: albedo, cover, width, height }: Photo, heights
   const coarse = width / heights.width;
   const data8 = new Uint8Array(width * height * 4);
   const low = linear(tones.low);
+  const mid = linear(tones.mid);
   const high = linear(tones.high);
   const solid = new Uint8Array(width * height);
   const c: Rgb = [0, 0, 0];
@@ -73,13 +77,19 @@ export function* bakeLand({ data: albedo, cover, width, height }: Photo, heights
         c[k] = Math.max(0, LINEAR[albedo[o]] * 1.4 - around * 0.1);
       }
       const grey = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
-      const sat = tones.light ? 0.7 : 0.8;
       const tall = step(0.35, 0.82, heights.data[((j / coarse) | 0) * heights.width + ((x / coarse) | 0)]);
+      const tame = 0.052 + 0.34 * Math.max(grey, 0) ** 0.86;
       for (let k = 0; k < 3; k++) {
-        let v = Math.max(0, mix(grey, c[k], sat));
-        if (tones.light) v = mix(mix(v * 1.05, high[k], 0.2), high[k] * 1.1, tall * 0.25);
-        else v = mix(low[k] * 0.45, mix(v, mix(high[k] * 1.15, v * 1.32, 0.45), tall * 0.28), 0.86);
-        c[k] = v;
+        if (tones.light) {
+          const v = Math.max(0, mix(grey, c[k], 0.7));
+          c[k] = mix(mix(v * 1.12, high[k], 0.34), high[k] * 1.1, tall * 0.25);
+          continue;
+        }
+        // De noche es un atlas, no una foto: la foto pone el matiz y la textura; la tinta, la luz. Los
+        // bosques suben y los desiertos bajan, para que un nombre blanco se lea igual sobre los dos.
+        const ink = mix(mix(low[k], mid[k], step(0.02, 0.3, grey)), high[k], Math.max(tall, step(0.3, 0.75, grey) * 0.6));
+        const photo = Math.max(0, mix(grey, c[k], 0.46)) * (tame / Math.max(grey, 0.004));
+        c[k] = mix(ink * (0.6 + 0.62 * (tame / 0.2)), photo, 0.42);
       }
       // Los polos y los glaciares no deben robar el foco.
       const snow = tones.light ? 1 : mix(1, 0.52, step(0.42, 0.85, c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722));

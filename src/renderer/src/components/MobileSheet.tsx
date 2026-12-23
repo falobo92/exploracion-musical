@@ -29,7 +29,7 @@ export function SheetTitle({ title, detail, list, disabled, onPlay, aside }: { t
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
         <h1 style={nameWidth(title)} className={cx('sheet-name headline text-ink', title.length > 24 && 'sheet-name-long')}>{title}</h1>
-        {detail && <div className="num mt-1 truncate text-label text-ink-3">{detail}</div>}
+        {detail && <div className="num mt-1 line-clamp-2 text-label text-ink-3">{detail}</div>}
       </div>
       {aside}
       {onPlay && (

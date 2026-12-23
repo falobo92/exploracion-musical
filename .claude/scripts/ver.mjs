@@ -35,7 +35,7 @@ const SCENES = {
   'movil-angosto': { width: 320, height: 640, phone: true, results: true },
   'escritorio-disco': { ...DESKTOP, clicks: ['Abrir el disco de Yekermo Sew'] },
   'escritorio-reproductor': { ...DESKTOP, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Ver el disco y su historia'] },
-  'movil-reproductor': { ...PHONE, results: true, clicks: ['Escuchar ZambiaKhala My FriendAmanaz, 1975', 'Abrir reproductor, Khala My Friend de Amanaz'] },
+  'movil-reproductor': { ...PHONE, results: true, clicks: ['Escuchar Khala My Friend, de Amanaz', 'Abrir reproductor, Khala My Friend de Amanaz'] },
   'movil-lista': { ...PHONE, results: true, clicks: ['Ver lista'] },
   'escritorio-biblioteca': { ...DESKTOP, clicks: ['Biblioteca'] },
   'escritorio-mapa': { ...DESKTOP, clicks: ['Mi mapa'] },
@@ -177,13 +177,13 @@ function fixture(theme, globeStyle, madness) {
       ['Dub Fire', 'The Aggrovators', 'JM', 'Kingston', 'Dub', 1976],
     ].map(([title, artist, countryCode, city, style, year], i) => ({
       why: `${style} de ${year}, y casi nadie lo ha escuchado.`,
-      track: { id: `yt:1000000000${i}`, videoId: `1000000000${i}`, kind: 'song', title, artist, countryCode, city: city || undefined, style, year, durationSec: 236, thumbnail: art(i + 4), origin: 'ytm-search', source: 'youtube' },
+      track: { id: `yt:1000000000${i}`, videoId: `1000000000${i}`, kind: 'song', title, artist, countryCode, city: city || undefined, style, year: String(year), durationSec: 236, thumbnail: art(i + 4), origin: 'ytm-search', source: 'youtube' },
     })),
   } }));
   const results = ['Khala My Friend', 'Chifundo', 'Kumanda Kwa Bambo', 'Mpondolo de la noche larga en Lusaka (grabación original)'].map((title, i) => ({
     id: `yt:0000000000${i}`, videoId: `0000000000${i}`, kind: 'song', title,
     artist: ['Amanaz', 'WITCH', 'Ngozi Family', 'The Peace'][i],
-    countryCode: 'ZM', year: 1975, durationSec: 202, thumbnail: art(i), countrySource: 'wikidata', origin: 'ytm-search', source: 'youtube',
+    countryCode: 'ZM', year: '1975', durationSec: 202, thumbnail: art(i), countrySource: 'wikidata', origin: 'ytm-search', source: 'youtube',
   }));
   const note = {
     title: 'Zamrock de los 70', countries: ['ZM'], strictCountries: ['ZM'], chips: [], interpretation: '',
@@ -197,7 +197,7 @@ function fixture(theme, globeStyle, madness) {
       ['Sinnerman', 'Hailu Mergia', 'ET', 'Ethio-jazz', 1977], ['Ya Rayah', 'Dahmane El Harrachi', 'DZ', 'Chaabi', 1973], ['Lizard', 'Los Destellos', 'PE', 'Cumbia psicodélica', 1971], ['Þorraþræll', 'Íslandica', 'IS', 'Rímur', 1990],
       ['Tezeta de la noche larga en la montaña (grabación original)', 'Yemane Barya', 'ER', 'Guayla', 1975], ['Bir Yaz Gecesi', 'Moğollar', 'TR', 'Anadolu rock', 1970], ['Kaze wo Atsumete', 'Happy End', 'JP', 'Folk rock', 1971], ['Soul Sok Sêga', 'Ti L’Afrique', 'MU', 'Séga', 1975],
     ].map(([title, artist, countryCode, style, year], i) => ({
-      id: `yt:2000000000${i}`, videoId: `2000000000${i}`, kind: 'song', title, artist, countryCode, style, note: style, year, durationSec: 202, thumbnail: art(i + 4), ...(i % 5 === 3 ? { countryUnchecked: true } : { countrySource: 'wikidata' }), origin: 'ytm-search', source: 'youtube',
+      id: `yt:2000000000${i}`, videoId: `2000000000${i}`, kind: 'song', title, artist, countryCode, style, note: style, year: String(year), durationSec: 202, thumbnail: art(i + 4), ...(i % 5 === 3 ? { countryUnchecked: true } : { countrySource: 'wikidata' }), origin: 'ytm-search', source: 'youtube',
     })));
     Object.assign(note, { title: 'Locura', countries: results.map((t) => t.countryCode), strictCountries: undefined, storyStatus: undefined, story: undefined, source: undefined, madness: 'balanced' });
   }

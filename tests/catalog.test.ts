@@ -68,6 +68,20 @@ describe('catálogo de artistas de la app', () => {
     expect(catalog.identify([{ name: 'Ciudadana Lejana' }])[identityKey('Ciudadana Lejana')][0]).toMatchObject({ countryCode: undefined, countryHint: 'BO' });
   });
 
+  it('deja el índice hecho por tramos, con respiros, y responde lo mismo que de una vez', async () => {
+    const line = text.split('\n').find((l) => l.startsWith('Luna|'))!;
+    const many = `${text.trimEnd()}\n#PE\n${Array.from({ length: 4000 }, (_, i) => line.replace('Luna', `Nombre inventado ${i}`)).join('\n')}`;
+    const slow = new LocalCatalog(many);
+    let rests = 0;
+    await slow.prepare(async () => { rests++; });
+    expect(rests).toBeGreaterThanOrEqual(2);
+    const asked = [{ name: 'Matatoa' }, { name: 'Nombre inventado 3999' }];
+    expect(slow.identify(asked)).toEqual(new LocalCatalog(many).identify(asked));
+    expect(Object.keys(slow.identify(asked))).toHaveLength(2);
+    await slow.prepare(async () => { rests = -1; });
+    expect(rests).not.toBe(-1);
+  });
+
   it('distingue nombres que nadie más llevaría', () => {
     for (const name of ['Mulatu Astatke', 'Tinariwen Ensemble', 'Violeta Parra', '宇多田ヒカル']) expect(distinctiveName(name), name).toBe(true);
     for (const name of ['Juice', 'Los Reyes', 'The Band', 'DJ Max', 'Luna']) expect(distinctiveName(name), name).toBe(false);

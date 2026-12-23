@@ -59,3 +59,70 @@
   .feature-cover { width: 132px; }
   .feature .play-mark { left: 96px; }
 }
+
+/* Los estilos de un lugar, en línea: en el inicio del teléfono y en el mapa limpio. */
+.tuned-styles { display: flex; gap: 20px; padding-inline: 18px; overflow-x: auto; scrollbar-width: none; }
+.tuned-styles::-webkit-scrollbar { display: none; }
+.tuned-styles button { flex: none; min-width: 44px; min-height: 44px; text-align: left; font-size: var(--text-body); color: var(--ink-3); white-space: nowrap; }
+.tuned-styles [aria-pressed=true] { color: var(--ink); font-weight: 600; }
+
+/* El mapa limpio: una propuesta a la vez, en el mismo sitio donde va el inicio. */
+.roam { display: flex; min-height: calc(100vh - 200px); flex-direction: column; }
+.roam:focus, .roam-phone:focus { outline: none; }
+.roam > .roam-stop { margin-top: auto; padding-top: 32px; }
+.roam-place { display: flex; max-width: 100%; min-height: 36px; align-items: center; gap: 10px; margin-bottom: 4px; text-align: left; font-size: var(--text-title); font-weight: 560; letter-spacing: -0.02em; color: var(--color-place); }
+.roam-place:hover > span:first-of-type { text-decoration: underline; text-underline-offset: 4px; }
+.roam-place > svg { flex: none; margin-left: -6px; }
+.roam-own { overflow: hidden; font-size: var(--text-body); font-weight: 400; letter-spacing: 0; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
+/* óptico: sin esta línea, una bandera blanca o negra se funde con el fondo. */
+.roam-flag { flex: none; width: auto; border-radius: 2px; box-shadow: 0 0 0 1px var(--line-2); }
+/* La ventana por la que sube el nombre; el hueco de abajo es para las letras que bajan de la línea. */
+.roam-title { overflow: hidden; padding-bottom: 0.1em; }
+.roam-heard { display: flex; min-height: 44px; align-items: flex-end; gap: 12px; margin-top: 8px; font-size: var(--text-body); }
+/* Casi siempre el fragmento ya está: solo se avisa si de verdad hay que esperar. */
+/* La canción y quién la toca, cada cual en su línea: en una sola, el nombre largo se comía el título. */
+.roam-song { display: grid; min-width: 0; }
+.roam-song > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roam-song > span:last-child { font-size: var(--text-label); color: var(--ink-2); }
+.roam-said { color: var(--ink-3); animation: fade var(--base) 0.6s ease both; }
+.roam-link { position: relative; display: inline-flex; flex: none; align-items: center; gap: 4px; font-size: var(--text-note); color: var(--ink-3); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+.roam-link:hover { color: var(--ink); }
+/* accesible: la zona que responde es mayor que la palabra. */
+.roam-link::after { content: ''; position: absolute; inset: -12px -8px; }
+.roam-story { max-width: 46ch; margin-top: 12px; font-size: var(--text-body); line-height: 1.5; color: var(--ink-2); }
+.roam-story:empty { display: none; }
+.roam-facts { margin-top: 8px; font-size: var(--text-label); color: var(--ink-3); }
+.roam .roam-art { height: 176px; margin-bottom: 20px; }
+/* La raya es el tiempo que queda. Lleva el color de la carátula solo mientras algo suena. */
+.roam-wait { display: block; overflow: hidden; height: 3px; margin-top: 20px; border-radius: var(--radius-full); background: var(--line); }
+.roam-wait > span { display: block; height: 100%; background: var(--ink-2); transform: scaleX(0); transform-origin: left; }
+.roam-wait[data-heard] > span { background: var(--accent); }
+/* Mientras suena, la carátula lleva el mismo aro que un disco que suena en el globo. */
+.roam-art .sleeve { transition: box-shadow var(--base); }
+.roam-art[data-heard] .sleeve { box-shadow: 0 0 0 2.5px var(--accent); }
+
+/* La mezcla. */
+.mix-button { display: inline-flex; min-width: 0; max-width: 100%; height: 36px; align-items: center; gap: 8px; border-radius: var(--radius-full); padding-inline: 14px; background: var(--sunken); font-size: var(--text-label); color: var(--ink-2); transition: color var(--fast); }
+.mix-button:hover { color: var(--ink); }
+.mix-style { width: 128px; height: 36px; border: 1px solid var(--line-2); border-radius: var(--radius-full); padding-inline: 14px; background: transparent; font-size: var(--text-label); color: var(--ink); }
+.mix-style::placeholder { color: var(--ink-3); }
+.mix-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+.mix-reset { min-height: 24px; font-size: var(--text-label); color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+/* `--grip` es lo que se puede agarrar: más ancho que el punto que se ve. El recorrido empieza en su mitad. */
+.year-range { --grip: 28px; --dot: radial-gradient(circle at center, var(--ink) 9px, transparent 9.5px); position: relative; width: 100%; height: 32px; }
+.year-range::before, .year-range::after { content: ''; position: absolute; top: 15px; height: 2px; border-radius: var(--radius-full); }
+.year-range::before { inset-inline: calc(var(--grip) / 2); background: var(--line-2); }
+.year-range::after { left: calc(var(--grip) / 2 + (100% - var(--grip)) * var(--a)); right: calc(var(--grip) / 2 + (100% - var(--grip)) * (1 - var(--b))); background: var(--ink); }
+.year-range input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; appearance: none; background: none; pointer-events: none; }
+.year-range input::-webkit-slider-runnable-track { height: 100%; background: none; }
+.year-range input::-webkit-slider-thumb { width: var(--grip); height: 100%; appearance: none; border: 0; background: var(--dot); pointer-events: auto; cursor: grab; }
+.year-range input::-moz-range-thumb { width: var(--grip); height: 100%; border: 0; border-radius: 0; background: var(--dot); pointer-events: auto; cursor: grab; }
+/* accesible: el foco se dibuja en el tirador. Alrededor de la pista no se sabría si es «Desde» o «Hasta». */
+.year-range input:focus-visible { --dot: radial-gradient(circle at center, var(--ink) 9px, transparent 9.5px 11.5px, var(--ink) 12px 13.5px, transparent 14px); z-index: 3 !important; outline: none; }
+
+/* En reposo, los mandos se apagan: quedan el mundo, la propuesta y la salida. */
+.roam-controls, .mix-button, .roam-close, .map-controls, .follow-flight, .chrome-top, .player-bar, .phone-dock, .phone-top > .round-button { transition: opacity var(--travel) var(--ease); }
+html[data-roam-idle] :is(.roam-controls, .mix-button, .map-controls, .follow-flight, .chrome-top, .player-bar, .phone-dock, .phone-top > .round-button:not(.roam-close)) { opacity: 0; pointer-events: none; }
+/* accesible: sigue siendo un control, así que conserva 3:1 también en claro. */
+html[data-roam-idle] .roam-close { opacity: 0.75; }
+html[data-roam-idle]:not([data-phone]) body { cursor: none; }

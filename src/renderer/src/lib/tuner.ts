@@ -2,9 +2,9 @@ import { REGION_SCENES, SCENES } from '@/data/scenes';
 import { PLACES, angle, shapeAt, toLatLng, type Place, type Vec } from '@/lib/worldGeometry';
 
 /** Los lugares con música propia: los únicos que se pueden sintonizar. */
-const STATIONS: Place[] = PLACES.filter((p) => (p.region ? REGION_SCENES[p.region]?.length : SCENES[p.country]?.length));
+export const STATIONS: Place[] = PLACES.filter((p) => (p.region ? REGION_SCENES[p.region]?.length : SCENES[p.country]?.length));
 const stations = new Set(STATIONS.map((p) => p.id));
-/** Las islas y regiones ganan si la mira les cae encima; en el mar, manda lo más cercano. */
+/** Las islas y regiones ganan si quedan justo al frente; en el mar, manda lo más cercano. */
 const ON_TOP = 0.045;
 const REACH = 0.5;
 
@@ -17,13 +17,7 @@ export function anyStation(random = Math.random): string {
   return rich[Math.floor(random() * rich.length)].id;
 }
 
-/** «15° S, 47° O». */
-export function coordinates(at: Vec): string {
-  const { lat, lng } = toLatLng(at);
-  return `${Math.abs(Math.round(lat))}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(Math.round(lng))}° ${lng < 0 ? 'O' : 'E'}`;
-}
-
-/** Qué lugar queda en la mira. En medio del océano no hay ninguno. */
+/** Qué lugar queda al frente. En medio del océano no hay ninguno. */
 export function tunedAt(at: Vec): string | null {
   let near: { id: string; gap: number } | null = null;
   for (const place of STATIONS) {

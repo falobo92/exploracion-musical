@@ -2,10 +2,12 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { normalize } from '@shared/text';
-import { coverSources } from '@/lib/cover';
+import type { Wanted } from '@shared/previews';
+import { coverPx, coverSources, isMissingFrame, needsDiscArt, type CoverSize } from '@/lib/cover';
+import { discArt } from '@/lib/discArt';
 import { cx } from '@/lib/cx';
 import { nameWidth } from '@/lib/nameWidth';
-import { PHONE_QUERY } from '@/hooks/useMediaQuery';
+import { PHONE_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useUi } from '@/stores/ui';
 
 /* ─────────────── Botones ─────────────── */
@@ -108,20 +110,70 @@ export function Spinner({ size = 14, className }: { size?: number; className?: s
 
 /* ─────────────── Imágenes ─────────────── */
 
-type ArtworkProps = { src?: string; videoId?: string; className?: string; fallback?: ReactNode };
+type ArtworkProps = {
+  src?: string;
+  videoId?: string;
+  className?: string;
+  fallback?: ReactNode;
+  size?: CoverSize;
+  /** Solo donde se mira una canción en grande: permite buscar la carátula de su disco. */
+  song?: Wanted;
+};
 
 export function Artwork(props: ArtworkProps) {
   // Al cambiar de canción se vuelve a probar su portada original.
-  return <ArtworkImage key={JSON.stringify([props.src, props.videoId])} {...props} />;
+  return <ArtworkImage key={JSON.stringify([props.src, props.videoId, props.size, props.song?.artist, props.song?.title])} {...props} />;
 }
 
-function ArtworkImage({ src, videoId, className, fallback }: ArtworkProps) {
+function ArtworkImage({ src, videoId, className, fallback, size = 'row', song }: ArtworkProps) {
+  const large = size === 'card' || size === 'full';
+  const density = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
+  // En grande se empieza por la de las filas, que suele estar ya en el caché.
+  const sources = coverSources(src, videoId, coverPx(large ? 'row' : size, density));
   const [index, setIndex] = useState(0);
-  const url = coverSources(src, videoId)[index];
+  const [shown, setShown] = useState<string>();
+  const [sharp, setSharp] = useState<string>();
+  const url = sharp ?? sources[index];
+  const upgrade = useEffectEvent(async (alive: () => boolean) => {
+    const px = coverPx(size, density);
+    const art = song && needsDiscArt(src) ? await discArt(song) : null;
+    for (const next of [...(art ? coverSources(art, undefined, px) : []), ...coverSources(src, videoId, px)]) {
+      // Ya es la que se ve: lo que sigue en la lista sería peor.
+      if (!alive() || next === shown) return;
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.decoding = 'async';
+      image.src = next;
+      try {
+        await image.decode();
+      } catch {
+        continue;
+      }
+      if (isMissingFrame(next, image.naturalWidth)) continue;
+      if (alive()) setSharp(next);
+      return;
+    }
+  });
+  // Espera a que cargue la pequeña: así la grande tampoco se pide fuera de la vista.
+  const ready = large && shown !== undefined;
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    void upgrade(() => alive);
+    return () => {
+      alive = false;
+    };
+  }, [ready]);
   if (!url) return fallback ?? null;
   return (
-    <img key={url} src={url} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false}
-      onError={() => setIndex(index + 1)} className={className} />
+    // La llave no cambia al afinar: el navegador mantiene la anterior hasta tener la nueva.
+    <img key={index} src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} className={className}
+      onLoad={(e) => {
+        if (sharp) return;
+        if (isMissingFrame(url, e.currentTarget.naturalWidth)) setIndex(index + 1);
+        else setShown(url);
+      }}
+      onError={() => (sharp ? setSharp(undefined) : setIndex(index + 1))} />
   );
 }
 
@@ -151,6 +203,7 @@ export function Cover({ src, videoId, alt, size = 40, className, rounded = 'roun
   return (
     <div className={cx('relative shrink-0 overflow-hidden bg-sunken', rounded, className)} style={{ width: size, height: size }}>
       <Artwork src={src} videoId={videoId} className="size-full object-cover"
+        size={size <= 44 ? 'pin' : size <= 96 ? 'row' : size <= 260 ? 'card' : 'full'}
         fallback={<SleevePrint name={alt} id={videoId} />} />
     </div>
   );
@@ -200,6 +253,8 @@ interface FloatingProps {
   align?: 'start' | 'end';
   width?: number;
   className?: string;
+  /** En el teléfono, una hoja que sube desde abajo, al alcance del pulgar, en vez de un globo junto al botón. */
+  sheet?: boolean;
 }
 
 /** Lo que ocupa la muesca o la barra de inicio del teléfono, en píxeles. */
@@ -209,13 +264,15 @@ const safeInset = (side: 'top' | 'bottom' | 'left' | 'right') => parseFloat(getC
 const layers: HTMLElement[] = [];
 
 /** Panel anclado a un elemento, en un portal, que se cierra con clic fuera o Escape. */
-export function Floating({ focusInside = false, anchor, open, onClose, children, align = 'start', width, className }: FloatingProps) {
+export function Floating({ focusInside = false, anchor, open, onClose, children, align = 'start', width, className, sheet = false }: FloatingProps) {
+  const mobile = useMediaQuery(PHONE_QUERY);
+  const risen = sheet && mobile;
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number; up: boolean } | null>(null);
   useOverlay(open);
 
   useLayoutEffect(() => {
-    if (!open || !anchor) return;
+    if (!open || !anchor || risen) return;
     const viewport = window.visualViewport;
     const place = () => {
       const mobile = window.matchMedia(PHONE_QUERY).matches;
@@ -250,7 +307,7 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
       viewport?.removeEventListener('scroll', place);
       scroller?.removeEventListener('scroll', place);
     };
-  }, [open, anchor, align, width, focusInside]);
+  }, [open, anchor, align, width, focusInside, risen]);
 
   // Cambiar una opción no debe reordenar la pila de paneles ni robar el foco.
   const closeLayer = useEffectEvent(onClose);
@@ -261,6 +318,8 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
     if (focusInside) self.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true });
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
+      // La hoja la cierra su velo, al soltar: cerrarla al apoyar el dedo dejaría caer el toque en lo de detrás.
+      if (risen) return;
       if (self.contains(t) || anchor?.contains(t)) return;
       if (layers.slice(layers.indexOf(self) + 1).some((above) => above.contains(t))) return;
       closeLayer();
@@ -288,14 +347,21 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [open, anchor, focusInside]);
+  }, [open, anchor, focusInside, risen]);
 
   if (!open) return null;
+  const name = anchor?.getAttribute('aria-label') || anchor?.getAttribute('title') || 'Opciones';
+  if (risen) return createPortal(
+    <div className="modal-layer fixed inset-0 z-50 flex animate-fade items-end justify-center bg-black/45" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal aria-label={name} className={cx('float-sheet animate-rise', className)}>{children}</div>
+    </div>,
+    document.body,
+  );
   return createPortal(
     <div
       ref={ref}
       role="dialog"
-      aria-label={anchor?.getAttribute('aria-label') || anchor?.getAttribute('title') || 'Opciones'}
+      aria-label={name}
       className={cx('fixed z-50 animate-fade overflow-auto rounded-xl border border-line-2 bg-surface p-1 shadow-card', className)}
       style={{
         top: pos?.top ?? -9999,
@@ -319,13 +385,17 @@ export interface MenuItem {
   hint?: ReactNode;
   danger?: boolean;
   divider?: boolean;
+  /** Rótulo del grupo que empieza aquí. */
+  heading?: string;
+  /** En un grupo del que se elige uno: si es el elegido. */
+  checked?: boolean;
 }
 
 /** Menú contextual (botón «más» o clic derecho). */
 export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: HTMLElement | null; open: boolean; onClose: () => void; items: MenuItem[]; align?: 'start' | 'end' }) {
   const list = useRef<HTMLUListElement>(null);
   const previous = useRef<HTMLElement | null>(null);
-  const enabled = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+  const enabled = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
   // Al abrir, el foco entra en el menú (teclado y lectores de pantalla).
   useEffect(() => {
     if (!open) return;
@@ -349,14 +419,16 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
     all.at(next % all.length)?.focus({ preventScroll: true });
   };
   return (
-    <Floating anchor={anchor} open={open} onClose={onClose} align={align} width={240}>
+    <Floating sheet anchor={anchor} open={open} onClose={onClose} align={align} width={240}>
       <ul ref={list} role="menu" onKeyDown={onKey} className="flex flex-col">
         {items.map((item, i) => (
           <li key={`${item.label}-${i}`} role="none">
             {item.divider && <div className="mx-2 my-1 h-px bg-line" />}
+            {item.heading && <div className="px-2.5 pt-1.5 pb-1 text-note text-ink-3">{item.heading}</div>}
             <button
               type="button"
-              role="menuitem"
+              role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+              aria-checked={item.checked}
               disabled={item.disabled}
               onClick={() => {
                 // Antes de actuar: si la opción abre un diálogo, al cerrarlo el foco vuelve aquí.

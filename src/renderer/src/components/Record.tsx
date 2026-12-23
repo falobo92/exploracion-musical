@@ -1,4 +1,5 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import type { CoverSize } from '@/lib/cover';
 import { cx } from '@/lib/cx';
 import { reducedMotion } from '@/lib/motion';
 import { Artwork, SleevePrint } from './ui';
@@ -73,10 +74,10 @@ export function Vinyl({ src, videoId, spinning = false, label, className, childr
 }
 
 /** La carpeta: la portada entera, con el canto y la boca por donde sale el disco. */
-export function Sleeve({ src, videoId, alt, className, children }: { src?: string; videoId?: string; alt: string; className?: string; children?: ReactNode }) {
+export function Sleeve({ src, videoId, alt, size = 'card', className, children }: { src?: string; videoId?: string; alt: string; size?: CoverSize; className?: string; children?: ReactNode }) {
   return (
     <div className={cx('sleeve', className)}>
-      <Artwork src={src} videoId={videoId} className="size-full object-cover" fallback={<SleevePrint name={alt} id={videoId} />} />
+      <Artwork src={src} videoId={videoId} size={size} className="size-full object-cover" fallback={<SleevePrint name={alt} id={videoId} />} />
       {children}
     </div>
   );
@@ -88,7 +89,7 @@ interface RecordProps {
   alt: string;
   /** Sin medida, ocupa el ancho que haya. */
   size?: number;
-  /** Funda genérica, sin portada: lo que lleva escrito la etiqueta. */
+  /** Sin portada propia: lo que va impreso en la funda y en la etiqueta. */
   blank?: ReactNode;
   /** Cuánto asoma el disco (fracción de la carpeta); 0 lo guarda. */
   out?: number;
@@ -103,12 +104,12 @@ interface RecordProps {
 export function Record({ src, videoId, alt, size, blank, out = 0, spinning, flight, className, children }: RecordProps) {
   return (
     <div className={cx('record', !size && 'aspect-square w-full', className)} data-out={out > 0 || undefined} style={{ width: size, height: size, '--out': `${out * 100}%` } as CSSProperties}>
-      <Vinyl src={src} videoId={videoId} spinning={spinning} label={blank && <span className="die-label">{blank}</span>} />
+      <Vinyl src={src} videoId={videoId} spinning={spinning} label={blank} />
       <div data-flight={flight} className="absolute inset-0">
         {blank ? (
-          <div aria-hidden className="sleeve die-cut"><span>{blank}</span></div>
+          <div aria-hidden className="sleeve">{blank}</div>
         ) : (
-          <Sleeve src={src} videoId={videoId} alt={alt}>{children}</Sleeve>
+          <Sleeve src={src} videoId={videoId} alt={alt} size={size && size <= 96 ? 'row' : 'card'}>{children}</Sleeve>
         )}
       </div>
     </div>

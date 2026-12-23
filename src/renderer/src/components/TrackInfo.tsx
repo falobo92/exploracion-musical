@@ -363,7 +363,7 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
               className="group block w-full text-left"
             >
               <span className={cx('relative block aspect-square overflow-hidden rounded-lg bg-sunken', openKey === disc.key ? 'ring-2 ring-cta ring-offset-2 ring-offset-surface' : disc.here && 'ring-2 ring-accent ring-offset-2 ring-offset-surface')}>
-                <Artwork src={disc.thumbnail} videoId={disc.songs?.[0]?.videoId} className="size-full object-cover" />
+                <Artwork src={disc.thumbnail} videoId={disc.songs?.[0]?.videoId} size="card" className="size-full object-cover" />
                 <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === disc.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
                   {busy === disc.key ? <Spinner size={16} /> : <Play size={18} className="translate-x-px fill-current" />}
                 </span>
@@ -586,7 +586,7 @@ export function TrackInfo() {
       {other && (
         <div className="rounded-xl border border-dashed border-line-2 px-3.5 py-3">
           <p className="text-label font-semibold text-ink">Esta ficha es de otra canción, no de la que suena.</p>
-          <button type="button" onClick={() => useUi.getState().showInfo(null)} className="mt-2 flex w-full items-center gap-2.5 text-left text-label text-ink-2 hover:text-ink">
+          <button type="button" onClick={() => useUi.getState().showInfo(null)} className="mt-1 flex min-h-11 w-full items-center gap-2.5 text-left text-label text-ink-2 hover:text-ink">
             <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={34} out={0.3} spinning={phase === 'playing'} className="mr-2" />
             <span className="min-w-0 flex-1 truncate">Volver a la que suena: <span className="text-accent-text">{splitTitle(current.title)[0]}</span></span>
           </button>
@@ -594,7 +594,7 @@ export function TrackInfo() {
       )}
       <div className="flex items-center gap-3.5">
         <Record src={track.thumbnail} videoId={track.videoId} alt={track.title} size={76} />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <h3 style={nameWidth(name)} className="headline line-clamp-3 text-display text-ink" title={track.title}>{name}</h3>
           {rest && <div className="mt-1 line-clamp-2 text-note text-ink-3">{rest}</div>}
           <div className="mt-1 truncate text-label text-ink-2">{artist}</div>
@@ -602,6 +602,11 @@ export function TrackInfo() {
             <span className="truncate">{[cityName(track.city), place, track.year, track.album !== track.artist && track.album].filter(Boolean).join(', ')}</span>
           </div>
         </div>
+        {current?.id !== track.id && (
+          <button type="button" aria-label={`Escuchar ${name}, de ${artist}`} onClick={() => void usePlayer.getState().playTrack(track)} className="grid size-12 shrink-0 place-items-center rounded-full bg-cta text-cta-ink transition-transform active:scale-95">
+            <Play size={19} className="ml-0.5 fill-current" aria-hidden />
+          </button>
+        )}
       </div>
       <Sheet key={selected.id} track={track} ai={Boolean(ai)} country={country} source={catalog} />
     </div>

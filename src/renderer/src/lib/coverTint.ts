@@ -49,9 +49,15 @@ function read(url: string): Promise<string | null> {
   });
 }
 
+/** Lee antes el color de una carátula que está por venir: al cambiar, el acento pasa de una a otra sin quedarse sin color. */
+export async function warmCoverTint(src: string): Promise<void> {
+  const url = coverSources(src, undefined, 120)[0];
+  if (url && !cache.has(url)) cache.set(url, await read(url));
+}
+
 /** La luz de una portada; `undefined` mientras se lee o si no se puede. */
 export function useCoverTint(src?: string, videoId?: string): string | undefined {
-  const url = coverSources(src, videoId)[0];
+  const url = coverSources(src, videoId, 120)[0];
   const [, done] = useState(0);
   useEffect(() => {
     if (!url || cache.has(url)) return;

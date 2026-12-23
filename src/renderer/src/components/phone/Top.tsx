@@ -1,16 +1,20 @@
 import { useRef, useState } from 'react';
-import { ArrowLeft, BookMarked, Check, Compass, Earth, Equal, Map as FlatMap, Mountain, Settings } from 'lucide-react';
+import { ArrowLeft, BookMarked, Check, Compass, Earth, Equal, Eraser, Map as FlatMap, Mountain, Settings, X } from 'lucide-react';
+import { cx } from '@/lib/cx';
 import { plural } from '@/lib/format';
 import { goBack } from '@/lib/trail';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useSettings } from '@/stores/settings';
-import { useUi, type View } from '@/stores/ui';
+import { isRoaming, useUi, type View } from '@/stores/ui';
+import { PhoneMix } from '../atlas/Mix';
+import { remix } from '../atlas/Roam';
 import { Menu, type MenuItem } from '../ui';
 
 /** Por donde se vino; sin recorrido (al abrir la app), un nivel hacia el mundo. */
 function back() {
   const ui = useUi.getState();
+  if (isRoaming(ui)) return ui.leaveRoam();
   if (ui.listing) return ui.setListing(false);
   if (goBack()) return;
   if (ui.view !== 'explore') ui.setView('explore');
@@ -29,14 +33,16 @@ function MenuButton({ onHome }: { onHome: () => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const view = useUi((s) => s.view);
+  const roaming = useUi(isRoaming);
   const flat = useSettings((s) => s.globeStyle === 'flat');
   const items: MenuItem[] = SECTIONS.map(({ id, label, icon: Icon }) => ({
     label, icon: <Icon size={17} />, hint: view === id ? <Check size={15} aria-label="Estás aquí" /> : undefined,
     onSelect: () => (id === 'explore' ? onHome() : useUi.getState().setView(id)),
   }));
+  if (view === 'explore' && !roaming) items.push({ label: 'Limpiar el mapa', icon: <Eraser size={17} />, divider: true, onSelect: () => useUi.getState().clearMap() });
   if (view === 'explore' || view === 'profile') {
     items.push({
-      label: flat ? 'Globo con relieve' : 'Globo plano', icon: flat ? <Mountain size={17} /> : <FlatMap size={17} />, divider: true,
+      label: flat ? 'Globo con relieve' : 'Globo plano', icon: flat ? <Mountain size={17} /> : <FlatMap size={17} />, divider: view !== 'explore' || roaming,
       onSelect: () => useSettings.getState().set({ globeStyle: flat ? 'relief' : 'flat' }),
     });
   }
@@ -61,7 +67,8 @@ function useCount(): string {
 /** Arriba solo va dónde estás y cómo volver: lo demás es del mundo. */
 export function PhoneTop() {
   const view = useUi((s) => s.view);
-  const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
+  const roaming = useUi(isRoaming);
+  const home = useUi((s) => !roaming && s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
   const showing = useUi((s) => s.view === 'explore' && s.pane === 'results' && !s.listing);
   const title = useExplore((s) => s.note?.title || s.criteria.text);
   const count = useCount();
@@ -70,7 +77,7 @@ export function PhoneTop() {
     ui.setView('explore');
     ui.setPane('places');
     ui.setMapContinent(null);
-    useUi.setState({ listing: false });
+    useUi.setState({ listing: false, roam: null });
   };
   const page = view === 'explore' ? '' : SECTIONS.find((s) => s.id === view)!.label;
   return (
@@ -81,8 +88,9 @@ export function PhoneTop() {
           <h1 className="text-lead font-semibold tracking-[-0.02em]">Atlas Sónico</h1>
         </span>
       ) : <>
-        <button type="button" className="round-button" aria-label="Volver" onClick={back}><ArrowLeft size={20} aria-hidden /></button>
+        <button type="button" className={cx('round-button', roaming && 'roam-close')} data-awake={roaming || undefined} aria-label={roaming ? 'Cerrar el mapa limpio' : 'Volver'} onClick={back}>{roaming ? <X size={20} aria-hidden /> : <ArrowLeft size={20} aria-hidden />}</button>
         <div className="min-w-0 flex-1 pl-0.5">
+          {roaming && <><h1 className="sr-only">Mapa limpio</h1><PhoneMix onChange={remix} /></>}
           {page && <h1 className="truncate text-title font-semibold tracking-[-0.025em]">{page}</h1>}
           {showing && <>
             <h1 className="truncate text-lead leading-tight font-semibold tracking-[-0.02em]">{title ? title[0].toUpperCase() + title.slice(1) : 'Exploración'}</h1>

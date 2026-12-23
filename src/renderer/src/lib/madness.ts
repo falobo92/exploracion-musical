@@ -3,12 +3,17 @@ import type { AtlasBridge } from '@shared/bridge';
 import { artistLookupKey } from '@shared/musicbrainz';
 import { normalize, shuffle } from '@shared/text';
 import type { Popularity, Track } from '@shared/types';
+import { inYears, type Years } from '@shared/searchIntent';
 import { countryByCode, type ContinentCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
+import { crateIdentities } from './crates';
 import { activeAi, runAi } from './ai';
 import { audienceViews, resolveOnYouTube } from './discovery';
 import { findRarities } from './finds';
+import { indieSong } from './indie';
+import { cardsOf, crossOf, freeStyles, isActive, type Mix } from './mix';
 import { isSingleTrack, looksLikeChannel } from './quality';
+import { releaseFits } from './relevance';
 
 /**
  * «✦ Locura»: una playlist global de máxima variedad donde ninguna canción consecutiva
@@ -28,6 +33,8 @@ export interface MadnessOptions {
   bridge: AtlasBridge;
   count: number;
   flavor?: MadnessFlavor;
+  /** «Tu mezcla»: qué escenas entran. */
+  mix?: Mix;
   avoidArtists?: readonly string[];
   heard?: ReadonlySet<string>;
   known?: ReadonlySet<string>;
@@ -129,18 +136,22 @@ interface SceneCard {
   code: string;
   label: string;
   query: string;
+  tags: string[];
+  cross?: boolean;
 }
 
 /**
- * Todas las escenas del atlas, barajadas: primero una por país, alternando continentes y con lo que no se ha
- * oído por delante; después, las demás de cada país. Alcanza para cualquier cantidad sin repetir búsqueda.
+ * Baraja escenas: primero una por país, alternando continentes y con lo que no se ha oído por delante;
+ * después, las demás de cada país.
  */
-export function sceneDeck(heard: ReadonlySet<string>, random: () => number): SceneCard[] {
+function deal(all: SceneCard[], heard: ReadonlySet<string>, random: () => number): SceneCard[] {
+  const byCountry = new Map<string, SceneCard[]>();
+  for (const card of all) byCountry.set(card.code, [...(byCountry.get(card.code) ?? []), card]);
   const byContinent = new Map<ContinentCode, Array<{ code: string; cards: SceneCard[] }>>();
-  for (const code of shuffle(Object.keys(SCENES), random)) {
+  for (const code of shuffle([...byCountry.keys()], random)) {
     const info = countryByCode(code);
-    if (!info || info.continent === 'AN' || !SCENES[code]?.length) continue;
-    const cards = shuffle(SCENES[code], random).map((scene) => ({ code, label: scene.label, query: scene.query }));
+    if (!info || info.continent === 'AN') continue;
+    const cards = shuffle(byCountry.get(code)!, random);
     byContinent.set(info.continent, [...(byContinent.get(info.continent) ?? []), { code, cards }]);
   }
   const lands = [...byContinent.values()].map((list) => [...list].sort((a, b) => Number(heard.has(a.code)) - Number(heard.has(b.code))));
@@ -160,6 +171,32 @@ export function sceneDeck(heard: ReadonlySet<string>, random: () => number): Sce
     }
   }
   return deck;
+}
+
+/** Todas las escenas del atlas. Alcanza para cualquier cantidad sin repetir búsqueda. */
+export function sceneDeck(heard: ReadonlySet<string>, random: () => number): SceneCard[] {
+  return deal(Object.entries(SCENES).flatMap(([code, scenes]) => scenes.map(({ label, query, tags }) => ({ code, label, query, tags }))), heard, random);
+}
+
+/** El mazo de una mezcla: sus escenas y, con caos o estilos sin país, un cruce cada cuatro. */
+function mixDeck(mix: Mix, count: number, heard: ReadonlySet<string>, random: () => number): SceneCard[] {
+  const deck = deal(cardsOf(mix).map((c) => ({ code: c.place, label: c.style, query: c.query, tags: c.tags })), heard, random);
+  if (!mix.moods.includes('chaos') && !freeStyles(mix).length) return deck;
+  const wanted = deck.length ? Math.ceil(count / 3) : count * 2;
+  const crosses = new Map<string, SceneCard>();
+  for (let i = 0; i < wanted * 4 && crosses.size < wanted; i++) {
+    const c = crossOf(mix, random);
+    if (!c) break;
+    crosses.set(c.query, { code: c.place, label: c.style, query: c.query, tags: c.tags, cross: true });
+  }
+  [...crosses.values()].forEach((card, i) => deck.splice(Math.min(i * 4 + 3, deck.length), 0, card));
+  return deck;
+}
+
+/** La década que se añade a la consulta: una cualquiera del rango, para no pedir siempre la misma. */
+function decadeWords({ from, to }: Years, random: () => number): string {
+  const decade = Math.floor((from + Math.floor(random() * (to - from + 1))) / 10) * 10;
+  return decade >= 2000 ? `años ${decade}` : `años ${decade % 100}`;
 }
 
 function flavorPopularity(flavor: MadnessFlavor): Popularity {
@@ -184,6 +221,12 @@ const LANES = 4;
 const MAX_SEARCHES = 45;
 /** Pasado este tiempo no se abren más búsquedas: lo que falte sale de lo que ya se encontró. */
 const PATIENCE = 30_000;
+/** Fechar canciones cuesta más consultas. */
+const DATED_PATIENCE = 40_000;
+/** Lo que pesa en el presupuesto pedir las canciones de un artista. */
+const ARTIST_COST = 3;
+/** Del presupuesto, lo más que se va en fechar: el resto queda para abrir escenas, o la lista sale corta. */
+const DATING_BUDGET = 30;
 /** Tantas escenas seguidas sin nada son un servicio caído, no mala suerte. */
 const GIVE_UP = 12;
 /** Si YouTube frena, se espera un poco y se sigue con otra escena; tras tantos fallos, se deja. */
@@ -203,7 +246,10 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   const random = opts.random ?? Math.random;
   const now = opts.now ?? Date.now;
   const wait = opts.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
-  const until = now() + PATIENCE;
+  const mix = opts.mix && isActive(opts.mix) ? opts.mix : undefined;
+  const years = mix?.years ?? undefined;
+  const rare = flavor === 'rarities' || Boolean(mix?.moods.includes('rare'));
+  const until = now() + (years ? DATED_PATIENCE : PATIENCE);
   const heard = opts.heard ?? new Set<string>();
   const known = opts.known ?? new Set<string>();
   const avoid = new Set((opts.avoidArtists ?? []).map((a) => normalize(a)).filter(Boolean));
@@ -215,6 +261,8 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   const scenes: Track[] = [];
   /** Lo que sobró de cada búsqueda, por si el mazo no alcanza. */
   const spares: Track[] = [];
+  /** Con años pedidos, lo que no dice cuándo salió: solo entra si no alcanza. */
+  const undated: Track[] = [];
   const perCountry = new Map<string, number>();
   const missing = () => count - finds.length - scenes.length;
   let usedAi = false;
@@ -232,7 +280,7 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
     if (seenIds.has(track.id)) return false;
     const ak = artistKey(track);
     if (!ak || seenArtists.has(ak) || avoid.has(ak)) return false;
-    if (flavor === 'rarities' && !fitsRarity(track)) return false;
+    if (rare && !fitsRarity(track)) return false;
     const place = track.countryCode ?? '';
     if ((perCountry.get(place) ?? 0) >= perPlace) return false;
     seenIds.add(track.id);
@@ -244,7 +292,9 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   };
 
   onProgress?.(
-    flavor === 'rarities'
+    mix
+      ? 'Armando tu mezcla…'
+      : flavor === 'rarities'
       ? 'Buscando rarezas en todos los continentes…'
       : flavor === 'wild'
         ? 'Cruzando fronteras y estilos improbables…'
@@ -255,7 +305,8 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
 
   // 1) Hallazgos reales de Bandcamp, cruces improbables y discos viejos. Cada vuelta trae cuatro como mucho:
   // para listas largas se dan varias, y cada una evita los países que ya salieron.
-  if (bridge.indie) {
+  const open = !mix || (mix.moods.includes('rare') && !mix.moods.includes('psych') && !mix.families.length && !mix.styles.length && !years);
+  if (bridge.indie && open) {
     tasks.push(
       (async () => {
         const rounds = Math.max(1, Math.ceil(count / (flavor === 'balanced' ? 15 : 10)));
@@ -273,18 +324,74 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   }
 
   // 2) Las escenas del atlas, una por país, hasta completar lo que se pidió.
-  const deck = sceneDeck(heard, random);
+  const deck = mix ? mixDeck(mix, count, heard, random) : sceneDeck(heard, random);
   let empty = 0;
   let failures = 0;
   let searches = 0;
-  // Una por búsqueda da más países, pero en listas largas son demasiadas consultas.
-  const each = count > 20 ? 2 : 1;
+  let dating = 0;
+  // Una por búsqueda da más países, pero en listas largas son demasiadas consultas. Con pocas tarjetas, cada una da más.
+  const base = count > 20 ? 2 : 1;
+  const each = mix ? Math.max(base, Math.ceil(count / Math.max(1, deck.length))) : base;
+  const perPlace = mix ? Math.max(2, Math.ceil(count / Math.max(1, new Set(deck.map((c) => c.code)).size))) : 2;
+  const busy = () => missing() > 0 && searches < MAX_SEARCHES && now() < until && !signal?.aborted;
+
+  const dress = (card: SceneCard, t: Track): Track => ({
+    ...t,
+    style: card.cross ? card.label : t.style ?? card.label,
+    // Un cruce no se da por hecho: se dice que se buscó.
+    note: card.cross ? `Cruce buscado: ${card.label.toLowerCase()} en ${countryByCode(card.code)?.name ?? card.code}` : t.note ?? card.label,
+    origin: t.origin ?? 'ytm-search',
+  });
+
+  /** Discos fechados del catálogo local: el año es el de la edición original. */
+  const dig = async (card: SceneCard): Promise<number> => {
+    if (!years || !bridge.crates || !card.tags.length) return 0;
+    const discs = await bridge.crates.dig({ countryCode: card.code, tags: card.tags, years, limit: 20 }).catch(() => []);
+    const counted = { ...bridge, ytm: { search: (...args: Parameters<AtlasBridge['ytm']['search']>) => { searches++; return bridge.ytm.search(...args); } } } as AtlasBridge;
+    let taken = 0;
+    let tries = 0;
+    for (const artist of shuffle(crateIdentities(discs), random)) {
+      if (taken >= each || tries > each || !busy()) break;
+      const key = normalize(artist.name);
+      if (seenArtists.has(key) || avoid.has(key)) continue;
+      tries++;
+      const song = await indieSong(counted, artist, (t) => isSingleTrack(t) && !looksLikeChannel(t.artist) && releaseFits(t, years));
+      if (!song) continue;
+      const sure = artist.countryCode === card.code;
+      const track = dress(card, { ...song, countryCode: card.code, countrySource: sure ? 'discogs' : undefined, countryUnchecked: sure ? undefined : true, aboutUrl: artist.url });
+      if (accept(track, scenes, perPlace)) taken++;
+    }
+    return taken;
+  };
+
+  /** La búsqueda casi nunca trae año: se le piden al artista canciones de esos años. */
+  const dated = async (card: SceneCard, candidates: Track[], wanted: number) => {
+    let taken = 0;
+    const fresh = candidates.filter((t) => !seenArtists.has(artistKey(t)) && !avoid.has(artistKey(t)));
+    for (const track of fresh.slice(0, Math.max(2, wanted))) {
+      if (taken >= wanted || !busy() || searches + ARTIST_COST > MAX_SEARCHES || dating >= DATING_BUDGET) break;
+      searches += ARTIST_COST;
+      dating += ARTIST_COST;
+      const songs = await bridge.ytm.artistSongs(leadOf(track), 20, track.artistId, years).catch(() => []);
+      const fits = shuffle(songs.filter((s) => releaseFits(s, years)), random);
+      const { countryCode, countrySource, countryUnchecked } = track;
+      if (fits.some((s) => accept(dress(card, { ...s, countryCode, countrySource, countryUnchecked }), scenes, perPlace))) taken++;
+    }
+  };
+
   const lane = async () => {
-    while (missing() > 0 && empty < GIVE_UP && failures < MAX_FAILURES && searches < MAX_SEARCHES && now() < until && !signal?.aborted) {
+    while (empty < GIVE_UP && failures < MAX_FAILURES && busy()) {
       const card = deck.shift();
       if (!card) return;
+      let taken = await dig(card);
+      if (taken >= each) {
+        empty = 0;
+        continue;
+      }
+      if (!busy()) return;
       searches++;
-      const found = await bridge.ytm.search(card.query, { limit: 20, kinds: ['song'] }).catch(() => null);
+      const query = years ? `${card.query} ${decadeWords(years, random)}` : card.query;
+      const found = await bridge.ytm.search(query, { limit: 20, kinds: ['song'] }).catch(() => null);
       if (signal?.aborted) return;
       if (!found) {
         failures++;
@@ -293,27 +400,29 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
         await wait(BREATH);
         continue;
       }
-      const mixed = (await fromThere(bridge, shuffle(found, random), card.code)).map((t): Track => ({
-        ...t,
-        style: t.style ?? card.label,
-        note: t.note ?? card.label,
-        origin: t.origin ?? 'ytm-search',
-      }));
+      const mixed = (await fromThere(bridge, shuffle(found, random), card.code)).map((t) => dress(card, t));
       // Lo que no se conoce va antes; pidiendo rarezas, además, lo menos oído.
-      const picks = [...mixed].sort((a, b) =>
+      let picks = [...mixed].sort((a, b) =>
         Number(known.has(artistKey(a))) - Number(known.has(artistKey(b)))
         || Number(Boolean(a.countryUnchecked)) - Number(Boolean(b.countryUnchecked))
-        || (flavor === 'rarities' ? (a.views ?? RARITY_MAX_VIEWS) - (b.views ?? RARITY_MAX_VIEWS) : 0));
-      let taken = 0;
-      const rest = picks.filter((t) => !(taken < each && missing() > 0 && accept(t, scenes, 2) && ++taken));
+        || (rare ? (a.views ?? RARITY_MAX_VIEWS) - (b.views ?? RARITY_MAX_VIEWS) : 0));
+      let unknown: Track[] = [];
+      if (years) {
+        unknown = picks.filter((t) => !t.year && releaseFits(t, years, true));
+        picks = picks.filter((t) => releaseFits(t, years));
+        undated.push(...unknown);
+      }
+      const rest = picks.filter((t) => !(taken < each && missing() > 0 && accept(t, scenes, perPlace) && ++taken));
+      if (years && taken < each) await dated(card, unknown, each - taken);
       empty = found.length ? 0 : empty + 1;
-      spares.push(...rest.slice(0, 6));
+      spares.push(...(mix ? rest : rest.slice(0, 6)));
     }
   };
   for (let i = 0; i < LANES; i++) tasks.push(lane());
 
   // 3) Comodines de contraste extremo con IA (opcional, si el usuario tiene una conectada).
-  const ai = activeAi();
+  // La IA no conoce los filtros de una mezcla.
+  const ai = mix ? null : activeAi();
   if (ai && !signal?.aborted) {
     const job: AiJob = {
       task: 'picks',
@@ -363,15 +472,19 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   await Promise.allSettled(tasks);
 
   // Si el mazo o el tiempo no alcanzaron, se completa con lo que sobró, repitiendo países lo menos posible.
-  for (const perPlace of [2, 3, Infinity]) {
-    for (const track of spares) {
-      if (missing() <= 0 || signal?.aborted) break;
-      accept(track, scenes, perPlace);
+  for (const pool of [spares, undated]) {
+    for (const cap of [2, 3, Infinity]) {
+      for (const track of pool) {
+        if (missing() <= 0 || signal?.aborted) break;
+        accept(track, scenes, cap);
+      }
     }
   }
 
   const chosen = [...finds, ...scenes].slice(0, count);
-  const ordered = sequenceForMaxVariety(chosen, random);
+  // Con años pedidos, lo que no tiene fecha queda al final.
+  const sure = years ? chosen.filter((t) => t.year && inYears(t.year, years)) : chosen;
+  const ordered = [...sequenceForMaxVariety(sure, random), ...sequenceForMaxVariety(chosen.filter((t) => !sure.includes(t)), random)];
   const countries = [...new Set(ordered.map((t) => t.countryCode).filter((c): c is string => Boolean(c)))];
   return { tracks: ordered, countries, usedAi, stalled: ordered.length < count && failures > 0 };
 }

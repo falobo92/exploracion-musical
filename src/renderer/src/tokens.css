@@ -35,8 +35,6 @@
   --lamp: rgb(196 224 240 / 0.04);
   --tint-mix: 18%;
   --arm: #cfc9c0;
-  /* Cartón de las fundas genéricas. */
-  --kraft: #443b31;
   /* Ancho de la columna que flota sobre el globo (la misma cuenta que `columnWidth`). */
   --column: calc(clamp(324px, 36vw - 24px, 460px) + clamp(0px, (100vw - 1440px) * 0.32, 144px));
   color-scheme: dark;
@@ -64,7 +62,6 @@
   --lamp: rgb(255 255 255 / 0.9);
   --tint-mix: 14%;
   --arm: #6f6a63;
-  --kraft: #c9b594;
   color-scheme: light;
 }
 
@@ -91,7 +88,6 @@
     --lamp: rgb(255 255 255 / 0.9);
     --tint-mix: 14%;
     --arm: #6f6a63;
-    --kraft: #c9b594;
     color-scheme: light;
   }
 }

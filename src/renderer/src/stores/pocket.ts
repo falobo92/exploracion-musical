@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createPreviewFinder } from '@shared/previews';
+import { findPreview } from '@/lib/discArt';
 import { forgetLeft, pauseHere } from '@/lib/keepListening';
 import { createPocket, type PocketView } from '@/lib/pocket';
 import { bridge, isDesktop } from '@/platform/bridge';
@@ -23,7 +23,7 @@ interface PocketStore extends PocketView {
 const engine = createPocket({
   audio: () => new Audio(),
   queue: () => usePlayer.getState().queue,
-  find: createPreviewFinder(),
+  find: findPreview,
   load: async (url) => {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Apple respondió ${response.status}`);

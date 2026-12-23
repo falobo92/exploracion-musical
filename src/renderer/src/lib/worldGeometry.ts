@@ -3,7 +3,7 @@ import type { Feature, FeatureCollection, Geometry, Position } from 'geojson';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import world from 'world-atlas/countries-50m.json';
 import { REGIONS } from '@shared/regions';
-import { angle, dot, toVec, toLatLng, turn, type Vec } from './sphere';
+import { angle, toVec, toLatLng, turn, type Vec } from './sphere';
 import { COUNTRIES, countryByCode, countryByName, countryByNumeric, type ContinentCode } from '@/data/countries';
 
 export { angle, dot, toLatLng, toVec, turn, type Vec } from './sphere';
@@ -47,8 +47,14 @@ function capOf(points: Vec[]): Cap {
 function tightCap(points: Vec[]): Cap {
   let { center } = capOf(points);
   for (let i = 1; i <= 60; i++) {
-    const far = points.reduce((a, p) => (dot(center, p) < dot(center, a) ? p : a));
-    center = unit([0, 1, 2].map((k) => center[k] + (far[k] - center[k]) / (i + 1)) as Vec);
+    const [x, y, z] = center;
+    let far = points[0];
+    let least = Infinity;
+    for (const p of points) {
+      const d = x * p[0] + y * p[1] + z * p[2];
+      if (d < least) [least, far] = [d, p];
+    }
+    center = unit([x + (far[0] - x) / (i + 1), y + (far[1] - y) / (i + 1), z + (far[2] - z) / (i + 1)]);
   }
   return { center, radius: points.reduce((r, p) => Math.max(r, angle(center, p)), 0) };
 }
@@ -136,11 +142,16 @@ function roomiest(ring: Position[], { center }: Cap): Shape['label'] {
     for (let j = 1; j < steps; j++) {
       const x = x0 + ((x1 - x0) * i) / steps;
       const y = y0 + ((y1 - y0) * j) / steps;
-      if (!insideFlat(x, y, edge)) continue;
+      // Un nombre es ancho y bajo: la distancia vertical importa menos. Se abandona en cuanto no puede ganar.
+      const beat = best.room * best.room;
       let room = Infinity;
-      // Un nombre es ancho y bajo: la distancia vertical importa menos.
-      for (const [px, py] of edge) room = Math.min(room, Math.hypot(px - x, (py - y) * 2.2));
-      if (room > best.room) best = { x, y, room };
+      for (let n = 0; n < edge.length; n++) {
+        const dx = xs[n] - x;
+        const dy = (ys[n] - y) * 2.2;
+        const d = dx * dx + dy * dy;
+        if (d < room && (room = d) <= beat) break;
+      }
+      if (room > beat && insideFlat(x, y, edge)) best = { x, y, room: Math.sqrt(room) };
     }
   }
   return { lat: best.y + home.lat, lng: turn(best.x / k + home.lng, 0), room: best.room * RAD };
@@ -149,9 +160,15 @@ function roomiest(ring: Position[], { center }: Cap): Shape['label'] {
 export const SHAPES: Shape[] = parts.map(({ code, name, polygons }) => {
   const caps = polygons.map(([ring]) => ({ ...capOf(vecsOf(ring)), area: areaOf(ring) }));
   const lead = caps.reduce((a, c, i) => (c.area > caps[a].area ? i : a), 0);
-  // Solo lo grande: Francia es Francia, no Francia con sus islas; Estados Unidos, sin Alaska.
-  const main = tightCap(polygons.filter((_, i) => caps[i].area >= caps[lead].area * 0.2).flatMap(([ring]) => vecsOf(ring, Math.ceil(ring.length / 300))));
-  return { code, name, polygons, caps, main, area: caps.reduce((sum, c) => sum + c.area, 0), label: roomiest(polygons[lead][0], caps[lead]) };
+  // El encuadre solo hace falta al elegir un país: medirlos todos frenaba la apertura.
+  let main: Cap | undefined;
+  return {
+    code, name, polygons, caps, area: caps.reduce((sum, c) => sum + c.area, 0), label: roomiest(polygons[lead][0], caps[lead]),
+    // Solo lo grande: Francia es Francia, no Francia con sus islas; Estados Unidos, sin Alaska.
+    get main() {
+      return (main ??= tightCap(polygons.filter((_, i) => caps[i].area >= caps[lead].area * 0.2).flatMap(([ring]) => vecsOf(ring, Math.ceil(ring.length / 300)))));
+    },
+  };
 });
 
 const byCode = new Map(SHAPES.map((s, i) => [s.code, i]));

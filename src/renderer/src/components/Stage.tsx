@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Earth, Map as FlatMap, Minus, Mountain, Plus } from 'lucide-react';
+import { AudioLines, Earth, Eraser, Map as FlatMap, Minus, Mountain, Plus } from 'lucide-react';
 import { cityName } from '@shared/cities';
 import { regionById } from '@shared/regions';
 import type { Track } from '@shared/types';
@@ -21,17 +21,20 @@ import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
+import { useTaste } from '@/stores/taste';
 import { useSettings } from '@/stores/settings';
-import { useUi } from '@/stores/ui';
+import { isRoaming, useUi } from '@/stores/ui';
 import { Gatefold } from './globe/Gatefold';
 import { SHOWCASE_TITLE } from './atlas/Home';
 import { citiesAround, citiesOf, cityKey, findCity, musicians, type City } from './globe/cities';
 import { Globe, type GlobeHandle, type Pin, type Sounding } from './globe/Globe';
 import type { Spot } from './globe/paint';
-import jetUrl from '@/assets/globe/avion.webp?url';
+import { Jet } from './globe/Jet';
 import { widthOf, FONT } from './globe/labels';
 import { columnWidth, PANEL_WIDTH, ROOMY } from '@/lib/atlasLayout';
-import { anyStation, coordinates, stylesOf, tunedAt } from '@/lib/tuner';
+import { isPlain, reach } from '@/lib/mix';
+import { TRAVEL } from '@/lib/roam';
+import { anyStation, stylesOf, tunedAt } from '@/lib/tuner';
 
 interface Focus {
   key: string;
@@ -42,10 +45,14 @@ interface Focus {
   city?: City;
 }
 
+/** Radio en radianes: con menos, un país se pierde en el mar. */
+const TINY = 0.03;
+const NO_HEAT = new Map<string, number>();
 /** Cuánto se acerca el mundo a cada tarjeta. */
 const NEAR = 0.7;
 const NONE: Stop[] = [];
 const NO_SPOTS: Spot[] = [];
+const NO_PINS: Pin[] = [];
 
 const WORLD: Focus = { key: 'world', view: null, place: null };
 
@@ -217,12 +224,14 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const profile = view === 'profile';
   const active = !hidden && (profile || view === 'explore');
   const showing = !profile && pane === 'results';
-  /** Sin lugar elegido, el globo se sintoniza: lo que queda en la mira es lo que se ofrece. */
-  const dial = useUi((s) => orbit && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent);
-  const tuned = useUi((s) => (dial ? s.tuned?.id ?? null : null));
+  /** Sin lugar elegido, el globo se sintoniza: lo que queda al frente es lo que se ofrece. */
+  const roaming = useUi(isRoaming);
+  const dial = useUi((s) => orbit && !roaming && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent);
+  const tuning = dial || roaming;
+  const tuned = useUi((s) => (tuning ? s.tuned?.id ?? null : null));
   const cards = useUi((s) => !s.listing) && orbit && showing;
   // En el escritorio y en el inicio del teléfono hay discos puestos en el globo aunque no se haya buscado nada.
-  const desktopPins = !mobile && view === 'explore';
+  const desktopPins = !mobile && view === 'explore' && !roaming;
   // En el teléfono se piden aunque la pantalla aún no esté medida: la portada decide con cuál abre en el primer cuadro.
   const showcase = useShowcase(dial || (!hidden && desktopPins));
   const record = useUi((s) => s.record);
@@ -234,7 +243,7 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const looked = useFocus(markers, citiesReady);
   const focus = profile ? WORLD : looked;
   const { spots, tracks } = useSpots(focus, results, showing, cityOf, citiesReady && !profile);
-  const sounding = useSounding(asked, active, mobile);
+  const sounding = useSounding(asked, active && !roaming, mobile);
   const pointed = useUi((s) => s.hoverTrack);
   const hoverSpot = useMemo(() => {
     const track = pointed ? results.find((t) => t.id === pointed) : undefined;
@@ -279,9 +288,18 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     radius: scale,
     title,
     style: cards ? 'cards' : dial ? 'quiet' : 'full',
+    room: inset,
     onOpen: openPin,
   });
-  const pins = cards || desktopPins || dial ? covers : names;
+  const offered = useMemo((): Pin[] => {
+    const place = roaming ? placeById(tuned) : undefined;
+    // El panel ya dice cuál es y el globo lo enciende. Solo una isla que casi no se ve lleva además su nombre, debajo.
+    if (!place || (shapeOf(place.id)?.main.radius ?? 0) > TINY) return NO_PINS;
+    const size = mobile ? 14 : 16;
+    const [w, h] = [Math.ceil(widthOf(place.name, `600 ${size}px ${FONT}`)) + 12, Math.round(size * 1.3)];
+    return [{ key: place.id, place: place.id, dx: -w / 2, dy: 12, width: w, height: h, content: <span aria-hidden className="globe-name block text-center leading-[1.3] font-semibold whitespace-nowrap" style={{ fontSize: size }}>{place.name}</span> }];
+  }, [roaming, tuned, mobile]);
+  const pins = roaming ? offered : cards || desktopPins || dial ? covers : names;
   // Con las carátulas a la vista, lo que suena ya se ve en la suya.
   const marked = cards || desktopPins;
   const heardAt = useMemo(() => (sounding && marked ? { ...sounding, marked } : sounding), [sounding, marked]);
@@ -294,20 +312,25 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     const warm = new Map([...source].map(([code, score]) => [code, strength[heatLevel(score, most)]]));
     return warm;
   }, [profile, stats, passport]);
-  const found = useMemo(() => new Set(showing ? markers.map((m) => m.code) : []), [showing, markers]);
+  // Con una mezcla puesta, el globo enseña por dónde puede pasar.
+  const heardHere = useTaste((s) => s.status === 'playing');
+  const tasting = roaming && heardHere ? placeById(tuned)?.country : null;
+  const mix = useSettings((s) => (roaming && !isPlain(s.mix) ? s.mix : null));
+  const found = useMemo(() => new Set(mix ? reach(mix).countries : showing ? markers.map((m) => m.code) : []), [mix, showing, markers]);
   const picking = useUi((s) => s.picking);
   const lit = useMemo(() => new Set(picking ?? (focus.place ? [focus.place] : tuned ? [tuned] : [])), [focus.place, picking, tuned]);
   const named = useMemo(() => {
     const ids = new Set<string>();
     if (hover) ids.add(hover);
     if (focus.place) ids.add(focus.place);
+    if (tuned) ids.add(tuned);
     if (profile) for (const row of [...stats.values()].sort((a, b) => b.score - a.score).slice(0, 12)) ids.add(row.code);
     return ids;
-  }, [hover, focus.place, profile, stats]);
+  }, [hover, focus.place, tuned, profile, stats]);
 
   useEffect(() => {
-    if (view !== 'explore' || pane === 'results') setTouched(true);
-  }, [view, pane]);
+    if (view !== 'explore' || pane === 'results' || roaming) setTouched(true);
+  }, [view, pane, roaming]);
 
   // Una nueva búsqueda o la elección de un lugar sí piden otro encuadre. Los países
   // identificados mientras llega una lista no deben quitarle el control a quien explora.
@@ -331,7 +354,7 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     else if (hasPlayer) useUi.getState().toast('Aún no conocemos el lugar de esta canción.', 'info');
   }, [intent, following, followFrom, hasPlayer, active, locate, sounding]);
 
-  // La mira: cada vez que se abre cae en un lugar distinto; tocar un nombre o pedir otro lleva el mundo hasta allí.
+  // Al abrir, el mundo cae en un lugar distinto; tocar un nombre o pedir otro lleva el mundo hasta allí.
   const tuneTurn = useUi((s) => s.tuneTurn);
   const opening = useRef(showcase[0]);
   opening.current = showcase[0];
@@ -347,6 +370,14 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     // Las ciudades llegan aparte: afinar el sitio después movería el mundo bajo el dedo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dial, tuneTurn]);
+  // Con el mapa limpio, cada propuesta es un viaje. La música sigue, pero el mundo ya no la persigue.
+  useEffect(() => {
+    if (!roaming) return;
+    const at = placeById(useUi.getState().tuned?.id)?.at;
+    if (!at) return;
+    setFollowFrom(null);
+    globe.current?.visit(at, 1, TRAVEL);
+  }, [roaming, tuneTurn]);
   // Los discos del día pueden llegar después. Si nadie tocó nada todavía, se pone el primero.
   const arrived = showcase[0]?.id;
   useEffect(() => {
@@ -406,16 +437,15 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [record?.id, recordKey]);
 
-  const where = useRef<HTMLSpanElement>(null);
   const aim = (at: View['center'], led: boolean) => {
-    if (where.current) where.current.textContent = coordinates(at);
     const id = led ? null : tunedAt(at);
     if (id) useUi.getState().setTuned(id);
   };
-  /** En la mira, el primer toque trae el lugar al centro; el segundo lo abre. */
+  /** En el inicio, el primer toque trae el lugar al centro; el segundo lo abre. */
   const onPlace = (id: string) => {
     const place = placeById(id);
-    if (dial && place && id !== tuned && stylesOf(place).length) useUi.getState().tune(id);
+    if (roaming) useUi.getState().setRoamAuto(false);
+    if (tuning && place && id !== tuned && stylesOf(place).length) useUi.getState().tune(id);
     else openPlaceId(id);
   };
 
@@ -453,8 +483,11 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     { label: 'Acercar (+)', icon: Plus, action: () => globe.current?.zoom(1.7) },
     { label: 'Alejar (−)', icon: Minus, action: () => globe.current?.zoom(1 / 1.7) },
     { label: 'Ver el mundo (0)', icon: Earth, action: () => globe.current?.home() },
+    { label: 'Limpiar el mapa', icon: Eraser, action: () => useUi.getState().clearMap() },
     { label: flat ? 'Ver con relieve' : 'Ver plano', icon: flat ? Mountain : FlatMap, action: toggleFlat },
   ];
+  // En el teléfono, limpiar está en el menú: aquí le quitaría el sitio al avión.
+  const tools = controls.slice(2).filter((c) => c.icon !== Eraser || !(mobile || roaming));
   return (
     <>
       <Globe
@@ -463,23 +496,24 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         active={active}
         inset={inset}
         compact={mobile}
-        vast={dial || cards}
+        vast={dial || cards || (roaming && orbit)}
         aimed={dial ? tuned ?? '' : null}
-        bare={cards}
+        bare={cards || roaming}
         near={cards ? NEAR : undefined}
         onScale={cards || desktopPins || dial ? setScale : undefined}
-        onAim={dial ? aim : undefined}
+        onAim={tuning ? aim : undefined}
         focus={focus.view}
         focusKey={focus.key}
         intent={intent}
         following={following}
         closest={single ? (mobile ? 70 : 150) / single : undefined}
-        heat={heat}
+        heat={roaming ? NO_HEAT : heat}
         lit={lit}
         found={found}
         named={named}
         hover={hover}
         sounding={heardAt}
+        tasting={tasting}
         pins={pins}
         spots={cards ? NO_SPOTS : spots}
         hoverSpot={hoverSpot}
@@ -490,16 +524,12 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         describeSpot={describeSpot}
         onSpot={onSpot}
         onCity={(city) => useUi.getState().openCity(city.code, city.name)}
-        onMoved={() => { steady.current = false; setTouched(true); setFollowFrom(null); }}
+        onGrab={roaming ? () => useUi.getState().setRoamAuto(false) : undefined}
+        onMoved={() => { if (roaming) useUi.getState().setRoamAuto(false); steady.current = false; setTouched(true); setFollowFrom(null); }}
         onPlace={onPlace}
         onStyle={(id, style) => (dial ? useUi.getState().tune(id, style) : void listenTo(id, style))}
         onSea={() => (record && !mobile ? useUi.getState().openRecord(null) : !profile && !showing && useUi.getState().mapUp())}
       />
-      {active && dial && !record && (
-        <div aria-hidden className="reticle" style={{ top: `calc((100% + ${inset.top - inset.bottom}px) / 2)` }}>
-          <i /><span ref={where} className="num" />
-        </div>
-      )}
       {/* La sombra suave de separación en escritorio cuando el carril izquierdo está abierto. */}
       {active && !mobile && <div aria-hidden className="veil pointer-events-none absolute inset-y-0 left-0 z-[1] w-[calc(var(--column)+110px)]" />}
       {/* En el teléfono solo aparece para volver a lo que suena. */}
@@ -514,18 +544,18 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
           className="follow-flight absolute z-20 grid size-11 place-items-center rounded-full border shadow-card backdrop-blur-lg transition-colors"
           style={mobile
             ? { right: 12, bottom: inset.bottom + (dial ? 60 : cards ? 114 : orbit ? 68 : 112) }
-            : { right: inset.right + 20, bottom: base + 206 }}
+            : { right: inset.right + 20, bottom: base + (roaming ? 206 : 251) }}
           onClick={toggleFollow}
         >
-          <img src={jetUrl} alt="" width={21} height={21} draggable={false} className="jet rotate-[38deg]" />
+          <Jet className="size-[21px] rotate-45" />
         </button>
       )}
-      {active && !dial && (
+      {active && !(orbit && tuning) && (
         <div role="group" aria-label="Controles del globo" className="map-controls pointer-events-none absolute z-10 flex"
           style={mobile ? { right: 12, bottom: inset.bottom + (cards ? 60 : 14) }
             : { right: inset.right + 20, bottom: base, flexDirection: 'column', gap: 10 }}>
           {/* En el teléfono se acerca con dos dedos: los botones de más y menos sobran. */}
-          {(mobile ? [controls.slice(2, orbit ? 3 : 4)] : [controls.slice(0, 2), controls.slice(2)]).map((group, i) => (
+          {(mobile ? [tools.slice(0, orbit ? 1 : 2)] : [controls.slice(0, 2), tools]).map((group, i) => (
             <div key={i} className="pointer-events-auto flex flex-col overflow-hidden rounded-full border border-line-2/80 bg-surface/85 shadow-card backdrop-blur-md">
               {group.map(({ label, icon: Icon, action }, n) => (
                 <button key={n} type="button" title={label} aria-label={action === toggleFlat ? 'Vista plana' : label} aria-pressed={action === toggleFlat ? flat : undefined} onClick={action}

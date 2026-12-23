@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bookmark, Disc3, Earth, Ellipsis, ExternalLink, Heart, History as Past, Pause, Pencil, Play, RefreshCw, Search, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Earth, Ellipsis, ExternalLink, Pause, Pencil, Play, RefreshCw, Route, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -19,6 +19,7 @@ import { useUi, type LibraryTab } from '@/stores/ui';
 import { usePassport } from '@/hooks/useAtlas';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { removeItem, TrackList } from '@/components/tracks';
+import { Emblem, type EmblemName } from '@/components/Emblem';
 import { Record, Sleeve } from '@/components/Record';
 import { PASS_LABEL } from '@/components/PassTo';
 import { Button, EmptyState, IconButton, Menu, Spinner, type MenuItem } from '@/components/ui';
@@ -41,7 +42,7 @@ function ExploreButtons() {
   );
 }
 
-const emptyArt = (icon: React.ReactNode) => <Record alt="" size={144} out={0.34} blank={icon} />;
+const emptyArt = (name: EmblemName) => <div className="empty-print"><Emblem name={name} /></div>;
 
 /** En el teléfono: qué hay, lo secundario tras los tres puntos y un botón grande para escuchar, como en la hoja del atlas. */
 function PhoneListHeader({ title, subtitle, tracks, label, more = [], children }: { title: string; subtitle?: string; tracks: Track[]; label: string; more?: MenuItem[]; children?: React.ReactNode }) {
@@ -69,6 +70,7 @@ function PhoneListHeader({ title, subtitle, tracks, label, more = [], children }
       {children && <div className="mt-3 flex flex-wrap gap-2">{children}</div>}
       <Menu anchor={dots.current} open={menu} onClose={() => setMenu(false)} items={[
         { label: PASS_LABEL, icon: <ExternalLink size={16} />, onSelect: () => useUi.getState().openDialog('pass', label, tracks) },
+        ...(tracks.length > 1 ? [{ label: 'Hacer un viaje', icon: <Route size={16} />, onSelect: () => useUi.getState().openDialog('journey', label, tracks) }] : []),
         { label: 'Exportar', icon: <Share size={16} />, onSelect: () => useUi.getState().openDialog('export', label, tracks) },
         ...more,
       ]} />
@@ -91,6 +93,9 @@ function ListHeader({ title, subtitle, tracks, label, children }: { title: strin
             <ExternalLink size={15} />
           </IconButton>
         )}
+        <IconButton size="sm" label="Hacer un viaje" disabled={tracks.length < 2} onClick={() => useUi.getState().openDialog('journey', label, tracks)}>
+          <Route size={15} />
+        </IconButton>
         <IconButton size="sm" label="Exportar" disabled={!tracks.length} onClick={() => useUi.getState().openDialog('export', label, tracks)}>
           <Share size={15} />
         </IconButton>
@@ -114,7 +119,7 @@ function Favorites() {
   const places = useMemo(() => new Set(favorites.map((t) => countryOfTrack(t, cache)).filter(Boolean)).size, [favorites, cache]);
   if (!favorites.length)
     return (
-      <EmptyState title="Aún no hay favoritas" art={emptyArt(<Heart size={32} aria-hidden />)} action={<ExploreButtons />}>
+      <EmptyState title="Aún no hay favoritas" art={emptyArt('heart')} action={<ExploreButtons />}>
         Toca el corazón junto al título de una canción para guardarla aquí.
       </EmptyState>
     );
@@ -270,7 +275,7 @@ function Saved() {
   const mobile = useIsMobile();
   if (!saved.length)
     return (
-      <EmptyState title="Nada guardado todavía" art={emptyArt(<Bookmark size={32} aria-hidden />)} action={<ExploreButtons />}>
+      <EmptyState title="Nada guardado todavía" art={emptyArt('bookmark')} action={<ExploreButtons />}>
         Elige «Guardar» y luego «En Atlas Sónico» para volver a una exploración con su nota y sus filtros.
       </EmptyState>
     );
@@ -333,7 +338,7 @@ function Searches() {
   const [confirmClear, setConfirmClear] = useState(false);
   if (!searches.length)
     return (
-      <EmptyState title="Sin búsquedas" art={emptyArt(<Search size={32} aria-hidden />)} action={<ExploreButtons />}>
+      <EmptyState title="Sin búsquedas" art={emptyArt('search')} action={<ExploreButtons />}>
         Lo que busques, con palabras o desde el mapa, queda aquí para volver a ello.
       </EmptyState>
     );
@@ -402,7 +407,7 @@ function Heard() {
 
   if (!history.length)
     return (
-      <EmptyState title="Sin historial" art={emptyArt(<Past size={32} aria-hidden />)} action={<ExploreButtons />}>
+      <EmptyState title="Sin historial" art={emptyArt('clock')} action={<ExploreButtons />}>
         Lo que escuches más de 30 segundos queda aquí, y su país se marca en el mapa.
       </EmptyState>
     );
@@ -513,12 +518,12 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   };
 
   if (!linked)
-    return <EmptyState title={`${name} está en tu computador`} art={emptyArt(<Disc3 size={32} aria-hidden />)}>Tus listas se ven aquí cuando el computador está encendido, con Atlas abierto y unido a la web.</EmptyState>;
+    return <EmptyState title={`${name} está en tu computador`} art={emptyArt('disc')}>Tus listas se ven aquí cuando el computador está encendido, con Atlas abierto y unido a la web.</EmptyState>;
   if (!account.connected)
     return (
       <EmptyState
         title={`Conecta ${name}`}
-        art={emptyArt(<Disc3 size={32} aria-hidden />)}
+        art={emptyArt('disc')}
         action={
           <Button
             variant="primary"
@@ -624,7 +629,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-7 gap-y-7 [--peek:15%] max-md:grid-cols-2 max-md:gap-4">
         {cards.map((c) => (
           <button key={c.key} type="button" onClick={c.onOpen} className="group flex flex-col gap-2.5 text-left">
-            <Record src={c.thumb} alt={c.title} blank={c.thumb ? undefined : <Heart size={26} aria-hidden />} />
+            <Record src={c.thumb} alt={c.title} blank={c.thumb ? undefined : <Emblem name="heart" />} />
             <div className="min-w-0">
               <div className="truncate text-label font-medium text-ink group-hover:underline max-md:line-clamp-2 max-md:text-body max-md:leading-[1.25] max-md:font-semibold max-md:whitespace-normal">{c.title}</div>
               {c.subtitle && <div className="truncate text-note text-ink-3">{c.subtitle}</div>}

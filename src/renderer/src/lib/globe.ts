@@ -153,10 +153,10 @@ export function greatCircle(from: Vec, to: Vec) {
 }
 
 /** Avión y cámara comparten reloj y recorrido, también al cruzar el meridiano de 180°. */
-export function musicRoute(from: Vec, to: Vec, start: number) {
+export function musicRoute(from: Vec, to: Vec, start: number, lasts?: number) {
   const { distance, point } = greatCircle(from, to);
   if (distance < 1e-5) return null;
-  const duration = Math.min(4400, 1700 + 1700 * Math.sqrt(distance));
+  const duration = lasts ?? Math.min(4400, 1700 + 1700 * Math.sqrt(distance));
   const end = start + duration;
   const progress = (now: number) => {
     const t = Math.min(1, Math.max(0, (now - start) / duration));

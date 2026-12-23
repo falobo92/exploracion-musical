@@ -2,6 +2,23 @@
 
 Una entrada por decisión con alternativas reales: qué, por qué y qué se descartó. La más nueva, arriba.
 
+## 2026-12-23 · Teléfono con una barra que se desliza, y un globo de atlas
+
+- **Decidido entre Claude y Gemini Neon, por encargo del usuario.** Coincidieron en quitar la mira, unificar las tarjetas y limitar el zoom. Gemini corrigió tres ideas de Claude: la lupa que cambiaba de sitio, un anillo de avance alrededor del botón y las acciones escondidas en pulsaciones largas y dobles toques.
+- **Exportar el viaje a Google Earth en vez de un enlace propio.** Gemini proponía un enlace que abriera la lista en la web; la web es privada, y quien lo recibiera no podría entrar.
+- **El globo se gradúa como un atlas.** La foto de satélite dejaba la selva en negro y el desierto brillante: los nombres necesitaban una mancha detrás. Ahora la foto pone el matiz, y una tinta de tres tonos, la luz.
+- **Tope de zoom en 2.800 px por radián, no mapas más finos.** Los mapas actuales ya son lo más pesado que descarga la app; duplicar su detalle los cuadruplica.
+- **Los mapas se preparan en otro hilo.** Bloqueaban la pantalla justo al abrir. Con el índice de artistas por tramos y la apertura de imágenes fuera del hilo principal, las tareas largas del arranque pasaron de unos 1,4 a 0,9 s, y el tirón más largo, de unos 450 a 230 ms (gráfica integrada, cuatro rondas alternando las dos versiones).
+- **«Limpiar el mapa» no borra nada.** Guarda dónde se estaba y lo devuelve al salir. El mundo va hacia el este, de un lugar a otro, y de cada uno ofrece un estilo durante 5 s (6,5 si trae una curiosidad; 10 con sonido); tocarlo lo detiene hasta que se le pida seguir. Gemini proponía llamarlo «Mapa limpio» y sumar «Ver canciones»: se dejó el nombre que pidió el usuario, y el nombre del lugar ya abre su página sin cortar la música.
+- **El mapa limpio se recorre con una mezcla propia** (`lib/mix.ts`): familias de estilos, estilos escritos, años y carácter. «Raro» y «Psicodélico» filtran; «Caótico» cambia el recorrido: salta lejos y cruza estilos con países donde no constan, y lo dice. Las familias y épocas de cada escena están escritas a mano en `data/sceneTraits.ts`.
+- **Diez segundos de cada parada, con los fragmentos de Apple.** Se busca la escena entera en una consulta y solo suena quien consta en el catálogo como del país: en 36 escenas probadas, lo que no constaba eran sobre todo parecidos de nombre. Lo que no tiene, calla y lo dice. Hay **un solo `<audio>`**: la primera versión cruzaba dos y, al pasar rápido, se superponían. El corte lo marca el sonido y no la raya, que puede estar detenida.
+- **En reposo se apagan los mandos**, no la salida. El primer toque los trae de vuelta y no pulsa nada.
+- **Banderas en WebP y datos de país generados** (`npm run data:places`, de `world-countries`). Sin emojis: en Windows no se ven y en cada sistema son otros.
+- **Curiosidades escritas y con enlace a su fuente** (`data/sceneNotes.ts`). El resumen automático de Wikipedia se descartó: estaba vacío en la mitad y traía homónimos («Salsa brava» era la de las patatas; «Rara», un pájaro). La poesía local se pidió y se canceló el mismo día.
+- **Los menús del teléfono son hojas.** Un menú junto al botón quedaba arriba, lejos del pulgar, y tapaba lo que se miraba.
+- **Las carátulas de los estados vacíos se dibujan con líneas paralelas.** La carpeta de cartón con un icono se veía genérica. Los surcos de un disco y las curvas de nivel son el mismo dibujo, y son lo que junta esta app. Los colores no cambian con el tema: son una carátula.
+- **No se adoptó la skill de plataformas de terceros.** Era genérica. Se escribieron dos propias, `telefono` y `globo`, con los números acordados.
+
 ## 2026-12-23 · Se comprueba cómo suena cada canción
 
 - **«Rock sin guitarras» es una condición, no una palabra.** Antes «guitarras» solo descartaba títulos que la nombraran, así que Guns N' Roses pasaba. Ahora lo que se excluye, la duración, los BPM y «en vivo» se leen aparte (`src/shared/conditions.ts`) y se comprueban canción por canción (`lib/soundProof.ts`).

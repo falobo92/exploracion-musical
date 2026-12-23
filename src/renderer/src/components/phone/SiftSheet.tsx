@@ -11,13 +11,13 @@ import { Choice, Field } from '../Search';
 import { Button, Modal } from '../ui';
 
 /** «Filtrar»: con cuántos hay puestos. */
-export function SiftButton({ className }: { className?: string }) {
+export function SiftButton({ className, bare }: { className?: string; /** Solo el icono, donde no cabe la palabra. */ bare?: boolean }) {
   const [open, setOpen] = useState(false);
   const on = useUi((s) => siftCount(s.sift) + (s.resultPlace ? 1 : 0));
   return (
     <>
       <button type="button" className={className} aria-haspopup="dialog" aria-label={on ? `Filtrar lo encontrado, ${on} en uso` : 'Filtrar lo encontrado'} onClick={() => setOpen(true)}>
-        <SlidersHorizontal size={16} aria-hidden className={on ? 'text-place' : undefined} />Filtrar{on > 0 && <span className="num text-place">{on}</span>}
+        <SlidersHorizontal size={16} aria-hidden className={on ? 'text-place' : undefined} />{!bare && 'Filtrar'}{on > 0 && <span className="num text-place">{on}</span>}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title="Filtrar lo encontrado">{open && <Sheet onDone={() => setOpen(false)} />}</Modal>
     </>

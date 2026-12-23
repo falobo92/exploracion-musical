@@ -24,6 +24,8 @@ export interface ItunesSong {
   trackTimeMillis?: number;
   collectionName?: string;
   artworkUrl100?: string;
+  releaseDate?: string;
+  primaryGenreName?: string;
 }
 
 export type Wanted = Pick<Track, 'artist' | 'title'> & Partial<Pick<Track, 'kind' | 'durationSec'>>;
@@ -88,6 +90,40 @@ export interface FinderDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
+/** Lo que suena de una escena entera: varias canciones, cada una con su fragmento. */
+export interface SceneSong extends Preview {
+  seconds?: number;
+  /** El año que da Apple, que a veces es el de una reedición. */
+  year?: number;
+}
+
+/** Discos hechos para rellenar listas: llevan el nombre del estilo en el del artista y no son de ninguna escena. */
+const FILLER = /\b(?:karaoke|tribute|meditation|meditacion|healing|relax(?:ing)?|spa|sleep|ringtone|backing track|sound effects|type beat|for kids|music (?:zone|academy|ensemble|collective|masters|therapy))\b/;
+const NOT_A_SCENE = new Set(["Children's Music", 'New Age', 'Karaoke', 'Fitness & Workout', 'Música infantil', 'Soundtrack', 'Holiday', 'Comedy', 'Spoken Word']);
+
+/** Las canciones de una escena que sirven para probarla, una por artista. */
+export function sceneSongs(results: ItunesSong[], scene: string): SceneSong[] {
+  const own = normalize(scene);
+  const artists = new Set<string>();
+  const songs: SceneSong[] = [];
+  for (const r of results) {
+    if (!r.artistName || !r.trackName || !r.previewUrl || !r.trackViewUrl) continue;
+    if (hostOf(r.previewUrl) !== AUDIO_HOST || !hostOf(r.trackViewUrl).endsWith('.apple.com')) continue;
+    const artist = normalize(r.artistName.split(/,| & /)[0]);
+    if (artists.has(artist) || NOT_A_SCENE.has(r.primaryGenreName ?? '')) continue;
+    // Una canción que se llama como el estilo casi siempre es una muestra genérica.
+    if (FILLER.test(normalize(`${r.artistName} ${r.trackName} ${r.collectionName ?? ''}`)) || (own.length > 3 && artist.includes(own))) continue;
+    artists.add(artist);
+    songs.push({
+      url: r.previewUrl, page: r.trackViewUrl, title: r.trackName, artist: r.artistName, album: r.collectionName,
+      art: r.artworkUrl100?.replace('100x100bb', '600x600bb'),
+      seconds: r.trackTimeMillis ? Math.round(r.trackTimeMillis / 1000) : undefined,
+      year: Number(r.releaseDate?.slice(0, 4)) || undefined,
+    });
+  }
+  return songs;
+}
+
 const KEY = 'atlas.previews.v1';
 const MOST_SAVED = 300;
 /** Un hallazgo dura; un «no está» se vuelve a preguntar al día siguiente. */
@@ -124,17 +160,20 @@ export function createPreviewFinder(deps: FinderDeps = {}) {
     sent.push(now());
   }
 
+  // Ni `media` ni más parámetros: desde un iPhone, Apple responde a algunos con una redirección a `musics://`.
+  async function ask(term: string, limit: number): Promise<ItunesSong[]> {
+    await turn();
+    const response = await request(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=${limit}`);
+    if (!response.ok) throw new Error(`iTunes respondió ${response.status}`);
+    return ((await response.json()) as { results?: ItunesSong[] }).results ?? [];
+  }
+
   /** `null`: no hay fragmento de esa canción. Lanza si no se pudo preguntar. */
-  return async function find(wanted: Wanted): Promise<Preview | null> {
+  async function find(wanted: Wanted): Promise<Preview | null> {
     const key = `${normalize(wanted.artist)}|${titleKey(titleOf(wanted))}`;
     const known = cache().get(key);
     if (known && now() - known.at < (known.p ? KEEP_FOUND : KEEP_MISSING)) return known.p;
-    await turn();
-    // Ni `media` ni más parámetros: desde un iPhone, Apple responde a algunos con una redirección a `musics://`.
-    const response = await request(`https://itunes.apple.com/search?term=${encodeURIComponent(previewQuery(wanted))}&entity=song&limit=5`);
-    if (!response.ok) throw new Error(`iTunes respondió ${response.status}`);
-    const body = (await response.json()) as { results?: ItunesSong[] };
-    const found = pickPreview(body.results ?? [], wanted);
+    const found = pickPreview(await ask(previewQuery(wanted), 5), wanted);
     cache().delete(key);
     cache().set(key, { at: now(), p: found });
     try {
@@ -143,5 +182,9 @@ export function createPreviewFinder(deps: FinderDeps = {}) {
       // Sin espacio: queda en memoria.
     }
     return found;
-  };
+  }
+
+  /** Un puñado de canciones de una escena, de una sola consulta. Cuenta en la misma cuota. */
+  const scene = async (query: string): Promise<SceneSong[]> => sceneSongs(await ask(query, 30), query);
+  return Object.assign(find, { scene });
 }

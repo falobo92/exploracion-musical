@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Earth, Heart, Shuffle } from 'lucide-react';
+import { ChevronRight, Earth, Eraser, Heart, Shuffle } from 'lucide-react';
 import { CONTINENTS, COUNTRIES } from '@/data/countries';
 import { askForYou, askNew, askSurprise } from '@/lib/askFirst';
 import { coverage } from '@/lib/listening';
@@ -20,9 +20,14 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
     const { heard, total } = coverage(stats);
     return total - heard;
   }, [stats]);
+  const clear = () => {
+    onLeave();
+    useUi.getState().clearMap();
+  };
   const starts = [
     { icon: Shuffle, title: 'Al azar', detail: 'Una escena sorpresa', go: askSurprise },
     { icon: Earth, title: 'Un país nuevo', detail: left ? `Quedan ${left} por escuchar` : 'Ya los escuchaste todos', go: () => askNew() },
+    { icon: Eraser, title: 'Limpiar el mapa', detail: 'Desde cero, un lugar a la vez', go: clear },
     { icon: Heart, title: 'Para mí', detail: known ? 'Desde tus favoritas y escuchas' : 'Guarda favoritas y aprenderá de ti', go: askForYou },
   ];
   const visit = (go: () => void) => () => {

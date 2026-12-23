@@ -93,7 +93,8 @@ Una sola familia, **Archivo variable**, y el ancho hace el trabajo de una segund
 ## Iconos e imágenes
 
 - `lucide-react`, trazo 1,75; 2,2 para destacar. De 13 a 18 px. Un solo juego: nada de emojis ni símbolos sueltos.
-- Las carátulas reales mandan. Si no hay, la funda generada (`SleevePrint`), no un hueco gris.
+- Las carátulas reales mandan. Si no hay, la funda generada (`SleevePrint`), no un hueco gris. Los estados vacíos y las listas sin portada llevan un `Emblem`: el símbolo rodeado de líneas paralelas, sin disco, cartón ni sombra.
+- Se piden al tamaño en que se ven (`size` en `Artwork`). En grande, si solo hay un fotograma de vídeo, se busca la portada del disco.
 
 ## Piezas propias
 
@@ -101,10 +102,22 @@ Una sola familia, **Archivo variable**, y el ancho hace el trabajo de una segund
 - **Disco abierto.** Pulsar un pin o una fila abre una columna entera junto al globo, que queda a la vista y gira hasta el lugar: carátula con su vinilo, historia, canciones del disco y qué más suena allí. Todo seguido, sin pestañas; una sección sin datos no aparece. Flechas para el siguiente, Escape para cerrar. Abrirlo no cambia lo que suena.
 - **El destacado.** El primer disco de la lista y su pin se reconocen: el pin es más grande y lleva un aro con la luz de las ciudades; el globo abre con ese lugar a la vista y su rótulo dice la canción y la ciudad.
 - **Pines encimados.** Si un disco tapa más de un tercio de otro, el de atrás no se dibuja hasta que haya sitio. El de delante lleva un sello «+2» con las canciones que no se ven, sean de su mismo sitio o de un vecino tapado.
+- **Pila desplegada** (`globe/Stack.tsx`). Con el mouse encima, todas las carátulas de la pila salen a una bandeja al lado, incluidas las de los pines que tapa, con el nombre de la que se señala. Se abre hacia donde no estorba a otra pila. Los recuadros de ayuda van siempre por encima de las carátulas.
 - **Rótulos con una búsqueda hecha.** Los de otros países se atenúan, y solo cinco muestran estilos; el resto dice su nombre, para ubicarse.
 - **De dónde es la lista.** Los países de unos resultados caben en un control, «Todos los lugares», con su cuenta. Una fila de botones por país se volvía un muro en cuanto pasaban de ocho.
 - **Reproductor.** Una barra apoyada abajo. El avance es su borde superior: una línea, sin ondas dibujadas, porque una onda inventada no dice nada de la canción.
-- **Portada del teléfono.** El globo es la pantalla y abre con un disco sobre su ciudad. Girarlo busca otro lugar. Sin pestañas: un buscador abajo y un menú arriba.
+- **Portada del teléfono.** El globo es la pantalla y abre con un disco sobre su ciudad. Girarlo busca otro lugar. Sin pestañas: abajo, los discos del día en tarjetas y la barra; arriba, un menú.
+- **Barra del teléfono.** Dos piezas flotantes: la cápsula y la lupa, que nunca cambia de sitio. En silencio, «Al azar» y el buscador entero; con música, la cápsula es el reproductor: a los lados cambia de canción y hacia arriba se abre.
+- **Una sola tarjeta de canción** (`SongCard`), la misma en el inicio y en los resultados.
+- **Los menús solo traen lo que se puede hacer ahora.** Lo no disponible no sale apagado, y lo que ya hace un toque en la fila no se repite. La popularidad de una lista está en su menú.
+- **El lugar al frente.** Se enciende y lleva su nombre. No hay mira, punto ni coordenadas: el usuario los rechazó.
+- **El avión.** Va de una canción a la siguiente, dibujado en `Jet.tsx`, con sombra en el suelo. Las puntas, la deriva y la estela llevan el acento.
+- **Postal, viaje y mismo año.** Una canción se comparte como imagen con su lugar; una lista se ordena como un viaje, con sus kilómetros, y se lleva a Google Earth; de una canción se salta a lo que sonaba ese año en otro continente.
+- **Mapa limpio** (`atlas/Roam.tsx`): un salvapantallas de música. Una sola parada a la vez: bandera, lugar, estilo, una curiosidad con su fuente y la hora de allí. La anterior sale entera antes de que entre la siguiente. El avión va de una a otra. Sin discos, nombres ni puntos.
+  - Con sonido, la carátula del fragmento pone el acento: su aro, la canción, el altavoz, la raya y la estela. El país lleva el borde celeste de lo que suena. En silencio no hay acento en el panel y el borde es claro.
+  - La raya es el tiempo que queda; se detiene con el puntero o el foco encima. Tocar el globo para el paseo.
+  - A los 5 s sin tocar nada se apagan los mandos. Cerrar queda siempre a la vista y responde al primer toque; cualquier otro solo despierta la pantalla.
+  - La mezcla (`atlas/Mix.tsx`) se abre en la misma columna, o en una hoja en el teléfono, y el globo enciende los países que entran.
 
 ## Componentes
 

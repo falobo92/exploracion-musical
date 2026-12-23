@@ -19,7 +19,7 @@ function fixture() {
   const results = ['Khala My Friend', 'Chifundo', 'Kumanda Kwa Bambo', 'Mpondolo'].map((title, i) => ({
     id: `yt:0000000000${i}`, videoId: `0000000000${i}`, kind: 'song', title,
     artist: ['Amanaz', 'WITCH', 'Ngozi Family', 'The Peace'][i],
-    countryCode: 'ZM', year: 1975, durationSec: 202, countrySource: 'wikidata', origin: 'ytm-search', source: 'youtube',
+    countryCode: 'ZM', year: '1975', durationSec: 202, countrySource: 'wikidata', origin: 'ytm-search', source: 'youtube',
   }));
   const note = {
     title: 'Zamrock de los 70', countries: ['ZM'], strictCountries: ['ZM'], chips: [], interpretation: '',
@@ -150,7 +150,9 @@ async function run() {
   assert.equal(await evaluate('document.querySelector(".stage-area").scrollTop'), 0, 'La pantalla no se corre');
   // La cola pasa a la app que sigue sonando con la pantalla apagada, por la canción actual.
   // La hoja ofrece dos salidas; la de canciones enteras sigue siendo un enlace normal, que iOS abre con un toque.
-  await clickButton('Seguir con la pantalla apagada');
+  await evaluate(`document.querySelector('[aria-label^="Abrir reproductor"]').click()`);
+  await wait(`Boolean(${button('Cerrar reproductor')})`, 'el reproductor');
+  await clickButton('Sin pantalla: seguir con ella apagada');
   await wait(`/^https:.*[?&]v=00000000000&list=TLGGprueba123/.test([...document.querySelectorAll('a')].find((el) => el.textContent.includes('YouTube Music') && el.getClientRects().length)?.href)`, 'el enlace con la cola');
   console.log('Regresión móvil correcta: una sola nota al abrir y cerrar el menú y volver al atlas.');
 }

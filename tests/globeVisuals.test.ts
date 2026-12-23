@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bakeSea, type Photo, type Tones } from '@/components/globe/bake';
+import { rgbOf } from '@/components/globe/color';
 import { SHAPES } from '@/lib/worldGeometry';
 import { rasterLand } from '@/components/globe/raster';
 
@@ -49,7 +50,7 @@ describe('color del océano', () => {
         photo.data.set([...rgb, 255], i * 4);
       }
     }
-    const tones: Tones = { light, seaLit, shelf, seaDeep: [0, 0, 0], low: [0, 0, 0], high: [1, 1, 1] };
+    const tones: Tones = { light, seaLit, shelf, seaDeep: [0, 0, 0], low: [0, 0, 0], mid: [0.5, 0.5, 0.5], high: [1, 1, 1] };
     const sea = sync(bakeSea(photo, { width: 3, height: 1, data: new Float32Array([0.2, 0.2, 0]) }, tones));
     expect(sea[1]).toBeLessThan(sea[5]);
     expect(sea[3]).toBe(0);
@@ -61,5 +62,12 @@ describe('color del océano', () => {
     photo.data.fill(255, 0, 16);
     const masked = sync(bakeSea(photo, { width: 3, height: 1, data: new Float32Array([0.2, 0.2, 0]) }, tones));
     expect(masked.slice(0, 4)).toEqual(sea.slice(0, 4));
+  });
+});
+
+describe('colores que llegan de la hoja de estilos', () => {
+  it('lee igual el color entero y el que el compilador acorta', () => {
+    expect(rgbOf(' #fff')).toEqual([1, 1, 1]);
+    expect(rgbOf('#f60')).toEqual(rgbOf('#ff6600'));
   });
 });

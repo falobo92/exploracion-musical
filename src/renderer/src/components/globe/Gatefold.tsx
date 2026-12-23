@@ -113,7 +113,7 @@ function Inside({ track, stop, order, title }: { track: Track; stop?: Stop; orde
         <div className="gate-record">
           <Vinyl src={track.thumbnail} videoId={track.videoId} spinning={playing} className="gate-vinyl" />
           <div ref={cover} className="gate-cover">
-            <Artwork src={track.thumbnail} videoId={track.videoId} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} />
+            <Artwork src={track.thumbnail} videoId={track.videoId} size="full" song={track} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} />
           </div>
         </div>
         <div className="gate-head">

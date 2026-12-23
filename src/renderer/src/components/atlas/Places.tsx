@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Dices, MapPin, Play } from 'lucide-react';
+import { ChevronDown, Dices, Earth, Play } from 'lucide-react';
 import { REGIONS, regionById, type Region } from '@shared/regions';
 import { shuffle } from '@shared/text';
 import type { KnowledgeSummary } from '@shared/types';
@@ -17,10 +17,11 @@ import { continentFilter, describeFilter, patchFrom, type PlaceFilter } from '@/
 import { bridge } from '@/platform/bridge';
 import { usePassport } from '@/hooks/useAtlas';
 import { useExplore } from '@/stores/explore';
-import { useUi } from '@/stores/ui';
+import { isRoaming, useUi } from '@/stores/ui';
 import { PlacePicker } from '@/components/PlacePicker';
 import { CityPage } from './CityPage';
 import { Home } from './Home';
+import { Roam } from './Roam';
 import { cityName } from '@shared/cities';
 import { citiesOf } from '@/components/globe/cities';
 import { useCities } from '@/hooks/useSpots';
@@ -122,7 +123,7 @@ export function PlacesMenu({ onLeave }: { /** Antes de irse al lugar elegido. */
   return (
     <>
       <button type="button" ref={anchor} aria-haspopup="menu" aria-expanded={open} className="flex min-h-10 items-center gap-1.5 text-label font-medium text-ink-2 hover:text-ink" onClick={() => setOpen(!open)}>
-        <MapPin size={15} aria-hidden /> Por lugar <ChevronDown size={14} aria-hidden />
+        <Earth size={15} aria-hidden /> Por lugar <ChevronDown size={14} aria-hidden />
       </button>
       <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} items={[
         ...CONTINENTS.filter((c) => c.code !== 'AN').map((c) => ({ label: c.label, onSelect: () => {
@@ -143,7 +144,8 @@ export function PlacesMenu({ onLeave }: { /** Antes de irse al lugar elegido. */
 const seeArea = (filter: PlaceFilter) => askPlace(`Música de ${describeFilter(filter)}`, patchFrom(filter));
 
 function World() {
-  return <Home />;
+  const roaming = useUi(isRoaming);
+  return roaming ? <Roam /> : <Home />;
 }
 
 /* ─────────────── Continente ─────────────── */

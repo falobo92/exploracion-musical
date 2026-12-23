@@ -5,7 +5,7 @@
  */
 
 import type { Position } from 'geojson';
-import { turn } from '@/lib/worldGeometry';
+import { turn } from '@/lib/sphere';
 
 type Polygon = Position[][];
 type Ring = Array<[number, number]>;

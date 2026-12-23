@@ -79,6 +79,26 @@ float smoothTone(vec2 uv) {
   return (textureLod(uLandTex, a, 0.0).r * g0.x + textureLod(uLandTex, vec2(b.x, a.y), 0.0).r * g1.x) * g0.y
     + (textureLod(uLandTex, vec2(a.x, b.y), 0.0).r * g0.x + textureLod(uLandTex, b, 0.0).r * g1.x) * g1.y;
 }
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+/* Grano del terreno, donde la foto ya no tiene más que dar: dos capas de ruido suave con su pendiente. */
+vec3 grain(vec2 at) {
+  vec3 sum = vec3(0.0);
+  float power = 0.62;
+  for (int i = 0; i < 2; i++) {
+    vec2 cell = floor(at);
+    vec2 f = fract(at);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 du = 6.0 * f * (1.0 - f);
+    float a = hash(cell), b = hash(cell + vec2(1.0, 0.0)), c = hash(cell + vec2(0.0, 1.0)), d = hash(cell + 1.0);
+    float k = a - b - c + d;
+    sum += power * vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y - 0.5, du * (vec2(b - a, c - a) + k * u.yx));
+    at = mat2(1.6, 1.2, -1.2, 1.6) * at;
+    power *= 0.55;
+  }
+  return sum;
+}
 /* Pendiente al este y al norte, y cuánto asoma el punto sobre lo que lo rodea: ríos hondos, crestas claras. */
 vec3 ground(vec2 uv, vec2 dx, vec2 dy, float lat) {
   vec2 spread = vec2(length(dx * HIGH), length(dy * HIGH));
@@ -88,6 +108,10 @@ vec3 ground(vec2 uv, vec2 dx, vec2 dy, float lat) {
   float e = textureLod(uHigh, uv + vec2(s.x, 0.0), lod).r - textureLod(uHigh, uv - vec2(s.x, 0.0), lod).r;
   float n = textureLod(uHigh, uv - vec2(0.0, s.y), lod).r - textureLod(uHigh, uv + vec2(0.0, s.y), lod).r;
   float over = textureLod(uHigh, uv, lod).r - textureLod(uHigh, uv, lod + 3.0).r;
+  /* Y las formas grandes: la cordillera entera también recibe luz, no solo cada cresta. */
+  vec2 wide = s * 7.0;
+  e += (textureLod(uHigh, uv + vec2(wide.x, 0.0), lod + 2.6).r - textureLod(uHigh, uv - vec2(wide.x, 0.0), lod + 2.6).r) * 0.34;
+  n += (textureLod(uHigh, uv - vec2(0.0, wide.y), lod + 2.6).r - textureLod(uHigh, uv + vec2(0.0, wide.y), lod + 2.6).r) * 0.34;
   float width = max(0.0, cos(lat));
   // Cerca de un polo las longitudes convergen y la malla deja de definir una
   // dirección este fiable. Se atenúa la pendiente en una transición continua.
@@ -110,9 +134,6 @@ vec3 air(vec3 tone, float facing, float sun) {
   return mix(tone, scatter, clamp(horizon * uGain.z * (0.24 + 0.76 * light), 0.0, 0.78));
 }
 
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
 float stars(vec2 at, float size, float rare) {
   vec2 cell = floor(at / size);
   float h = hash(cell + rare);
@@ -124,7 +145,7 @@ float stars(vec2 at, float size, float rare) {
 /* El fondo: halo, sombra de estudio en claro y polvo de estrellas en oscuro. */
 vec4 sky(vec3 ray, float b, float near) {
   float height = max(near - 1.0, 0.0);
-  float glow = b < 0.0 ? exp(-height / 0.016) * 0.76 + exp(-height / 0.065) * 0.24 : 0.0;
+  float glow = b < 0.0 ? exp(-height / 0.024) * 0.64 + exp(-height / 0.1) * 0.36 : 0.0;
   float limbSun = dot(normalize(uEye - ray * b), uLight);
   float side = 0.5 + 0.5 * limbSun;
   float halo = clamp(uGain.z * glow * (0.2 + 0.8 * smoothstep(0.0, 0.88, side)), 0.0, 1.0);
@@ -220,10 +241,10 @@ void main() {
     float n64 = n8 * n8 * n8 * n8;
     n64 *= n64;
     /* Reflejo ancho del cielo y un núcleo de luz suave, ambos sobre el agua lisa. */
-    float glint = n64 * 0.11 + n8 * n8 * 0.06;
+    float glint = n64 * 0.14 + n8 * n8 * 0.07;
     float grazing = 1.0 - facing;
     float fresnel = grazing * grazing * grazing * grazing * grazing;
-    sea += uSheen * (glint + fresnel * 0.035) * uGain.y * smoothstep(-0.15, 0.55, sun);
+    sea += uSheen * (glint + fresnel * 0.07) * uGain.y * smoothstep(-0.15, 0.55, sun);
     tone = sea * (1.0 - 0.22 * uFocus);
   }
 
@@ -233,11 +254,14 @@ void main() {
     float close = smoothstep(0.7, 1.6, 1.0 / max(length((abs(dx) + abs(dy)) * PHOTO), 0.02));
     float shine = textureGrad(uLandTex, uv, dx, dy).r;
     if (close > 0.0) shine = mix(shine, smoothTone(uv), close);
+    vec3 bits = close > 0.0 ? grain(vec2(uv.x * max(cos(lat), 0.2) * 2.0, uv.y) * 2600.0) * close : vec3(0.0);
+    shine *= 1.0 + bits.x * 0.2;
     vec3 tint = textureGrad(uTintTex, uv, dx, dy).rgb;
     vec3 rock = clamp(tint + (shine - dot(tint, LUMA)), 0.0, 1.0);
     vec2 coarseTilt = unpackSlope(terrain.gb) * uExag * 1.6;
     float polar = smoothstep(0.006, 0.08, max(0.0, cos(lat)));
     vec2 tilt = mix(coarseTilt * polar, rise.xy * mix(5.3, 8.0, close), uHighOn);
+    tilt += vec2(bits.y, -bits.z) * 0.1 * (0.35 + min(length(tilt), 1.0));
     /* Las cumbres no se queman: la pendiente se frena al crecer. */
     tilt /= 1.0 + length(tilt) * 0.55;
     vec3 normal = normalize(p - east * tilt.x - north * tilt.y);
@@ -249,12 +273,15 @@ void main() {
     rock = mix(rock, uHeat * (0.25 + lum * 1.4), mask.b * 0.6);
     /* Lo que no se eligió se apaga y pierde color; lo elegido queda como es, con más luz. */
     rock = mix(rock, vec3(lum) * 0.92, aside * 0.45) * (1.0 - aside * mix(0.24, 0.1, uLightMode));
-    rock *= 1.0 + uFocus * lit * mix(0.28, 0.04, uLightMode) + mask.a * 0.22;
+    rock *= 1.0 + uFocus * lit * mix(0.18, 0.04, uLightMode) + mask.a * 0.22;
 
     float ndl = dot(normal, uLight);
     float diffuse = smoothstep(-0.3, 1.0, mix(sun, ndl, 0.6));
     rock *= mix(uFill, uKey, diffuse) * mix(terrain.a * 1.25, 1.0, 0.5 * uHighOn);
-    rock *= clamp(1.0 + (ndl - sun) * 0.92 + rise.z * 1.35 * uHighOn, 0.53, 1.55);
+    /* Relieve de grabado: la ladera al sol, cálida; la umbría, azulada en vez de negra. */
+    float slope = clamp((ndl - sun) * 1.12 + rise.z * 1.35 * uHighOn, -0.5, 0.46) * mix(1.0, 0.72, uLightMode);
+    rock *= 1.0 + slope;
+    rock *= mix(vec3(1.0), slope > 0.0 ? vec3(1.05, 1.01, 0.93) : vec3(0.9, 0.99, 1.14), min(abs(slope) * 1.8, 1.0));
     rock = mix(rock, uBorder, lines.r * uBorderAlpha * (1.0 - 0.45 * uFocus));
     tone = mix(tone, rock, land);
   }
@@ -320,11 +347,12 @@ void main() {
   float room = 1.6 + 2.4 * vHalo;
   vCore = 1.0 / room;
   gl_PointSize = max(core * room * (0.4 + 0.6 * uTiny), 1.6) * uDpr;
-  /* En el lado en sombra brillan más: es la noche. */
-  float dusk = mix(mix(0.72, 1.0, smoothstep(0.55, -0.15, dot(aAt.xyz, uLight))), 1.0, uLightMode);
+  /* En el lado en sombra brillan más: es la noche. Al sol se apagan, o ensucian los nombres. */
+  float dusk = mix(mix(0.36, 1.0, smoothstep(0.55, -0.15, dot(aAt.xyz, uLight))), 1.0, uLightMode);
   /* En claro, de lejos solo pesan las ciudades grandes: miles de puntos de tinta parecen ruido. */
   float ink = mix(min(0.95, 0.03 + 0.01 * size * size), 0.95, uNear);
-  float alpha = mix(mix(0.5 + 0.06 * size, 0.78 + 0.025 * size, uNear), ink, uLightMode);
+  /* De cerca, un pueblo sin halo parecería un píxel estropeado. */
+  float alpha = mix(mix(0.5 + 0.06 * size, 0.62 + 0.035 * size, uNear) * smoothstep(0.8, 3.0, size), ink, uLightMode);
   alpha *= mix(1.0, 0.3 + 0.7 * max(state.g * 3.0, lit), uQuiet);
   alpha *= 1.0 - 0.6 * uFocus * (1.0 - lit);
   vAlpha = clamp(alpha * dusk * uTiny + lit * 0.4, 0.0, 1.0) * on;
@@ -350,7 +378,7 @@ void main() {
   /* En claro, un filo blanco separa el punto de tinta del relieve. */
   float ring = uRing * vHalo * (1.0 - smoothstep(vCore * 1.2, vCore * 1.6, d)) * (1.0 - core) * vAlpha;
   float alpha = clamp((core + halo) * vAlpha, 0.0, 1.0);
-  vec3 tone = mix(mix(vColor, vec3(1.0, 0.96, 0.88), core * 0.55), vColor, uLightMode);
+  vec3 tone = mix(mix(vColor, vec3(1.0, 0.96, 0.88), core * 0.45 * vHalo), vColor, uLightMode);
   color = vec4(tone * alpha, alpha) + vec4(ring) * (1.0 - alpha);
 }
 `;

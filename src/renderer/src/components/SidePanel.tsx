@@ -73,7 +73,7 @@ export function VideoSlot({ videoId, thumbnail }: { videoId?: string; thumbnail?
 
   return (
     <div ref={ref} className="video-slot relative aspect-video w-full overflow-hidden rounded-xl bg-sunken">
-      <Artwork src={thumbnail} videoId={videoId} className="size-full object-cover" />
+      <Artwork src={thumbnail} videoId={videoId} size="full" className="size-full object-cover" />
       {!hasTrack && <div className="absolute inset-0 grid place-items-center text-note text-ink-3">Sin vídeo</div>}
     </div>
   );
@@ -217,21 +217,35 @@ export function useVideo(current: Track | null): boolean {
   return Boolean(current) && (isAd || needsTap || (wanted && hasVideo && (isEmbedded || current!.kind === 'video')));
 }
 
+/** Si de esta grabación se puede elegir entre la portada y el vídeo. */
+export function useVideoChoice(current: Track | null): boolean {
+  return usePlayer((s) => s.state.hasVideo !== false && !s.state.isAd && s.state.needsTap !== true) && Boolean(current) && (isEmbedded || current!.kind === 'video');
+}
+
+/** Lo que hay que saber de la reproducción cuando no va de corrido. */
+export function usePlaybackNote(): string {
+  const phase = usePlayer(phaseOf);
+  const isAd = usePlayer((s) => s.state.isAd);
+  const needsTap = usePlayer((s) => s.state.needsTap === true);
+  return needsTap ? 'Toca el vídeo o reproducir para empezar' : phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : '';
+}
+
 /** Qué se está haciendo y, si la grabación tiene vídeo, qué quieres ver. */
 export function StageFoot({ current, video }: { current: Track; video: boolean }) {
   const phase = usePlayer(phaseOf);
   const isAd = usePlayer((s) => s.state.isAd);
-  const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
   const waiting = phase === 'finding' || phase === 'loading';
   const kbps = usePlayer((s) => s.state.kbps);
   const needsTap = usePlayer((s) => s.state.needsTap === true);
+  const choice = useVideoChoice(current);
+  const note = usePlaybackNote();
   return (
     <div className="deck-switch mt-2 flex min-h-9 items-center justify-between gap-3 text-note">
       <span className="flex min-w-0 items-center gap-2 text-ink-3" aria-live="polite">
         {waiting && <Spinner size={12} className="text-accent-text" />}
-        <span className="truncate">{needsTap ? <span className="text-ink">Toca el vídeo o reproducir para empezar</span> : phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
+        <span className="truncate">{note ? <span className={cx(needsTap && 'text-ink')}>{note}</span> : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
       </span>
-      {isAd || needsTap ? null : (isEmbedded || current.kind === 'video') && hasVideo ? (
+      {isAd || needsTap ? null : choice ? (
         <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Qué se ve" className="flex shrink-0 rounded-full border border-line-2 p-0.5">
           {([['Disco', false], ['Vídeo', true]] as const).map(([name, value]) => (
             <button key={name} type="button" role="radio" aria-checked={video === value} tabIndex={video === value ? 0 : -1} onClick={() => useSettings.getState().set({ showVideo: value })} className={cx('h-7 rounded-full px-3 transition-colors', video === value ? 'bg-line-2 font-medium text-ink' : 'text-ink-2 hover:text-ink')}>
@@ -333,7 +347,7 @@ function NowPlaying({ video }: { video: boolean }) {
       {/* Con vídeo, el hueco va fijo arriba, fuera de lo que se desplaza. */}
       {!video && current && (
         <div className="now-deck">
-          <div data-flight="panel" className="now-sleeve"><Artwork key={current.id} src={current.thumbnail} videoId={current.videoId} className="size-full object-cover" fallback={<SleevePrint name={current.artist} id={current.id} />} /></div>
+          <div data-flight="panel" className="now-sleeve"><Artwork key={current.id} src={current.thumbnail} videoId={current.videoId} size="full" song={current} className="size-full object-cover" fallback={<SleevePrint name={current.artist} id={current.id} />} /></div>
           <StageFoot current={current} video={false} />
         </div>
       )}

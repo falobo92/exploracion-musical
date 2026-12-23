@@ -95,7 +95,7 @@ function Feature({ track, order }: { track: Track; order: Track[] }) {
     <article className="feature" {...look(track)}>
       <button type="button" className="feature-cover" aria-label={`Abrir el disco de ${name}`} onClick={() => useUi.getState().openRecord(track)}>
         <span className="feature-disc" aria-hidden />
-        <span className="feature-art"><Artwork src={track.thumbnail} videoId={track.videoId} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} /></span>
+        <span className="feature-art"><Artwork src={track.thumbnail} videoId={track.videoId} size="card" song={track} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} /></span>
       </button>
       <div className="min-w-0">
         <p className="truncate text-label font-medium text-place">{whereFrom(track)}</p>

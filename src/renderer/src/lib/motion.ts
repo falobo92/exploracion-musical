@@ -20,21 +20,23 @@ export function flyCover(from: Element | null | undefined, to: 'bar' | 'panel') 
     if (!target || target.contains(from)) return;
     const end = target.getBoundingClientRect();
     // Si el panel aún está entrando, se apunta a donde va a quedar.
+    // El escritorio entra por el lado y el teléfono desde abajo: se descuentan los dos desplazamientos.
     const sliding = target.closest('[data-slide]');
-    const shift = sliding ? new DOMMatrixReadOnly(getComputedStyle(sliding).transform).m41 : 0;
-    const x = end.left - shift;
-    if (!end.width || end.top > innerHeight || end.bottom < 0) return;
+    const shift = new DOMMatrixReadOnly(sliding ? getComputedStyle(sliding).transform : 'none');
+    const x = end.left - shift.m41;
+    const y = end.top - shift.m42;
+    if (!end.width || y > innerHeight || y + end.height < 0) return;
 
     flying?.remove();
     const ghost = document.createElement('div');
     flying = ghost;
     ghost.className = 'flight';
     ghost.setAttribute('aria-hidden', 'true');
-    ghost.style.cssText = `left:${x}px;top:${end.top}px;width:${end.width}px;height:${end.height}px;background-image:url("${image.currentSrc.replace(/"/g, '%22')}")`;
+    ghost.style.cssText = `left:${x}px;top:${y}px;width:${end.width}px;height:${end.height}px;background-image:url("${image.currentSrc.replace(/"/g, '%22')}")`;
     document.body.appendChild(ghost);
     target.style.opacity = '0';
     const dx = start.left - x;
-    const dy = start.top - end.top;
+    const dy = start.top - y;
     const scale = start.width / end.width;
     const land = () => {
       target.style.opacity = '';

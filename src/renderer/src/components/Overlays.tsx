@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
 import { CircleAlert, CircleCheck, Copy, Download, X } from 'lucide-react';
 import type { Track } from '@shared/types';
-import { downloadText, exportTracks, type ExportFormat, type ExportSearch } from '@/lib/export';
+import { downloadText, EXPORT_MIME, exportFilename, exportTracks, type ExportFormat, type ExportSearch } from '@/lib/export';
 import { ensureVideoIds } from '@/lib/passTo';
+import { useCities, useCityOf } from '@/hooks/useSpots';
+import { placeById } from '@/lib/worldGeometry';
+import { planJourney } from '@/lib/journey';
+import { JourneyDialog } from './JourneyDialog';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { plural } from '@/lib/format';
@@ -14,6 +18,7 @@ import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { PASS_LABEL, PassTo } from './PassTo';
 import { WhySong } from './WhySong';
+import { ShareDialog } from './ShareDialog';
 import { Button, Modal, Spinner } from './ui';
 
 /* ─────────────── Avisos ─────────────── */
@@ -195,17 +200,26 @@ const FORMATS: Array<{ id: ExportFormat; label: string; hint: string }> = [
   { id: 'csv', label: 'CSV', hint: 'Para hojas de cálculo' },
   { id: 'json', label: 'JSON', hint: 'Datos completos: la búsqueda y qué está comprobado de cada canción' },
   { id: 'm3u', label: 'M3U', hint: 'Lista con enlaces' },
+  { id: 'kml', label: 'Google Earth', hint: 'Cada canción en su lugar, para abrir en Google Earth o Google Maps' },
 ];
 
 function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[]; search?: ExportSearch }) {
   const [format, setFormat] = useState<ExportFormat>('txt');
   const cache = useLibrary((s) => s.artistCountry);
-  const text = useMemo(() => exportTracks(tracks, title, format, (t) => countryOfTrack(t, cache), search), [tracks, title, format, cache, search]);
-  const filename = `${title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').toLowerCase() || 'atlas-sonico'}.${format}`;
+  useCities(format === 'kml');
+  const cityOf = useCityOf(tracks);
+  const text = useMemo(() => {
+    const countryOf = (t: Track) => countryOfTrack(t, cache);
+    if (format !== 'kml') return exportTracks(tracks, title, format, countryOf, search);
+    const pointOf = (t: Track) => (t.countryUnchecked ? undefined : cityOf(t)?.at ?? placeById(countryOf(t))?.at);
+    // En orden de viaje: en el de la lista, el recorrido cruzaría el mundo de ida y vuelta.
+    return exportTracks(planJourney(tracks, pointOf, { countryOf }).tracks, title, format, countryOf, search, pointOf);
+  }, [tracks, title, format, cache, search, cityOf]);
+  const filename = exportFilename(title, format);
   const close = useUi((s) => s.closeDialog);
   return (
     <div className="flex flex-col gap-4">
-      <div role="group" aria-label="Formato" className="flex gap-6 border-b border-line">
+      <div role="group" aria-label="Formato" className="flex gap-5 overflow-x-auto border-b border-line [scrollbar-width:none]">
         {FORMATS.map((f) => (
           <button
             key={f.id}
@@ -213,7 +227,7 @@ function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[
             title={f.hint}
             aria-pressed={format === f.id}
             onClick={() => setFormat(f.id)}
-            className={cx('-mb-px h-9 min-w-8 border-b-2 text-label', format === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
+            className={cx('-mb-px h-9 min-w-8 shrink-0 border-b-2 text-label whitespace-nowrap max-md:h-11', format === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
           >
             {f.label}
           </button>
@@ -240,7 +254,7 @@ function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[
           icon={<Download size={14} />}
           onClick={() => {
             if (bridge.system.share) void bridge.system.share(filename, text).catch(() => useUi.getState().toast('No pude compartir el archivo', 'error'));
-            else downloadText(filename, text, format === 'json' ? 'application/json' : format === 'csv' ? 'text/csv' : format === 'm3u' ? 'audio/x-mpegurl' : 'text/plain');
+            else downloadText(filename, text, EXPORT_MIME[format]);
             close();
           }}
         >
@@ -258,10 +272,12 @@ export function DialogHost() {
     <Modal
       open={Boolean(dialog)}
       onClose={close}
-      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : dialog.type === 'why' ? dialog.title : 'Exportar lista') : ''}
+      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : dialog.type === 'journey' ? 'Un viaje con esta lista' : dialog.type === 'why' ? dialog.title : dialog.type === 'share' ? 'Compartir' : 'Exportar lista') : ''}
     >
+      {dialog?.type === 'journey' && <JourneyDialog title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'save' && <SaveDialog title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'why' && <WhySong track={dialog.tracks[0]} />}
+      {dialog?.type === 'share' && <ShareDialog key={dialog.tracks[0].id} track={dialog.tracks[0]} />}
       {dialog?.type === 'pass' && <PassTo title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} search={dialog.search} />}
     </Modal>

@@ -23,6 +23,7 @@
     "data:artists": "node scripts/build-catalog.mjs",
     "data:discogs": "node scripts/build-discogs.mjs",
     "data:countries": "node scripts/build-countries.mjs",
+    "data:places": "node scripts/build-places.mjs",
     "data:genres": "node scripts/build-genres.mjs",
     "build:vercel": "node scripts/build-vercel.mjs",
     "build:phone": "vite build --config vite.phone.config.ts && vite build --config vite.phone.config.ts --mode agent",

@@ -2,7 +2,7 @@ import { axesOf, project, type Camera, type MusicRoute } from '@/lib/globe';
 import type { Vec } from '@/lib/worldGeometry';
 
 /**
- * El punto del lugar que suena, el aro con el que empieza y el arco de una canción a otra, en un
+ * El aro con el que empieza una canción y el vuelo de una a otra, en un
  * lienzo propio: así moverlos no obliga a pintar de nuevo el globo. El aro mide en píxeles, para que
  * de lejos no tape un continente.
  */
@@ -24,10 +24,7 @@ export interface Scene2d {
   /** Sube un punto hasta donde está dibujado el terreno. */
   raise: (at: Vec) => Vec;
   color: string;
-  core: string;
   shade: string;
-  /** El punto exacto de lo que suena: queda marcado, quieto, aunque esté en pausa. */
-  place?: Vec;
 }
 
 const TRAIL_MS = 680;
@@ -38,20 +35,22 @@ interface JetPosition {
   opacity: number;
 }
 
-/** Cinco pulsos en la estela. El avión ocupa su propia capa sobre las etiquetas. */
-function pulseTrail(ctx: CanvasRenderingContext2D, jet: JetPosition, beat: number, color: string) {
+/** La sombra, en el suelo: separa al avión del mapa y deja ver a qué altura va. */
+function shadow(ctx: CanvasRenderingContext2D, x: number, y: number, { heading, opacity }: JetPosition, tone: string) {
   ctx.save();
-  ctx.translate(jet.x, jet.y);
-  ctx.rotate(jet.heading);
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = color;
-  for (let i = 0; i < 5; i++) {
-    const x = -16 - i * 3;
-    const h = 0.6 + Math.sin((i + 1) * Math.PI / 6) * (1.9 + 1.5 * Math.cos(beat - i * 1.8));
-    ctx.globalAlpha = jet.opacity * (1 - i * 0.12);
+  ctx.translate(x, y);
+  ctx.rotate(heading);
+  ctx.strokeStyle = tone;
+  // Dos pasadas, la ancha más tenue: un borde blando sin el coste de un desenfoque.
+  for (const [wide, alpha] of [[5, 0.16], [2.6, 0.3]]) {
+    ctx.lineWidth = wide;
+    ctx.globalAlpha = opacity * alpha;
     ctx.beginPath();
-    ctx.moveTo(x, -h);
-    ctx.lineTo(x, h);
+    ctx.moveTo(-9, 0);
+    ctx.lineTo(9, 0);
+    ctx.moveTo(-4, -10);
+    ctx.lineTo(1, 0);
+    ctx.lineTo(-4, 10);
     ctx.stroke();
   }
   ctx.restore();
@@ -91,7 +90,7 @@ export function createFx() {
       return position;
     },
 
-    draw(ctx: CanvasRenderingContext2D, { camera, width, height, now, raise, color, core, shade, place }: Scene2d) {
+    draw(ctx: CanvasRenderingContext2D, { camera, width, height, now, raise, color, shade }: Scene2d) {
       ctx.clearRect(0, 0, width, height);
       rings = rings.filter((r) => now - r.born < r.lasts);
       if (arc && now >= arc.end + TRAIL_MS) arc = null;
@@ -135,6 +134,8 @@ export function createFx() {
       }
 
       let jet: JetPosition | null = null;
+      // A tope: con puntas redondas, cada tramo de la estela se monta sobre el anterior y deja un nudo.
+      ctx.lineCap = 'butt';
       if (arc) {
         const route = arc;
         const head = route.progress(now);
@@ -151,7 +152,9 @@ export function createFx() {
         for (let i = 0; i < pieces; i++) {
           const a = head * i / pieces;
           path(Array.from({ length: 7 }, (_, k) => point(a + head * k / (6 * pieces))));
-          stroke((0.22 + 0.68 * ((i + 1) / pieces) ** 2) * fade, 1.3);
+          // Nace fina y tenue, y llega al avión con todo su color.
+          const near = (i + 1) / pieces;
+          stroke((0.14 + 0.8 * near ** 2) * fade, 0.8 + near);
         }
         const tip = at(point(head));
         if (tip && head < 1) {
@@ -160,20 +163,11 @@ export function createFx() {
           const heading = Math.atan2(after.y - before.y, after.x - before.x);
           const opacity = Math.max(0, Math.min(1, (now - route.start) / 140, (route.end - now) / 170));
           jet = { x: tip.x, y: tip.y, heading, opacity };
-          pulseTrail(ctx, jet, (now - route.start) / 125, color);
+          const ground = at(raise(route.point(head)));
+          if (ground) shadow(ctx, ground.x + 2, ground.y + 5, jet, shade);
         }
       }
 
-      const mark = place && at(raise(place));
-      if (mark && mark.depth > 0.1) {
-        for (const [size, tone] of [[8.5, shade], [6.5, core], [4.8, color]] as const) {
-          ctx.fillStyle = tone;
-          ctx.globalAlpha = 1;
-          ctx.beginPath();
-          ctx.arc(mark.x, mark.y, size, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
       ctx.globalAlpha = 1;
       return jet;
     },

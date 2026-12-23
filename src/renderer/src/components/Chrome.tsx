@@ -54,17 +54,18 @@ export function TitleBar() {
     void bridge.system.version?.().then((v) => v && setVersion(v)).catch(() => undefined);
   }, []);
   // En el inicio el buscador va grande en la columna: aquí arriba sobraría.
-  const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
+  const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry && !s.roam);
   const goHome = () => {
     const ui = useUi.getState();
     ui.setView('explore');
     ui.setPane('places');
     ui.setMapContinent(null);
+    useUi.setState({ roam: null });
     document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
   };
   return (
     <header
-      className={cx('drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-2 pl-9', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
+      className={cx('chrome-top drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-2 pl-9', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
       style={{
         paddingLeft: isDesktop && isMac ? 92 : undefined,
         paddingRight: `calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 20px)`,

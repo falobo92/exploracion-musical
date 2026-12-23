@@ -2,12 +2,12 @@ import { useContext, useEffect, useRef } from 'react';
 import { useIsMobile, useWindowSize } from '@/hooks/useMediaQuery';
 import { ROOMY } from '@/lib/atlasLayout';
 import { useExplore } from '@/stores/explore';
-import { useUi } from '@/stores/ui';
+import { isRoaming, useUi } from '@/stores/ui';
 import { Places } from '@/components/atlas/Places';
 import { Results } from '@/components/atlas/Results';
 import { PhoneCards } from '@/components/phone/Cards';
 import { LastSearch } from '@/components/atlas/Home';
-import { PhoneHome } from '@/components/phone/Home';
+import { PhoneHome, PhoneRoam } from '@/components/phone/Home';
 import { MobileSheet, PhoneArea } from '@/components/MobileSheet';
 
 /** El atlas: la columna que flota a la izquierda del globo (en el teléfono, una hoja sobre él). */
@@ -24,6 +24,7 @@ export function AtlasView() {
   const scroller = useRef<HTMLElement>(null);
   const { floats } = useContext(PhoneArea);
   const home = useUi((s) => !s.mapCountry && !s.mapContinent);
+  const roaming = useUi(isRoaming);
   const listing = useUi((s) => s.listing);
   // Bajar la lista del todo es volver a las tarjetas.
   const lowered = useUi((s) => s.listing && s.sheet === 'peek');
@@ -46,11 +47,11 @@ export function AtlasView() {
   }, [showing]);
 
   // El mundo es la pantalla: en el inicio se sintoniza y los resultados pasan en tarjetas. Lo demás va en una hoja.
-  if (mobile && floats && !showing && home) return <PhoneHome />;
+  if (mobile && floats && !showing && home) return roaming ? <PhoneRoam /> : <PhoneHome />;
   if (mobile && floats && showing && !listing && (found > 0 || status === 'running')) return <PhoneCards />;
   if (mobile) return (
     <MobileSheet label="Buscar y explorar" resetKey={showing ? `resultados ${revision}` : place}>
-      {showing ? <Results /> : <>{home && <LastSearch />}<Places /></>}
+      {showing ? <Results /> : <>{home && !roaming && <LastSearch />}<Places /></>}
     </MobileSheet>
   );
   return (
