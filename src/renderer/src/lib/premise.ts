@@ -1,5 +1,5 @@
 import { genreId } from '@shared/genreTree';
-import { inYears, type Years } from '@shared/searchIntent';
+import { beforeRecords, inYears, type Years } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
 import { sentencesOf, type Doc } from '@shared/wikiSongs';
 import type { WikiLang } from '@shared/wikiPages';
@@ -130,7 +130,9 @@ export function premiseOf(criteria: Criteria, interp: Interpretation | null): Pr
   if (!interp) return null;
   const phrase = normalize(interp.said ?? interp.text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const terms = [...new Set([...interp.open, ...interp.instruments.map(normalize), ...(interp.language ? [normalize(interp.language)] : [])])].filter((t) => !EMPTY_TERMS.has(t));
-  if (!terms.length) return null;
+  const years = interp.intent?.released ?? interp.intent?.formed;
+  // «Música chilena del siglo XIX»: ningún catálogo de discos fecha una canción de entonces.
+  if (!terms.length && !beforeRecords(years)) return null;
   // Un subgénero con nombre propio («cumbia villera», «zamrock») es un estilo: lo comprueban los catálogos.
   if (genreId(phrase) || genreId(phrase.replace(SONG_NOUN, ''))) return null;
   const headed = SONG_NOUN.test(phrase) || /\b(?:canciones|cancion|temas|songs?|musica|soundtracks?|banda sonora)\b/.test(phrase);
@@ -151,7 +153,7 @@ export function premiseOf(criteria: Criteria, interp: Interpretation | null): Pr
     places: ofSong && !onlyArtist ? [] : asked,
     artistPlaces: ofSong && !onlyArtist ? asked : [],
     genres: interp.genres ?? [],
-    years: interp.intent?.released ?? interp.intent?.formed ?? (decade ? { from: decade, to: decade + 9 } : undefined),
+    years: years ?? (decade ? { from: decade, to: decade + 9 } : undefined),
     topical: Boolean(interp.topical),
     // Que alguien cante en quechua o toque la zampoña no dice que esta canción lo haga.
     ofArtist: onlyArtist || (!headed && !interp.instruments.length && !interp.language),
@@ -242,6 +244,7 @@ function marked(sentence: string, name: string): string {
  * otra cosa, y que no lo niegue. Compartir palabras no basta.
  */
 export function sentenceFits(sentence: string, premise: Premise, of: 'song' | 'title' | 'artist', name = ''): boolean {
+  if (!premise.terms.length) return false;
   const words = normalize(marked(sentence, name)).replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ');
   const flat = ` ${words.join(' ')} `;
   const spots: number[] = [];
@@ -303,7 +306,7 @@ function definition(doc: Doc, premise: Premise): string | null {
 /** ¿El tema del artículo cumple la premisa? Con la categoría o la frase que lo dice. */
 export function docFits(doc: Doc, premise: Premise, lang: WikiLang): Proof | null {
   // «Canciones de Lluvia» puede ser la lista de una cantante que se llama así.
-  const byName = doc.kind === 'song' && premise.terms.every((t) => hasTerm(doc.artist, t));
+  const byName = doc.kind === 'song' && premise.terms.length > 0 && premise.terms.every((t) => hasTerm(doc.artist, t));
   const category = byName ? undefined : doc.categories.find((c) => categoryFits(c, premise, lang)
     // Una canción cumple por ser de esas canciones, no por estar junto al tema: «Protestas de 2019» no la hace de protesta.
     && (doc.kind !== 'song' || !premise.headed || SONG_IN.test(normalize(c)))
@@ -315,6 +318,13 @@ export function docFits(doc: Doc, premise: Premise, lang: WikiLang): Proof | nul
 
 function fromText(doc: Doc, premise: Premise): Proof | null {
   if (doc.kind === 'song') {
+    if (!premise.terms.length) {
+      // «Es una canción chilena de 1879»: basta que el artículo la presente así; la fecha se mira aparte.
+      const s = sentencesOf(doc.lead)[0] ?? '';
+      const norm = normalize(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const is = /\b(?:es|fue|is|was)\b/.exec(norm);
+      return is && placeFits(norm.slice(is.index).split(' ').slice(0, 14).join(' '), premise.places) ? { how: 'text', quote: s } : null;
+    }
     for (const s of sentencesOf(plain(doc))) if (s.length < 600 && sentenceFits(s, premise, 'song', doc.name)) return { how: 'text', quote: s };
     return null;
   }
@@ -336,6 +346,21 @@ const plain = (doc: Doc): string => `${doc.lead}\n${doc.text.split(/^==/m).slice
 /** Los años que el artículo da a su tema: sus categorías («de 1995») y su definición. */
 export function yearsOf(doc: Doc): number[] {
   const text = [...doc.categories.filter((c) => /\d{4}/.test(c) && !/nacid|fallecid|births|deaths|establecid/i.test(c)), doc.description, sentencesOf(doc.lead)[0] ?? ''].join(' ');
-  return [...new Set([...text.matchAll(/\b(1[89]\d\d|20\d\d)\b/g)].map((m) => Number(m[1])))];
+  return [...new Set([...text.matchAll(/\b(1[1-9]\d\d|20\d\d)\b/g)].map((m) => Number(m[1])))];
+}
+/** Los años en que consta que se compuso o publicó. La vida del autor o la época de la que habla no cuentan. */
+export function songYears(doc: Doc): number[] {
+  const text = [
+    ...doc.categories.filter((c) => SONG_IN.test(normalize(c)) || /^(?:obras|composiciones|compositions)\b/i.test(c) || /\bcompositions$/i.test(c)),
+    ...[doc.description, ...sentencesOf(doc.lead).slice(0, 5)].flatMap((s) => {
+      const said = normalize(s.replace(/\([^)]*\)/g, ' '));
+      return [
+        ...said.matchAll(/\b(?:compuest|escrit|publicad|estrenad|cread|grabad|registrad|written|composed|published|premiered|copyrighted|released)\w*[^.;]{0,50}?\b(1[1-9]\d\d|20\d\d)\b/g),
+        ...said.matchAll(/\b(?:cancion|himno|vals|tonada|song|carol|hymn|anthem|villancico|marcha)\b(?: \p{L}+){0,3} (?:de|del|from) (1[1-9]\d\d|20\d\d)\b/gu),
+        ...said.matchAll(/\b(1[1-9]\d\d)\b (?:\p{L}+ ){0,3}(?:song|carol|hymn|anthem)\b/gu),
+      ].map((m) => m[1]);
+    }),
+  ].join(' ');
+  return [...new Set([...text.matchAll(/\b(1[1-9]\d\d|20\d\d)\b/g)].map((m) => Number(m[1])))];
 }
 export const docInYears = (doc: Doc, years: Years): boolean => yearsOf(doc).some((y) => inYears(String(y), years));

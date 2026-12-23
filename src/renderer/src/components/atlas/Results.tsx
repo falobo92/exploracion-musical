@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookMarked, BookOpen, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Share, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
+import { centuryMeant } from '@shared/searchIntent';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
 import { regionById } from '@shared/regions';
@@ -277,6 +278,7 @@ export function Results() {
   const only = useUi((s) => s.resultPlace);
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
   const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
+  const meant = note?.strictPremise && centuryMeant(note.strictPremise);
   const asked = useMemo<Asked>(
     () => ({ strictPremise: note?.strictPremise, strictName: note?.strictName, subjective: note?.subjective, strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
     [note?.strictPremise, note?.strictName, note?.subjective, note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
@@ -415,7 +417,9 @@ export function Results() {
         <div className="mt-6 text-[16px] leading-relaxed text-ink-2">
           <p>{error || (status === 'error' ? 'La búsqueda no terminó.' : 'Prueba con menos palabras o cambia los filtros.')}</p>
           <div className="mt-5 flex flex-wrap gap-2">
-            {status === 'error' ? (
+            {meant ? (
+              <Button variant="primary" onClick={() => void useExplore.getState().run({ text: meant })}>Buscar «{meant}»</Button>
+            ) : status === 'error' ? (
               <Button variant="primary" onClick={() => void (note?.city ? listenToCity(note.city.code, note.city.name) : personal ? useExplore.getState().forYou() : useExplore.getState().run())}>Reintentar</Button>
             ) : personal ? (
               <Button variant="primary" onClick={() => void useExplore.getState().discoverNew()}>Descubrir un país nuevo</Button>

@@ -233,6 +233,8 @@ async function runPremise(premise: Premise, criteria: Criteria, interp: Interpre
     if (!hooks.signal?.aborted) hooks.onNote?.(note);
   };
   patch({});
+  // De tan lejos no hay canciones fechadas en ninguna fuente: se dice al momento.
+  if (premise.years && premise.years.to < 1100) return { tracks: [], note };
   const ai = activeAi();
   const avoidArtists = [...new Set([...(interp.excludeArtists ?? []), ...(hooks.avoidArtists ?? [])])];
   const out = new Set(avoidArtists.map(normalize));
@@ -281,7 +283,7 @@ export async function runExploration(criteria: Criteria, hooks: ExploreHooks = {
   if (premise && interp) {
     hooks.onNote?.(baseNote(criteria, interp));
     hooks.onProgress?.('Entendiendo lo que pides…');
-    strictName = (await namedBy(bridge, premise, typed, hooks.signal)) ?? undefined;
+    strictName = !premise.terms.length ? undefined : (await namedBy(bridge, premise, typed, hooks.signal)) ?? undefined;
     if (!strictName) return runPremise(premise, criteria, interp, hooks, baseNote(criteria, interp));
     // «Canciones de Violeta Parra» se busca como «Violeta Parra».
     if (strictName.artist && strictName.artist !== criteria.text) {

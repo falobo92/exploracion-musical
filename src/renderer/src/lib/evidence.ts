@@ -1,7 +1,7 @@
 import type { Lead } from '@shared/aiTasks';
 import type { AtlasBridge } from '@shared/bridge';
 import { plausibleTags } from '@shared/genreEra';
-import { inYears } from '@shared/searchIntent';
+import { centuryName, inYears } from '@shared/searchIntent';
 import { normalize, shuffle } from '@shared/text';
 import { bestRecording, leadArtist, sameArtist, songKey, titleKey } from '@shared/trackMatch';
 import type { Evidence, EvidenceSource, Popularity, Track } from '@shared/types';
@@ -11,7 +11,7 @@ import { countryByCode } from '@/data/countries';
 import { applyPopularity, artistKeyOf } from './discovery';
 import { chooseTrackIdentity, identifyArtists, identityKey, identityUrl } from './identity';
 import type { LeftOut, WhyOut } from './leftOut';
-import { categoryFits, docFits, docInYears, sentenceFits, wordIn, type Premise, type Proof } from './premise';
+import { categoryFits, docFits, docInYears, sentenceFits, songYears, wordIn, type Premise, type Proof } from './premise';
 import { isSingleTrack, looksLikeChannel } from './quality';
 import { matchesGenre } from './relevance';
 
@@ -72,6 +72,8 @@ interface Found {
   phrase?: boolean;
   /** El nombre se leyó en medio de un texto: si no aparece la grabación, quizá se leyó mal. */
   loose?: boolean;
+  /** La fuente habla de la obra: vale la grabación de cualquier intérprete. */
+  work?: boolean;
 }
 
 const LANG_NAME: Partial<Record<WikiLang, string>> = { en: ' en inglés', pt: ' en portugués', fr: ' en francés', it: ' en italiano', de: ' en alemán' };
@@ -108,20 +110,25 @@ export function foundIn(raw: WikiDoc, premise: Premise): Found[] {
   const label = `${doc.title}, en ${wikiName(raw.lang)}`;
   const proof = docFits(doc, premise, raw.lang);
   const about = clip(sentencesOf(doc.lead)[0] ?? doc.description, 220);
-  const dated = !premise.years || docInYears(doc, premise.years);
+  // Una canción anterior a los discos tiene autor, y la graba cualquiera.
+  const old = !premise.terms.length;
+  const when = old && premise.years ? songYears(doc).find((y) => inYears(String(y), premise.years!)) : undefined;
+  const dated = old ? when !== undefined : !premise.years || docInYears(doc, premise.years);
+  // Sin otra condición que la época, la fecha es la prueba.
+  if (old && !dated) return [];
   const styled = !premise.genres.length || (doc.kind !== 'other' && matchesGenre([...doc.categories, doc.description].map(normalize), premise.genres));
   const out: Found[] = [];
   const add = (f: Omit<Found, 'from' | 'dated' | 'styled'>) => {
     const artist = cleanArtist(f.artist);
     const title = cleanName(f.title);
     // Un año o un número no es quien canta.
-    if (artist && !/^[\d\s.,/-]+$/.test(artist) && !out.some((o) => o.title === title && o.artist === artist)) out.push({ ...f, artist, title, from: raw.url, dated, styled });
+    if ((artist || f.work) && !/^[\d\s.,/-]+$/.test(artist) && !out.some((o) => o.title === title && o.artist === artist)) out.push({ ...f, artist, title, from: raw.url, dated, styled });
   };
   if (proof) {
     const why = reason(raw, doc, proof, premise);
     if (doc.kind === 'song') {
       const artist = songArtist(doc);
-      if (artist && !premise.onlyArtist) add({ artist, title: doc.name, claim: why.claim, context: about, sources: [{ ...why.source, label }], quote: proof.quote, phrase: proof.how === 'text' });
+      if ((artist || old) && !premise.onlyArtist) add({ artist, work: old || undefined, title: doc.name, claim: when ? `${why.claim}, y consta el año ${when}` : why.claim, context: about, sources: [{ ...why.source, label }], quote: proof.quote, phrase: proof.how === 'text' });
     } else if (doc.kind === 'artist' && premise.ofArtist) {
       add({ artist: doc.name, title: '', claim: why.claim, context: about, sources: [{ ...why.source, label }], quote: proof.quote, phrase: proof.how === 'text' });
     } else if (!premise.onlyArtist && !premise.topical) {
@@ -194,6 +201,14 @@ function leadIn(raw: WikiDoc, lead: Lead, premise: Premise): Found | null {
 }
 
 /** La fuente habla de una versión y lo encontrado es la canción a secas: no es la misma grabación. */
+/** Una grabación de la obra: el mismo título, y además su autor en los créditos o un título que no se presta a confusión. */
+function ofWork(f: Found, t: Track): boolean {
+  const title = titleKey(f.title);
+  if (titleKey(t.title) !== title && songKey(t.title) !== title) return false;
+  const author = normalize(f.artist).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3).at(-1);
+  return title.split(' ').length >= 3 || Boolean(author && normalize(`${t.artist} ${t.title} ${t.album ?? ''}`).includes(author));
+}
+
 function otherVersion(f: Found, t: Track): boolean {
   const at = normalize(f.quote).indexOf(normalize(f.title));
   const near = normalize(f.quote).slice(at < 0 ? 0 : at + normalize(f.title).length, (at < 0 ? 0 : at + normalize(f.title).length) + 70);
@@ -269,15 +284,23 @@ export async function findByEvidence(options: EvidenceOptions): Promise<Evidence
   const place = premise.places.map((c) => countryByCode(c)?.name ?? '').filter(Boolean);
   const typedEnglish = /\b(?:songs?|music|from|by|about|the|bands?|artists?|movies?|films?)\b/i.test(premise.text);
   const wordsIn = (lang: 'es' | 'en') => premise.terms.map((t) => { const w = wordIn(t, lang); return w === t ? premise.typed[t] ?? t : w; });
+  // Las canciones de cada siglo tienen su categoría: cruzada con la del lugar deja justo las que interesan.
+  const old: Partial<Record<WikiLang, string>> = {};
+  if (!premise.terms.length && premise.years) {
+    const { roman, ordinal } = centuryName(premise.years.from);
+    old.es = `Canciones del siglo ${roman}`;
+    old.en = `${ordinal}-century songs`;
+  }
   const fromCategories = async () => {
-    const song = (lang: 'es' | 'en') => (premise.topical ? [lang === 'es' ? 'canciones' : 'songs'] : []);
+    const song = (lang: 'es' | 'en') => (premise.topical || !premise.terms.length ? [lang === 'es' ? 'canciones' : 'songs'] : []);
     const search = (lang: 'es' | 'en', extra: string[]) => pages({ lang, namespace: 14, limit: 50, search: [...song(lang), ...wordsIn(lang), ...extra].map((w) => `intitle:${w.includes(' ') ? `"${w}"` : w}`).join(' ') });
-    const lists = await Promise.all([
+    const lists = old.es && !place.length ? [] : await Promise.all([
       search('es', place.slice(0, 1).map((p) => p.replace(/\s*\([^)]*\)/, ''))),
       // En inglés el lugar va como gentilicio: solo se busca directo si se escribió así.
       !place.length ? search('en', []) : typedEnglish ? search('en', (/\b[A-Z][a-z]+(?:an|ese|ish|ch|i)\b/.exec(premise.text) ?? [countryByCode(premise.places[0])?.nameEn ?? '']).slice(0, 1)) : Promise.resolve([]),
     ]);
     const roots = new Map<string, { lang: WikiLang; title: string }>();
+    if (old.es && !place.length) for (const lang of ['es', 'en'] as const) roots.set(lang, { lang, title: old[lang]! });
     for (const list of lists) {
       const fitting = list.filter((c) => categoryFits(c.title, premise, c.lang))
         // La más general primero: contiene a las demás.
@@ -290,12 +313,12 @@ export async function findByEvidence(options: EvidenceOptions): Promise<Evidence
         for (const [lang, title] of Object.entries(c.links ?? {})) if (MUSIC[lang as WikiLang]) roots.set(`${lang}|${title}`, { lang: lang as WikiLang, title });
       }
     }
-    await Promise.all([...roots.values()].slice(0, 6).map(async ({ lang, title }) => {
+    await Promise.all([...roots.values()].filter((r) => !old.es || old[r.lang]).slice(0, 6).map(async ({ lang, title }) => {
       const name = bare(title);
       const direct = premise.topical || premise.onlyArtist || /^(?:canciones|sencillos|himnos|songs|cancões)\b|\bsongs$/i.test(name);
       // La época y el lugar de quien canta acotan una categoría inmensa.
       const near = [
-        premise.years && premise.years.to - premise.years.from < 12 ? `(${Array.from({ length: premise.years.to - premise.years.from + 1 }, (_, i) => premise.years!.from + i).join(' OR ')})` : '',
+        old.es ? (old[lang] && old[lang] !== name ? `deepcat:"${old[lang]}"` : '') : premise.years && premise.years.to - premise.years.from < 12 ? `(${Array.from({ length: premise.years.to - premise.years.from + 1 }, (_, i) => premise.years!.from + i).join(' OR ')})` : '',
         ...premise.artistPlaces.slice(0, 1).map((c) => (lang === 'en' ? countryByCode(c)?.nameEn : countryByCode(c)?.name) ?? ''),
       ].filter(Boolean).map((w) => ` ${w}`).join('');
       const page = Math.max(0, (options.variant ?? 0) % 3) * 50;
@@ -308,7 +331,7 @@ export async function findByEvidence(options: EvidenceOptions): Promise<Evidence
     const extra = (lang: 'es' | 'en') => (premise.onlyArtist ? '' : lang === 'es' ? 'canción' : 'song');
     const lists = await Promise.all((['es', 'en'] as const).map((lang) => pages({
       lang, limit: 25, text: true,
-      search: [...wordsIn(lang), ...premise.genres.slice(0, 1), ...[...premise.places, ...premise.artistPlaces].slice(0, 1).map((c) => (lang === 'es' ? countryByCode(c)?.name : countryByCode(c)?.nameEn) ?? ''), extra(lang)].filter(Boolean).join(' '),
+      search: [...wordsIn(lang), ...premise.genres.slice(0, 1), ...[...premise.places, ...premise.artistPlaces].slice(0, 1).map((c) => (lang === 'es' ? countryByCode(c)?.name : countryByCode(c)?.nameEn) ?? ''), extra(lang), old[lang] ? `deepcat:"${old[lang]}"` : ''].filter(Boolean).join(' '),
     })));
     lists.forEach(keep);
   };
@@ -373,11 +396,12 @@ export async function findByEvidence(options: EvidenceOptions): Promise<Evidence
         hit = bestRecording(usable, artist, title);
         if (hit) { asSaid = { artist, title }; break; }
       }
+      if (!hit && f.work) hit = usable.find((t) => t.kind === 'song' && ofWork(f, t)) ?? null;
     } else hit = usable.filter((t) => leadArtist(f.artist, t.artist) && !t.nameShared && !ids.has(t.id))[(options.variant ?? 0) % 3] ?? usable.find((t) => leadArtist(f.artist, t.artist) && !t.nameShared && !ids.has(t.id)) ?? null;
     if (!hit) return void (f.title && !f.either && !f.loose && lose(f, 'norecording'));
     const said = { ...f, ...asSaid };
     if (ids.has(hit.id) || options.exclude?.(hit) || (hit.kind === 'video' && looksLikeChannel(hit.artist) && !sameArtist(asSaid.artist, hit.artist) && !normalize(hit.title).includes(normalize(asSaid.artist)))) return;
-    if (otherVersion(said, hit)) return void lose(said, 'unproven', hit);
+    if (!f.work && otherVersion(said, hit)) return void lose(said, 'unproven', hit);
     if (premise.years && !f.dated && !(hit.year && !hit.estimatedYear && inYears(hit.year, premise.years))) return void lose(said, 'year', hit);
     const evidence = evidenceOf(said, premise, hit, 'verified');
     if ((premise.genres.length && !f.styled) || artistsFrom?.length) {
@@ -483,7 +507,7 @@ function evidenceOf(f: Found, premise: Premise, t: Track | undefined, status: Ev
     match: {
       asked: { artist: f.artist, title: f.title },
       found: t ? { artist: t.artist, title: t.title, album: t.album } : { artist: '', title: '' },
-      kind: !f.title ? 'artist' : t && titleKey(t.title) === titleKey(f.title) ? 'exact' : 'variant',
+      kind: !f.title ? 'artist' : f.work && t && !sameArtist(f.artist, t.artist) ? 'work' : t && titleKey(t.title) === titleKey(f.title) ? 'exact' : 'variant',
     },
     status,
     checkedAt: Date.now(),

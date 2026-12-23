@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import type { ArtistCatalog, Popularity, Track } from '@shared/types';
 import { normalize, shuffle } from '@shared/text';
 import { inRegion, regionById } from '@shared/regions';
-import { inYears, yearLabel } from '@shared/searchIntent';
+import { beforeRecords, centuryIn, inYears, yearLabel } from '@shared/searchIntent';
 import { plausibleTags } from '@shared/genreEra';
 import { countryByCode } from '@/data/countries';
 import { errorMessage, bridge } from '@/platform/bridge';
@@ -481,7 +481,9 @@ export const useExplore = create<ExploreStore>()(
           set({ results: tracks, status: 'done', progress: '', note: { ...note, novelty: options.novelty } });
           counted(tracks.length);
           if (tracks.length === 0) set({
-            error: note.strictPremise
+            error: beforeRecords(centuryIn(note.strictPremise ?? ''))
+              ? `Las fuentes que leo no fechan ninguna canción que cumpla «${note.strictPremise}». Es una época anterior a los discos, y pocas canciones de entonces tienen el año anotado.`
+              : note.strictPremise
               ? `Ninguna fuente que pude leer demuestra qué canciones cumplen «${note.strictPremise}».${note.leftOut.length ? ' Lo que apareció sin pruebas está abajo.' : ' Prueba con otras palabras.'}`
               : note.strictGenres?.length
               ? 'No encontré canciones de artistas de esta escena que cumplan los filtros elegidos. Puedes reintentar la exploración o cambiar la popularidad o época.'

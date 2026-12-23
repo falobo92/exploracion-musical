@@ -50,6 +50,51 @@ const firstYear = (text: string, list: RegExp[]) => {
   }
 };
 
+const ROMAN = ['', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx', 'xxi'];
+const PART = '(?:(fin(?:es|al|ales)?|principios?|inicios?|comienzos?|mediados|primera mitad|segunda mitad|late|early|mid|end of|turn of)(?: (?:de|del|of))?(?: (?:el|the))? )?';
+const CENTURY_RE = new RegExp(`\\b${PART}(?:siglo (${ROMAN.slice(1).reverse().join('|')}|[1-9]|1\\d|2[01])|(\\d{1,2})(?:st|nd|rd|th)[ -]century)\\b`);
+
+export interface Century extends Years {
+  /** Dónde está en la frase normalizada. */
+  start: number;
+  end: number;
+  /** Se escribió un siglo del que no hay canciones fechadas, y con una X delante sería otro: «IX» por «XIX». */
+  meant?: string;
+}
+
+/** «Fin de siglo XIX», «principios del siglo XX», «19th century»: los años que abarca. */
+export function centuryIn(input: string): Century | undefined {
+  const text = normalize(input);
+  const m = CENTURY_RE.exec(text);
+  if (!m) return;
+  const roman = ROMAN.indexOf(m[2] ?? '');
+  const n = roman > 0 ? roman : Number(m[2] ?? m[3]);
+  if (!(n >= 1 && n <= 21)) return;
+  const first = (n - 1) * 100 + 1;
+  const [a, b] = !m[1] ? [0, 99]
+    : /^(?:fin|late|end|turn)/.test(m[1]) ? [74, 99]
+    : /^(?:princ|inic|comi|early)/.test(m[1]) ? [0, 24]
+    : /^mid|^mediad/.test(m[1]) ? [35, 64]
+    : m[1].startsWith('primera') ? [0, 49] : [49, 99];
+  const other = roman > 0 && n < 11 ? ROMAN.indexOf(`x${m[2]}`) : -1;
+  return { from: first + a, to: first + b, start: m.index, end: m.index + m[0].length, meant: other > 0 ? ROMAN[other].toUpperCase() : undefined };
+}
+
+/** La misma frase con el siglo que seguramente se quiso escribir: «siglo IX» → «siglo XIX». */
+export function centuryMeant(input: string): string | undefined {
+  const century = centuryIn(input);
+  return century?.meant && century.to < 1100 ? input.replace(/\b(siglo\s+)[ivx]+\b/i, `$1${century.meant}`) : undefined;
+}
+
+/** Cómo se nombra un siglo: «XIX», «19th». */
+export function centuryName(year: number): { roman: string; ordinal: string } {
+  const n = Math.ceil(year / 100);
+  return { roman: ROMAN[n]?.toUpperCase() ?? String(n), ordinal: `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}` };
+}
+
+/** Antes de esto no hay grabaciones: el año de un disco no dice de cuándo es la canción. */
+export const beforeRecords = (years?: Years): boolean => Boolean(years && years.to <= 1900);
+
 /** Fechas explícitas. Una década («años 2000», «1990s») sigue siendo una década. */
 function dates(text: string, now: number): Years | undefined {
   const range = text.match(/\b((?:19|20)\d{2})\s*(?:[-–—/]|al?|hasta|y|to|and)\s*((?:19|20)\d{2})\b/);
@@ -58,6 +103,8 @@ function dates(text: string, now: number): Years | undefined {
     const b = Number(range[2]);
     return { from: Math.min(a, b), to: Math.max(a, b) };
   }
+  const century = centuryIn(text);
+  if (century) return { from: century.from, to: Math.min(century.to, now) };
   // Períodos abiertos: «2020 en adelante», «después de 2020», «antes de 2000», «últimos 5 años».
   const open = firstYear(text, FROM_RES);
   if (open !== undefined) return open <= now ? { from: open, to: now } : undefined;

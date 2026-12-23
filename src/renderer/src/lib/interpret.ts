@@ -33,7 +33,7 @@ import { SCENES } from '@/data/scenes';
 import { normalize } from '@shared/text';
 import { AREAS, describeCodes, describeFilter, filterChip, filterOf, ofPlace, type PlaceFilter } from './placeFilter';
 import { regionIn } from '@shared/regions';
-import { searchIntent, yearLabel } from '@shared/searchIntent';
+import { centuryIn, searchIntent, yearLabel } from '@shared/searchIntent';
 
 export interface Interpretation {
   /** Texto original recortado. */
@@ -1199,6 +1199,8 @@ export function interpret(input: string): Interpretation {
 
   // 6) Década.
   const intent = searchIntent(text);
+  const century = centuryIn(norm);
+  if (century) used.fill(true, century.start, century.end);
   const period = intent.released ?? intent.formed;
   const decade = period && period.from !== period.to ? undefined : detectDecade(norm, used);
   const periodLabel = period ? yearLabel(period) : '';

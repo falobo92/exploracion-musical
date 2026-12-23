@@ -38,7 +38,7 @@ export interface Evidence {
   context?: string;
   sources: EvidenceSource[];
   /** La canción que nombra la fuente y la grabación que suena. */
-  match: { asked: { artist: string; title: string }; found: { artist: string; title: string; album?: string }; kind: 'exact' | 'variant' | 'artist' };
+  match: { asked: { artist: string; title: string }; found: { artist: string; title: string; album?: string }; kind: 'exact' | 'variant' | 'artist' | 'work' };
   /** `verified`: una fuente lo dice entero. `partial`: consta solo una parte. `insufficient`: nada lo demuestra. */
   status: 'verified' | 'partial' | 'insufficient';
   /** Se dedujo de los datos de la canción en los catálogos: se rehace si cambian. */

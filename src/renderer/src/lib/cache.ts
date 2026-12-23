@@ -175,6 +175,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       identify: (artists) => wikidata.identify(artists),
     } : undefined,
     knowledge: {
+      ...knowledge,
       summary: (topic, options) => {
         const opts = typeof options === 'string' ? { lang: options } : (options ?? {});
         return cached(
@@ -192,6 +193,10 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
               () => knowledge.scene!(options),
               notEmpty,
             )
+        : undefined,
+      // Los textos pesan: solo se guarda qué categorías y artículos existen.
+      pages: knowledge.pages
+        ? (query) => (query.text ? knowledge.pages!(query) : cached(k('wiki.pages.v1', query), 7 * DAY, () => knowledge.pages!(query), notEmpty))
         : undefined,
     },
   };

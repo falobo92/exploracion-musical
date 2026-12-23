@@ -60,6 +60,7 @@ function statusOf(e: Evidence | undefined): { icon: ReactNode; text: string } {
 const MATCH: Record<Evidence['match']['kind'], string> = {
   exact: 'Coinciden el artista y el título.',
   variant: 'Es otra edición o versión con ese título, del mismo artista.',
+  work: 'La fuente habla de la obra; esta es una grabación con el mismo título, de otro intérprete.',
   artist: 'La fuente habla del artista; esta es una canción suya.',
 };
 

@@ -6,6 +6,7 @@ import { isCli } from '@shared/aiDevices';
 import { BandcampClient } from '@shared/bandcamp';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { WikidataClient } from '@shared/wikidata';
+import { wikiPages } from '@shared/wikiPages';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { wikiScene } from '@shared/wikiScene';
 import { createDesk } from '../desk';
@@ -171,6 +172,7 @@ export function createPhoneBridge(): AtlasBridge {
     knowledge: {
       summary: (topic, options) => wikipediaSummary(web, topic, options, AGENT).catch(() => null),
       scene: (options) => wikiScene(web, options, AGENT),
+      pages: (query) => wikiPages(web, query, AGENT),
     },
     ai: {
       status: async () => {
