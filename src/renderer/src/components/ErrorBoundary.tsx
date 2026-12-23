@@ -34,22 +34,22 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <div role="alert" className="grid h-full min-h-[260px] place-items-center bg-paper p-6 text-ink">
         <div className="w-full max-w-[440px]">
-          <h2 className="title text-[28px] text-ink">Algo falló en la interfaz</h2>
-          <p className="selectable mt-2 text-[14px] leading-relaxed text-ink-2">
+          <h2 className="headline text-heading text-ink">Algo falló en la interfaz</h2>
+          <p className="selectable mt-2 text-label leading-relaxed text-ink-2">
             {this.state.error.message || 'Ocurrió un error inesperado al mostrar esta sección.'}
           </p>
           <div className="mt-5 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={this.reset}
-              className="inline-flex h-9 items-center justify-center rounded-lg bg-accent px-4 text-[14px] font-medium text-accent-ink hover:bg-accent-strong"
+              className="inline-flex h-9 items-center justify-center rounded-lg bg-cta px-4 text-label font-medium text-cta-ink hover:opacity-90"
             >
               Reintentar
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex h-9 items-center justify-center rounded-lg border border-line-2 px-4 text-[14px] font-medium text-ink hover:border-ink-3 hover:bg-sunken"
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-line-2 px-4 text-label font-medium text-ink hover:border-ink-3 hover:bg-sunken"
             >
               Recargar app
             </button>

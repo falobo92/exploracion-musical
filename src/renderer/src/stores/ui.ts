@@ -30,6 +30,14 @@ export interface Toast {
 }
 
 interface UiState {
+  /** El disco abierto sobre el globo: su carátula, su historia y lo demás que suena ahí. */
+  record: Track | null;
+  openRecord(track: Track | null): void;
+  /** En el teléfono, un disco se sintoniza: el mundo va a su lugar y se ofrece abajo. */
+  tuneRecord(track: Track): void;
+  /** Escritorio: paleta de comandos ⌘K abierta. */
+  commandOpen: boolean;
+  setCommandOpen(open: boolean): void;
   /** Teléfono: la pantalla de buscar está abierta. */
   searching: boolean;
   setSearching(searching: boolean): void;
@@ -127,12 +135,19 @@ interface UiState {
 let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
+  record: null,
+  // La ficha y el disco abierto cuentan lo mismo: nunca van los dos a la vez.
+  openRecord: (record) => set(record ? { record, panel: null, view: 'explore', hoverTrack: null } : { record: null }),
+  tuneRecord: (record) => set({ record, tuneTurn: get().tuneTurn + 1, ...(record.countryCode ? { tuned: { id: record.countryCode } } : {}) }),
+  commandOpen: false,
+  setCommandOpen: (commandOpen) => get().commandOpen !== commandOpen && set({ commandOpen }),
   searching: false,
   setSearching: (searching) => get().searching !== searching && set({ searching }),
   tuned: null,
-  setTuned: (id) => get().tuned?.id !== id && set({ tuned: { id } }),
+  // Girar hacia otro lugar suelta el disco que se miraba.
+  setTuned: (id) => get().tuned?.id !== id && set({ tuned: { id }, record: null }),
   tuneTurn: 0,
-  tune: (id, style) => set({ tuned: { id, style }, tuneTurn: get().tuneTurn + 1 }),
+  tune: (id, style) => set({ record: null, tuned: { id, style }, tuneTurn: get().tuneTurn + 1 }),
   listing: false,
   setListing: (listing) => set({ listing, sheet: listing ? 'full' : 'half' }),
   card: null,
@@ -154,9 +169,9 @@ export const useUi = create<UiState>((set, get) => ({
   libraryTab: 'favorites',
   setLibraryTab: (libraryTab) => set({ libraryTab }),
   pane: 'places',
-  setPane: (pane) => set({ pane }),
+  setPane: (pane) => set({ pane, record: null }),
   resultRevision: 0,
-  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false, sift: NO_SIFT, asking: null })),
+  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false, sift: NO_SIFT, asking: null, record: null })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
@@ -183,16 +198,16 @@ export const useUi = create<UiState>((set, get) => ({
   toasts: [],
   dialog: null,
   infoTrack: null,
-  showInfo: (track) => set({ infoTrack: track, panel: 'info' }),
+  showInfo: (track) => set({ infoTrack: track, panel: 'info', record: null }),
   overlays: 0,
   pushOverlay: () => set({ overlays: get().overlays + 1 }),
   popOverlay: () => set({ overlays: Math.max(0, get().overlays - 1) }),
   setView: (view) => set({ view, searching: false, settingsSection: 'ai', ...(get().view !== view ? { sheet: 'half' as const } : {}) }),
   showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
-  setPanel: (panel) => set({ panel }),
-  togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),
-  setMapContinent: (mapContinent) => set({ sheet: 'half', mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
-  setMapCountry: (code) => set({ mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
+  setPanel: (panel) => set(panel ? { panel, record: null } : { panel }),
+  togglePanel: (panel) => get().setPanel(get().panel === panel ? null : panel),
+  setMapContinent: (mapContinent) => set({ sheet: 'half', record: null, mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
+  setMapCountry: (code) => set({ record: null, mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
   mapUp: () => {
     const { mapCountry, mapContinent, mapRegion, mapCity } = get();
     if (!mapCountry && !mapContinent) return false;

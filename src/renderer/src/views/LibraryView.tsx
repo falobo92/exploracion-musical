@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Disc3, Earth, Ellipsis, ExternalLink, Heart, Pause, Pencil, Play, RefreshCw, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Bookmark, Disc3, Earth, Ellipsis, ExternalLink, Heart, History as Past, Pause, Pencil, Play, RefreshCw, Search, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
 import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discovery';
 import { plural } from '@/lib/format';
 import { askAgain, askSurprise } from '@/lib/askFirst';
+import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { bridge, errorMessage, isDesktop } from '@/platform/bridge';
@@ -19,7 +20,6 @@ import { usePassport } from '@/hooks/useAtlas';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { removeItem, TrackList } from '@/components/tracks';
 import { Record, Sleeve } from '@/components/Record';
-import { DiscoveryArt, type Mix } from '@/components/atlas/DiscoveryArt';
 import { PASS_LABEL } from '@/components/PassTo';
 import { Button, EmptyState, IconButton, Menu, Spinner, type MenuItem } from '@/components/ui';
 
@@ -42,7 +42,6 @@ function ExploreButtons() {
 }
 
 const emptyArt = (icon: React.ReactNode) => <Record alt="" size={144} out={0.34} blank={icon} />;
-const collection = (mix: Mix) => <div className="w-36 [transform:rotate(-6deg)]"><DiscoveryArt mix={mix} /></div>;
 
 /** En el teléfono: qué hay, lo secundario tras los tres puntos y un botón grande para escuchar, como en la hoja del atlas. */
 function PhoneListHeader({ title, subtitle, tracks, label, more = [], children }: { title: string; subtitle?: string; tracks: Track[]; label: string; more?: MenuItem[]; children?: React.ReactNode }) {
@@ -55,15 +54,15 @@ function PhoneListHeader({ title, subtitle, tracks, label, more = [], children }
     <div className="mb-4">
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1 pr-1">
-          <h2 className="display line-clamp-2 text-[23px] leading-[1.1] text-ink">{title}</h2>
-          {subtitle && <p className="num mt-1 truncate text-[14px] text-ink-3">{subtitle}</p>}
+          <h2 className="headline line-clamp-2 text-title leading-[1.1] text-ink">{title}</h2>
+          {subtitle && <p className="num mt-1 truncate text-label text-ink-3">{subtitle}</p>}
         </div>
         <button ref={dots} type="button" aria-label="Más opciones de la lista" aria-haspopup="menu" aria-expanded={menu} disabled={!tracks.length} onClick={() => setMenu(!menu)}
           className="grid size-11 shrink-0 place-items-center rounded-full text-ink-2 active:bg-sunken disabled:opacity-40"><Ellipsis size={20} aria-hidden /></button>
         <button type="button" aria-label="Aleatorio" disabled={!tracks.length} onClick={() => player.playList(shuffle(tracks), 0, label)}
           className="mr-1 grid size-11 shrink-0 place-items-center rounded-full bg-sunken text-ink transition-transform active:scale-95 disabled:opacity-40"><Shuffle size={17} aria-hidden /></button>
         <button type="button" aria-label={playing ? 'Pausar' : 'Escuchar todo'} disabled={!tracks.length} onClick={() => (mine ? player.toggle() : player.playList(tracks, 0, label))}
-          className="grid size-[52px] shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform active:scale-95 disabled:opacity-40">
+          className="grid size-[52px] shrink-0 place-items-center rounded-full bg-cta text-cta-ink transition-transform active:scale-95 disabled:opacity-40">
           {playing ? <Pause size={21} aria-hidden className="fill-current" /> : <Play size={21} aria-hidden className="ml-0.5 fill-current" />}
         </button>
       </div>
@@ -82,8 +81,8 @@ function ListHeader({ title, subtitle, tracks, label, children }: { title: strin
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3 max-md:gap-2">
       <div className="min-w-0">
-        <h2 className="kicker text-[15px]">{title}</h2>
-        {subtitle && <p className="num text-[13.5px] text-ink-3">{subtitle}</p>}
+        <h2 className="kicker text-body">{title}</h2>
+        {subtitle && <p className="num text-note text-ink-3">{subtitle}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-2 max-md:[&>button]:min-h-11 max-md:[&>button[aria-label]]:min-w-11">
         {children}
@@ -115,7 +114,7 @@ function Favorites() {
   const places = useMemo(() => new Set(favorites.map((t) => countryOfTrack(t, cache)).filter(Boolean)).size, [favorites, cache]);
   if (!favorites.length)
     return (
-      <EmptyState title="Aún no hay favoritas" art={collection('personal')} action={<ExploreButtons />}>
+      <EmptyState title="Aún no hay favoritas" art={emptyArt(<Heart size={32} aria-hidden />)} action={<ExploreButtons />}>
         Toca el corazón junto al título de una canción para guardarla aquí.
       </EmptyState>
     );
@@ -163,7 +162,7 @@ function SavedCard({ entry }: { entry: SavedExploration }) {
           {entry.tracks.slice(0, 3).map((t) => <Sleeve key={t.id} src={t.thumbnail} videoId={t.videoId} alt={`${t.artist} ${t.title}`} />)}
         </button>
         <button type="button" aria-label={playing ? `Pausar ${entry.name}` : `Escuchar ${entry.name}`} onClick={() => (mine ? usePlayer.getState().toggle() : usePlayer.getState().playList(entry.tracks, 0, entry.name))}
-          className={cx('absolute right-2 bottom-2 z-[4] grid size-11 place-items-center rounded-full transition-transform active:scale-92', mine ? 'bg-accent text-accent-ink' : 'bg-black/60 text-white backdrop-blur-md')}>
+          className={cx('absolute right-2 bottom-2 z-[4] grid size-11 place-items-center rounded-full transition-transform active:scale-92', mine ? 'bg-cta text-cta-ink' : 'bg-black/60 text-white backdrop-blur-md')}>
           {playing ? <Pause size={18} aria-hidden className="fill-current" /> : <Play size={18} aria-hidden className="ml-0.5 fill-current" />}
         </button>
       </div>
@@ -172,11 +171,11 @@ function SavedCard({ entry }: { entry: SavedExploration }) {
           {draft !== null ? (
             <input autoFocus aria-label="Nombre de la lista" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
               onKeyDown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }}
-              className="w-full rounded-lg border border-ink bg-surface px-2 py-1 text-[16px] text-ink outline-none" />
+              className="w-full rounded-lg border border-ink bg-surface px-2 py-1 text-lead text-ink outline-none" />
           ) : (
-            <button type="button" tabIndex={-1} onClick={() => openSaved(entry)} className={cx('block w-full text-left text-[15.5px] leading-[1.25] font-semibold tracking-[-0.012em]', mine ? 'text-accent-text' : 'text-ink')}><span className="line-clamp-2 [overflow-wrap:anywhere]">{entry.name}</span></button>
+            <button type="button" tabIndex={-1} onClick={() => openSaved(entry)} className={cx('block w-full text-left text-body leading-[1.25] font-semibold tracking-[-0.012em]', mine ? 'text-accent-text' : 'text-ink')}><span className="line-clamp-2 [overflow-wrap:anywhere]">{entry.name}</span></button>
           )}
-          <p className="num mt-0.5 truncate text-[13px] text-ink-3">{plural(entry.tracks.length, 'canción', 'canciones')}, {day}</p>
+          <p className="num mt-0.5 truncate text-note text-ink-3">{plural(entry.tracks.length, 'canción', 'canciones')}, {day}</p>
         </div>
         <button ref={dots} type="button" aria-label={`Opciones de ${entry.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}
           className="-mt-2.5 -mr-2.5 grid size-11 shrink-0 place-items-center rounded-full text-ink-3 active:bg-sunken"><Ellipsis size={18} aria-hidden /></button>
@@ -222,14 +221,14 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
               if (e.key === 'Enter') commit();
               if (e.key === 'Escape') setEditing(false);
             }}
-            className="w-full rounded-md border border-ink bg-surface px-2 py-0.5 text-[15px] text-ink outline-none max-md:text-[16px]"
+            className="w-full rounded-md border border-ink bg-surface px-2 py-0.5 text-body text-ink outline-none max-md:text-lead"
           />
         ) : (
-          <button type="button" onClick={open} className="display block max-w-full truncate pb-0.5 text-left text-[18px] text-ink hover:underline sm:text-[23px]">
+          <button type="button" onClick={open} className="headline block max-w-full truncate pb-0.5 text-left text-lead text-ink hover:underline sm:text-title">
             {entry.name}
           </button>
         )}
-        <div className="truncate text-[13.5px] text-ink-3">
+        <div className="truncate text-note text-ink-3">
           {[
             plural(entry.tracks.length, 'canción', 'canciones'),
             new Date(entry.createdAt).toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -271,7 +270,7 @@ function Saved() {
   const mobile = useIsMobile();
   if (!saved.length)
     return (
-      <EmptyState title="Nada guardado todavía" art={collection('world')} action={<ExploreButtons />}>
+      <EmptyState title="Nada guardado todavía" art={emptyArt(<Bookmark size={32} aria-hidden />)} action={<ExploreButtons />}>
         Elige «Guardar» y luego «En Atlas Sónico» para volver a una exploración con su nota y sus filtros.
       </EmptyState>
     );
@@ -308,7 +307,7 @@ function History() {
     <>
       <div role="group" aria-label="Qué historial ver" className="mb-5 grid grid-cols-2 rounded-full bg-surface p-1">
         {([['heard', 'Canciones'], ['searches', 'Búsquedas']] as const).map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-10 rounded-full text-[14.5px] transition-colors', part === id ? 'bg-sunken font-semibold text-ink' : 'text-ink-3')}>{label}</button>
+          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-10 rounded-full text-label transition-colors', part === id ? 'bg-sunken font-semibold text-ink' : 'text-ink-3')}>{label}</button>
         ))}
       </div>
       {part === 'heard' ? <Heard /> : <Searches />}
@@ -318,7 +317,7 @@ function History() {
     <>
       <div role="group" aria-label="Qué historial ver" className="mb-5 flex flex-wrap gap-1.5">
         {([['heard', 'Canciones escuchadas', heard], ['searches', 'Búsquedas', searches]] as const).map(([id, label, count]) => (
-          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-9 rounded-full border px-3.5 text-[14px] transition-colors max-md:h-11', part === id ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
+          <button key={id} type="button" aria-pressed={part === id} onClick={() => setPart(id)} className={cx('h-9 rounded-full border px-3.5 text-label transition-colors max-md:h-11', part === id ? 'border-transparent bg-line-2 text-ink' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
             {label} <span className="num opacity-60">{count}</span>
           </button>
         ))}
@@ -334,7 +333,7 @@ function Searches() {
   const [confirmClear, setConfirmClear] = useState(false);
   if (!searches.length)
     return (
-      <EmptyState title="Sin búsquedas" art={collection('random')} action={<ExploreButtons />}>
+      <EmptyState title="Sin búsquedas" art={emptyArt(<Search size={32} aria-hidden />)} action={<ExploreButtons />}>
         Lo que busques, con palabras o desde el mapa, queda aquí para volver a ello.
       </EmptyState>
     );
@@ -350,7 +349,7 @@ function Searches() {
   return (
     <>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="display text-[26px] text-ink max-md:text-[23px]">{mobile ? plural(searches.length, 'búsqueda', 'búsquedas') : 'Búsquedas'}</h2>
+        <h2 className="headline text-heading text-ink max-md:text-title">{mobile ? plural(searches.length, 'búsqueda', 'búsquedas') : 'Búsquedas'}</h2>
         {confirmClear ? (
           <Button size="sm" variant="danger" onBlur={() => setConfirmClear(false)} onClick={() => useExplore.getState().clearSearches()}>¿Borrar todas?</Button>
         ) : (
@@ -364,8 +363,8 @@ function Searches() {
             {list.map((s) => (
               <li key={s.key} className="group flex items-center gap-3 border-b border-line">
                 <button type="button" onClick={() => open(s)} className="min-w-0 flex-1 py-3 text-left">
-                  <span className="block truncate text-[16px] text-ink group-hover:underline first-letter:uppercase">{s.title}</span>
-                  <span className="block truncate text-[13.5px] text-ink-3">
+                  <span className="block truncate text-lead text-ink group-hover:underline first-letter:uppercase">{s.title}</span>
+                  <span className="block truncate text-note text-ink-3">
                     {[
                       s.found !== undefined && (s.found ? plural(s.found, 'canción', 'canciones') : 'sin resultados'),
                       s.criteria.popularity !== 'any' && popularityInfo(s.criteria.popularity).label.toLowerCase(),
@@ -373,7 +372,7 @@ function Searches() {
                     ].filter(Boolean).join(', ')}
                   </span>
                 </button>
-                <span className="num shrink-0 text-[13px] text-ink-3">{new Date(s.at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
+                <span className="num shrink-0 text-note text-ink-3">{new Date(s.at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>
                 <IconButton size="sm" className="max-md:size-11" label={`Olvidar «${s.title}»`} onClick={() => forget(s)}><X size={14} /></IconButton>
               </li>
             ))}
@@ -403,7 +402,7 @@ function Heard() {
 
   if (!history.length)
     return (
-      <EmptyState title="Sin historial" art={collection('random')} action={<ExploreButtons />}>
+      <EmptyState title="Sin historial" art={emptyArt(<Past size={32} aria-hidden />)} action={<ExploreButtons />}>
         Lo que escuches más de 30 segundos queda aquí, y su país se marca en el mapa.
       </EmptyState>
     );
@@ -447,11 +446,11 @@ function Heard() {
       <div className="flex flex-col gap-6 max-md:gap-3">
         {groups.map((g) => (
           <section key={g.label + g.entries[0].playedAt}>
-            <div className="kicker mb-1.5 mt-3 first-letter:uppercase max-md:text-[15.5px]">{g.label}</div>
+            <div className="kicker mb-1.5 mt-3 first-letter:uppercase max-md:text-body">{g.label}</div>
             <TrackList
               tracks={g.entries.map((e) => e.track)}
               label="Historial"
-              meta={mobile ? undefined : (_, i) => <span className="num text-[13px] text-ink-3">{new Date(g.entries[i].playedAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>}
+              meta={mobile ? undefined : (_, i) => <span className="num text-note text-ink-3">{new Date(g.entries[i].playedAt).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span>}
             />
           </section>
         ))}
@@ -549,7 +548,7 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
     };
     return (
       <>
-        <button type="button" onClick={closeList} className="mb-3 inline-flex max-md:min-h-11 items-center gap-1.5 text-[13.5px] text-ink-3 hover:text-ink">
+        <button type="button" onClick={closeList} className="mb-3 inline-flex max-md:min-h-11 items-center gap-1.5 text-note text-ink-3 hover:text-ink">
           <ArrowLeft size={14} /> Tus listas de {name}
         </button>
         {mobile ? (
@@ -581,11 +580,11 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
             </Button>
           )}
         </ListHeader>}
-        {open.error && <p className="text-[14px] text-danger">{open.error}</p>}
+        {open.error && <p className="text-label text-danger">{open.error}</p>}
         {open.tracks ? (
           <TrackList tracks={open.tracks} label={open.title} />
         ) : (
-          <div className="flex items-center gap-2 py-8 text-[14px] text-ink-3">
+          <div className="flex items-center gap-2 py-8 text-label text-ink-3">
             <Spinner /> Leyendo la lista…
           </div>
         )}
@@ -610,14 +609,14 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   return (
     <>
       <div className="mb-4 flex items-center justify-between gap-3">
-        <p className="text-[13.5px] text-ink-3">{account.name ? `Conectado como ${account.name}` : 'Conectado'}</p>
+        <p className="text-note text-ink-3">{account.name ? `Conectado como ${account.name}` : 'Conectado'}</p>
         <IconButton size="sm" label="Actualizar" onClick={() => setReload((r) => r + 1)}>
           <RefreshCw size={15} />
         </IconButton>
       </div>
-      {error && <p className="text-[14px] text-danger">{error}</p>}
+      {error && <p className="text-label text-danger">{error}</p>}
       {!lists && !error && (
-        <div className="flex items-center gap-2 py-6 text-[14px] text-ink-3">
+        <div className="flex items-center gap-2 py-6 text-label text-ink-3">
           <Spinner /> Leyendo tu biblioteca…
         </div>
       )}
@@ -627,8 +626,8 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
           <button key={c.key} type="button" onClick={c.onOpen} className="group flex flex-col gap-2.5 text-left">
             <Record src={c.thumb} alt={c.title} blank={c.thumb ? undefined : <Heart size={26} aria-hidden />} />
             <div className="min-w-0">
-              <div className="truncate text-[14.5px] font-medium text-ink group-hover:underline max-md:line-clamp-2 max-md:text-[15.5px] max-md:leading-[1.25] max-md:font-semibold max-md:whitespace-normal">{c.title}</div>
-              {c.subtitle && <div className="truncate text-[13px] text-ink-3">{c.subtitle}</div>}
+              <div className="truncate text-label font-medium text-ink group-hover:underline max-md:line-clamp-2 max-md:text-body max-md:leading-[1.25] max-md:font-semibold max-md:whitespace-normal">{c.title}</div>
+              {c.subtitle && <div className="truncate text-note text-ink-3">{c.subtitle}</div>}
             </div>
           </button>
         ))}
@@ -655,7 +654,7 @@ export function LibraryView() {
     <div data-scroll className="lamp h-full min-h-0 overflow-y-auto overscroll-y-contain [container:library/size]">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
         {!mobile && <header className="pb-6">
-          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink">Biblioteca</h1>
+          <h1 style={nameWidth('Biblioteca')} className="headline text-page text-ink">Biblioteca</h1>
         </header>}
         <div role="tablist" onKeyDown={choiceKeys} aria-label="Biblioteca" className={mobile ? 'phone-chips' : 'flex flex-wrap gap-x-2 gap-y-1 border-b border-line pb-3'}>
           {tabs.map((t) => (
@@ -671,10 +670,10 @@ export function LibraryView() {
                 setTab(t.id);
                 e.currentTarget.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
               }}
-              className={mobile ? undefined : cx('inline-flex h-10 shrink-0 items-center rounded-full px-3 text-[14px] tracking-[-0.01em] transition-colors md:px-4 md:text-[15px]', tab === t.id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink')}
+              className={mobile ? undefined : cx('inline-flex h-10 shrink-0 items-center rounded-full px-3 text-label tracking-[-0.01em] transition-colors md:px-4 md:text-body', tab === t.id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink')}
             >
               {t.label}
-              {t.count ? <span className="num ml-2 text-[14px] font-normal text-ink-3">{t.count}</span> : null}
+              {t.count ? <span className="num ml-2 text-label font-normal text-ink-3">{t.count}</span> : null}
             </button>
           ))}
         </div>

@@ -18,7 +18,7 @@ const RAD = Math.PI / 180;
 const shapeIndex = new Map(SHAPES.flatMap((shape, i) => (shape.code ? [[shape.code, i + 1] as const] : [])));
 /** La unidad de cada textura. */
 /** Cuánto se enciende un país con resultados: menos que el elegido. */
-const FOUND = 0.6;
+const FOUND = 0.26;
 const UNITS = { uLandTex: 0, uSeaTex: 1, uTerrain: 2, uState: 3, uTintTex: 4, uHigh: 5, uMask: 6, uLines: 7 };
 
 /* ─────────────── Lo que se calcula una sola vez ─────────────── */
@@ -313,7 +313,7 @@ export function createScene(host: HTMLElement, onChange: (ready: boolean) => voi
       uOutline: hex(css, '--globe-outline'),
       uPlaying: hex(css, '--globe-playing'),
       uShade: hex(css, '--globe-shade'),
-      uHeat: hex(css, '--accent'),
+      uHeat: hex(css, '--globe-light'),
       uBorder: hex(css, '--globe-border'),
       uBorderAlpha: light ? 0.55 : 0.3,
       uCity: hex(css, '--globe-city'),

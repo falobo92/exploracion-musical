@@ -5,6 +5,7 @@ import { hostname } from 'node:os';
 import { app, powerSaveBlocker } from 'electron';
 import { LINK_CHANNELS, type LinkChannel, type LinkPairing, type LinkStatus, type LinkWindowRequest } from '@shared/link';
 import { encodeBridgeError } from '@shared/bridge';
+import { guardLink } from '@shared/linkArgs';
 import type { Credential } from '@shared/access';
 import { MIN_PASSWORD, normalizeUser } from '@shared/access';
 import type { RelayStatus } from '@shared/relay';
@@ -63,7 +64,8 @@ export class LinkHost {
   ) {
     this.#saved = this.#read();
     const options = {
-      call: (channel: LinkChannel, args: unknown[], onDelta: (text: string) => void) => (SERVER_CHANNELS.has(channel) ? call(channel as (typeof LINK_CHANNELS)[number], args, onDelta) : this.#window(channel, args)),
+      // Por aquí pasa todo lo que pide un teléfono, por la red privada o por la web, también lo que contesta la ventana.
+      call: guardLink((channel, args, onDelta: (text: string) => void) => (SERVER_CHANNELS.has(channel) ? call(channel as (typeof LINK_CHANNELS)[number], args, onDelta) : this.#window(channel, args))),
       onBusy: () => this.#keepAwake(),
     };
     this.#calls = new LinkCalls(options);

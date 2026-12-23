@@ -6,7 +6,7 @@ import { bridge, errorMessage } from '@/platform/bridge';
 import { useUi } from '@/stores/ui';
 import { Button, Spinner } from './ui';
 
-const FIELD = 'mt-1 block h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-[16px] outline-none transition-colors focus:border-ink';
+const FIELD = 'mt-1 block h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-lead outline-none transition-colors focus:border-ink';
 
 const STATES: Record<RelayStatus['state'], { title: string; tone: string; text: (url: string) => string }> = {
   connecting: { title: 'Conectando con la web…', tone: 'bg-line-2', text: () => 'Un momento.' },
@@ -46,8 +46,8 @@ export function WebLink({ relay, onChange }: { relay?: RelayStatus; onChange: (s
       {state && (
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <div role="status" className="flex items-center gap-2 text-[15px] font-semibold text-ink"><span className={cx('size-1.5 shrink-0 rounded-full', state.tone)} /> {state.title}</div>
-            <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">{state.text(relay.url.replace('https://', ''))}</p>
+            <div role="status" className="flex items-center gap-2 text-body font-semibold text-ink"><span className={cx('size-1.5 shrink-0 rounded-full', state.tone)} /> {state.title}</div>
+            <p className="mt-0.5 max-w-[560px] text-label leading-relaxed text-ink-3">{state.text(relay.url.replace('https://', ''))}</p>
           </div>
           <div className="flex shrink-0 gap-2">
             {relay.state === 'online' && <Button size="sm" onClick={() => void navigator.clipboard.writeText(relay.url).then(() => useUi.getState().toast('Dirección copiada', 'success'))}>Copiar dirección</Button>}
@@ -57,30 +57,30 @@ export function WebLink({ relay, onChange }: { relay?: RelayStatus; onChange: (s
       )}
       {!state && (
         <>
-          <div className="text-[15px] font-semibold text-ink">Unir este computador a la web</div>
-          <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+          <div className="text-body font-semibold text-ink">Unir este computador a la web</div>
+          <p className="mt-0.5 max-w-[560px] text-label leading-relaxed text-ink-3">
             Entra con el usuario y la contraseña que usas en la web. Desde ahí, tu teléfono podrá usar tus IA (Claude, ChatGPT, Gemini, Ollama), los discos de Discogs y tus cuentas de YouTube Music y Spotify. No hay que instalar nada más.
           </p>
         </>
       )}
       {(!state || relay.state === 'rejected') && (
         <form onSubmit={submit} className="mt-4 grid max-w-[420px] gap-4" noValidate>
-          <label className="block text-[14px] text-ink-2">Usuario
+          <label className="block text-label text-ink-2">Usuario
             <input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} className={FIELD} />
           </label>
-          <label className="block text-[14px] text-ink-2">Contraseña
+          <label className="block text-label text-ink-2">Contraseña
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" className={FIELD} />
           </label>
-          <label className="block text-[14px] text-ink-2">Dirección de la web
+          <label className="block text-label text-ink-2">Dirección de la web
             <input value={url} onChange={(e) => setUrl(e.target.value)} inputMode="url" autoCapitalize="none" spellCheck={false} className={FIELD} />
           </label>
-          <Button type="submit" variant="primary" className="justify-self-start" disabled={busy || !user.trim() || !password || !url.trim()} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
+          <Button type="submit" variant="primary" className="justify-self-start" disabled={busy || !user.trim() || !password || !url.trim()} icon={busy ? <Spinner size={13} className="text-cta-ink" /> : undefined}>
             {busy ? 'Entrando…' : 'Unir'}
           </Button>
         </form>
       )}
-      {error && <p role="alert" className="mt-3 max-w-[560px] text-[14px] text-danger">{error}</p>}
-      <p className="mt-4 max-w-[560px] text-[13.5px] leading-relaxed text-ink-3">
+      {error && <p role="alert" className="mt-3 max-w-[560px] text-label text-danger">{error}</p>}
+      <p className="mt-4 max-w-[560px] text-note leading-relaxed text-ink-3">
         El teléfono solo puede pedir lo que hace Atlas; no puede ejecutar órdenes en este computador. Tus claves y sesiones no salen de aquí. Lo que pides y las respuestas pasan por tu proyecto de Vercel y se borran a los pocos minutos.
       </p>
     </div>

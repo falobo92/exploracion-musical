@@ -41,17 +41,18 @@ const Card = memo(function Card({ track, place, why, state, front, onPlay }: { t
   };
   return (
     <article className="song-card" data-front={front || undefined} inert={!front} aria-label={`${name}, de ${track.artist}`}>
-      <button type="button" className="flex w-full items-center gap-3.5 text-left" aria-label={state === 'playing' ? `Pausar ${name}` : `Escuchar ${name}, de ${track.artist}`} onClick={play}>
-        <span ref={cover} className="size-[72px] shrink-0 overflow-hidden rounded-xl"><Artwork src={track.thumbnail} videoId={track.videoId} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} /></span>
+      <button type="button" className="flex w-full items-center gap-4 text-left" onClick={play}>
+        <span className="sr-only">{state === 'playing' ? 'Pausar ' : 'Escuchar '}</span>
+        <span ref={cover} className="song-cover"><Artwork src={track.thumbnail} videoId={track.videoId} className="size-full object-cover" fallback={<SleevePrint name={track.artist} id={track.id} />} /></span>
         <span className="min-w-0 flex-1">
-          <span className={cx('block truncate text-[13.5px] font-medium', state ? 'text-accent-text' : 'text-place')}>{state === 'playing' ? 'Sonando aquí' : state === 'paused' ? 'En pausa' : place || 'Lugar por confirmar'}</span>
-          <span className="block truncate text-[18px] leading-snug font-semibold tracking-[-0.02em]">{name}</span>
-          <span className="num block truncate text-[14.5px] text-ink-2">{[track.artist, track.year].filter(Boolean).join(', ')}</span>
+          <span className={cx('block truncate text-label font-medium', state ? 'text-accent-text' : 'text-place')}>{state === 'playing' ? 'Sonando aquí' : state === 'paused' ? 'En pausa' : place || 'Lugar por confirmar'}</span>
+          <span className="mt-0.5 line-clamp-2 text-title leading-[1.15] font-semibold tracking-[-0.025em] [font-stretch:86%]">{name}</span>
+          <span className="num mt-1 block truncate text-body text-ink-2">{track.artist}{track.year && <span className="max-[360px]:hidden">, {track.year}</span>}</span>
         </span>
       </button>
-      <button type="button" className="song-why" aria-label="Por qué está aquí" onClick={() => useUi.getState().openDialog('why', 'Por qué está aquí', [track])}><span>{why || 'Ver por qué está aquí'}</span></button>
+      <button type="button" className="song-why" onClick={() => useUi.getState().openDialog('why', 'Por qué está aquí', [track])}><span>{why || 'Ver por qué está aquí'}</span></button>
       <div className="flex min-h-12 items-center">
-        <span className="min-w-0 flex-1 truncate text-[14px] text-ink-3">{track.style}</span>
+        <button type="button" className="min-h-11 min-w-0 flex-1 truncate text-left text-body text-ink-2" onClick={() => useUi.getState().showInfo(track)}>Historia<span className="max-[360px]:hidden"> y disco</span></button>
         <span className="card-buttons">
           <HeartButton track={track} favorite={favorite} size={20} />
           <IconButton ref={more} label="Más opciones" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Ellipsis size={20} /></IconButton>
@@ -176,15 +177,15 @@ export function PhoneCards() {
       <div ref={room} className="orbit-panel !px-0">
         <Unplaced tracks={unplaced} front={ending ? null : card} />
         <div className="flex items-center justify-between gap-3 px-[18px]">
-          <span className="num flex min-w-0 items-center gap-2 text-[15px] text-ink-2" aria-live="polite">
+          <span className="num flex min-w-0 items-center gap-2 text-body text-ink-2" aria-live="polite">
             {!order.length ? <><Spinner size={13} /><span className="truncate">{progress || 'Buscando…'}</span></>
               : front < order.length ? <><span className="shrink-0">{front + 1} de {order.length}{only && <span className="text-ink-3"> ({all} en total)</span>}</span>{running && <Spinner size={13} />}</>
               : <span>Fin de la lista</span>}
           </span>
-          {running && !order.length ? <button type="button" className="min-h-11 shrink-0 text-[15px] text-ink-2" onClick={() => useExplore.getState().cancel()}>Detener</button>
+          {running && !order.length ? <button type="button" className="min-h-11 shrink-0 text-body text-ink-2" onClick={() => useExplore.getState().cancel()}>Detener</button>
             : <span className="flex shrink-0 gap-5">
-              <SiftButton className="flex min-h-11 items-center gap-1.5 text-[15px] text-ink-2" />
-              <button type="button" className="flex min-h-11 items-center gap-1.5 text-[15px] text-ink-2" aria-label="Ver lista" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden />Lista</button>
+              <SiftButton className="flex min-h-11 items-center gap-1.5 text-body text-ink-2" />
+              <button type="button" className="flex min-h-11 items-center gap-1.5 text-body text-ink-2" aria-label="Ver lista" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden />Lista</button>
             </span>}
         </div>
         <div ref={scroller} className="song-cards" role="group" aria-roledescription="carrusel" aria-label={title} tabIndex={0} onClick={(e) => {
@@ -204,9 +205,9 @@ export function PhoneCards() {
           {!order.length && <div className="song-card" aria-hidden><span className="flex items-center gap-3.5"><i className="size-[72px] rounded-xl bg-sunken" /><span className="flex-1"><i className="block h-3.5 w-3/5 rounded bg-sunken" /><i className="mt-3 block h-3 w-2/5 rounded bg-sunken" /></span></span><i className="loading-line mt-6 block h-1 rounded-full bg-sunken" /></div>}
           {order.length > 0 && !running && (
             <div className="song-card !justify-center gap-1" data-front={ending || undefined} inert={!ending}>
-              <p className="mb-1 text-[18px] font-semibold tracking-[-0.02em]">¿Seguimos?</p>
-              <button type="button" className="flex min-h-11 items-center gap-3 text-left text-[15.5px]" onClick={() => repeatSearch()}><RefreshCw size={17} aria-hidden className="text-ink-3" />{againLabel(note)}</button>
-              <button type="button" className="flex min-h-11 items-center gap-3 text-left text-[15.5px]" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden className="text-ink-3" />{leftOut ? `Ver la lista y las ${leftOut} que quedaron fuera` : 'Ver la lista completa'}</button>
+              <p className="mb-1 text-lead font-semibold tracking-[-0.02em]">¿Seguimos?</p>
+              <button type="button" className="flex min-h-11 items-center gap-3 text-left text-body" onClick={() => repeatSearch()}><RefreshCw size={17} aria-hidden className="text-ink-3" />{againLabel(note)}</button>
+              <button type="button" className="flex min-h-11 items-center gap-3 text-left text-body" onClick={() => useUi.getState().setListing(true)}><List size={17} aria-hidden className="text-ink-3" />{leftOut ? `Ver la lista y las ${leftOut} que quedaron fuera` : 'Ver la lista completa'}</button>
             </div>
           )}
         </div>

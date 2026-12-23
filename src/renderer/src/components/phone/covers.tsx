@@ -54,34 +54,80 @@ export function useStops(order: Track[], cityOf: CityOf, region?: { id: string; 
 
 const NAME = `600 13px ${FONT}`;
 
-/** Lo encontrado, en su sitio y con su carátula. Tocar una trae su tarjeta; la del frente, si es la única de ahí, suena. */
-export function useCoverPins({ stops, order, front, playing, radius, title }: { stops: Stop[]; order: Track[]; front: string | null; playing?: string; radius: number; title: string }): Pin[] {
-  return useMemo(() => gather(stops, radius, front).map((stop, i): Pin => {
+/** Cuántos discos se ven grandes; los demás esperan en pequeño hasta que se señalan. */
+const LEADS = 12;
+
+/**
+ * Cada canción en su sitio y con su carátula.
+ * - `full`: escritorio; las primeras grandes y las demás en pequeño. Al tocarla se abre el disco.
+ * - `cards`: teléfono con resultados; tocarla trae su tarjeta.
+ * - `quiet`: inicio del teléfono; discos chicos y sin nombre, para no competir con la mira.
+ */
+export function useCoverPins({ stops, order, front, lead, playing, radius, title, style, onOpen }: {
+  stops: Stop[];
+  order: Track[];
+  front: string | null;
+  /** El destacado de la lista: su pin dice también qué canción es, para que se reconozcan. */
+  lead?: string;
+  playing?: string;
+  radius: number;
+  title: string;
+  style: 'full' | 'cards' | 'quiet';
+  onOpen: (track: Track) => void;
+}): Pin[] {
+  return useMemo(() => gather(stops, radius, front, style === 'full' ? 70 : 50).map((stop, i): Pin => {
     const at = stop.tracks.findIndex((t) => t.id === front);
     const chosen = at >= 0;
     const sounding = stop.tracks.find((t) => t.id === playing);
     const face = stop.tracks[at] ?? sounding ?? stop.tracks[0];
     const next = chosen ? stop.tracks[(at + 1) % stop.tracks.length] : face;
-    const size = chosen ? 60 : 44;
-    const name = chosen ? fit(stop.name, 150, NAME) : '';
-    const width = Math.max(size, Math.ceil(widthOf(name, NAME)) + 8);
+    const many = stop.tracks.length > 1;
     const country = countryByCode(stop.place)?.name;
     const where = country && country !== stop.name ? `${stop.name}, ${country}` : stop.name;
-    const said = next === face && chosen ? `Escuchar o pausar ${splitTitle(face.title)[0]}, de ${face.artist}`
-      : stop.tracks.length > 1 ? `${where}: ${plural(stop.tracks.length, 'canción', 'canciones')}. Ver ${splitTitle(next.title)[0]}, de ${next.artist}`
-        : `Ver ${splitTitle(next.title)[0]}, de ${next.artist}, ${where}`;
+    const song = splitTitle(next.title)[0];
+
+    if (style !== 'cards') {
+      const small = style === 'quiet' || (!chosen && !sounding && i >= LEADS);
+      const size = style === 'quiet' ? (chosen ? 58 : 44) : small ? 38 : chosen || face.id === lead ? 76 : 64;
+      const label = small ? '' : stop.name;
+      const named = Boolean(label && !chosen && face.id === lead);
+      const shown = named ? fit(splitTitle(face.title)[0], 170, NAME) : label;
+      return {
+        key: `cover:${stop.id}`, place: stop.place, at: stop.at, dx: -size / 2, dy: -size / 2, width: size, height: size,
+        tag: label ? Math.max(widthOf(shown, NAME), widthOf(label, NAME)) : undefined, tagHeight: named ? 42 : undefined, yields: true, more: style === 'full' && many ? stop.tracks.length - 1 : undefined,
+        z: chosen ? 8 : sounding ? 7 : 5 - Math.min(1, i / 60),
+        content: (
+          <button type="button" data-many={many || undefined} className={cx('disc-pin hover:z-10', chosen && 'is-front', sounding && 'is-playing', named && 'is-lead')} onClick={() => onOpen(next)}
+            aria-label={named ? `${shown} ${label}, de ${next.artist}. Abrir el disco` : `${label ? `${label}: ` : ''}${song}, de ${next.artist}${label ? '' : `, ${where}`}. ${many ? `Hay ${plural(stop.tracks.length, 'canción', 'canciones')} aquí. ` : ''}Abrir el disco`}>
+            <span className="disc-pin-body" style={{ width: size, height: size }}>
+              {style === 'full' && <span className="disc-pin-disc" />}
+              <span className="disc-pin-face"><Cover track={face} /></span>
+            </span>
+            {label && <span className="disc-pin-name">{shown}{named && ' '}{named && <span className="block font-normal text-ink-2">{label}</span>}</span>}
+            {style === 'full' && <span aria-hidden className="disc-pin-song"><b>{splitTitle(face.title)[0]}</b>{face.artist}{many && <span className="num text-ink-3"> y {stop.tracks.length - 1} más</span>}</span>}
+          </button>
+        ),
+      };
+    }
+
+    const size = chosen ? 60 : 44;
+    const name = fit(stop.name, 150, NAME);
+    const width = Math.max(size, Math.ceil(widthOf(chosen ? name : '', NAME)) + 8);
+    const said = next === face && chosen && !many ? `Escuchar o pausar ${splitTitle(face.title)[0]}, de ${face.artist}, ${where}`
+      : many ? `${stop.tracks.length} canciones de ${where}. Ver ${song}, de ${next.artist}`
+        : `Ver ${song}, de ${next.artist}, ${where}`;
     return {
       key: `cover:${stop.id}`, place: stop.place, at: stop.at, dx: -width / 2, dy: -size / 2, width, height: size + (chosen ? 22 : 0), z: chosen ? 6 : sounding ? 5 : 4 - Math.min(1, i / 60),
       content: (
         <button type="button" className={cx('cover-pin', chosen && 'is-front', sounding && 'is-playing')} aria-label={said}
           onClick={() => (next === face && chosen ? playFrom(face, order, title) : useUi.getState().setCard(next.id))}>
           <span className="cover-face" style={{ width: size, height: size }}><Cover track={face} /></span>
-          {stop.tracks.length > 1 && <span className="num cover-count" style={{ left: `calc(50% + ${size / 2 - 11}px)` }}>{stop.tracks.length}</span>}
+          {many && <span aria-hidden className="num cover-count" data-count={stop.tracks.length} style={{ left: `calc(50% + ${size / 2 - 11}px)` }} />}
           {chosen && <span className="cover-name globe-name">{name}</span>}
         </button>
       ),
     };
-  }), [stops, order, front, playing, radius, title]);
+  }), [stops, order, front, playing, radius, lead, title, style, onOpen]);
 }
 
 /** Las que nadie sabe de dónde son también tienen su sitio: junto al mapa, y se recorren igual. */

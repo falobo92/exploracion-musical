@@ -1,0 +1,154 @@
+/*
+ * La fuente de verdad de los valores visuales. Lo que significan y cuándo se usan está en DESIGN.md.
+ * `node .claude/scripts/tokens.mjs` avisa si un componente se sale de aquí o si un par de colores no contrasta.
+ */
+
+:root {
+  --paper: #0a0d10;
+  --surface: #11161a;
+  --sunken: #1a2126;
+  --ink: #f0f1ed;
+  --ink-2: #b3babb;
+  --ink-3: #8a9396;
+  --line: rgb(214 232 240 / 0.09);
+  --line-2: rgb(214 232 240 / 0.16);
+  --cta: #f0f1ed;
+  --cta-ink: #0a0d10;
+  /* El acento es de lo que suena: `lib/soundColor.ts` lo saca de su carátula. Este es el de reposo, la luz de las ciudades. */
+  --accent: #ffc46b;
+  --accent-strong: #ffd694;
+  --accent-ink: #1c1202;
+  --accent-text: #ffc46b;
+  --danger: #ff9385;
+  --ok: #5cd68d;
+  --warn: #ecbb62;
+
+  /* Movimiento: respuesta, cambio, entrada y viaje. Más de 420 ms ya se siente como espera. */
+  --fast: 120ms;
+  --base: 200ms;
+  --slow: 320ms;
+  --travel: 420ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.55), 0 24px 60px -16px rgb(0 0 0 / 0.85);
+  /* La lámpara: muy contenida, arriba a la izquierda. */
+  --lamp: rgb(196 224 240 / 0.04);
+  --tint-mix: 18%;
+  --arm: #cfc9c0;
+  /* Cartón de las fundas genéricas. */
+  --kraft: #443b31;
+  /* Ancho de la columna que flota sobre el globo (la misma cuenta que `columnWidth`). */
+  --column: calc(clamp(324px, 36vw - 24px, 460px) + clamp(0px, (100vw - 1440px) * 0.32, 144px));
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --paper: #f3f5f3;
+  --surface: #ffffff;
+  --sunken: #e5e9e8;
+  --ink: #11171a;
+  --ink-2: #424b4f;
+  --ink-3: #59646a;
+  --line: rgb(17 23 26 / 0.08);
+  --line-2: rgb(17 23 26 / 0.15);
+  --cta: #11171a;
+  --cta-ink: #f3f5f3;
+  --accent: #865000;
+  --accent-strong: #6d4100;
+  --accent-ink: #ffffff;
+  --accent-text: #865000;
+  --danger: #b3261e;
+  --ok: #17683d;
+  --warn: #855000;
+  --shadow: 0 1px 2px rgb(17 23 26 / 0.08), 0 20px 52px -16px rgb(17 23 26 / 0.2);
+  --lamp: rgb(255 255 255 / 0.9);
+  --tint-mix: 14%;
+  --arm: #6f6a63;
+  --kraft: #c9b594;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --paper: #f3f5f3;
+    --surface: #ffffff;
+    --sunken: #e5e9e8;
+    --ink: #11171a;
+    --ink-2: #424b4f;
+    --ink-3: #59646a;
+    --line: rgb(17 23 26 / 0.08);
+    --line-2: rgb(17 23 26 / 0.15);
+    --cta: #11171a;
+    --cta-ink: #f3f5f3;
+    --accent: #865000;
+    --accent-strong: #6d4100;
+    --accent-ink: #ffffff;
+    --accent-text: #865000;
+    --danger: #b3261e;
+    --ok: #17683d;
+    --warn: #855000;
+    --shadow: 0 1px 2px rgb(17 23 26 / 0.08), 0 20px 52px -16px rgb(17 23 26 / 0.2);
+    --lamp: rgb(255 255 255 / 0.9);
+    --tint-mix: 14%;
+    --arm: #6f6a63;
+    --kraft: #c9b594;
+    color-scheme: light;
+  }
+}
+
+@theme {
+  --color-cta: var(--cta);
+  --color-cta-ink: var(--cta-ink);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-text: var(--accent-text);
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-place: var(--globe-playing, #8ec5ff);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-youtube: #ff0033;
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --font-sans: 'Archivo Variable', 'Archivo', ui-sans-serif, sans-serif;
+
+  /*
+   * Texto. Diez tamaños y ninguno más: con treinta, a medio píxel unos de otros, nada parecía decidido.
+   * El interlineado se pone aparte (`leading-*`), porque depende de cuántas líneas haya.
+   */
+  --text-micro: 12px;
+  --text-note: 13px;
+  --text-label: 14px;
+  --text-body: 15px;
+  --text-lead: 17px;
+  --text-title: 21px;
+  --text-heading: 26px;
+  --text-display: 32px;
+  --text-hero: 40px;
+  /* El título de una página: crece con la ventana. */
+  --text-page: clamp(36px, 3.3vw, 58px);
+
+  /* Radios. `sm` es el de toda carátula: una funda de cartón tiene canto, no esquinas de botón. */
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+  --radius-2xl: 18px;
+  --radius-3xl: 24px;
+  --radius-full: 999px;
+
+  --shadow-card: var(--shadow);
+  --shadow-float: var(--shadow);
+
+  --animate-rise: rise var(--slow) var(--ease) both;
+  --animate-fade: fade var(--base) ease both;
+  --animate-slide-in: slide-in var(--slow) var(--ease) backwards;
+  --animate-enter-next: enter-next var(--slow) var(--ease) backwards;
+  --animate-enter-back: enter-back var(--slow) var(--ease) backwards;
+}

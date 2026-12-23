@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject, type TouchEvent } from 'react';
-import { ArrowLeft, ChevronDown, ExternalLink, ListMusic, LocateFixed, Moon } from 'lucide-react';
+import { nameWidth } from '@/lib/nameWidth';
+import { ArrowLeft, ChevronDown, Disc3, ExternalLink, ListMusic, LocateFixed, Moon } from 'lucide-react';
 import { cityName } from '@shared/cities';
 import type { Track } from '@shared/types';
 import { formatAudience, formatViews } from '@/lib/format';
@@ -84,13 +85,14 @@ function Exits({ track, left }: { track: Track; left: number }) {
         const queue = document.getElementById('play-queue');
         queue?.focus({ preventScroll: true });
         queue?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'instant' : 'smooth' });
-      }}><ListMusic size={18} aria-hidden />Cola<span className="num text-ink-3">{left ? `${left} más` : 'vacía'}</span></button>
+      }}><ListMusic size={18} aria-hidden />Cola{left > 0 && <span className="num text-ink-3">{left}</span>}</button>
+      <button type="button" onClick={() => useUi.getState().showInfo(track)}><Disc3 size={18} aria-hidden />Historia</button>
       {!isDesktop && (
         <a href={outside?.url() ?? music.href} target="_blank" rel="noopener noreferrer" aria-label="Seguir con la pantalla apagada, en YouTube Music"
           onClick={(e) => {
             if (outside) e.currentTarget.href = outside.url();
             pauseHere();
-          }}>{outside && <Moon size={16} aria-hidden />}{music.label}<ExternalLink size={16} aria-hidden /></a>
+          }}>{outside ? <Moon size={17} aria-hidden /> : <ExternalLink size={17} aria-hidden />}{music.label}</a>
       )}
     </div>
   );
@@ -112,7 +114,6 @@ function More({ track }: { track: Track }) {
       {facts && <p className="num">{facts}</p>}
       {track.instruments?.length ? <p>{track.instruments.join(', ')} ({track.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</p> : null}
       <div>
-        <button type="button" onClick={() => useUi.getState().showInfo(track)}>Sobre la canción</button>
         {hasAccounts && <button type="button" onClick={() => void usePlayer.getState().startRadio(track)}>Radio parecida</button>}
         <button type="button" onClick={passQueue}>Pasar como lista</button>
         <a href={spotify.href} target="_blank" rel="noopener noreferrer" onClick={pauseHere}>{spotify.label === 'Spotify' ? 'Abrir en Spotify' : spotify.label}</a>
@@ -156,12 +157,12 @@ export function PhoneNow() {
       <header className="now-top" {...swipe}>
         {panel === 'info' ? <>
           <button type="button" className="round-button" aria-label="Volver a lo que suena" onClick={() => (track ? useUi.getState().setPanel('now') : close())}><ArrowLeft size={20} aria-hidden /></button>
-          <h2 className="min-w-0 flex-1 truncate text-[17px] font-semibold">Sobre la canción</h2>
+          <h2 className="min-w-0 flex-1 truncate text-lead font-semibold">Historia y disco</h2>
         </> : <>
           <button type="button" className="round-button" aria-label="Cerrar reproductor" onClick={close}><ChevronDown size={22} aria-hidden /></button>
           <span className="min-w-0 flex-1">
-            {place && <span className="flex items-center gap-2 text-[16px] font-semibold"><i aria-hidden className="tuned-dot" /><span className="truncate">{place}</span></span>}
-            {track?.style && <span className="block truncate text-[14px] text-ink-2">{track.style}</span>}
+            {place && <span className="flex items-center gap-2 text-lead font-semibold"><i aria-hidden className="tuned-dot" /><span className="truncate">{place}</span></span>}
+            {track?.style && <span className="block truncate text-label text-ink-2">{track.style}</span>}
           </span>
           {here && <button type="button" className="round-button" aria-label={`Ver ${place} en el mundo`} onClick={() => {
             close();
@@ -170,7 +171,7 @@ export function PhoneNow() {
         </>}
       </header>
       {panel === 'info' ? <div data-scroll id="side-content" key="info" className="now-body"><TrackInfo /></div>
-        : !track ? <p className="p-6 text-[16px] text-ink-2">Cuando suene algo, aquí verás la portada, de dónde viene y qué sigue.</p>
+        : !track ? <p className="p-6 text-lead text-ink-2">Cuando suene algo, aquí verás la portada, de dónde viene y qué sigue.</p>
         : <>
           {/* Con vídeo, el hueco va fijo: YouTube lo dibuja encima y no puede desplazarse. */}
           {video && <div className="now-video"><VideoSlot videoId={track.videoId} thumbnail={track.thumbnail} /><StageFoot current={track} video /></div>}
@@ -185,15 +186,13 @@ export function PhoneNow() {
             <div className="now-main">
               <div className="flex items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <h2 className="now-title display">{splitTitle(track.title)[0]}</h2>
-                  <p className="num mt-1 truncate text-[16px] text-ink-2">{[track.artist, track.year].filter(Boolean).join(', ')}</p>
+                  <h2 style={nameWidth(splitTitle(track.title)[0])} className="now-title headline">{splitTitle(track.title)[0]}</h2>
+                  <p className="num mt-1 truncate text-lead text-ink-2">{[track.artist, track.year].filter(Boolean).join(', ')}</p>
                 </div>
                 <HeartButton key={track.id} track={track} favorite={favorite} size={23} />
               </div>
               {why && (
-                <button type="button" className="now-why" onClick={() => useUi.getState().openDialog('why', 'Por qué está aquí', [track])}>
-                  <b>Por qué está aquí</b><span>{why}</span>
-                </button>
+                <button type="button" className="now-why" onClick={() => useUi.getState().openDialog('why', 'Por qué está aquí', [track])}><span>{why}</span></button>
               )}
               <Transport />
               <Exits track={track} left={left} />

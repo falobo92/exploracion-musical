@@ -30,7 +30,7 @@ export interface Line {
   text: string;
   /** Un estilo se escucha; un nombre abre el lugar. */
   style: boolean;
-  /** Estilo destacado a escala mundial. Se pinta y pulsa con su indicador. */
+  /** Estilo destacado a escala mundial: se pulsa con más holgura. */
   marker?: boolean;
   x: number;
   y: number;
@@ -45,7 +45,7 @@ export interface Placed {
   box: [number, number, number, number];
 }
 
-export const FONT = "'Instrument Sans Variable', 'Instrument Sans', ui-sans-serif, sans-serif";
+export const FONT = "'Archivo Variable', 'Archivo', ui-sans-serif, sans-serif";
 export const styleFont = (size: number) => `600 ${size}px ${FONT}`;
 export const nameFont = (size: number) => `480 ${size}px ${FONT}`;
 
@@ -67,6 +67,9 @@ export const forgetWidths = () => widths.clear();
 
 type Box = [number, number, number, number];
 export const clash = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+/** Junto a una búsqueda, cuántos países ajenos muestran sus estilos. */
+const STYLED_BESIDE_RESULTS = 5;
+
 export interface LabelOptions {
   /** Zonas donde no se escribe: los paneles, las portadas, el nombre grande. */
   blocked: Box[];
@@ -80,7 +83,7 @@ export interface LabelOptions {
   hidden: Set<string>;
   /** Los que ya están a la vista tienen preferencia: al girar no parpadean. */
   shown: Set<string>;
-  /** Hay resultados en el mapa: con el mundo a la vista, solo se nombran ellos. */
+  /** Hay resultados en el mapa: con el mundo a la vista, solo se nombran ellos; de cerca, los demás ubican y poco más. */
   results?: boolean;
   /** Solo nombres de país, sin estilos (en «Lo que escucho»). */
   names?: boolean;
@@ -93,6 +96,7 @@ export interface LabelOptions {
 export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height, world, forced, hidden, shown, results, names, raise, most: limit = 11 }: LabelOptions): Placed[] {
   const taken: Box[] = [...blocked];
   const out: Placed[] = [];
+  let styled = 0;
   const near = camera.radius / (world ?? Math.max(300, Math.min(width, height) * 0.62));
   const worldView = near < 1.35;
   const weight = (l: Label) => (forced.has(l.place.id) ? -1000 : 0) + l.rank - (shown.has(l.place.id) ? 25 : 0);
@@ -115,12 +119,14 @@ export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height
         ? Math.min(16, Math.max(worldView ? 13 : 14, room * 0.28))
         : worldView
           ? Math.min(17, Math.max(width < 768 ? 13 : 15, room * 0.27))
-          : Math.min(21, Math.max(14, room * 0.3)),
+          : Math.min(results && !must ? 15 : 21, Math.max(14, room * 0.3)),
     );
+    // Pasados cinco países con estilos, el resto solo dice su nombre: hace falta saber qué rodea a los resultados.
+    const plain = names || (results && !must && styled >= STYLED_BESIDE_RESULTS);
     const small = names ? size - 1 : width < 768 ? 11.5 : 13;
     // De lejos, un solo estilo por país y aire generoso para que respire el globo. Al acercarte salen los demás.
     const most = must ? 5 : near > 2.4 ? 5 : near >= 1.35 ? 3 : worldView ? 1 : room > 62 ? 2 : 1;
-    const count = names || !styles.length ? 0 : Math.max(1, Math.min(styles.length, must && dotted ? 3 : Math.floor((room * 1.1) / 24), most));
+    const count = plain || !styles.length ? 0 : Math.max(1, Math.min(styles.length, must && dotted ? 3 : Math.floor((room * 1.1) / 24), most));
     const texts = styles.slice(0, count);
     const marker = worldView && width >= 768 && texts.length === 1;
     const lineHeight = marker ? 30 : size * 1.28;
@@ -134,6 +140,7 @@ export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height
     if (box[0] < 6 || box[2] > width - 6 || box[1] < 4 || box[3] > height - 4) continue;
     if (taken.some((b) => clash(b, box))) continue;
     taken.push(box);
+    if (texts.length && !must) styled++;
     const x = align === 'left' ? left : at.x;
     const lines: Line[] = texts.map((text, i) => ({ text, style: true, marker, x, y: top + lineHeight * (i + 0.5), width: widthOf(text, styleFont(size)), size }));
     lines.push({ text: place.name, style: false, x, y: top + texts.length * lineHeight + small * 0.62, width: widthOf(place.name, nameFont(small)), size: small });

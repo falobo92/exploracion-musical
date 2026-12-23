@@ -125,7 +125,7 @@ la app mira su vídeo más visto (una búsqueda por artista, guardada mientras l
   Lo que dice la IA lleva «?» hasta que un catálogo lo confirme.
 - **Quedaron fuera**: lo que una búsqueda encontró y no entró sigue al final de la lista, con el motivo (la lista estaba llena,
   no se pudo comprobar, otro estilo, otro año, otro país). Se puede escuchar y agregar.
-- **El corazón**: un clic la guarda en favoritas (naranja); doble clic le da además «Me gusta» en YouTube Music (rojo).
+- **El corazón**: un clic la guarda en favoritas (relleno); doble clic le da además «Me gusta» en YouTube Music (rojo).
 - **Popularidad**: siempre empieza en «Cualquiera» y se cambia junto a los resultados (desconocida, de culto, conocida).
 - **Lo que escucho**: el mismo globo, iluminado por dónde escuchas más música (historial, favoritas, listas guardadas y, en el escritorio,
   tus «Me gusta» y listas de YouTube Music y Spotify), cuántos países y continentes ya sonaron, ranking de países
@@ -209,9 +209,9 @@ O para uno en concreto: `npm run dist:win`, `npm run dist:mac`, `npm run dist:li
 
 ## Diseño
 
-El globo comparte la pantalla con la búsqueda y las carátulas de descubrimiento. La interfaz usa Instrument Sans
-y reserva el naranja para la reproducción y las acciones principales. Las variables de los temas claro y oscuro
-están en `src/renderer/src/index.css`. La [revisión de la aplicación](AUDITORIA.md) recoge los cambios y las pruebas.
+El globo comparte la pantalla con la búsqueda y las carátulas de descubrimiento. La interfaz usa Archivo
+y toma su color de acento de la carátula que está sonando. Las variables de los temas claro y oscuro
+están en `src/renderer/src/tokens.css`, y las reglas, en [DESIGN.md](DESIGN.md). La [revisión de la aplicación](AUDITORIA.md) recoge los cambios y las pruebas.
 
 ## Arquitectura
 

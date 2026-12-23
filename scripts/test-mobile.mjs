@@ -109,6 +109,8 @@ async function run() {
   await window.loadURL(origin + '/');
   await wait('Boolean(document.querySelector("[data-back-results]"))', 'volver a la búsqueda guardada');
   await evaluate('document.querySelector("[data-back-results]").click()');
+  // Los resultados abren en tarjetas sobre el globo; la nota y el menú están en la lista.
+  await clickButton('Ver lista');
   await wait(`Boolean(${button('Escuchar')})`, 'los resultados');
   await expectNotes(1, 'Nota inicial');
   await clickButton('Escuchar');
@@ -123,21 +125,28 @@ async function run() {
     await wait('!document.querySelector("[role=menu]")', 'cerrar el menú');
     await expectNotes(1, `Menú cerrado ${i}`);
   }
+  // De la lista se vuelve a las tarjetas, y de ahí al inicio.
+  await clickButton('Volver');
+  await clickButton('Ver lista');
+  await clickButton('Volver');
+  await wait(`Boolean(${button('Ver lista')})`, 'las tarjetas');
   await clickButton('Volver');
   await wait('Boolean(document.querySelector("[data-back-results]"))', 'el atlas');
   await expectNotes(0, 'Fuera de los resultados');
   await evaluate('document.querySelector("[data-back-results]").click()');
+  await clickButton('Ver lista');
   // La misma lista ya suena: su botón es ahora el de pausa.
   await wait(`Boolean(document.querySelector('.phone-sheet')) && Boolean(${button('Escuchar', 'Pausar')})`, 'los resultados restaurados');
   await expectNotes(1, 'Al regresar a la selección');
 
-  // La hoja: sube, deja de pintar el mundo y vuelve a media pantalla.
+  // La hoja: abre entera sin pintar el mundo detrás, baja a media pantalla para verlo y vuelve a subir.
   const detent = 'document.querySelector(".phone-sheet").dataset.detent';
-  assert.equal(await evaluate(detent), 'half', 'La hoja empieza a media pantalla');
-  await clickButton('Subir la lista');
-  await wait(`${detent} === 'full' && getComputedStyle(document.querySelector('[data-globe]')).visibility === 'hidden'`, 'la lista a pantalla completa');
+  const world = `getComputedStyle(document.querySelector('[data-globe]')).visibility`;
+  await wait(`${detent} === 'full' && ${world} === 'hidden'`, 'la lista a pantalla completa');
   await clickButton('Bajar la lista y ver el mundo');
-  await wait(`${detent} === 'half' && getComputedStyle(document.querySelector('[data-globe]')).visibility === 'visible'`, 'el mundo otra vez');
+  await wait(`${detent} === 'half' && ${world} === 'visible'`, 'el mundo otra vez');
+  await clickButton('Subir la lista');
+  await wait(`${detent} === 'full' && ${world} === 'hidden'`, 'la lista arriba de nuevo');
   assert.equal(await evaluate('document.querySelector(".stage-area").scrollTop'), 0, 'La pantalla no se corre');
   // La cola pasa a la app que sigue sonando con la pantalla apagada, por la canción actual.
   await wait(`/[?&]v=00000000000&list=TLGGprueba123/.test(document.querySelector('a[aria-label^="Seguir con la pantalla apagada"]')?.href)`, 'el enlace con la cola');

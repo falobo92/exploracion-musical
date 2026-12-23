@@ -63,10 +63,9 @@ export function startDesk(): () => void {
       } catch (error) {
         applying = false;
         useDesk.setState({ syncError: errorMessage(error) });
-      } finally {
-        syncing = null;
       }
-    })());
+      // Fuera del cuerpo: si fallara antes de esperar nada, se soltaría antes de haberse guardado.
+    })().finally(() => (syncing = null)));
 
   let online: boolean | null = null;
   const apply = () => {
@@ -81,20 +80,30 @@ export function startDesk(): () => void {
   };
   const look = () => void desk.check().catch(() => undefined).then(apply);
 
+  /** Al ocultar la página el teléfono puede dormirse antes de que venza la espera: lo pendiente sale ya. */
+  const flush = () => {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    timer = undefined;
+    // Si hay un viaje en curso, salió sin este cambio: se manda otro al terminar.
+    void (syncing ? syncing.then(sync) : sync());
+  };
+
   const offState = desk.onChange(apply);
   const offLibrary = useLibrary.subscribe((state, before) => {
     if (applying || !online) return;
     if (state.favorites === before.favorites && state.history === before.history && state.saved === before.saved && state.removed === before.removed && state.historyClearedAt === before.historyClearedAt) return;
     clearTimeout(timer);
-    timer = setTimeout(() => void sync(), SYNC_AFTER);
+    timer = setTimeout(flush, SYNC_AFTER);
   });
   const onVisible = () => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') return flush();
     look();
     // Desbloquear el teléfono cada minuto no manda la biblioteca cada vez.
     if (online && (!onWeb || Date.now() - useDesk.getState().syncedAt > SYNC_AFTER)) void sync();
   };
   document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('pagehide', flush);
   const again = setInterval(() => {
     if (!online && desk.state().paired && document.visibilityState === 'visible') look();
   }, LOOK_AGAIN);
@@ -106,6 +115,7 @@ export function startDesk(): () => void {
     clearTimeout(timer);
     clearInterval(again);
     document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('pagehide', flush);
     stop = null;
   };
   return stop;

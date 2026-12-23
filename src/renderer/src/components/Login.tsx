@@ -17,7 +17,7 @@ export function AccessScreen({ children }: { children: ReactNode }) {
         <Suspense fallback={null}><div className="absolute inset-0 animate-fade"><LoginGlobe /></div></Suspense>
       </div>
       <main className="access-body">
-        <h1 className="display access-title">Atlas Sónico</h1>
+        <h1 className="headline access-title">Atlas Sónico</h1>
         {children}
       </main>
     </div>
@@ -72,7 +72,7 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
   return (
     <AccessScreen>
       <form onSubmit={submit} noValidate>
-        {notice && <p className="mb-4 text-[15px] leading-relaxed text-ink-2">{notice}</p>}
+        {notice && <p className="mb-4 text-body leading-relaxed text-ink-2">{notice}</p>}
         <div className="access-fields" data-wrong={error ? '' : undefined}>
           <label>
             <span>Usuario</span>
@@ -100,9 +100,9 @@ export function LoginForm({ login, notice, explain, children }: { login: (user: 
             {show ? <EyeOff size={18} /> : <Eye size={18} />}
           </button>
         </div>
-        <p id={errorId} role="alert" className="text-[14px] leading-relaxed text-danger not-empty:mt-3">{error}</p>
+        <p id={errorId} role="alert" className="text-label leading-relaxed text-danger not-empty:mt-3">{error}</p>
         <Button type="submit" variant="primary" size="lg" disabled={busy} className="mt-4 h-12! w-full">
-          {busy ? <Spinner size={16} className="text-accent-ink" /> : 'Entrar'}
+          {busy ? <Spinner size={16} className="text-cta-ink" /> : 'Entrar'}
         </Button>
       </form>
       {children}

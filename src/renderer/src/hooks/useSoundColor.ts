@@ -1,0 +1,28 @@
+import { useEffect } from 'react';
+import { useMediaQuery } from './useMediaQuery';
+import { usePlayer } from '@/stores/player';
+import { useSettings } from '@/stores/settings';
+import { useCoverTint } from '@/lib/coverTint';
+import { soundColor } from '@/lib/soundColor';
+
+/** Pone el color de lo que suena en toda la app. Sin música, vuelve el de reposo. */
+export function useSoundColor(): void {
+  const src = usePlayer((s) => s.queue[s.index]?.thumbnail);
+  const videoId = usePlayer((s) => s.queue[s.index]?.videoId);
+  const tint = useCoverTint(src, videoId);
+  const theme = useSettings((s) => s.theme);
+  const systemLight = useMediaQuery('(prefers-color-scheme: light)');
+  const light = theme === 'light' || (theme !== 'dark' && systemLight);
+  useEffect(() => {
+    const root = document.documentElement;
+    const color = tint ? soundColor(tint, light) : null;
+    const set = (name: string, value?: string) => (value ? root.style.setProperty(name, value) : root.style.removeProperty(name));
+    set('--accent', color?.accent);
+    set('--accent-text', color?.accent);
+    set('--accent-strong', color?.strong);
+    set('--accent-ink', color?.ink);
+    // El globo pinta en un lienzo: se entera por aquí.
+    if (color) root.dataset.sound = color.accent;
+    else delete root.dataset.sound;
+  }, [tint, light]);
+}

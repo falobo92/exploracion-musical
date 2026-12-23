@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { MotionConfig } from 'motion/react';
 import { AuthChecking, LoginScreen } from '@/components/Login';
 import { bridge } from '@/platform/bridge';
 import { useAuth } from '@/stores/auth';
@@ -38,8 +39,12 @@ export function App() {
       useAuth.getState().init(bridge.platform !== 'web');
     }
   }, []);
-  if (status === 'out') return <LoginScreen />;
-  if (status === 'checking') return <AuthChecking />;
+  if (status === 'out') return <MotionConfig reducedMotion="user"><LoginScreen /></MotionConfig>;
+  if (status === 'checking') return <MotionConfig reducedMotion="user"><AuthChecking /></MotionConfig>;
   const shell = bridge.platform === 'linked' ? <DeskGate><Shell /></DeskGate> : <Shell />;
-  return <Suspense fallback={<AuthChecking opening />}>{shell}</Suspense>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <Suspense fallback={<AuthChecking opening />}>{shell}</Suspense>
+    </MotionConfig>
+  );
 }

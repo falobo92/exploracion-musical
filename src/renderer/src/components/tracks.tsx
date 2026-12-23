@@ -64,7 +64,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       divider: true,
     },
     {
-      label: 'Sobre la canción',
+      label: 'Historia y disco',
       icon: <FileText size={15} />,
       onSelect: () => ui.showInfo(track),
     },
@@ -176,13 +176,13 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const yearTitle = track.estimatedYear ? 'Año según tu IA, sin confirmar' : undefined;
   const views = [track.views !== undefined && `${track.views.toLocaleString('es')} reproducciones en YouTube`, track.audience && `${track.artist.split(',')[0]}: ${formatAudience(track.audience)}`].filter(Boolean).join('\n') || (track.popularityUnchecked ? 'YouTube no da la cifra' : undefined);
 
-  const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-[13.5px] text-ink-3 hover:text-ink-2 hover:underline" title={gap || reason} onClick={() => setDetails(!details)}>{gap || reason}</button>;
+  const why = trust && <button type="button" aria-expanded={details} className="max-w-full truncate text-left text-note text-ink-3 hover:text-ink-2 hover:underline" title={gap || reason || track.note} onClick={() => setDetails(!details)}>{gap || reason || track.note}</button>;
+  const noteHint = !gap && !reason && track.note ? <span className="block max-w-full truncate text-note text-ink-3" title={track.note}>{track.note}</span> : null;
   const items = () => trackMenuItems(track, menuExtra?.(track, index));
 
   return (
     <div
-      role="row"
-      tabIndex={0}
+      role="listitem"
       data-track-id={track.id}
       onPointerMove={point}
       onPointerEnter={() => {
@@ -196,9 +196,6 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
       onDoubleClick={(event) => {
         if (resolvable && !(event.target as HTMLElement).closest('button')) play();
       }}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && e.key === 'Enter' && resolvable) play();
-      }}
       onContextMenu={(e) => {
         e.preventDefault();
         setMenuOpen(true);
@@ -206,8 +203,8 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
       className={cx('group relative -mx-2 rounded-xl px-2', active ? 'bg-sunken' : 'hover:bg-sunken/80', doubt && 'doubt')}
       style={{ '--n': Math.min(position, 14) } as CSSProperties}
     >
-      <div className="track-row grid grid-cols-[56px_minmax(0,1fr)_72px] items-center gap-3.5 py-[7px] @min-[640px]/list:grid-cols-[56px_minmax(0,1fr)_minmax(90px,150px)_44px_60px_72px]">
-        <button ref={sleeve} type="button" onClick={play} disabled={!resolvable} aria-label={`Escuchar ${track.title}`} className="crate relative size-14 rounded-md">
+      <div className="track-row grid grid-cols-[56px_minmax(0,1fr)_84px] items-center gap-3.5 py-[7px] @min-[640px]/list:grid-cols-[56px_minmax(0,1fr)_minmax(90px,150px)_44px_60px_104px]">
+        <button ref={sleeve} type="button" onClick={play} disabled={!resolvable} tabIndex={-1} aria-hidden className="crate relative size-14 rounded-md">
           <span className="tilt block">
             <Record src={track.thumbnail} videoId={track.videoId} alt={`${track.artist} ${track.title}`} size={56} out={playing ? 0.34 : waiting || active ? 0.2 : next ? 0.14 : 0} spinning={playing}>
               <span className="glare" />
@@ -219,37 +216,41 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
           {doubt && <span aria-hidden className="stamp">?</span>}
         </button>
         <div className="crate-text min-w-0 pl-2">
-          <button type="button" className="block w-full min-w-0 text-left" title={track.title} onClick={play} disabled={!resolvable}>
-            <span className={cx('block truncate text-[16.5px] leading-snug font-[560] tracking-[-0.01em]', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')}>
+          <button type="button" className="block w-full min-w-0 text-left" title={track.title} aria-current={active || undefined} onClick={play} disabled={!resolvable}>
+            <span className={cx('block truncate text-lead leading-snug font-[560] tracking-[-0.01em]', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')}>
               {name}
               {rest && <span className="font-normal text-ink-3"> {rest}</span>}
             </span>
-            <span className="block truncate text-[14.5px] text-ink-3">
-              {next && <span className="text-accent-text">Sigue · </span>}
+            <span className="block truncate text-label text-ink-3">
+              {next && <span className="text-accent-text">Sigue: </span>}
               {track.artist}
               {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
               {place && (!known || (!countrySure && !gap)) && <span className="@min-[640px]/list:hidden">, {place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
             </span>
           </button>
           {(gap || reason) && why}
+          {noteHint}
           {meta}
         </div>
-        <div className="hidden min-w-0 text-[14.5px] text-ink-2 @min-[640px]/list:block">
+        <div className="hidden min-w-0 text-label text-ink-2 @min-[640px]/list:block">
           {place && home ? (
             <button type="button" onClick={open} title={countrySure ? `Ver ${place}` : `${place}: ningún catálogo lo confirma`} className="block max-w-full truncate hover:text-ink">{place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</button>
           ) : <span className="text-ink-3">Sin origen</span>}
         </div>
-        <span className="num hidden text-right text-[14.5px] text-ink-2 @min-[640px]/list:block" title={yearTitle}>{year || '–'}</span>
-        <span className="num hidden text-right text-[14.5px] text-ink-3 @min-[640px]/list:block" title={views}>
+        <span className="num hidden text-right text-label text-ink-2 @min-[640px]/list:block" title={yearTitle}>{year || '–'}</span>
+        <span className="num hidden text-right text-label text-ink-3 @min-[640px]/list:block" title={views}>
           {track.views !== undefined ? formatViews(track.views) : formatDuration(track.durationSec)}
         </span>
         <div className="relative flex h-9 items-center justify-end">
           {/* En reposo, el año; al pasar por encima, qué hacer con la canción. */}
-          <span className={cx('num absolute right-1.5 flex items-center gap-2 text-[14.5px] text-ink-3 transition-opacity group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:hidden @min-[640px]/list:[&>b]:hidden', menuOpen && 'opacity-0')} title={yearTitle}>
+          <span className={cx('num absolute right-1.5 flex items-center gap-2 text-label text-ink-3 transition-opacity group-focus-within:opacity-0 group-hover:opacity-0 pointer-coarse:hidden @min-[640px]/list:[&>b]:hidden', menuOpen && 'opacity-0')} title={yearTitle}>
             {favorite && <span role="img" aria-label="Favorita"><HeartIcon track={track} favorite size={14} /></span>}
             <b className="font-normal">{year}</b>
           </span>
-          <span className={cx('flex transition-opacity', menuOpen ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100')}>
+          <span className={cx('row-buttons flex items-center transition-opacity', menuOpen ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100')}>
+            <IconButton size="sm" label="Historia y disco" onClick={() => useUi.getState().showInfo(track)} className="@max-[640px]/list:hidden">
+              <FileText size={15} />
+            </IconButton>
             <HeartButton track={track} favorite={favorite} size={17} />
             <IconButton ref={moreRef} size="md" label="Más opciones" onClick={() => setMenuOpen((o) => !o)}>
               <Ellipsis size={18} />
@@ -307,18 +308,19 @@ export function TrackList({
   let row = 0;
 
   return (
-    <div role="table" aria-label={label} className={cx('@container/list flex flex-col', className)}>
+    <div role="group" aria-label={label} className={cx('@container/list flex flex-col', className)}>
       {groups.map((group) => {
         // Con las dos clases a la vista, también se nombra la comprobada.
         const title = group.title || (groups.length > 1 ? 'Comprobadas' : '');
         return (
           <Fragment key={group.title}>
             {title && (
-              <div role="row" className={cx('divider mt-6 mb-1.5 first:mt-0', group.doubt && 'divider-doubt')}>
+              <div className={cx('divider mt-6 mb-1.5 first:mt-0', group.doubt && 'divider-doubt')}>
                 <h3>{title}</h3>
-                {group.gap && <span className="min-w-0 truncate pb-1 text-[13.5px] text-ink-3">{group.gap}</span>}
+                {group.gap && <span className="min-w-0 truncate pb-1 text-note text-ink-3">{group.gap}</span>}
               </div>
             )}
+            <div role="list" aria-label={title || label}>
             {group.items.map((i) => {
               const track = tracks[i];
               const active = current === track.id;
@@ -346,6 +348,7 @@ export function TrackList({
                 />
               );
             })}
+            </div>
           </Fragment>
         );
       })}

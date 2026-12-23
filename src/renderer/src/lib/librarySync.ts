@@ -7,7 +7,14 @@ import type { Track } from '@shared/types';
  */
 
 const MAX_HISTORY = 1000;
-const TOMBSTONE_DAYS = 180;
+/**
+ * Una marca de borrado pesa unos 40 bytes, y sin ella un aparato guardado en un cajón resucita lo borrado:
+ * se conservan años, con un tope por cantidad para que no crezcan sin fin.
+ */
+const TOMBSTONE_DAYS = 5 * 365;
+const MAX_TOMBSTONES = 5000;
+
+const newest = (marks: Record<string, number>, count: number) => Object.fromEntries(Object.entries(marks).sort(([, a], [, b]) => b - a).slice(0, count));
 
 const maxRecord = (a: Record<string, number> = {}, b: Record<string, number> = {}) => {
   const out: Record<string, number> = { ...a };
@@ -44,7 +51,7 @@ export function mergeLibrary(localInput: Partial<LibraryData>, remoteInput: Part
   const history: HistoryEntry[] = [];
   for (const entry of [...local.history, ...remote.history]) {
     const key = `${entry.track.id}@${entry.playedAt}`;
-    if (seen.has(key) || entry.playedAt <= historyClearedAt) continue;
+    if (seen.has(key) || entry.playedAt <= historyClearedAt || removed[`play:${key}`] !== undefined) continue;
     seen.add(key);
     history.push(entry);
   }
@@ -67,11 +74,18 @@ export function mergeLibrary(localInput: Partial<LibraryData>, remoteInput: Part
   const artistCountry: Record<string, string> = { ...remote.artistCountry };
   for (const [k, v] of Object.entries(local.artistCountry)) if (v || !(k in artistCountry)) artistCountry[k] = v;
 
-  // Las marcas de borrado viejas ya no hacen falta.
+  // Solo se sueltan las muy viejas, o las más viejas si son demasiadas.
   const cutoff = now - TOMBSTONE_DAYS * 24 * 3600_000;
-  for (const [k, v] of Object.entries(removed)) if (v < cutoff) delete removed[k];
+  // Las del historial sobran cuando el vaciado ya cubre su hora, y tienen su propio tope: no expulsan a las demás.
+  const plays: Record<string, number> = {};
+  for (const [k, v] of Object.entries(removed)) {
+    const isPlay = k.startsWith('play:');
+    if (v >= cutoff && !isPlay) continue;
+    if (v >= cutoff && Number(k.slice(k.lastIndexOf('@') + 1)) > historyClearedAt) plays[k] = v;
+    delete removed[k];
+  }
 
-  return { favorites, history: history.slice(0, MAX_HISTORY), saved, artistCountry, stamps, removed, historyClearedAt };
+  return { favorites, history: history.slice(0, MAX_HISTORY), saved, artistCountry, stamps, removed: { ...newest(removed, MAX_TOMBSTONES), ...newest(plays, MAX_TOMBSTONES) }, historyClearedAt };
 }
 
 /** Lo que viaja al servidor, que admite 4 MB (se deja un margen para el resto de la petición). */
@@ -89,7 +103,12 @@ export function trimForSync(data: LibraryData, max = MAX_SYNC_CHARS): LibraryDat
   const size = () => JSON.stringify(out).length;
   while (size() > max && out.history.length) out.history = out.history.slice(0, Math.floor(out.history.length / 2));
   if (size() > max) out.artistCountry = {};
-  if (size() > max) throw new Error('Tus favoritas y listas guardadas superan los 4 MB que admite la sincronización. Borra alguna lista guardada.');
+  // Las marcas de borrado no se recortan: en la nube esta copia reemplaza a la guardada, y lo borrado volvería.
+  if (size() > max) {
+    // Por la web cabe mucho menos que directo: se dice el tope de este envío.
+    const limit = max >= 1024 * 1024 ? `${Math.round(max / (1024 * 1024))} MB` : `${Math.round(max / 1000)} KB`;
+    throw new Error(`Tus favoritas y listas guardadas superan los ${limit} que admite la sincronización. Borra alguna lista guardada.`);
+  }
   return out;
 }
 

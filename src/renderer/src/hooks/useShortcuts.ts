@@ -34,7 +34,8 @@ export function useShortcuts() {
 
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        focusSearch(true);
+        if (window.innerWidth >= 768) ui.setCommandOpen(!ui.commandOpen);
+        else focusSearch(true);
         return;
       }
       if (typing(e.target)) return;
@@ -44,7 +45,7 @@ export function useShortcuts() {
       }
       if (e.key.startsWith('Arrow') && (e.target as HTMLElement | null)?.closest?.('[data-globe]')) return;
       // Deja que los botones y filas enfocados respondan a Espacio/Enter.
-      const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, [role="row"], a, summary');
+      const focusedControl = (e.target as HTMLElement | null)?.closest?.('button, a, summary');
       if (e.key === ' ' && focusedControl) return;
 
       const current = player.current();
@@ -75,6 +76,7 @@ export function useShortcuts() {
         }
         case 'Escape':
           if (ui.panel) ui.setPanel(null);
+          else if (ui.record) ui.openRecord(null);
           else if (ui.view === 'explore' && ui.pane === 'places') ui.mapUp();
           else if (ui.view === 'explore' && ui.resultPlace) ui.setResultPlace(null);
           break;

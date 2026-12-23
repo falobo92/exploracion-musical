@@ -76,6 +76,15 @@ export const askPlace = (title: string, patch: Partial<Criteria>): void => askFi
 function loose(): Partial<Criteria> {
   return useExplore.getState().popularityPinned ? {} : { popularity: 'any' };
 }
-export const askSurprise = (): void => askFirst('Al azar', loose(), { fields: ['count', 'popularity', 'place'], go: () => void useExplore.getState().surprise() });
+export const askSurprise = (): void => {
+  useUi.setState({ asking: null, panel: null });
+  useUi.getState().setView('explore');
+  void useExplore.getState().surprise();
+};
+export const askMadness = (flavor?: 'balanced' | 'wild' | 'rarities'): void => {
+  useUi.setState({ asking: null, panel: null });
+  useUi.getState().setView('explore');
+  void useExplore.getState().madness(flavor);
+};
 export const askNew = (countryCode?: string): void => askFirst('Un país nuevo', loose(), { fields: ['count', 'popularity'], go: () => void useExplore.getState().discoverNew(countryCode) });
 export const askForYou = (): void => askFirst('Para mí', {}, { fields: ['count'], go: () => void useExplore.getState().forYou() });

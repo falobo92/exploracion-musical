@@ -127,7 +127,7 @@ export function markOf(palette: Palette, on: boolean, warm: number, over: boolea
   if (on) return [palette.ink, 0.2];
   // Lo que suena ahora manda sobre los demás resultados.
   if (some && warm < 0.33) return [palette.ink, over ? 0.2 : 0.13];
-  if (warm) return [palette.accent, Math.min(0.55, warm * 0.55) + (over ? 0.1 : 0)];
+  if (warm) return [palette.light, Math.min(0.55, warm * 0.55) + (over ? 0.1 : 0)];
   return [palette.ink, 0.08];
 }
 

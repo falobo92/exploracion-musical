@@ -143,9 +143,21 @@ const k = (...parts: unknown[]) => JSON.stringify(parts);
 /** Envuelve el puente con caché en todas las lecturas que no dependen de tu sesión. */
 /** Las respuestas de la IA se guardan aparte (lib/ai.ts), por tarea y modelo. */
 export function withCache(bridge: AtlasBridge): AtlasBridge {
-  const { ytm, spotify, musicbrainz, wikidata, knowledge } = bridge;
+  const { ytm, spotify, musicbrainz, wikidata, knowledge, indie } = bridge;
   return {
     ...bridge,
+    indie: indie
+      ? {
+          ...indie,
+          releases: (query) =>
+            cached(
+              k('indie.v1', query.countryCode ?? '', query.tag ?? '', query.order ?? 'top'),
+              query.order === 'rand' ? 15 * 60_000 : 6 * HOUR,
+              () => indie.releases(query),
+              notEmpty,
+            ),
+        }
+      : undefined,
     ytm: {
       ...ytm,
       // Una página de YouTube cuesta lo mismo pida 8 o 20: se guarda por bloques y se recorta al leer.

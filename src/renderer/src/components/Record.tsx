@@ -1,7 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { cx } from '@/lib/cx';
 import { reducedMotion } from '@/lib/motion';
-import type { Phase } from '@/lib/playback';
 import { Artwork, SleevePrint } from './ui';
 
 /** 33⅓ vueltas por minuto. */
@@ -111,41 +110,6 @@ export function Record({ src, videoId, alt, size, blank, out = 0, spinning, flig
         ) : (
           <Sleeve src={src} videoId={videoId} alt={alt}>{children}</Sleeve>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** Radios del surco, en un disco de 100: de la orilla a la etiqueta. */
-const LEAD_IN = 48;
-const LEAD_OUT = 22.5;
-
-/**
- * El tocadiscos del panel. Lo que suena se lee en el propio disco: el surco recorrido queda
- * encendido y el brazo va donde va la canción.
- */
-export function Turntable({ src, videoId, alt, phase, progress }: { src?: string; videoId?: string; alt: string; phase: Phase; progress: number }) {
-  const out = phase === 'playing' || phase === 'paused';
-  const p = Math.min(1, Math.max(0, progress || 0));
-  const needle = LEAD_IN - p * (LEAD_IN - LEAD_OUT);
-  return (
-    <div className="deck" data-out={out} data-phase={phase}>
-      <div className="deck-disc">
-        <Vinyl src={src} videoId={videoId} spinning={phase === 'playing'}>
-          {out && (
-            <svg viewBox="-50 -50 100 100" className="absolute inset-0 size-full -rotate-90">
-              <circle r={(LEAD_IN + needle) / 2} fill="none" stroke="var(--accent)" strokeOpacity={0.2} strokeWidth={LEAD_IN - needle} />
-              <circle r={needle} fill="none" stroke="var(--accent)" strokeWidth={0.7} />
-            </svg>
-          )}
-        </Vinyl>
-      </div>
-      <div data-flight="panel" className="deck-sleeve">
-        <Sleeve src={src} videoId={videoId} alt={alt} />
-      </div>
-      {/* El ángulo sale de dónde está el pivote respecto del disco: 92° en la orilla, 117° en la etiqueta. */}
-      <div aria-hidden className="deck-arm" style={{ transform: `rotate(${out ? 92 + p * 25.5 : 82}deg)` }}>
-        <span />
       </div>
     </div>
   );

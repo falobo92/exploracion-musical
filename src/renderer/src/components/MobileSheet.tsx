@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Pause, Play } from 'lucide-react';
+import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { settle, stretch, type Detent, type SheetHeights } from '@/lib/atlasLayout';
 import { usePlayer } from '@/stores/player';
@@ -10,6 +11,9 @@ import { useUi } from '@/stores/ui';
 export const PhoneArea = createContext<{ floats: boolean; full: number; half: number }>({ floats: false, full: 0, half: 0 });
 
 const Slot = createContext<HTMLElement | null>(null);
+
+/** Indica si el componente se renderiza dentro de una hoja móvil. */
+export const useInSheet = () => Boolean(useContext(Slot));
 
 /** El título de lo que hay en la hoja. Va en su cabecera: se ve en las tres alturas y desde ahí se arrastra. */
 export function SheetHead({ children }: { children: ReactNode }) {
@@ -24,13 +28,13 @@ export function SheetTitle({ title, detail, list, disabled, onPlay, aside }: { t
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
-        <h1 className={cx('sheet-name display text-ink', title.length > 24 && 'sheet-name-long')}>{title}</h1>
-        {detail && <div className="num mt-1 truncate text-[14px] text-ink-3">{detail}</div>}
+        <h1 style={nameWidth(title)} className={cx('sheet-name headline text-ink', title.length > 24 && 'sheet-name-long')}>{title}</h1>
+        {detail && <div className="num mt-1 truncate text-label text-ink-3">{detail}</div>}
       </div>
       {aside}
       {onPlay && (
         <button type="button" disabled={disabled} aria-label={playing ? 'Pausar' : 'Escuchar'} onClick={() => (mine ? usePlayer.getState().toggle() : onPlay())}
-          className="grid size-[52px] shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-transform active:scale-95 disabled:opacity-50">
+          className="grid size-[52px] shrink-0 place-items-center rounded-full bg-cta text-cta-ink transition-transform active:scale-95 disabled:opacity-50">
           {playing ? <Pause size={21} className="fill-current" /> : <Play size={21} className="ml-0.5 fill-current" />}
         </button>
       )}

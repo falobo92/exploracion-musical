@@ -12,9 +12,10 @@ import { answerPhone, startDesk } from '@/stores/desk';
 import { usePlayer } from '@/stores/player';
 import { useUpdates } from '@/stores/updates';
 import { useUi } from '@/stores/ui';
+import { useSoundColor } from '@/hooks/useSoundColor';
 import { useIsMobile, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useStageSize } from '@/hooks/useViewport';
-import { PHONE_HEADER, phoneLayout } from '@/lib/atlasLayout';
+import { PANEL_WIDTH, PHONE_HEADER, phoneLayout } from '@/lib/atlasLayout';
 import { useShortcuts } from '@/hooks/useShortcuts';
 import { cx } from '@/lib/cx';
 import { useEnter } from '@/lib/motion';
@@ -27,6 +28,7 @@ import { AskSheet } from '@/components/phone/AskSheet';
 import { PhoneNow } from '@/components/phone/Now';
 import { PhoneTop } from '@/components/phone/Top';
 import { SearchScreen } from '@/components/phone/SearchScreen';
+import { CommandPalette } from '@/components/CommandPalette';
 import { PlayerBar } from '@/components/PlayerBar';
 import { SidePanel } from '@/components/SidePanel';
 import { Spinner } from '@/components/ui';
@@ -37,8 +39,8 @@ const Stage = lazy(() => import('@/components/Stage').then((m) => ({ default: m.
 function MapUnavailable() {
   const atlas = useUi((s) => s.view === 'explore' || s.view === 'profile');
   return (
-    <div role="status" className={cx('absolute inset-x-5 top-[12dvh] flex flex-col items-center gap-2 text-center text-[14px] text-ink-2 md:top-[42%] md:left-[calc(var(--column)+64px)]', !atlas && 'hidden')}>
-      <Globe size={28} aria-hidden className="text-accent-text" />
+    <div role="status" className={cx('absolute inset-x-5 top-[12dvh] flex flex-col items-center gap-2 text-center text-label text-ink-2 md:top-[42%] md:left-[calc(var(--column)+64px)]', !atlas && 'hidden')}>
+      <Globe size={28} aria-hidden className="text-ink-3" />
       <p>El globo no está disponible. Puedes buscar por lugar o estilo.</p>
     </div>
   );
@@ -110,8 +112,9 @@ export default function Shell() {
     if (!roomForPanel) useUi.getState().setPanel(null);
   }, [view, roomForPanel]);
   useShortcuts();
+  useSoundColor();
 
-  // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.
+  // Biblioteca y Ajustes son páginas; el atlas y «Mi mapa» flotan sobre el globo.
   const page = view === 'library' || view === 'settings';
   // Con la hoja arriba del todo el mundo no se ve: deja de pintarse cuando termina de subir.
   const raised = useUi((s) => s.sheet === 'full' && !s.sheetMoving) && phone.floats;
@@ -141,7 +144,7 @@ export default function Shell() {
           // Las páginas terminan sobre el reproductor; la columna del globo, también.
           style={mobile ? {
             top: phoneTop, bottom: 0, left: !page && phone.split ? phone.mapWidth : 0,
-          } : { bottom: hasPlayer ? 112 : 0, right: page && panel && roomForPanel ? 424 : 0 }}
+          } : { bottom: hasPlayer ? 84 : 0, right: page && panel && roomForPanel ? PANEL_WIDTH : 0 }}
         >
           <PhoneArea value={room}>
             <div key={view} className={cx('h-full', enter)}>
@@ -170,6 +173,7 @@ export default function Shell() {
       )}
       <Toasts mobile={mobile} />
       <DialogHost />
+      {!mobile && <CommandPalette />}
     </div>
   );
 }

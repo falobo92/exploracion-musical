@@ -62,7 +62,7 @@ export function MissingData({ tracks }: { tracks: Track[] }) {
   if (!missing.length && !outcome && !progress) return null;
   if (progress) {
     return (
-      <div className="mt-4 flex items-center gap-3 text-[14.5px] text-ink-2" aria-live="polite">
+      <div className="mt-4 flex items-center gap-3 text-label text-ink-2" aria-live="polite">
         <div className="loading-line h-1 w-14 shrink-0 rounded-full bg-line-2" />
         <span className="num min-w-0 flex-1 truncate">{progress}</span>
         <Button size="sm" onClick={() => { work.current?.abort(); work.current = null; setProgress(null); }}>Detener</Button>
@@ -71,7 +71,7 @@ export function MissingData({ tracks }: { tracks: Track[] }) {
   }
   const unknown = outcome?.result.unknown ?? [];
   return (
-    <div className="mt-4 text-[14.5px] text-ink-2">
+    <div className="mt-4 text-label text-ink-2">
       {outcome && (
         <p className="mb-2" role="status">
           {outcome.songs ? `Encontré el país de ${plural(outcome.songs, 'canción', 'canciones')}` : 'No encontré ningún país nuevo'}

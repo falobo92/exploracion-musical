@@ -32,7 +32,7 @@ function Options({ label, items, value, onPick }: { label: string; items: Option
   return (
     <Field label={label}>
       {shown.map((o) => <Choice key={o.value} on={o.value === value} onClick={() => onPick(o.value === value ? '' : o.value)}>{o.label}<span className="ml-1.5 opacity-65">{o.count}</span></Choice>)}
-      {items.length > shown.length && <button type="button" className="px-2 text-[14px] text-ink-2" onClick={() => setAll(true)}>{items.length - shown.length} más</button>}
+      {items.length > shown.length && <button type="button" className="px-2 text-label text-ink-2" onClick={() => setAll(true)}>{items.length - shown.length} más</button>}
     </Field>
   );
 }

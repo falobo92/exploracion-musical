@@ -69,8 +69,8 @@ export function AiBench({ providers }: { providers: AiProviderStatus[] }) {
   const results = useBench((s) => s.results);
   return (
     <div className="mt-4 border-t border-line pt-4">
-      <div className="text-[15px] font-semibold text-ink">Comparar modelos</div>
-      <p className="mt-0.5 max-w-[560px] text-[14px] leading-relaxed text-ink-3">
+      <div className="text-body font-semibold text-ink">Comparar modelos</div>
+      <p className="mt-0.5 max-w-[560px] text-label leading-relaxed text-ink-3">
         Pide {BENCH_REQUESTS.length} búsquedas a la IA y comprueba en YouTube Music cuántas de sus canciones existen. Gasta {BENCH_REQUESTS.length} consultas de tu cupo (en los de pago, unos centavos como mucho).
       </p>
       <ul className="mt-2">
@@ -80,8 +80,8 @@ export function AiBench({ providers }: { providers: AiProviderStatus[] }) {
           return (
             <li key={p.id} className="flex items-center justify-between gap-4 border-b border-line py-2.5">
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold text-ink">{p.label}</div>
-                <p role="status" className="text-[13px] leading-relaxed text-ink-2 empty:hidden">
+                <div className="text-label font-semibold text-ink">{p.label}</div>
+                <p role="status" className="text-note leading-relaxed text-ink-2 empty:hidden">
                   {mine ? `Probando ${Math.min(running.done + 1, BENCH_REQUESTS.length)} de ${BENCH_REQUESTS.length}…` : result ? summary(result) : ''}
                 </p>
               </div>

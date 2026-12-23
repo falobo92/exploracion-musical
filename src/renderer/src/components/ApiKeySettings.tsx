@@ -97,12 +97,12 @@ export function ApiKeySettings({ id, configured }: { id: KeyProviderId; configur
   return (
     <div className="mt-2 space-y-2.5">
       {!configured && !showForm && (
-        <button type="button" className="link min-h-8 text-[13px] text-ink" onClick={() => setEditing(true)}>
+        <button type="button" className="link min-h-8 text-note text-ink" onClick={() => setEditing(true)}>
           Pegar clave
         </button>
       )}
       {configured && !editing && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-note">
           {status?.source === 'env' ? (
             <span className="text-ink-3">La clave viene de la variable {info.env} del proyecto en Vercel.</span>
           ) : (
@@ -123,10 +123,10 @@ export function ApiKeySettings({ id, configured }: { id: KeyProviderId; configur
 
       {showForm && (
         <form onSubmit={(e) => void save(e)} className="border-l-2 border-line pl-4">
-          <ol className="list-decimal space-y-1 pl-4 text-[13.5px] leading-relaxed text-ink-2">
+          <ol className="list-decimal space-y-1 pl-4 text-note leading-relaxed text-ink-2">
             <li>
               Abre{' '}
-              <button type="button" className="link inline-flex items-center gap-1 font-medium text-ink" onClick={openKeyPage}>
+              <button type="button" className="link inline-flex min-h-6 items-center gap-1 font-medium text-ink" onClick={openKeyPage}>
                 {info.site} <ExternalLink size={11} aria-hidden />
               </button>{' '}
               {info.steps}
@@ -143,10 +143,10 @@ export function ApiKeySettings({ id, configured }: { id: KeyProviderId; configur
                 placeholder="Pega tu clave"
                 autoComplete="off"
                 spellCheck={false}
-                className="block h-9 w-full rounded-lg border border-line-2 bg-surface px-3 font-mono text-[13px] outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-ink"
+                className="block h-9 w-full rounded-lg border border-line-2 bg-surface px-3 font-mono text-note outline-none transition-colors placeholder:font-sans placeholder:text-ink-3 focus:border-ink"
               />
             </label>
-            <Button type="submit" size="sm" variant="primary" disabled={busy || !key.trim() || status?.canSave === false} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
+            <Button type="submit" size="sm" variant="primary" disabled={busy || !key.trim() || status?.canSave === false} icon={busy ? <Spinner size={13} className="text-cta-ink" /> : undefined}>
               {busy ? 'Probando…' : 'Guardar'}
             </Button>
             {editing && (
@@ -155,13 +155,13 @@ export function ApiKeySettings({ id, configured }: { id: KeyProviderId; configur
               </Button>
             )}
           </div>
-          {status?.canSave === false && <p className="mt-2 text-[13px] text-warn">Para guardarla, primero conecta Redis (Upstash) al proyecto en Vercel, en la sección Storage.</p>}
-          <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{info.warning}</p>
+          {status?.canSave === false && <p className="mt-2 text-note text-warn">Para guardarla, primero conecta Redis (Upstash) al proyecto en Vercel, en la sección Storage.</p>}
+          <p className="mt-2 text-note leading-relaxed text-ink-3">{info.warning}</p>
         </form>
       )}
 
       {(error || (configured && status?.error)) && (
-        <p role="alert" className="text-[13px] text-warn">
+        <p role="alert" className="text-note text-warn">
           {error ?? status?.error}
         </p>
       )}

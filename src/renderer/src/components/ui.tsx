@@ -4,6 +4,7 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { normalize } from '@shared/text';
 import { coverSources } from '@/lib/cover';
 import { cx } from '@/lib/cx';
+import { nameWidth } from '@/lib/nameWidth';
 import { PHONE_QUERY } from '@/hooks/useMediaQuery';
 import { useUi } from '@/stores/ui';
 
@@ -12,8 +13,8 @@ import { useUi } from '@/stores/ui';
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-accent-ink hover:bg-accent-strong disabled:opacity-40',
-  secondary: 'border border-line-2 text-ink hover:border-ink-3 hover:bg-sunken disabled:opacity-40',
+  primary: 'bg-cta text-cta-ink hover:opacity-90 disabled:opacity-40',
+  secondary: 'bg-sunken text-ink hover:bg-line-2 disabled:opacity-40',
   ghost: 'text-ink-2 hover:text-ink hover:bg-sunken disabled:opacity-40',
   danger: 'border border-danger/50 text-danger hover:bg-danger/10 disabled:opacity-40',
 };
@@ -30,9 +31,9 @@ export function Button({ variant = 'secondary', size = 'md', icon, className, ch
       type={type}
       className={cx(
         'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors duration-150',
-        size === 'sm' && 'h-8 px-3 text-[13px] max-md:h-10',
-        size === 'md' && 'h-9 px-4 text-[14px] max-md:h-11',
-        size === 'lg' && 'h-11 px-5 text-[15px] max-[361px]:px-2',
+        size === 'sm' && 'h-8 px-3 text-note max-md:h-10',
+        size === 'md' && 'h-9 px-4 text-label max-md:h-11',
+        size === 'lg' && 'h-11 px-5 text-body max-[361px]:px-2',
         VARIANTS[variant],
         className,
       )}
@@ -90,7 +91,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-line-2 bg-surface px-1 text-[12px] text-ink-2">{children}</kbd>;
+  return <kbd className="inline-grid h-5 min-w-5 place-items-center rounded border border-line-2 bg-surface px-1 text-micro text-ink-2">{children}</kbd>;
 }
 
 /* ─────────────── Indicadores ─────────────── */
@@ -161,8 +162,8 @@ export function EmptyState({ title, children, action, art, className }: { title:
   return (
     <div className={cx('empty-state group flex flex-col items-start gap-2 py-10', className)}>
       {art && <div className="mb-5">{art}</div>}
-      <h3 className="display text-[clamp(29px,3vw,38px)] text-ink">{title}</h3>
-      {children && <div className="max-w-md text-[15px] leading-relaxed text-ink-2">{children}</div>}
+      <h3 className="headline text-[clamp(29px,3vw,38px)] text-ink">{title}</h3>
+      {children && <div className="max-w-md text-body leading-relaxed text-ink-2">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -172,7 +173,7 @@ export function PageTitle({ title, children }: { title: ReactNode; children?: Re
   return (
     <header className="flex flex-wrap items-end justify-between gap-4 pb-6">
       <div className="min-w-0">
-        <h1 className="display text-[clamp(40px,4vw,60px)] text-ink">{title}</h1>
+        <h1 style={typeof title === 'string' ? nameWidth(title) : undefined} className="headline text-page text-ink">{title}</h1>
       </div>
       {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
     </header>
@@ -364,13 +365,13 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
                 item.onSelect();
               }}
               className={cx(
-                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] transition-colors disabled:opacity-35',
+                'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-label transition-colors disabled:opacity-35',
                 item.danger ? 'text-danger hover:bg-danger/5' : 'text-ink hover:bg-sunken',
               )}
             >
               <span className="grid w-4 place-items-center text-ink-3">{item.icon}</span>
               <span className="flex-1 truncate">{item.label}</span>
-              {item.hint && <span className="text-[12px] text-ink-3">{item.hint}</span>}
+              {item.hint && <span className="text-micro text-ink-3">{item.hint}</span>}
             </button>
           </li>
         ))}
@@ -489,7 +490,7 @@ export function Combobox({
         className={cx(
           inline
             ? cx('relative border-b pb-px transition-colors after:absolute after:-inset-y-1.5 after:inset-x-0 hover:border-ink hover:text-ink', (active ?? Boolean(value)) ? 'border-ink font-semibold text-ink' : 'border-line-2 text-ink-2')
-            : cx('inline-flex h-9 max-w-[240px] items-center gap-2 rounded-lg border px-3 text-[14px] transition-colors hover:border-ink-3 hover:text-ink', (active ?? Boolean(value)) ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2'),
+            : cx('inline-flex h-9 max-w-[240px] items-center gap-2 rounded-lg border px-3 text-label transition-colors hover:border-ink-3 hover:text-ink', (active ?? Boolean(value)) ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2'),
           className,
         )}
       >
@@ -516,7 +517,7 @@ export function Combobox({
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}
               placeholder={searchPlaceholder}
-              className="h-10 w-full bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
+              className="h-10 w-full bg-transparent text-label text-ink outline-none placeholder:text-ink-3"
             />
           </div>
         )}
@@ -535,17 +536,17 @@ export function Combobox({
                   data-index={i}
                   onMouseEnter={() => setCursor(i)}
                   onClick={() => choose(o.value)}
-                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px]', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
+                  className={cx('flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-label', i === cursor ? 'bg-sunken text-ink' : 'text-ink-2')}
                 >
                   {o.prefix && <span className="grid w-5 place-items-center">{o.prefix}</span>}
                   <span className="flex-1 truncate">{o.label}</span>
-                  {o.hint && <span className="max-w-[58%] text-right text-[12.5px] text-ink-3">{o.hint}</span>}
+                  {o.hint && <span className="max-w-[58%] text-right text-note text-ink-3">{o.hint}</span>}
                   {o.value === value && <Check size={14} />}
                 </button>
               </div>
             );
           })}
-          {!filtered.length && <div className="px-3 py-4 text-center text-[13px] text-ink-3">Sin coincidencias</div>}
+          {!filtered.length && <div className="px-3 py-4 text-center text-note text-ink-3">Sin coincidencias</div>}
         </div>
       </Floating>
     </>
@@ -605,7 +606,7 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
         style={{ maxWidth: width }}
       >
         <div className="mb-4 max-sm:mb-2 max-sm:flex max-sm:shrink-0 max-sm:items-center max-sm:justify-between max-sm:gap-2">
-          <h2 className="title text-[26px] text-ink">{title}</h2>
+          <h2 className="headline text-heading text-ink">{title}</h2>
           <IconButton label="Cerrar" size="lg" className="sm:hidden" onClick={onClose}><X size={20} /></IconButton>
         </div>
         <div className="max-sm:min-h-0 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:[&_input]:text-base! max-sm:[&_textarea]:text-base! max-sm:[&_select]:text-base! max-sm:[&_button]:min-h-11">

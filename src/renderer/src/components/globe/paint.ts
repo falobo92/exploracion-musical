@@ -24,13 +24,14 @@ export interface Palette {
   playing: string;
 }
 
-export function readPalette(el: Element): Palette {
+/** `relief`: sobre arena y nieve el gris no se lee, así que todos los nombres van en tinta y con más halo. */
+export function readPalette(el: Element, relief = false): Palette {
   const css = getComputedStyle(el);
   const v = (name: string) => css.getPropertyValue(name).trim();
   return {
     accent: v('--accent'), paper: v('--paper'),
     sea: v('--globe-flat-sea'), land: v('--globe-flat-land'), coast: v('--globe-flat-coast'), border: v('--globe-flat-border'), grid: v('--globe-flat-grid'), rim: v('--globe-flat-rim'),
-    light: v('--globe-light'), halo: v('--globe-halo'), ink: v('--ink'), soft: v('--ink-2'), shade: v('--globe-shade'), playing: v('--globe-playing'),
+    light: v('--globe-light'), halo: v(relief ? '--globe-halo-relief' : '--globe-halo'), ink: v('--ink'), soft: v(relief ? '--ink' : '--ink-2'), shade: v('--globe-shade'), playing: v('--globe-playing'),
   };
 }
 
@@ -109,7 +110,7 @@ export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
     if (on && place.room * radius > 9) continue;
     const strong = on || hover === place.id || (heat.get(place.id) ?? 0) > 0;
     if (quiet && !strong && place.room * radius > 9) continue;
-    ctx.fillStyle = on || hover === place.id ? palette.accent : palette.light;
+    ctx.fillStyle = on || hover === place.id ? palette.ink : palette.light;
     // Sobre el relieve cada luz tiene su halo; en el plano son puntos limpios.
     if (lights) {
       ctx.globalAlpha = (quiet && !strong ? 0 : 0.16) * Math.min(1, p.depth * 2);
@@ -138,7 +139,7 @@ export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
     ctx.arc(x, y, r + 2, 0, whole);
     ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.fillStyle = over ? palette.accent : palette.ink;
+    ctx.fillStyle = palette.ink;
     ctx.beginPath();
     ctx.arc(x, y, over ? r + 1.5 : r, 0, whole);
     ctx.fill();
@@ -150,46 +151,28 @@ export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
     ctx.strokeStyle = palette.halo;
     ctx.lineWidth = 3.4;
     ctx.strokeText(spot.name, name.x, y);
-    ctx.fillStyle = hoverSpot === spot.id ? palette.accent : palette.ink;
+    ctx.fillStyle = palette.ink;
     ctx.fillText(spot.name, name.x, y);
   }
   for (const { placed, alpha } of labels) {
     if (alpha < 0.02 || placed.box[0] < 2 || placed.box[2] > width - 2) continue;
     ctx.textAlign = placed.align;
+    // Con una búsqueda en el mapa, los estilos de otros países acompañan; los que mandan son los resultados.
+    const share = found.size > 0 && !found.has(placed.label.place.id) && !found.has(placed.label.place.country) ? 0.62 : 1;
     const inside = placed.align === 'center' && lit.has(placed.label.place.id);
     for (const line of placed.lines) {
       const over = hoverLine !== null && hoverLine.text === line.text && Math.abs(hoverLine.y - line.y) < 2 && Math.abs(hoverLine.x - line.x) < 2;
-      const strong = line.style || inside || over ? alpha : alpha * 0.96;
+      const strong = (line.style || inside || over ? alpha : alpha * 0.96) * (over ? 1 : share);
       ctx.font = line.style ? styleFont(line.size) : nameFont(line.size);
-      if (line.marker) {
-        const left = line.x - line.width / 2 - 16;
-        ctx.beginPath();
-        ctx.roundRect(left, line.y - 13, line.width + 32, 26, 13);
-        ctx.fillStyle = palette.paper;
-        ctx.globalAlpha = alpha * 0.83;
-        ctx.fill();
-        ctx.strokeStyle = over ? palette.accent : palette.ink;
-        ctx.lineWidth = 1;
-        ctx.globalAlpha = alpha * (over ? 1 : 0.23);
-        ctx.stroke();
-        ctx.fillStyle = palette.accent;
-        ctx.beginPath();
-        ctx.arc(left + 11, line.y, over ? 4.5 : 3.2, 0, whole);
-        ctx.globalAlpha = alpha;
-        ctx.fill();
-        ctx.fillStyle = palette.ink;
-        ctx.fillText(line.text, line.x + 6, line.y);
-        continue;
-      }
       // Dos trazos en vez de una sombra difusa: se lee igual sobre el relieve y cuesta mucho menos.
       ctx.strokeStyle = palette.halo;
-      ctx.globalAlpha = strong * 0.5;
-      ctx.lineWidth = 5;
+      ctx.globalAlpha = strong * 0.62;
+      ctx.lineWidth = 6;
       ctx.strokeText(line.text, line.x, line.y);
       ctx.globalAlpha = strong;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 3;
       ctx.strokeText(line.text, line.x, line.y);
-      ctx.fillStyle = over && !inside ? palette.accent : line.style || inside ? palette.ink : palette.soft;
+      ctx.fillStyle = over || line.style || inside ? palette.ink : palette.soft;
       ctx.fillText(line.text, line.x, line.y);
       if (over && line.style) {
         const left = placed.align === 'left' ? line.x : line.x - line.width / 2;

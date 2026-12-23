@@ -9,6 +9,7 @@ import type { ArtistPage, KnowledgeSummary, Track, TrackInfoFact } from '@shared
 import { countryByCode } from '@/data/countries';
 import { activeAi, authorLine, cachedAi, runAi, type AiRun } from '@/lib/ai';
 import { cacheGet, cacheSet } from '@/lib/cache';
+import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { isInfoRequest } from '@/lib/ficheRequest';
 import { formatAgo } from '@/lib/format';
@@ -22,6 +23,7 @@ import { artistKey, countryOfTrack, useLibrary } from '@/stores/library';
 import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
+import { FromHere } from './FromHere';
 import { Record } from './Record';
 import { Artwork, Button, Spinner } from './ui';
 
@@ -150,7 +152,7 @@ function Paragraphs({ text }: { text: string }) {
 }
 
 /** Lo que Wikipedia dice del artista. `undefined` mientras se busca; `null` si no tiene artículo. */
-function useWiki(artist: string, country?: string): KnowledgeSummary | null | undefined {
+export function useWiki(artist: string, country?: string): KnowledgeSummary | null | undefined {
   const [found, setFound] = useState<{ key: string; summary: KnowledgeSummary | null }>();
   const key = `${artist}|${country ?? ''}`;
   useEffect(() => {
@@ -174,7 +176,7 @@ interface Known {
 }
 
 /** Lo que dicen los catálogos. `undefined` mientras se busca; `null` si tardan demasiado para esperarlos. */
-function useContext(track: Track, country?: string): Known | null | undefined {
+export function useSongFacts(track: Track, country?: string): Known | null | undefined {
   const [state, setState] = useState<{ key: string; known: Known | null }>();
   const key = `${track.id}|${country ?? ''}`;
   useEffect(() => {
@@ -193,19 +195,19 @@ function useContext(track: Track, country?: string): Known | null | undefined {
 
 function Loading({ children }: { children: string }) {
   return (
-    <div role="status" className="flex items-center gap-2 text-[13px] text-ink-3">
+    <div role="status" className="flex items-center gap-2 text-note text-ink-3">
       <Spinner size={12} /> {children}
     </div>
   );
 }
 
-/** Lo que cuenta la IA de la canción, en pocas líneas y apoyada en los catálogos. */
+/** Lo que cuenta la IA de la canción, presentado como tarjetas editoriales de curiosidades. */
 function Story({ track, fiche, requested, fallback }: { track: Track; fiche: Written; requested: boolean; fallback?: string }) {
   const told = parseTrackInfo(fiche.text);
   const lead = [told?.song, told?.artist].filter(Boolean).join(' ') || (fiche.status === 'loading' ? '' : fallback);
   return (
     <>
-      {lead && <p className="prose-note">{lead}</p>}
+      {lead && <div className="curiosity-card headline text-title leading-[1.3] text-ink">{lead}</div>}
       {fiche.status === 'none' && (requested ? (
         <Loading>Reuniendo lo que se sabe…</Loading>
       ) : (
@@ -215,74 +217,160 @@ function Story({ track, fiche, requested, fallback }: { track: Track; fiche: Wri
       ))}
       {told?.era && (
         <section>
-          <h4 className="kicker">Su época</h4>
-          <p className="prose-note mt-1.5">{told.era}</p>
+          <h4 className="kicker mb-1.5">Su época</h4>
+          <div className="curiosity-card">{told.era}</div>
         </section>
       )}
       {fiche.status === 'loading' && <Loading>{told ? 'Escribiendo…' : 'Tu IA está leyendo sobre esta canción…'}</Loading>}
-      {fiche.status === 'error' && <p role="alert" className="text-[13px] text-danger">{fiche.error}</p>}
+      {fiche.status === 'error' && <p role="alert" className="text-note text-danger">{fiche.error}</p>}
     </>
   );
 }
 
 function Facts({ catalog, told }: { catalog: string[]; told: TrackInfoFact[] }) {
   if (!catalog.length && !told.length) return null;
+  const items = [...catalog.map((text) => ({ text, sure: true })), ...told];
   return (
     <section>
-      <h4 className="kicker">Datos</h4>
-      <ul className="mt-1.5 space-y-1.5">
-        {[...catalog.map((text) => ({ text, sure: true })), ...told].map((fact) => (
-          <li key={fact.text} className="prose-note relative pl-4 before:absolute before:left-0 before:top-[0.65em] before:size-1 before:rounded-full before:bg-ink-3">
-            {fact.text}
-            {!fact.sure && <span className="text-ink-3"> (sin confirmar)</span>}
-          </li>
+      <h4 className="kicker mb-2">Curiosidades y datos</h4>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {items.map((fact) => (
+          <div key={fact.text} className="curiosity-card flex flex-col gap-1.5 text-note">
+            <p className="text-ink">{fact.text}</p>
+            <span className={cx('text-micro font-medium', fact.sure ? 'text-ok' : 'text-ink-3')}>
+              {fact.sure ? '● Catálogo verificado' : 'Estimado por IA'}
+            </span>
+          </div>
         ))}
-      </ul>
+      </div>
     </section>
   );
 }
 
 const SHOWN = 3;
 
-/** Los discos del artista, con el de esta canción a la vista. Al pulsar uno, suena entero. */
+/** Los discos del artista, con el álbum actual desplegable pista por pista para escucharlo entero. */
 function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country?: string }) {
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string>();
+  const [openKey, setOpenKey] = useState<string | null>(() => discs.find((d) => d.here)?.key ?? null);
+  const [tracksByKey, setTracksByKey] = useState<Record<string, Track[]>>({});
+  const currentId = usePlayer((s) => s.queue[s.index]?.id);
+
   if (!discs.length) return null;
   const at = Math.max(0, discs.findIndex((d) => d.here));
   const from = Math.max(0, Math.min(at - 1, discs.length - SHOWN));
   const shown = all ? discs : discs.slice(from, from + SHOWN);
-  const play = async (disc: Disc) => {
+  const openDisc = discs.find((d) => d.key === openKey) ?? null;
+
+  const inspectDisc = async (disc: Disc) => {
+    setOpenKey(disc.key);
+    if (tracksByKey[disc.key]?.length) return;
     setBusy(disc.key);
     const tracks = await discTracks(bridge, disc, leadName(track), country).catch(() => []);
     setBusy(undefined);
-    if (!tracks.length) return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
-    const start = disc.here ? tracks.findIndex((t) => songKey(t.title) === songKey(track.title)) : 0;
-    usePlayer.getState().playList(tracks, Math.max(0, start), disc.title);
+    if (!tracks.length) {
+      return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
+    }
+    setTracksByKey((prev) => ({ ...prev, [disc.key]: tracks }));
   };
+
+  const playDisc = async (disc: Disc, startAt?: number) => {
+    let tracks = tracksByKey[disc.key];
+    if (!tracks?.length) {
+      setBusy(disc.key);
+      tracks = await discTracks(bridge, disc, leadName(track), country).catch(() => []);
+      setBusy(undefined);
+      if (tracks.length) setTracksByKey((prev) => ({ ...prev, [disc.key]: tracks }));
+    }
+    if (!tracks.length) return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
+    const start = startAt ?? (disc.here ? Math.max(0, tracks.findIndex((t) => songKey(t.title) === songKey(track.title))) : 0);
+    usePlayer.getState().playList(tracks, start, disc.title);
+  };
+
+  const activeTracks = openDisc ? tracksByKey[openDisc.key] : undefined;
+
   return (
     <section>
       <div className="flex items-baseline justify-between gap-3">
-        <h4 className="kicker">Discos</h4>
+        <h4 className="kicker">Álbum y discografía</h4>
         {discs.length > SHOWN && (
-          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="link min-h-8 text-[13px] text-ink-2 hover:text-ink">
+          <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="link min-h-8 text-note text-ink-2 hover:text-ink">
             {all ? 'Ver menos' : `Ver los ${discs.length}`}
           </button>
         )}
       </div>
-      <ul className="mt-2 grid grid-cols-3 gap-x-3 gap-y-4">
+
+      {openDisc && (
+        <div className="mt-2.5 overflow-hidden rounded-2xl bg-sunken p-3">
+          <div className="flex items-center gap-3">
+            <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-surface">
+              <Artwork src={openDisc.thumbnail} videoId={openDisc.songs?.[0]?.videoId} className="size-full object-cover" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-label font-semibold text-ink">{openDisc.title}</div>
+              <div className="num truncate text-note text-ink-3">
+                {[openDisc.year, openDisc.label].filter(Boolean).join(' · ') || 'Álbum'}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void (activeTracks ? playDisc(openDisc) : inspectDisc(openDisc))}
+              disabled={busy === openDisc.key}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-cta px-3.5 text-note font-semibold text-cta-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              {busy === openDisc.key ? <Spinner size={12} /> : <Play size={12} className="fill-current" aria-hidden />}
+              {activeTracks ? 'Escuchar' : 'Ver temas'}
+            </button>
+          </div>
+          {activeTracks && activeTracks.length > 0 && (
+            <ol className="mt-2.5 divide-y divide-line border-t border-line pt-1">
+              {activeTracks.slice(0, 14).map((item, idx) => {
+                const isHere = item.id === currentId || songKey(item.title) === songKey(track.title);
+                return (
+                  <li key={`${item.id}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => void playDisc(openDisc, idx)}
+                      className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2 py-1 text-left transition-colors hover:bg-paper/40"
+                    >
+                      <span className="num w-4 shrink-0 text-micro text-ink-3">{idx + 1}</span>
+                      <span className={cx('min-w-0 flex-1 truncate text-note', isHere ? 'font-semibold text-accent-text' : 'text-ink')}>
+                        {splitTitle(item.title)[0]}
+                      </span>
+                      {isHere && (
+                        <span className="live-bars shrink-0" aria-hidden>
+                          <i /><i /><i />
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </div>
+      )}
+
+      <ul className="mt-3 grid grid-cols-3 gap-x-3 gap-y-4">
         {shown.map((disc) => (
           <li key={disc.key} className="min-w-0">
-            <button type="button" onClick={() => void play(disc)} disabled={Boolean(busy)} aria-label={`Escuchar «${disc.title}»${disc.year ? `, de ${disc.year}` : ''}`} className="group block w-full text-left">
-              <span className={cx('relative block aspect-square overflow-hidden rounded-md bg-sunken', disc.here && 'ring-2 ring-accent ring-offset-2 ring-offset-paper')}>
+            <button
+              type="button"
+              onClick={() => void inspectDisc(disc)}
+              disabled={Boolean(busy)}
+              aria-label={`Ver «${disc.title}»${disc.year ? `, de ${disc.year}` : ''}`}
+              className="group block w-full text-left"
+            >
+              <span className={cx('relative block aspect-square overflow-hidden rounded-lg bg-sunken', openKey === disc.key ? 'ring-2 ring-cta ring-offset-2 ring-offset-surface' : disc.here && 'ring-2 ring-accent ring-offset-2 ring-offset-surface')}>
                 <Artwork src={disc.thumbnail} videoId={disc.songs?.[0]?.videoId} className="size-full object-cover" />
                 <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === disc.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
                   {busy === disc.key ? <Spinner size={16} /> : <Play size={18} className="translate-x-px fill-current" />}
                 </span>
               </span>
-              <span className="mt-2 line-clamp-2 text-[13px] leading-snug text-ink" title={disc.title}>{disc.title}</span>
-              <span className="block truncate text-[12.5px] text-ink-3" title={disc.label}>{[disc.year, disc.label].filter(Boolean).join(', ')}</span>
-              {disc.here && <span className="block text-[12.5px] text-accent-text">Está aquí</span>}
+              <span className="mt-1.5 line-clamp-2 text-note leading-snug text-ink" title={disc.title}>{disc.title}</span>
+              <span className="block truncate text-micro text-ink-3" title={disc.label}>{[disc.year, disc.label].filter(Boolean).join(', ')}</span>
+              {disc.here && <span className="block text-micro font-medium text-accent-text">Está aquí</span>}
             </button>
           </li>
         ))}
@@ -325,8 +413,8 @@ function Next({ track, known, country }: { track: Track; known: Known; country?:
               </span>
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-[14px] text-ink">{item.title}</span>
-              <span className="block truncate text-[13px] text-ink-3">{item.subtitle}</span>
+              <span className="block truncate text-label text-ink">{item.title}</span>
+              <span className="block truncate text-note text-ink-3">{item.subtitle}</span>
             </span>
           </button>
         ))}
@@ -341,14 +429,14 @@ function Answer({ track, question, wiki, context, saved }: { track: Track; quest
   if (answer.status === 'none') return null;
   return (
     <div className="mt-3 border-l-2 border-line pl-3">
-      <div className="text-[14px] font-semibold text-ink">{question}</div>
+      <div className="text-label font-semibold text-ink">{question}</div>
       {answer.text && <Paragraphs text={answer.text} />}
       {answer.status === 'loading' && !answer.text && (
-        <div className="mt-1 flex items-center gap-2 text-[13px] text-ink-3">
+        <div className="mt-1 flex items-center gap-2 text-note text-ink-3">
           <Spinner size={12} /> Pensando…
         </div>
       )}
-      {answer.status === 'error' && <p className="mt-1 text-[13px] text-danger">{answer.error}</p>}
+      {answer.status === 'error' && <p className="mt-1 text-note text-danger">{answer.error}</p>}
     </div>
   );
 }
@@ -388,17 +476,17 @@ function Ask({ track, wiki, context, country }: { track: Track; wiki: KnowledgeS
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Lo que quieras saber de ella"
-          className="h-8 min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-3"
+          className="h-8 min-w-0 flex-1 bg-transparent text-label text-ink outline-none placeholder:text-ink-3"
           maxLength={300}
         />
-        <button type="submit" aria-label="Preguntar" disabled={!value.trim()} className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-accent-ink disabled:opacity-40">
+        <button type="submit" aria-label="Preguntar" disabled={!value.trim()} className="grid size-8 shrink-0 place-items-center rounded-lg bg-cta text-cta-ink disabled:opacity-40">
           <ArrowUp size={14} />
         </button>
       </form>
       {options.length > 0 && (
         <div className="mt-2 flex flex-col items-start">
           {options.map((q) => (
-            <button key={q} type="button" onClick={() => ask(q)} className="link min-h-8 text-left text-[13.5px] text-ink-2 hover:text-ink">
+            <button key={q} type="button" onClick={() => ask(q)} className="link min-h-8 text-left text-note text-ink-2 hover:text-ink">
               {q}
             </button>
           ))}
@@ -417,8 +505,8 @@ function Sheet({ track, ai, country, source }: { track: Track; ai: boolean; coun
   const article = useWiki(artist, country?.name);
   // Un artículo que lo sitúa en otro país es de otro que se llama igual.
   const wiki = article && !agrees(article.extract, country?.code) ? null : article;
-  const known = useContext(track, country?.code);
-  const requested = useRequest((s) => s.id === track.id);
+  const known = useSongFacts(track, country?.code);
+  const requested = useRequest((s) => s.id === track.id) || ai;
   // Un pedido vale para la canción que se miraba: si la pista cambió sola, caduca.
   useEffect(() => {
     if (useRequest.getState().id !== track.id) useRequest.setState({ id: null });
@@ -433,24 +521,27 @@ function Sheet({ track, ai, country, source }: { track: Track; ai: boolean; coun
   ].filter((l): l is { label: string; url: string } => Boolean(l));
   return (
     <>
+      {/* Lo que ya se sabe va primero: la ficha no puede contar menos que el disco. */}
+      {track.note && track.note !== track.style && <p className="text-lead leading-normal text-ink">{track.note}</p>}
       <Story track={track} fiche={fiche} requested={requested} fallback={about ? opening(about) : track.aboutSource !== 'ai' ? track.about : undefined} />
+      <Discs track={track} discs={context?.discs ?? []} country={country?.code} />
+      <Facts
+        catalog={[...(context?.facts ?? []), ...(track.instrumentsSource === 'verified' && track.instruments?.length ? [`Se oye: ${instrumentsText(track.instruments)}.`] : [])]}
+        told={told?.facts ?? []}
+      />
+      <FromHere place={country?.code} title="kicker mb-1.5" onLeave={() => window.innerWidth < 1100 && useUi.getState().setPanel(null)} />
+      {known && <Next track={track} known={known} country={country?.code} />}
       {!ai && (
-        <p className="text-[14px] leading-relaxed text-ink-3">
+        <p className="text-label leading-relaxed text-ink-3">
           Con una IA conectada verás también su historia y su época, y podrás preguntar.{' '}
           <button type="button" className="link text-ink" onClick={() => useUi.getState().showSettings('ai')}>
             Ir a Ajustes
           </button>
         </p>
       )}
-      <Discs track={track} discs={context?.discs ?? []} country={country?.code} />
-      <Facts
-        catalog={[...(context?.facts ?? []), ...(track.instrumentsSource === 'verified' && track.instruments?.length ? [`Se oye: ${instrumentsText(track.instruments)}.`] : [])]}
-        told={told?.facts ?? []}
-      />
-      {known && <Next track={track} known={known} country={country?.code} />}
       {ai && <Ask track={track} wiki={wiki} context={context} country={country?.name} />}
       {(links.length > 0 || fiche.status === 'done') && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-[13px] text-ink-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-3 text-note text-ink-3">
           {links.map((l) => (
             <button key={l.label} type="button" onClick={() => void bridge.system.openExternal(l.url)} className="link min-h-8 hover:text-ink">{l.label}</button>
           ))}
@@ -485,7 +576,7 @@ export function TrackInfo() {
   const country = countryByCode(track ? countryOfTrack(track, cache) : undefined);
   const artist = track ? leadName(track) : '';
   const phase = usePlayer(phaseOf);
-  if (!track || !selected) return <p className="text-[14px] leading-relaxed text-ink-2">Cuando suene algo (o elijas «Sobre la canción» en el menú de una pista), aquí verás su historia, sus discos y qué escuchar después.</p>;
+  if (!track || !selected) return <p className="text-label leading-relaxed text-ink-2">Cuando suene algo (o elijas «Historia y disco» en el menú de una pista), aquí verás su historia, sus discos y qué escuchar después.</p>;
   const place = country && `${country.name}${track.countryUnchecked || (!track.countryCode && !cache[artistKey(track.artist)]) ? '?' : ''}`;
   const catalog = track.aboutSource === 'wikidata' ? 'Wikidata' : track.aboutSource === 'musicbrainz' ? 'MusicBrainz' : track.aboutSource === 'bandcamp' ? 'Bandcamp' : track.aboutSource === 'discogs' ? 'Discogs' : undefined;
   const other = infoTrack && current && current.id !== infoTrack.id;
@@ -494,8 +585,8 @@ export function TrackInfo() {
     <div className="flex flex-col gap-5">
       {other && (
         <div className="rounded-xl border border-dashed border-line-2 px-3.5 py-3">
-          <p className="text-[14px] font-semibold text-ink">Esta ficha es de otra canción, no de la que suena.</p>
-          <button type="button" onClick={() => useUi.getState().showInfo(null)} className="mt-2 flex w-full items-center gap-2.5 text-left text-[14px] text-ink-2 hover:text-ink">
+          <p className="text-label font-semibold text-ink">Esta ficha es de otra canción, no de la que suena.</p>
+          <button type="button" onClick={() => useUi.getState().showInfo(null)} className="mt-2 flex w-full items-center gap-2.5 text-left text-label text-ink-2 hover:text-ink">
             <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={34} out={0.3} spinning={phase === 'playing'} className="mr-2" />
             <span className="min-w-0 flex-1 truncate">Volver a la que suena: <span className="text-accent-text">{splitTitle(current.title)[0]}</span></span>
           </button>
@@ -504,10 +595,10 @@ export function TrackInfo() {
       <div className="flex items-center gap-3.5">
         <Record src={track.thumbnail} videoId={track.videoId} alt={track.title} size={76} />
         <div className="min-w-0">
-          <h3 className="display line-clamp-3 text-[28px] text-ink" title={track.title}>{name}</h3>
-          {rest && <div className="mt-1 line-clamp-2 text-[13px] text-ink-3">{rest}</div>}
-          <div className="mt-1 truncate text-[14px] text-ink-2">{artist}</div>
-          <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-ink-3">
+          <h3 style={nameWidth(name)} className="headline line-clamp-3 text-display text-ink" title={track.title}>{name}</h3>
+          {rest && <div className="mt-1 line-clamp-2 text-note text-ink-3">{rest}</div>}
+          <div className="mt-1 truncate text-label text-ink-2">{artist}</div>
+          <div className="flex min-w-0 items-center gap-1.5 text-note text-ink-3">
             <span className="truncate">{[cityName(track.city), place, track.year, track.album !== track.artist && track.album].filter(Boolean).join(', ')}</span>
           </div>
         </div>

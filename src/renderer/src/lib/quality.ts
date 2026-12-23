@@ -42,6 +42,9 @@ const COVER = word('covers?|covered by|tributo a|tribute to|homenaje a|(?:piano|
 /** Batallas y freestyle: solo se aceptan cuando el género pedido es rap o hip hop. */
 const BATTLE_OR_FREESTYLE = word('batallas?|freestyle');
 
+/** Ruido para dormir o concentrarse: se publica como canción y no es música de nadie. */
+const NOISE = word('white noise|brown noise|pink noise|ruido blanco|baby sleep|sleep sounds|sounds? for sleep(?:ing)?|nature sounds|rain sounds|sonidos? (?:de la naturaleza|para dormir|relajantes?)|binaural(?:es)?|432 ?hz');
+
 /** «Upbeat Funky Groovy»: títulos hechos solo de adjetivos de banco de sonidos. */
 const STOCK_ADJECTIVES = new Set('upbeat corporate inspiring inspirational energetic background uplifting motivational cinematic vlog advertising commercial presentation'.split(' '));
 const STOCK_FILLER = new Set('and the of for a music beat beats happy fun funky funk groovy groove epic chill relaxing summer positive fashion travel sport sports event intro modern stylish cool pop rock electronic ambient lofi hip hop trap acoustic indie folk logo trailer technology business good vibes'.split(' '));
@@ -58,7 +61,7 @@ export function isSingleTrack(track: Track, rules: SongRules = {}): boolean {
   const { title } = track;
   // Una frase entera como título es el chiste o la descripción de quien subió el vídeo.
   if (track.kind === 'video' && title.length > 100) return false;
-  if (NOT_A_SONG.test(title) || STOCK.test(title) || SUBTITLED.test(title) || stockTitle(title) || STOCK_ARTIST.test(track.artist) || NOT_AN_ARTIST.test(track.artist)) return false;
+  if (NOT_A_SONG.test(title) || STOCK.test(title) || SUBTITLED.test(title) || stockTitle(title) || NOISE.test(title) || NOISE.test(track.artist) || STOCK_ARTIST.test(track.artist) || NOT_AN_ARTIST.test(track.artist)) return false;
   if (!rules.allowCovers && COVER.test(title)) return false;
   return rules.allowFreestyle || !BATTLE_OR_FREESTYLE.test(title);
 }

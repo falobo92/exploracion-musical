@@ -38,6 +38,18 @@ const sha = (text: string) => createHash('sha256').update(text).digest('base64ur
 const store = (): RelayStore | null => (kv().persistent ? kv().relay ?? null : null);
 const NO_STORAGE = 'Falta conectar la base de datos gratuita al proyecto en Vercel › Storage › Upstash (Redis).';
 
+/** Lo que vuelve de la cola se comprueba antes de entregarlo: un pedido dañado se descarta sin tumbar a los demás. */
+function readJob(raw: string): (RelayJob & { at: number }) | null {
+  let job: Partial<RelayJob & { at: number }> | null;
+  try {
+    job = JSON.parse(raw) as typeof job;
+  } catch {
+    return null;
+  }
+  const ok = typeof job?.id === 'string' && ID.test(job.id) && isLinkChannel(job.channel) && Array.isArray(job.args) && Number.isFinite(job.at);
+  return ok ? (job as RelayJob & { at: number }) : null;
+}
+
 /** Cambiaste la contraseña o cerraste todas las sesiones: el computador también tiene que volver a entrar. */
 export async function dropDesk(): Promise<void> {
   const relay = store();
@@ -111,8 +123,8 @@ export async function deskRoute(request: Request, path: string, { body, json, fa
       const taken = await relay.take(hash, SEEN);
       if (!taken) return null;
       const jobs = taken.jobs.flatMap((raw) => {
-        const { at, ...job } = JSON.parse(raw) as RelayJob & { at: number };
-        return Date.now() - at < STALE ? [job] : [];
+        const job = readJob(raw);
+        return job && Date.now() - job.at < STALE ? [{ id: job.id, channel: job.channel, args: job.args }] : [];
       });
       return { wanted: taken.wanted, jobs };
     };

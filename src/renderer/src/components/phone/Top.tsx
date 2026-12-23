@@ -78,15 +78,15 @@ export function PhoneTop() {
       {home ? (
         <span className="flex min-w-0 flex-1 items-center gap-2 pl-1.5">
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><circle cx="10" cy="10" r="8" /><ellipse cx="10" cy="10" rx="8" ry="3" transform="rotate(-28 10 10)" /></svg>
-          <h1 className="text-[16.5px] font-semibold tracking-[-0.02em]">Atlas Sónico</h1>
+          <h1 className="text-lead font-semibold tracking-[-0.02em]">Atlas Sónico</h1>
         </span>
       ) : <>
         <button type="button" className="round-button" aria-label="Volver" onClick={back}><ArrowLeft size={20} aria-hidden /></button>
         <div className="min-w-0 flex-1 pl-0.5">
-          {page && <h1 className="truncate text-[21px] font-semibold tracking-[-0.025em]">{page}</h1>}
+          {page && <h1 className="truncate text-title font-semibold tracking-[-0.025em]">{page}</h1>}
           {showing && <>
-            <h1 className="truncate text-[17px] leading-tight font-semibold tracking-[-0.02em]">{title ? title[0].toUpperCase() + title.slice(1) : 'Exploración'}</h1>
-            <p className="num truncate text-[13.5px] text-ink-2" aria-live="polite">{count}</p>
+            <h1 className="truncate text-lead leading-tight font-semibold tracking-[-0.02em]">{title ? title[0].toUpperCase() + title.slice(1) : 'Exploración'}</h1>
+            <p className="num truncate text-note text-ink-2" aria-live="polite">{count}</p>
           </>}
         </div>
       </>}

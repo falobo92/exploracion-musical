@@ -87,6 +87,6 @@ describe('copia que se sincroniza', () => {
   });
 
   it('avisa claro si ni así cabe', () => {
-    expect(() => trimForSync({ ...EMPTY_LIBRARY, favorites: [song('x'.repeat(500))] }, 200)).toThrow('4 MB');
+    expect(() => trimForSync({ ...EMPTY_LIBRARY, favorites: [song('x'.repeat(500))] }, 200)).toThrow('que admite la sincronización');
   });
 });

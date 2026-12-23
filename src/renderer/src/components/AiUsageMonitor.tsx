@@ -51,8 +51,8 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(150px,220px)_minmax(0,1fr)_64px]">
       <div className="min-w-0">
-        <div className="truncate text-[14px] text-ink">{name}</div>
-        {detail && <div className="truncate text-[13px] text-ink-3">{detail}</div>}
+        <div className="truncate text-label text-ink">{name}</div>
+        {detail && <div className="truncate text-note text-ink-3">{detail}</div>}
       </div>
       <div
         role="meter"
@@ -64,7 +64,7 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
       >
         <div className={cx('h-full rounded-full', METER[severity].fill)} style={{ width: `${Math.max(value, value > 0 ? 2 : 0)}%` }} />
       </div>
-      <div className="num row-start-1 flex items-center justify-end gap-1 text-[14px] font-semibold text-ink sm:col-start-3">
+      <div className="num row-start-1 flex items-center justify-end gap-1 text-label font-semibold text-ink sm:col-start-3">
         {Icon && <Icon size={13} className={severity === 'critical' ? 'text-danger' : 'text-warn'} aria-hidden />}
         {Math.round(value)} %
         {severity !== 'normal' && <span className="sr-only">{severity === 'critical' ? ' casi agotado' : ' alto'}</span>}
@@ -76,9 +76,9 @@ function MeterRow({ name, pct, detail }: { name: string; pct: number; detail?: s
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
     <div className="min-w-0 border-t border-line pt-2.5">
-      <div className="text-[13px] text-ink-2">{label}</div>
-      <div className="num mt-1 text-[24px] font-semibold leading-none text-ink">{value}</div>
-      {detail && <div className="mt-1.5 text-[13px] leading-snug text-ink-3">{detail}</div>}
+      <div className="text-note text-ink-2">{label}</div>
+      <div className="num mt-1 text-heading font-semibold leading-none text-ink">{value}</div>
+      {detail && <div className="mt-1.5 text-note leading-snug text-ink-3">{detail}</div>}
     </div>
   );
 }
@@ -96,12 +96,12 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
     <figure className="mt-1">
       <figcaption className="flex items-baseline justify-between gap-3">
         <span className="kicker">Tokens por día, últimos 7 días</span>
-        <button type="button" onClick={() => setTable((t) => !t)} className="link min-h-8 max-md:min-h-11 text-[13px] text-ink-2 hover:text-ink">
+        <button type="button" onClick={() => setTable((t) => !t)} className="link min-h-8 max-md:min-h-11 text-note text-ink-2 hover:text-ink">
           {table ? 'Ver gráfico' : 'Ver tabla'}
         </button>
       </figcaption>
       {table ? (
-        <table className="mt-2 w-full text-[13px]">
+        <table className="mt-2 w-full text-note">
           <thead>
             <tr className="text-left text-ink-3">
               <th className="py-1 font-normal">Día</th>
@@ -133,18 +133,18 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
                 aria-label={`${label(d.day, i)}: ${d.tokens.toLocaleString('es')} tokens en ${plural(d.calls, 'consulta', 'consultas')}`}
               >
                 <div
-                  className={cx('w-full max-w-[22px] rounded-t-[4px] transition-opacity', i === series.length - 1 ? 'bg-ink' : 'bg-ink-3', hover !== null && hover !== i && 'opacity-50')}
+                  className={cx('w-full max-w-[22px] rounded-t-sm transition-opacity', i === series.length - 1 ? 'bg-ink' : 'bg-ink-3', hover !== null && hover !== i && 'opacity-50')}
                   style={{ height: d.tokens ? `${Math.max(3, (d.tokens / max) * 100)}%` : 0 }}
                 />
                 {hover === i && (
-                  <div className="num pointer-events-none absolute bottom-full z-10 mb-1 whitespace-nowrap rounded-lg border border-line bg-surface px-2 py-1 text-[13px] text-ink shadow-card">
+                  <div className="num pointer-events-none absolute bottom-full z-10 mb-1 whitespace-nowrap rounded-lg border border-line bg-surface px-2 py-1 text-note text-ink shadow-card">
                     <b className="font-semibold">{formatTokens(d.tokens)} tokens</b>, {plural(d.calls, 'consulta', 'consultas')}
                   </div>
                 )}
               </div>
             ))}
           </div>
-          <div className="mt-1 flex gap-[6px] text-[12px] text-ink-3">
+          <div className="mt-1 flex gap-[6px] text-micro text-ink-3">
             {series.map((d, i) => (
               <span key={d.day} className="flex-1 text-center">
                 {label(d.day, i)}
@@ -227,7 +227,7 @@ export function AiUsageMonitor() {
             ))}
           </div>
         ) : (
-          <p className="mt-1 text-[13px] leading-relaxed text-ink-3">
+          <p className="mt-1 text-note leading-relaxed text-ink-3">
             Claude Code y Codex informan qué porcentaje llevas de tu sesión de 5 horas y de tu semana; aparece aquí después de la primera consulta.
             Gemini y Ollama no lo informan: para ellos sirve el presupuesto de abajo.
           </p>
@@ -238,7 +238,7 @@ export function AiUsageMonitor() {
             <MeterRow name="Tu presupuesto semanal" pct={(week.tokens / (budget * 7)) * 100} detail={`${formatTokens(week.tokens)} de ${formatTokens(budget * 7)} tokens`} />
           </div>
         )}
-        <label className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-ink-2">
+        <label className="mt-3 flex flex-wrap items-center gap-2 text-note text-ink-2">
           Presupuesto propio de tokens al día
           <input
             type="number"
@@ -247,7 +247,7 @@ export function AiUsageMonitor() {
             value={budget || ''}
             placeholder="sin límite"
             onChange={(e) => useAiUsage.getState().setBudget(Number(e.target.value))}
-            className="num h-8 max-md:h-11 w-32 rounded-lg border border-line-2 bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink"
+            className="num h-8 max-md:h-11 w-32 rounded-lg border border-line-2 bg-surface px-3 text-label text-ink outline-none focus:border-ink"
           />
         </label>
       </div>
@@ -257,7 +257,7 @@ export function AiUsageMonitor() {
       <div className="grid gap-5 md:grid-cols-2">
         <div>
           <div className="kicker">En qué se usó (7 días)</div>
-          <table className="mt-1.5 w-full text-[13px]">
+          <table className="mt-1.5 w-full text-note">
             <tbody className="num">
               {byTask.map((t) => (
                 <tr key={t.task} className="border-t border-line text-ink-2">
@@ -273,7 +273,7 @@ export function AiUsageMonitor() {
           <div className="flex items-center justify-between">
             <div className="kicker">Últimas consultas</div>
             {entries.length > 0 && (
-              <button type="button" className="link min-h-8 max-md:min-h-11 text-[13px] text-ink-2 hover:text-ink" onClick={() => useAiUsage.getState().clear()}>
+              <button type="button" className="link min-h-8 max-md:min-h-11 text-note text-ink-2 hover:text-ink" onClick={() => useAiUsage.getState().clear()}>
                 Borrar historial
               </button>
             )}
@@ -281,7 +281,7 @@ export function AiUsageMonitor() {
           {recent.length ? (
             <ul className="mt-1.5">
               {recent.map((e) => (
-                <li key={`${e.at}-${e.task}`} className="border-t border-line py-1.5 text-[13px]">
+                <li key={`${e.at}-${e.task}`} className="border-t border-line py-1.5 text-note">
                   <div className="truncate text-ink-2">
                     {TASK_LABELS[e.task]}, {modelLabel(e.model) ?? PROVIDER_NAMES[e.provider]}
                     {!e.ok && <span className="text-danger">, falló{e.failure ? `: ${FAILURE_LABELS[e.failure]}` : ''}</span>}
@@ -296,10 +296,10 @@ export function AiUsageMonitor() {
               ))}
             </ul>
           ) : (
-            <p className="mt-1.5 text-[13px] text-ink-3">Todavía no hay consultas registradas.</p>
+            <p className="mt-1.5 text-note text-ink-3">Todavía no hay consultas registradas.</p>
           )}
           {failures.length > 0 && (
-            <p className="mt-2 text-[13px] leading-relaxed text-ink-3">
+            <p className="mt-2 text-note leading-relaxed text-ink-3">
               Fallos (7 días): {failures.map(([kind, n]) => `${n} ${FAILURE_LABELS[kind]}`).join(', ')}
             </p>
           )}

@@ -8,6 +8,7 @@ import type { Popularity, Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
 import { askNew, askPhrase } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
+import { nameWidth } from '@/lib/nameWidth';
 import { hasAnyFilter, POPULARITY, popularityInfo } from '@/lib/discovery';
 import { retryArtistVerification } from '@/lib/enrich';
 import { cleanStory, type ExploreNote } from '@/lib/exploreRun';
@@ -31,18 +32,19 @@ import { AiLine } from '@/components/atlas/AiLine';
 import { MissingData } from './MissingData';
 import { placesOf, tracksIn, useCityOf, type ResultPlace } from '@/hooks/useSpots';
 import { listenToCity } from '@/lib/cityMusic';
-import { useLibrary } from '@/stores/library';
+import { countryOfTrack, useLibrary } from '@/stores/library';
 import { TrackList, byTrust, removeItem, type Asked } from '@/components/tracks';
 import { PASS_LABEL } from '@/components/PassTo';
-import { SheetHead, SheetTitle } from '@/components/MobileSheet';
-import { Button, IconButton, Menu, Modal, type MenuItem } from '@/components/ui';
+import { MADNESS_FLAVORS } from '@/lib/madness';
+import { SheetHead, SheetTitle, useInSheet } from '@/components/MobileSheet';
+import { Button, Combobox, IconButton, Menu, Modal, type MenuItem } from '@/components/ui';
 
 /** Las acciones de la lista en el teléfono: una fila que se desliza. */
-const CHIP = 'inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-4 text-[14px] font-medium text-ink active:bg-sunken disabled:opacity-45';
+const CHIP = 'inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-4 text-label font-medium text-ink active:bg-sunken disabled:opacity-45';
 const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 const paragraphsOf = (note: ExploreNote) => cleanStory(note.story).split('\n\n').filter(Boolean);
 
-/** La historia se lee en una hoja aparte en el teléfono para no desplazar la lista. */
+/** La historia editorial visible de entrada (2–3 líneas limpias, desplegable si es larga). */
 function SelectionStory({ note, mobile }: { note: ExploreNote; mobile: boolean }) {
   const [open, setOpen] = useState(false);
   if (note.storyStatus !== 'done') return null;
@@ -51,21 +53,33 @@ function SelectionStory({ note, mobile }: { note: ExploreNote; mobile: boolean }
   const source = note.source;
   const content = (
     <>
-      <div className="prose-note py-2">{paragraphs.map((p, i) => <p key={i}>{p}</p>)}</div>
-      {source && <p className="mb-3 text-[13.5px] text-ink-3">
+      <div className="prose-note py-1.5">{paragraphs.map((p, i) => <p key={i}>{p}</p>)}</div>
+      {source && <p className="mb-2 text-note text-ink-3">
         {source.url ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(source.url!)}>{source.label}</button> : source.label}
       </p>}
     </>
   );
-  if (!mobile) return (
-    <details className="group mt-3 border-b border-line pb-2">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[14px] font-medium text-ink-2 hover:text-ink">
-        <BookOpen size={16} aria-hidden /> Sobre esta selección
-        <ChevronDown size={16} className="ml-auto transition-transform group-open:rotate-180" aria-hidden />
-      </summary>
-      {content}
-    </details>
-  );
+  if (!mobile) {
+    return (
+      <div className="mt-6 max-w-[60ch]">
+        <div className={cx('prose-note text-label leading-relaxed text-ink-2', !open && 'line-clamp-3')}>
+          {paragraphs.map((p, i) => <p key={i}>{p}</p>)}
+        </div>
+        <div className="mt-1.5 flex items-center gap-4 text-note text-ink-3">
+          {(paragraphs.length > 1 || paragraphs[0].length > 180) && (
+            <button type="button" className="link min-h-6 hover:text-ink" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? 'Leer menos' : 'Leer contexto completo'}
+            </button>
+          )}
+          {source && (
+            source.url
+              ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(source.url!)}>{source.label}</button>
+              : <span>{source.label}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <>
       <button type="button" aria-label="Sobre esta selección" aria-haspopup="dialog" aria-expanded={open}
@@ -89,7 +103,7 @@ function NoteStatus({ note }: { note: ExploreNote }) {
   return (
     <>
       {note.aiProblem && (
-        <p className={cx('mt-3 text-[14.5px]', note.aiEmpty ? 'text-ink-3' : 'text-warn')}>
+        <p className={cx('mt-3 text-label', note.aiEmpty ? 'text-ink-3' : 'text-warn')}>
           {note.aiProblem}{' '}
           {note.aiEmpty ? null : slow ? (
             <button type="button" className="link" onClick={() => {
@@ -104,7 +118,7 @@ function NoteStatus({ note }: { note: ExploreNote }) {
           )}
         </p>
       )}
-      {note.storyStatus === 'loading' && <p className="mt-3 text-[14.5px] text-ink-3" aria-live="polite">{ai ? `${ai.label} está escribiendo la nota…` : 'Buscando contexto…'}</p>}
+      {note.storyStatus === 'loading' && <p className="mt-3 text-label text-ink-3" aria-live="polite">{ai ? `${ai.label} está escribiendo la nota…` : 'Buscando contexto…'}</p>}
     </>
   );
 }
@@ -151,17 +165,17 @@ function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): s
 }
 
 /** Una línea que dice cuánto se puede confiar en la lista, y qué hacer si falta algo. */
-function Standing({ tracks, asked, running, short, requested, rest }: { tracks: Track[]; asked: Asked; running: boolean; short: boolean; requested: number; /** Solo lo que falta: la cuenta ya está en la cabecera. */ rest?: boolean }) {
+function Standing({ tracks, asked, running, short, stalled, lands, requested, rest }: { tracks: Track[]; asked: Asked; running: boolean; short: boolean; /** Quedó corta porque YouTube dejó de contestar. */ stalled?: boolean; /** De cuántos países son. */ lands: number; requested: number; /** Solo lo que falta: la cuenta ya está en la cabecera. */ rest?: boolean }) {
   const unplaced = tracks.filter((t) => t.countryUnchecked).length;
   const { status, seconds } = useCatalogStatus(running || unplaced > 0);
   const again = !running && unplaced > 0 && !seconds;
   if (rest && (running || !short) && !again && !(status?.open && !running && unplaced > 0)) return null;
   return (
-    <p className={cx('num text-ink-2', rest ? 'text-[14.5px]' : 'text-[15.5px]')}>
-      {!rest && <>{countOf(tracks, asked, running, asked.strictPremise ? ' con fuentes' : ' en catálogos')}.</>}
-      {!running && short && ` Pediste ${requested}: no encontré más que se acerquen a lo que buscas.`}
+    <p className={cx('num text-ink-2', rest ? 'text-label' : 'text-body')}>
+      {!rest && <>{countOf(tracks, asked, running, asked.strictPremise ? ' con fuentes' : ' en catálogos')}{lands > 1 && ` de ${lands} países`}.</>}
+      {!running && short && ` Pediste ${requested}: ${stalled ? 'YouTube dejó de contestar antes de completarlas.' : 'no encontré más que se acerquen a lo que buscas.'}`}
       {status?.open && !running && unplaced > 0 && ` MusicBrainz no responde ahora${seconds > 5 ? `; vuelve en ${seconds} s` : ''}.`}
-      {again && <> <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar las que faltan</button></>}
+      {again && <> {unplaced} con país sin confirmar (<b className="font-semibold text-warn">?</b>). <button type="button" className="link hover:text-ink" onClick={() => retryArtistVerification(tracks)}>Comprobar</button></>}
     </p>
   );
 }
@@ -171,9 +185,9 @@ function Directions({ items, title, className }: { items?: Array<{ label: string
   if (!items?.length) return null;
   return (
     <section className={className}>
-      <h2 className="text-[14.5px] text-ink-3">{title}</h2>
+      <h2 className="text-label text-ink-3">{title}</h2>
       <div className="mt-2 flex flex-wrap gap-2">
-        {items.map((d) => <button key={d.text} type="button" onClick={() => askPhrase(d.text)} className="min-h-10 rounded-full border border-line-2 px-4 text-left text-[14.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink active:bg-sunken">{d.label}</button>)}
+        {items.map((d) => <button key={d.text} type="button" onClick={() => askPhrase(d.text)} className="min-h-10 rounded-full border border-line-2 px-4 text-left text-label text-ink-2 transition-colors hover:border-ink-3 hover:text-ink active:bg-sunken">{d.label}</button>)}
       </div>
     </section>
   );
@@ -183,8 +197,8 @@ function Directions({ items, title, className }: { items?: Array<{ label: string
 function Method({ note }: { note: ExploreNote }) {
   if (!note.method && !note.selection) return null;
   return (
-    <details className="group mt-9 border-t border-line pt-4 text-[14px]">
-      <summary className="cursor-pointer text-ink-2 hover:text-ink">Cómo se eligieron</summary>
+    <details className="group mt-9 border-t border-line pt-4 text-label">
+      <summary className="min-h-8 cursor-pointer content-center text-ink-2 hover:text-ink max-md:min-h-11">Cómo se eligieron</summary>
       {note.selection && <p className="mt-2 max-w-[68ch] text-ink-2">{note.selection}</p>}
       {note.method && <p className="mt-2 max-w-[68ch] whitespace-pre-line text-ink-2">{note.method}</p>}
       {note.sceneSources?.length ? <p className="mt-2 text-ink-3">Fuentes: {note.sceneSources.join(', ')}.</p> : null}
@@ -197,17 +211,17 @@ function LeftOutList({ rows, open, onToggle, label }: { rows: LeftOut[]; open: b
   const groups = WHY_OUT.map((g) => ({ ...g, tracks: rows.filter((r) => r.why === g.why).map((r) => r.track) })).filter((g) => g.tracks.length);
   return (
     <details id="left-out" open={open} onToggle={(e) => onToggle(e.currentTarget.open)} className="group mt-9 scroll-mt-4 border-t border-line pt-4">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-[16px] font-medium text-ink">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 text-lead font-medium text-ink">
         Quedaron fuera <span className="num font-normal text-ink-3">{rows.length}</span>
         <ChevronDown size={16} className="ml-auto text-ink-3 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
       {open && groups.map((g) => (
         <section key={g.label} className="mt-4">
-          <h3 className="mb-1 text-[14px] text-ink-3">{g.label}</h3>
+          <h3 className="mb-1 text-label text-ink-3">{g.label}</h3>
           <TrackList
             tracks={g.tracks}
             label={`${label}: quedaron fuera`}
-            meta={(t) => <button type="button" className="link text-[13.5px] text-ink-2 hover:text-ink" aria-label={`Agregar ${t.title} a la lista`} onClick={() => useExplore.getState().keep(t.id)}>Agregar a la lista</button>}
+            meta={(t) => <button type="button" className="link text-note text-ink-2 hover:text-ink" aria-label={`Agregar ${t.title} a la lista`} onClick={() => useExplore.getState().keep(t.id)}>Agregar a la lista</button>}
           />
         </section>
       ))}
@@ -215,30 +229,22 @@ function LeftOutList({ rows, open, onToggle, label }: { rows: LeftOut[]; open: b
   );
 }
 
-/** De dónde son las canciones: el mismo reparto que se ve en el globo, para quedarse con un lugar. */
+/** De dónde son las canciones: el mismo reparto que se ve en el globo, en un solo control. */
 function PlaceFilter({ places, all, chosen }: { places: ResultPlace[]; all: number; chosen: string | null }) {
-  const [more, setMore] = useState(false);
+  const options = useMemo(() => places.map((p) => ({ value: p.id, label: p.name, hint: String(p.tracks.length) })), [places]);
   if (places.length < 2) return null;
-  const shown = more ? places : places.slice(0, 7);
-  const chip = (id: string | null, name: string, count: number) => (
-    <button
-      key={id ?? 'todo'}
-      type="button"
-      aria-pressed={chosen === id}
-      onClick={() => useUi.getState().setResultPlace(chosen === id ? null : id)}
-      onPointerEnter={() => id && useUi.getState().setHoverPlace(id.split('|')[0])}
-      onPointerLeave={() => useUi.getState().setHoverPlace(null)}
-      className={cx('flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[14px] transition-colors', chosen === id ? 'border-ink bg-ink font-medium text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}
-    >
-      {name}<span className="num opacity-65">{count}</span>
-    </button>
-  );
   return (
-    <div role="group" aria-label="Ver solo las canciones de un lugar" className="place-chips mt-5 flex flex-wrap gap-1.5">
-      {chip(null, 'Todo', all)}
-      {shown.map((p) => chip(p.id, p.name, p.tracks.length))}
-      {places.length > shown.length && <button type="button" className="h-9 px-2 text-[14px] text-ink-3 hover:text-ink" onClick={() => setMore(true)}>{places.length - shown.length} más</button>}
-    </div>
+    <Combobox
+      className="h-8 border-0 !px-0"
+      value={chosen ?? ''}
+      options={options}
+      placeholder="Todos los lugares"
+      label="Ver solo las canciones de un lugar"
+      emptyLabel={`Todos los lugares (${all})`}
+      searchPlaceholder="Buscar un lugar…"
+      searchable={places.length > 9}
+      onChange={(id) => useUi.getState().setResultPlace(id || null)}
+    />
   );
 }
 
@@ -258,11 +264,11 @@ function PopularityPick({ running, chip }: { running: boolean; chip?: boolean })
     void store.run({ popularity: id });
   };
   return (
-    <div className="shrink-0 text-[14px]">
+    <div className="shrink-0 text-label">
       {chip ? <button ref={anchor} type="button" className={CHIP} aria-label={`Popularidad: ${popularityInfo(popularity).label}`} aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)}>
         <SlidersHorizontal size={16} aria-hidden />{popularity === 'any' ? 'Popularidad' : popularityInfo(popularity).label}
       </button> : <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} disabled={running} onClick={() => setOpen(!open)} className="inline-flex min-h-8 items-center gap-1.5 text-ink-3 hover:text-ink disabled:opacity-50">
-        Popularidad: <span className="font-medium text-ink">{popularityInfo(popularity).label}</span>
+        <span className="sr-only">Popularidad: </span><span>{popularity === 'any' ? 'Popularidad' : popularityInfo(popularity).label}</span>
         <ChevronDown size={14} aria-hidden />
       </button>}
       <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} items={POPULARITY.map((p): MenuItem => ({ label: p.label, hint: REACH[p.id], icon: p.id === popularity ? <Check size={15} /> : <span />, onSelect: () => choose(p.id) }))} />
@@ -277,10 +283,11 @@ export function repeatSearch(): void {
   if (note?.city) return void listenToCity(note.city.code, note.city.name, false);
   void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
 }
-export const againLabel = (note: ExploreNote | null) => (note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones');
+export const againLabel = (note: ExploreNote | null) => (note?.madness ? 'Otra locura' : note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones');
 
 export function Results() {
   const mobile = useIsMobile();
+  const inSheet = useInSheet();
   const results = useExplore((s) => s.results);
   const note = useExplore((s) => s.note);
   const status = useExplore((s) => s.status);
@@ -308,6 +315,7 @@ export function Results() {
   const cache = useLibrary((s) => s.artistCountry);
   const only = useUi((s) => s.resultPlace);
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
+  const lands = useMemo(() => new Set(results.map((t) => countryOfTrack(t, cache)).filter(Boolean)).size, [results, cache]);
   const kept = useSifted(results);
   const displayed = useMemo(() => sortTracks(tracksIn(kept, only, cityOf, cache), sort), [kept, only, cityOf, cache, sort]);
   const meant = note?.strictPremise && centuryMeant(note.strictPremise);
@@ -333,19 +341,18 @@ export function Results() {
 
   const another: MenuItem | null = note?.list && base
     ? { label: 'Crear una parecida', icon: <Sparkles size={15} />, disabled: running, onSelect: () => void useExplore.getState().similar(base.tracks, base.title) }
-    : note?.forYou || note?.novelty || note?.city || canRepeat
+    : note?.madness || note?.forYou || note?.novelty || note?.city || canRepeat
       ? { label: again, icon: <RefreshCw size={15} />, disabled: running, onSelect: repeatSearch }
       : null;
   const pass = { label: PASS_LABEL, icon: <ExternalLink size={15} />, onSelect: () => useUi.getState().openDialog('pass', title, displayed) };
-  const popularityPick = !note?.forYou && !note?.city;
-  const shortcuts = [another, !isDesktop ? pass : null].filter((item): item is MenuItem => item !== null);
+  const popularityPick = !note?.madness && !note?.forYou && !note?.city;
   const heading = running && !note ? capitalize(text) || 'Buscando' : title;
   const save = () => useUi.getState().openDialog('save', title, displayed);
   const moreMenu = (
     <>
-      <IconButton ref={more} size={mobile ? 'lg' : 'md'} label={mobile ? 'Más opciones de la lista' : 'Ordenar y exportar'} active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={mobile ? 20 : 18} /></IconButton>
+      <IconButton ref={more} size="lg" label={mobile ? 'Más opciones de la lista' : 'Ordenar, pasar y exportar'} active={menu} onClick={() => setMenu(!menu)}><Ellipsis size={mobile ? 20 : 18} /></IconButton>
       <Menu anchor={more.current} open={menu} align={mobile ? 'end' : 'start'} onClose={() => setMenu(false)} items={[
-        ...(mobile && !isDesktop ? [pass] : []),
+        ...(!isDesktop ? [pass] : []),
         ...(results.length > 1 ? sorts.map((o): MenuItem => ({ label: o.label, icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
         { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
       ]} />
@@ -353,15 +360,44 @@ export function Results() {
   );
   return (
     <>
-      {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-[14px] text-ink-2 hover:text-accent-text" onClick={returnToMap}>
+      {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-label text-ink-2 hover:text-ink" onClick={returnToMap}>
         <ArrowLeft size={16} aria-hidden />{home ? 'Volver al atlas' : 'Volver al lugar'}
       </button>}
-      {mobile ? (
+      {mobile && inSheet ? (
         <SheetHead>
           <SheetTitle title={heading} list={title} onPlay={displayed.length ? listen : undefined} aside={displayed.length > 0 && moreMenu}
             detail={running ? <span aria-live="polite">{progress || 'Buscando…'}</span> : results.length ? countOf(results, asked, false) : undefined} />
         </SheetHead>
-      ) : <h1 className={cx('results-title display text-ink', title.length > 34 ? 'text-[clamp(30px,3vw,44px)]' : 'text-[clamp(36px,4vw,58px)]')}>{heading}</h1>}
+      ) : mobile ? (
+        <div className="mb-3 flex items-start justify-between gap-3 pt-1">
+          <div className="min-w-0 flex-1">
+            <h1 style={nameWidth(heading)} className={cx('results-title headline text-ink', title.length > 28 ? 'text-heading' : 'text-display')}>
+              <span className="line-clamp-2 text-balance">{heading}</span>
+            </h1>
+            <p className="num mt-1 text-note text-ink-3" aria-live="polite">
+              {running ? (progress || 'Buscando…') : results.length ? (note?.interpretation || countOf(results, asked, false)) : undefined}
+            </p>
+          </div>
+          {displayed.length > 0 && (
+            <button type="button" onClick={listen} aria-label="Escuchar todo" className="grid size-12 shrink-0 place-items-center rounded-full bg-cta text-cta-ink">
+              <Play size={20} className="ml-0.5 fill-current" aria-hidden />
+            </button>
+          )}
+        </div>
+      ) : (
+        <h1 style={nameWidth(heading)} className={cx('results-title headline text-ink', title.length > 34 ? 'text-hero' : 'text-page')}>
+          <span>{heading}</span>
+        </h1>
+      )}
+      {note?.madness && (
+        <div role="group" aria-label="Intensidad de Locura" className={cx('segments', mobile ? 'mb-3' : 'mt-4')}>
+          {MADNESS_FLAVORS.map((f) => (
+            <button key={f.id} type="button" disabled={running} aria-pressed={note.madness === f.id} title={f.hint} onClick={() => void useExplore.getState().madness(f.id)}>{f.label}</button>
+          ))}
+        </div>
+      )}
+      {/* Con el dedo no hay texto al pasar por encima: la intensidad elegida se explica aquí. */}
+      {mobile && note?.madness && <p className="mb-2 text-label text-ink-3">{MADNESS_FLAVORS.find((f) => f.id === note.madness)?.hint}</p>}
       {mobile && (displayed.length > 0 || running) && (
         <div className="sheet-actions">
           {running && <button type="button" className={CHIP} onClick={() => useExplore.getState().cancel()}><Square size={13} className="fill-current" aria-hidden />Detener</button>}
@@ -375,25 +411,25 @@ export function Results() {
         </div>
       )}
       <div className={mobile ? 'mt-1' : 'mt-4'}>
-        {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean((note?.strictGenres?.length || note?.strictPremise) && results.length < requested)} requested={requested} />}
+        {results.length > 0 && <Standing rest={mobile} tracks={results} asked={asked} running={running} short={Boolean((note?.strictGenres?.length || note?.strictPremise || note?.madness) && results.length < requested)} stalled={note?.stalled} lands={lands} requested={requested} />}
         {leftOut.length > 0 && !running && results.length < requested && (
-          <p className="text-[14.5px] text-ink-3">
+          <p className="text-label text-ink-3">
             <button type="button" className="link hover:text-ink" onClick={openOut}>{leftOut.length === 1 ? 'Ver la que quedó fuera' : `Ver las ${leftOut.length} que quedaron fuera`}</button>
           </p>
         )}
-        {read && <p className="mt-1 text-[14.5px] text-ink-3">{read}</p>}
+        {read && <p className="mt-1 text-label text-ink-3">{read}</p>}
         {note?.alternatives?.map((a) => (
-          <p key={a.text} className="mt-1 text-[14.5px] text-ink-3">¿Buscabas <button type="button" className="link hover:text-ink" onClick={() => askPhrase(a.text)}>{a.label}</button>?</p>
+          <p key={a.text} className="mt-1 text-label text-ink-3">¿Buscabas <button type="button" className="link hover:text-ink" onClick={() => askPhrase(a.text)}>{a.label}</button>?</p>
         ))}
         {!running && results.length > 0 && (note?.cachedAt || note?.knowledge) && (
-          <p className="mt-1 text-[14px] text-ink-3">
+          <p className="mt-1 text-label text-ink-3">
             {note.knowledge ? 'Armada con canciones que ya se comprobaron en otras búsquedas.' : `Guardada ${formatAgo(note.cachedAt!)}.`}{' '}
             <button type="button" className="link hover:text-ink" onClick={() => void useExplore.getState().run(undefined, { fresh: true })}>Buscar de nuevo</button>
           </p>
         )}
       </div>
       {running && !mobile && (
-        <div className="mt-4 flex items-center gap-3 text-[14.5px] text-ink-2" aria-live="polite">
+        <div className="mt-4 flex items-center gap-3 text-label text-ink-2" aria-live="polite">
           <div className="loading-line h-1 w-14 shrink-0 rounded-full bg-line-2" />
           <span className="min-w-0 flex-1 truncate">{progress || 'Buscando…'}</span>
           <Button size="sm" onClick={() => useExplore.getState().cancel()}>Detener</Button>
@@ -404,14 +440,11 @@ export function Results() {
       </div>
       {!mobile && displayed.length > 0 && (
         <>
-          <div className="results-actions mt-5 flex flex-wrap items-center gap-2 max-[361px]:gap-1">
+          <div className="results-actions mt-5 flex items-center gap-2">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
             <Button size="lg" onClick={save}>Guardar</Button>
+            {another && <IconButton size="lg" label={another.label} disabled={another.disabled} onClick={another.onSelect}><RefreshCw size={18} /></IconButton>}
             {moreMenu}
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-            {shortcuts.map((item) => <Button key={item.label} icon={item.icon} disabled={item.disabled} onClick={item.onSelect}>{item.label}</Button>)}
-            {popularityPick && <PopularityPick running={running} />}
           </div>
         </>
       )}
@@ -419,15 +452,20 @@ export function Results() {
       {!mobile && story}
       {displayed.length > 0 ? (
         <>
-          {!mobile && <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />}
-          <TrackList tracks={displayed} label={title} asked={asked} className={mobile ? 'mt-2' : 'mt-5'} menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
+          {!mobile && (spread.length > 1 || popularityPick) && (
+            <div className="list-head">
+              <PlaceFilter places={spread} all={results.length} chosen={displayed.length < results.length ? only : null} />
+              {popularityPick && <PopularityPick running={running} />}
+            </div>
+          )}
+          <TrackList tracks={displayed} label={title} asked={asked} className="mt-2" menuExtra={(t) => (t.kept ? [removeItem('Sacar de la lista', () => useExplore.getState().keep(t.id, false))] : [])} />
           {!running && <Directions items={note?.directions} title="Seguir por aquí" className="mt-9" />}
           {!running && <MissingData key={`datos-${title}`} tracks={results} />}
           {leftOut.length > 0 && !running && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}
           {places.length > 0 && !region && (
-            <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[16px]">
-              <span className="text-[14.5px] text-ink-3">Seguir por</span>
-              {places.slice(0, 6).map((c) => <button key={c.code} type="button" className="text-ink-2 hover:text-accent-text" onClick={() => openPlaceId(c.code)}>{c.name}</button>)}
+            <p className="mt-8 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-lead">
+              <span className="text-label text-ink-3">Seguir por</span>
+              {places.slice(0, 6).map((c) => <button key={c.code} type="button" className="max-md:min-h-11 text-ink-2 hover:text-ink" onClick={() => openPlaceId(c.code)}>{c.name}</button>)}
             </p>
           )}
           {note && <Method note={note} />}
@@ -443,7 +481,7 @@ export function Results() {
           ))}
         </div>
       ) : (
-        <div className="mt-6 text-[16px] leading-relaxed text-ink-2">
+        <div className="mt-6 text-lead leading-relaxed text-ink-2">
           <p>{error || (status === 'error' ? 'La búsqueda no terminó.' : 'Prueba con menos palabras o cambia los filtros.')}</p>
           <div className="mt-5 flex flex-wrap gap-2">
             {meant ? (

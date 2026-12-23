@@ -223,7 +223,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           aria-activedescendant={showList && active >= 0 && items[active] ? `${listId}-${active}` : undefined}
           autoComplete="off"
           spellCheck={false}
-          className={cx('min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3', hero ? 'text-[16px] md:text-[17px]' : 'text-[16px] md:text-[15px]')}
+          className={cx('min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3', hero ? 'text-lead md:text-lead' : 'text-lead md:text-body')}
         />
         {draft && (focused || mobile) && (
           <button type="button" aria-label="Borrar" title="Borrar" onMouseDown={(e) => e.preventDefault()} onClick={() => setDraft('')} className="grid size-9 shrink-0 place-items-center text-ink-3 hover:text-ink">
@@ -233,7 +233,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         {!hero && <PlaceChip compact className="mr-1 max-w-[46%] !shrink max-lg:hidden" />}
         {!mobile && <FilterButton hero={hero} text={draft} />}
         {(hero || mobile) && (
-          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className={cx('ml-1 grid size-11 shrink-0 place-items-center rounded-full transition-colors', mobile ? 'bg-ink text-paper' : 'bg-accent text-accent-ink hover:bg-accent-strong')}>
+          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className={cx('ml-1 grid size-11 shrink-0 place-items-center rounded-full transition-colors', mobile ? 'bg-ink text-paper' : 'bg-cta text-cta-ink hover:opacity-90')}>
             {running ? <Spinner size={16} /> : <ArrowRight size={19} aria-hidden />}
           </button>
         )}
@@ -259,11 +259,11 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
                   aria-selected={i === active}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => choose(item)}
-                  className={cx('flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] text-ink', i === active && 'bg-sunken')}
+                  className={cx('flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-body text-ink', i === active && 'bg-sunken')}
                 >
-                  <Icon size={15} aria-hidden className={cx('shrink-0', item.place ? 'text-accent-text' : 'text-ink-3')} />
+                  <Icon size={15} aria-hidden className={cx('shrink-0', item.place ? 'text-place' : 'text-ink-3')} />
                   <span className="min-w-0 flex-1 truncate">{item.text}</span>
-                  {item.detail && <span className="shrink-0 text-[13.5px] text-ink-3">{item.detail}</span>}
+                  {item.detail && <span className="shrink-0 text-note text-ink-3">{item.detail}</span>}
                 </div>
                 {item.kind === 'recent' && (
                   <IconButton size="sm" tabIndex={-1} label={`Olvidar «${item.text}» (Mayús Supr)`} onClick={() => useExplore.getState().forgetRecent(item.text)}>
@@ -298,9 +298,9 @@ function PlaceChip({ className, compact }: { className?: string; compact?: boole
       aria-label={`Quitar el filtro de lugar: ${label}`}
       onMouseDown={(e) => e.preventDefault()}
       onClick={() => useExplore.getState().setCriteria({ countryCode: '', area: undefined, scene: '' })}
-      className={cx('inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-3 text-[13.5px] text-ink-2 transition-colors hover:border-ink-3 hover:text-ink', className)}
+      className={cx('inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-3 text-note text-ink-2 transition-colors hover:border-ink-3 hover:text-ink', className)}
     >
-      <MapPin size={13} aria-hidden className="shrink-0 text-accent-text" />
+      <MapPin size={13} aria-hidden className="shrink-0 text-place" />
       <span className="truncate">{short}</span>
       <X size={13} aria-hidden className="shrink-0" />
     </button>
@@ -319,7 +319,7 @@ function useReading(text: string) {
 
 export function Choice({ on, children, onClick, className }: { on: boolean; children: ReactNode; onClick: () => void; className?: string }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={cx('num rounded-full border px-3.5 text-[14px] transition-colors', on ? 'border-ink bg-ink font-medium text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink', className ?? 'h-9')}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={cx('num rounded-full border px-3.5 text-label transition-colors', on ? 'border-transparent bg-line-2 font-medium text-ink' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink', className ?? 'h-9')}>
       {children}
     </button>
   );
@@ -328,7 +328,7 @@ export function Choice({ on, children, onClick, className }: { on: boolean; chil
 export function Field({ label, aside, quiet, children }: { label: string; aside?: string; quiet?: boolean; children: ReactNode }) {
   return (
     <fieldset className="mt-5 first:mt-0">
-      <legend className="mb-2 text-[13.5px] text-ink-2">{label}{aside && <span className={cx('ml-2', quiet ? 'text-ink-3' : 'text-accent-text')}>{aside}</span>}</legend>
+      <legend className="mb-2 text-note text-ink-2">{label}{aside && <span className={cx('ml-2', quiet ? 'text-ink-3' : 'text-ink')}>{aside}</span>}</legend>
       <div className="flex flex-wrap gap-1.5">{children}</div>
     </fieldset>
   );
@@ -361,9 +361,9 @@ export function FilterFields({ text, change, only }: { text: string; change: Cha
           type="button"
           aria-haspopup="dialog"
           aria-expanded={picking}
-          aria-label={`Países: ${chosen ? filterChip(chosen) : 'cualquiera'}`}
+          aria-label={`Países: ${chosen ? filterChip(chosen) : 'Cualquier país'}`}
           onClick={() => setPicking(!picking)}
-          className={cx('inline-flex h-9 max-w-full items-center gap-2 rounded-lg border px-3 text-[14px] transition-colors hover:border-ink-3 hover:text-ink', chosen ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2')}
+          className={cx('inline-flex h-9 max-w-full items-center gap-2 rounded-lg border px-3 text-label transition-colors hover:border-ink-3 hover:text-ink', chosen ? 'border-ink-3 font-medium text-ink' : 'border-line-2 text-ink-2')}
         >
           <span className="truncate">{chosen ? filterChip(chosen) : 'Cualquier país'}</span>
           <ChevronDown size={13} aria-hidden className="shrink-0 opacity-60" />
@@ -417,15 +417,15 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
           searchInput()?.blur();
           setOpen(!open);
         }}
-        className={cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-accent-text' : 'text-ink-3')}
+        className={cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-ink' : 'text-ink-3')}
       >
         <SlidersHorizontal size={hero ? 18 : 16} aria-hidden />
-        {active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-accent', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
+        {active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-ink', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
       </button>
       <Floating focusInside anchor={anchor.current} open={open} onClose={() => setOpen(false)} align="end" width={416} className="rounded-2xl p-5">
         <FilterFields text={text} change={change} />
         <div className="sticky -bottom-5 mt-5 -mb-5 flex items-center justify-between border-t border-line bg-surface py-4">
-          <button type="button" disabled={!active} onClick={() => clearFilters(text, change)} className="text-[14px] text-ink-2 hover:text-ink disabled:opacity-40">Quitar filtros</button>
+          <button type="button" disabled={!active} onClick={() => clearFilters(text, change)} className="text-label text-ink-2 hover:text-ink disabled:opacity-40">Quitar filtros</button>
           <Button variant="primary" size="sm" onClick={() => {
             setOpen(false);
             if (autoRun) anchor.current?.focus({ preventScroll: true });

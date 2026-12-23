@@ -15,7 +15,7 @@ const DOUBLE = 260;
 /** Naranja: favorita aquí. Rojo: además te gusta en YouTube Music. */
 export function HeartIcon({ track, favorite, size }: { track: Track; favorite: boolean; size: number }) {
   const liked = useExternal((s) => isLiked(s.liked, track));
-  return <Heart size={size} className={cx('transition-colors', liked ? 'text-youtube' : favorite && 'text-accent', favorite && (liked ? 'fill-youtube' : 'fill-accent'))} />;
+  return <Heart size={size} className={cx('transition-colors', liked ? 'text-youtube' : favorite && 'text-ink', favorite && (liked ? 'fill-youtube' : 'fill-current'))} />;
 }
 
 /** Un clic guarda o quita la favorita; dos, pone o quita el «Me gusta» de YouTube Music. */

@@ -18,7 +18,7 @@ type State = 'on' | 'off' | 'some';
 function Mark({ state, except }: { state: State; except: boolean }) {
   const Icon = state === 'some' ? Minus : except ? X : Check;
   return (
-    <span aria-hidden className={cx('grid size-[19px] shrink-0 place-items-center rounded-[6px] border transition-colors', state === 'off' ? 'border-ink-3' : except ? 'border-ink bg-ink text-paper' : 'border-accent bg-accent text-accent-ink')}>
+    <span aria-hidden className={cx('grid size-[19px] shrink-0 place-items-center rounded-sm border transition-colors', state === 'off' ? 'border-ink-3' : except ? 'border-ink bg-ink text-paper' : 'border-accent bg-cta text-cta-ink')}>
       {state !== 'off' && <Icon size={13} strokeWidth={3} />}
     </span>
   );
@@ -26,10 +26,10 @@ function Mark({ state, except }: { state: State; except: boolean }) {
 
 function Row({ name, state, except, onToggle, inner, hint }: { name: string; state: State; except: boolean; onToggle: () => void; inner?: boolean; hint?: string }) {
   return (
-    <button type="button" role="checkbox" aria-checked={state === 'some' ? 'mixed' : state === 'on'} onClick={onToggle} className={cx('flex min-h-10 w-full min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 text-left hover:bg-sunken max-md:min-h-11', inner ? 'text-[14.5px] text-ink-2' : 'text-[15px] font-medium text-ink')}>
+    <button type="button" role="checkbox" aria-checked={state === 'some' ? 'mixed' : state === 'on'} onClick={onToggle} className={cx('flex min-h-10 w-full min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 text-left hover:bg-sunken max-md:min-h-11', inner ? 'text-label text-ink-2' : 'text-body font-medium text-ink')}>
       <Mark state={state} except={except} />
       <span className="min-w-0 flex-1 truncate">{name}</span>
-      {hint && <span className="num shrink-0 text-[13px] font-normal text-ink-3">{hint}</span>}
+      {hint && <span className="num shrink-0 text-note font-normal text-ink-3">{hint}</span>}
     </button>
   );
 }
@@ -115,7 +115,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
       <div className="shrink-0 px-4 pt-4">
         <div className="flex gap-1 rounded-full border border-line-2 p-1" role="group" aria-label="Qué hacer con los países marcados">
           {([['only', 'Solo estos'], ['except', 'Todos menos estos']] as const).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)} className={cx('h-9 flex-1 rounded-full text-[14px] transition-colors', mode === id ? 'bg-ink font-medium text-paper' : 'text-ink-2 hover:text-ink')}>{label}</button>
+            <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)} className={cx('h-9 flex-1 rounded-full text-label transition-colors', mode === id ? 'bg-line-2 font-medium text-ink' : 'text-ink-2 hover:text-ink')}>{label}</button>
           ))}
         </div>
       </div>
@@ -137,7 +137,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
             }}
             aria-label="Buscar país o región"
             placeholder="Buscar país o región"
-            className="h-11 min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-3 md:text-[15px]"
+            className="h-11 min-w-0 flex-1 bg-transparent text-lead text-ink outline-none placeholder:text-ink-3 md:text-body"
           />
           {query && <button type="button" aria-label="Borrar" onClick={() => setQuery('')} className="grid size-8 place-items-center text-ink-3 hover:text-ink"><X size={15} /></button>}
         </div>
@@ -146,7 +146,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
             <>
               {matches.zones.map((z) => <Row key={z.label} name={z.label} state={stateOf(z.codes)} except={except} onToggle={() => toggle(z.codes)} hint={`${z.codes.length} países`} />)}
               {matches.lands.map((c) => <Row key={c.code} inner name={c.name} state={stateOf([c.code])} except={except} onToggle={() => toggle([c.code])} />)}
-              {!matches.zones.length && !matches.lands.length && <p className="px-2.5 py-5 text-[14px] text-ink-3">No hay ningún país con ese nombre.</p>}
+              {!matches.zones.length && !matches.lands.length && <p className="px-2.5 py-5 text-label text-ink-3">No hay ningún país con ese nombre.</p>}
             </>
           ) : CONTINENT_LIST.map((c) => {
             const group = continentCodes(c.code);
@@ -171,9 +171,9 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-3 border-t border-line px-4 py-3">
-        <p className="min-w-0 flex-1 text-[14px] leading-snug text-ink-2" aria-live="polite">
+        <p className="min-w-0 flex-1 text-label leading-snug text-ink-2" aria-live="polite">
           <span className="line-clamp-2">{summary}</span>
-          {codes.size > 0 && <button type="button" className="link text-[13px] text-ink-3 hover:text-ink" onClick={() => setCodes(new Set())}>Quitar todo</button>}
+          {codes.size > 0 && <button type="button" className="link text-note text-ink-3 hover:text-ink" onClick={() => setCodes(new Set())}>Quitar todo</button>}
         </p>
         <Button variant="primary" size="sm" className="max-md:min-h-11 max-md:px-5" disabled={(everything && except) || (!commitOnClose && !filter)} onClick={done}>{action}</Button>
       </div>

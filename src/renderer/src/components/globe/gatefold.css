@@ -1,0 +1,80 @@
+/* El disco abierto: una columna entera junto al globo, que queda a la vista. */
+.gate {
+  /* Con poco alto, la carátula cede para que la historia asome sin bajar. */
+  --sleeve: clamp(148px, 27vh, 232px);
+  position: absolute;
+  z-index: 25;
+  top: 64px;
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  border-inline: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  outline: none;
+  animation: gate-in var(--slow) var(--ease) backwards;
+}
+.gate:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+.gate-travel { position: relative; z-index: 2; display: flex; flex: none; min-height: 52px; align-items: center; justify-content: flex-end; padding: 8px 12px 0 28px; }
+.gate-page {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  padding: 8px 28px 40px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(transparent, #000 10px, #000 calc(100% - 28px), transparent);
+}
+.gate-page:focus-visible { outline-offset: -3px; }
+/* La funda y su vinilo: al abrirse, el disco sale. */
+.gate-record { position: relative; width: var(--sleeve); height: var(--sleeve); }
+.gate-cover { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius-sm); background: var(--sunken); box-shadow: 0 22px 44px -16px rgb(0 0 0 / 0.75); }
+.gate-vinyl { position: absolute; inset: 4px; width: calc(var(--sleeve) - 8px); height: calc(var(--sleeve) - 8px); transform: translateX(42%); animation: gate-disc var(--travel) var(--ease) var(--fast) backwards; }
+.gate-head { margin-top: 24px; }
+.gate-head h2 { margin-block: 0 6px; padding-bottom: 2px; text-wrap: balance; }
+.gate-actions { display: flex; align-items: center; gap: 6px; margin-top: 18px; }
+.gate-play {
+  display: inline-flex;
+  min-width: 128px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-right: 6px;
+  padding-inline: 18px;
+  border-radius: var(--radius-full);
+  background: var(--cta);
+  color: var(--cta-ink);
+  font-size: var(--text-body);
+  font-weight: 600;
+  transition: background-color var(--fast);
+}
+.gate-play:hover { opacity: 0.9; }
+.gate-leaves > section { margin-top: 32px; }
+.gate-leaves > section:first-child { margin-top: 26px; }
+.gate-leaves p + p { margin-top: 10px; }
+.gate-facts { margin-top: 12px; font-size: var(--text-label); line-height: 1.45; color: var(--ink-2); }
+.gate-facts li { padding-block: 7px; border-top: 1px solid var(--line); }
+.gate-line {
+  display: flex;
+  width: calc(100% + 16px);
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-md);
+  text-align: left;
+  font-size: var(--text-body);
+  color: var(--ink);
+}
+.gate-line:hover { background: var(--sunken); }
+.gate-line[data-on] { color: var(--accent-text); font-weight: 560; }
+.gate-line-play { flex: none; opacity: 0; }
+.gate-line:is(:hover, :focus-visible) .gate-line-play { opacity: 1; }
+.gate-discs { display: flex; gap: 8px; margin: 14px -8px 0 0; overflow-x: auto; scrollbar-width: none; padding: 3px; }
+.gate-discs button { width: 58px; height: 58px; flex: none; overflow: hidden; border-radius: var(--radius-sm); background: var(--sunken); opacity: 0.72; transition: opacity var(--fast); }
+.gate-discs button:is(:hover, [aria-pressed='true']) { opacity: 1; }
+.gate-discs [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
+@keyframes gate-in { from { opacity: 0; transform: translateX(28px); } }
+@keyframes gate-disc { from { transform: none; } }

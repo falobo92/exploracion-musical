@@ -11,7 +11,7 @@ import { useUi } from '@/stores/ui';
 import { AccessScreen, LoginForm } from './Login';
 import { Button, IconButton, Spinner } from './ui';
 
-const FIELD = 'mt-1 block h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-[16px] outline-none transition-colors focus:border-ink';
+const FIELD = 'mt-1 block h-11 w-full rounded-lg border border-line-2 bg-surface px-3 text-lead outline-none transition-colors focus:border-ink';
 
 /** Emparejar con el computador: la cámara, o la dirección y el código a mano. */
 export function PairForm({ code: initial = '', auto = false }: { code?: string; auto?: boolean }) {
@@ -65,20 +65,20 @@ export function PairForm({ code: initial = '', auto = false }: { code?: string; 
   return (
     <div>
       {desk.scan && (
-        <Button size="lg" variant="primary" className="w-full" disabled={busy} icon={busy ? <Spinner size={15} className="text-accent-ink" /> : <QrCode size={18} />} onClick={() => void scan()}>
+        <Button size="lg" variant="primary" className="w-full" disabled={busy} icon={busy ? <Spinner size={15} className="text-cta-ink" /> : <QrCode size={18} />} onClick={() => void scan()}>
           {busy ? 'Conectando…' : 'Leer el código'}
         </Button>
       )}
-      {desk.scan && !manual && <button type="button" className="link mt-3 min-h-9 text-[14px] text-ink-2" onClick={() => setManual(true)}>Escribirlo a mano</button>}
+      {desk.scan && !manual && <button type="button" className="link mt-3 min-h-9 text-label text-ink-2" onClick={() => setManual(true)}>Escribirlo a mano</button>}
       {manual && (
         <form onSubmit={submit} className={desk.scan ? 'mt-4' : undefined}>
           {askUrl && (
-            <label className="block text-[14px] text-ink-2">
+            <label className="block text-label text-ink-2">
               Dirección del computador
               <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="equipo.tu-red.ts.net" inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={FIELD} />
             </label>
           )}
-          <label className="mt-3 block text-[14px] text-ink-2">
+          <label className="mt-3 block text-label text-ink-2">
             Código
             <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX" autoCapitalize="characters" autoCorrect="off" autoComplete="off" spellCheck={false} className={`${FIELD} font-mono tracking-[0.08em]`} />
           </label>
@@ -87,7 +87,7 @@ export function PairForm({ code: initial = '', auto = false }: { code?: string; 
           </Button>
         </form>
       )}
-      <p role="alert" className="mt-3 min-h-5 text-[14px] text-danger">{error}</p>
+      <p role="alert" className="mt-3 min-h-5 text-label text-danger">{error}</p>
     </div>
   );
 }
@@ -118,10 +118,10 @@ function JoinSteps() {
     <ol className="max-w-[560px]">
       {steps.map(({ title, text, done }, i) => (
         <li key={title} className="flex gap-3 border-b border-line py-4 last:border-0">
-          <span className={cx('num mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-[13px]', i === now ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-3')}>{done ? <Check size={13} aria-label="Listo" /> : i + 1}</span>
+          <span className={cx('num mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-note', i === now ? 'border-ink bg-ink text-paper' : 'border-line-2 text-ink-3')}>{done ? <Check size={13} aria-label="Listo" /> : i + 1}</span>
           <div className="min-w-0">
-            <div className={cx('text-[15px] font-semibold', done ? 'text-ink-3' : 'text-ink')}>{title}</div>
-            {!done && <p className="mt-0.5 text-[14px] leading-relaxed text-ink-3">{text}</p>}
+            <div className={cx('text-body font-semibold', done ? 'text-ink-3' : 'text-ink')}>{title}</div>
+            {!done && <p className="mt-0.5 text-label leading-relaxed text-ink-3">{text}</p>}
           </div>
         </li>
       ))}
@@ -134,12 +134,12 @@ export function DeskSettings() {
   const { paired, online, name, checked, syncedAt, syncError } = useDesk();
   const [looking, setLooking] = useState(false);
   const desk = bridge.desk!;
-  if (!checked) return <div className="flex items-center gap-2 py-4 text-[14px] text-ink-3"><Spinner /> Buscando tu computador…</div>;
+  if (!checked) return <div className="flex items-center gap-2 py-4 text-label text-ink-3"><Spinner /> Buscando tu computador…</div>;
   if (!paired && bridge.platform === 'web') return <JoinSteps />;
   if (!paired) {
     return (
       <div className="max-w-[440px]">
-        <ol className="mb-5 list-decimal space-y-1.5 pl-5 text-[15px] leading-relaxed text-ink-2">
+        <ol className="mb-5 list-decimal space-y-1.5 pl-5 text-body leading-relaxed text-ink-2">
           <li>Instala Tailscale en el iPhone y enciéndelo, con la misma cuenta que en el computador.</li>
           <li>En el computador abre Atlas › Ajustes › Teléfono y pulsa «Emparejar teléfono».</li>
           <li>Lee aquí el código que aparece.</li>
@@ -151,8 +151,8 @@ export function DeskSettings() {
   const row = (title: string, text: ReactNode, action: ReactNode) => (
     <div className="flex items-start justify-between gap-4 border-b border-line py-4 last:border-0">
       <div className="min-w-0">
-        <div className="text-[15px] font-semibold text-ink">{title}</div>
-        <p className="mt-0.5 text-[14px] leading-relaxed text-ink-3">{text}</p>
+        <div className="text-body font-semibold text-ink">{title}</div>
+        <p className="mt-0.5 text-label leading-relaxed text-ink-3">{text}</p>
       </div>
       <div className="shrink-0">{action}</div>
     </div>
@@ -190,15 +190,15 @@ export function PairScreen() {
   if (!byCode) {
     return (
       <LoginForm login={desk.login!} explain={errorMessage}>
-        <button type="button" className="link mt-4 min-h-9 text-[14px] text-ink-2" onClick={() => setByCode(true)}>Entrar con un código</button>
+        <button type="button" className="link mt-4 min-h-9 text-label text-ink-2" onClick={() => setByCode(true)}>Entrar con un código</button>
       </LoginForm>
     );
   }
   return (
     <AccessScreen>
-      <p className="mb-5 text-[15px] leading-relaxed text-ink-2">Escribe el código que muestra tu computador en Ajustes › Teléfono.</p>
+      <p className="mb-5 text-body leading-relaxed text-ink-2">Escribe el código que muestra tu computador en Ajustes › Teléfono.</p>
       <PairForm code={code} auto />
-      <button type="button" className="link min-h-9 text-[14px] text-ink-2" onClick={() => setByCode(false)}>Entrar con usuario y contraseña</button>
+      <button type="button" className="link min-h-9 text-label text-ink-2" onClick={() => setByCode(false)}>Entrar con usuario y contraseña</button>
     </AccessScreen>
   );
 }

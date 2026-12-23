@@ -17,7 +17,7 @@ const TRUST_ICON: Record<TrustState, ReactNode> = {
 /** Cada dato de la canción y quién lo dice, línea por línea. */
 export function TrustList({ track, trust }: { track: Track; trust: Trust }) {
   return (
-    <dl className="grid grid-cols-[18px_88px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-[13.5px]">
+    <dl className="grid grid-cols-[18px_88px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-note">
       {trust.checks.map((c) => (
         <Fragment key={c.what}>
           <span className="translate-y-0.5">{TRUST_ICON[c.state]}</span>
@@ -82,24 +82,24 @@ export function WhySong({ track: given }: { track: Track }) {
   const same = e && !e.auto && !track.match;
   const open = (url: string) => void bridge.system.openExternal(url);
   return (
-    <div className="flex flex-col gap-5 text-[15px] text-ink">
+    <div className="flex flex-col gap-5 text-body text-ink">
       <p className="text-ink-2 sm:-mt-2">{track.title}, de {track.artist}</p>
       <div>
-        <p className="flex items-center gap-2 text-[14px] font-medium">{status.icon}{status.text}</p>
+        <p className="flex items-center gap-2 text-label font-medium">{status.icon}{status.text}</p>
         {out && <p className="mt-2 text-ink-2">Quedó fuera: {(WHY_OUT.find((w) => w.why === out.why)?.label ?? '').replace(/^\p{Lu}/u, (c) => c.toLowerCase())}.</p>}
         {e?.premise && <p className="mt-2 text-ink-2">Pediste «{e.premise}».</p>}
-        {track.match ? <ul className="mt-1 flex flex-col gap-1 text-[16.5px] leading-snug">{track.match.why.map((w) => <li key={w}>{w}</li>)}</ul> : <p className="mt-1 text-[16.5px] leading-snug">{e ? `${e.claim}.` : out ? 'No encontré una fuente que demuestre que cumple lo que pediste.' : ORIGIN[track.origin ?? 'manual'] ?? 'No salió de una búsqueda: nadie pidió que cumpliera nada.'}</p>}
+        {track.match ? <ul className="mt-1 flex flex-col gap-1 text-lead leading-snug">{track.match.why.map((w) => <li key={w}>{w}</li>)}</ul> : <p className="mt-1 text-lead leading-snug">{e ? `${e.claim}.` : out ? 'No encontré una fuente que demuestre que cumple lo que pediste.' : ORIGIN[track.origin ?? 'manual'] ?? 'No salió de una búsqueda: nadie pidió que cumpliera nada.'}</p>}
         {e?.context && <p className="mt-2 text-ink-2">{e.context}</p>}
       </div>
       {e && e.sources.length > 0 && (
         <section>
-          <h3 className="mb-2 text-[14px] text-ink-3">{e.sources.length === 1 ? 'Fuente' : 'Fuentes'}</h3>
+          <h3 className="mb-2 text-label text-ink-3">{e.sources.length === 1 ? 'Fuente' : 'Fuentes'}</h3>
           <ul className="flex flex-col gap-3">
             {e.sources.map((s) => (
               <li key={s.url + s.says}>
                 <button type="button" onClick={() => open(s.url)} className="link inline-flex min-h-8 items-center gap-1.5 text-left hover:text-ink">{s.label}<ExternalLink size={13} className="shrink-0" aria-hidden /></button>
-                <p className="text-[14px] text-ink-2">{s.says}.</p>
-                {s.quote && <blockquote className="mt-1 border-l border-line-2 pl-3 text-[14px] text-ink-2">{s.quote}</blockquote>}
+                <p className="text-label text-ink-2">{s.says}.</p>
+                {s.quote && <blockquote className="mt-1 border-l border-line-2 pl-3 text-label text-ink-2">{s.quote}</blockquote>}
               </li>
             ))}
           </ul>
@@ -107,21 +107,21 @@ export function WhySong({ track: given }: { track: Track }) {
       )}
       {same && (
         <section>
-          <h3 className="mb-2 text-[14px] text-ink-3">Grabación</h3>
-          <dl className="grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-[14px]">
+          <h3 className="mb-2 text-label text-ink-3">Grabación</h3>
+          <dl className="grid grid-cols-[88px_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 text-label">
             <dt className="text-ink-3">En la fuente</dt>
             <dd>{[e.match.asked.title, e.match.asked.artist].filter(Boolean).join(', de ')}</dd>
             <dt className="text-ink-3">Encontrada</dt>
             <dd>{e.match.found.title ? <button type="button" onClick={() => open(trackUrl(track))} className="link text-left hover:text-ink">{e.match.found.title}, de {e.match.found.artist}{e.match.found.album ? `, en «${e.match.found.album}»` : ''}</button> : 'No la encontré en YouTube Music'}</dd>
           </dl>
-          {e.match.found.title && <p className="mt-1 text-[14px] text-ink-2">{MATCH[e.match.kind]}</p>}
+          {e.match.found.title && <p className="mt-1 text-label text-ink-2">{MATCH[e.match.kind]}</p>}
         </section>
       )}
       <section>
-        <h3 className="mb-2 text-[14px] text-ink-3">Lo que se sabe de ella</h3>
+        <h3 className="mb-2 text-label text-ink-3">Lo que se sabe de ella</h3>
         <TrustList track={track} trust={{ ...trust, checks: trust.checks.filter((c) => c.what !== 'Petición') }} />
       </section>
-      {e && <p className="text-[13px] text-ink-3">Revisada el {new Intl.DateTimeFormat('es', { dateStyle: 'long' }).format(e.checkedAt)}. Que exista en YouTube Music no cuenta como prueba.</p>}
+      {e && <p className="text-note text-ink-3">Revisada el {new Intl.DateTimeFormat('es', { dateStyle: 'long' }).format(e.checkedAt)}. Que exista en YouTube Music no cuenta como prueba.</p>}
     </div>
   );
 }

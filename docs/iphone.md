@@ -19,10 +19,10 @@ abres Atlas. La opción de no dejar que el equipo se duerma está en la misma p�
 
 Abre la web en Safari, entra, y elige *Compartir › Agregar a inicio*. En *Ajustes › Tu computador* se ve si está conectado.
 
-Al abrir, el centro del mundo queda en la mira: arrástralo y abajo aparecen el país y sus estilos; el botón naranja los pone a sonar. La barra de abajo abre la
+Al abrir, el centro del mundo queda en la mira: arrástralo y abajo aparecen el país y sus estilos; el botón de escuchar los pone a sonar. La barra de abajo abre la
 búsqueda; cuando suena algo, muestra la canción. Antes de cada búsqueda se muestran sus filtros, para
 confirmarlos o cambiarlos. Los resultados son tarjetas sobre el globo: deslízalas y el mundo vuela al lugar de cada una, sin cambiar lo que suena; el
-botón naranja de la tarjeta la pone. En el mapa, cada hallazgo es su carátula y se puede tocar; las que no se sabe de dónde son están en «Sin lugar».
+botón de escuchar de la tarjeta la pone. En el mapa, cada hallazgo es su carátula y se puede tocar; las que no se sabe de dónde son están en «Sin lugar».
 «Filtrar» deja a la vista una parte de lo encontrado (lugar, estilo, década) sin buscar otra vez, y «Lista» las muestra todas. El botón de arriba a la derecha lleva a **Biblioteca**, **Mi mapa** y **Ajustes**, y cambia el globo entre plano y con relieve.
 En horizontal, el globo ocupa la izquierda y la lista queda a la derecha. Si tienes poco alto disponible, la lista aprovecha toda la pantalla.
 

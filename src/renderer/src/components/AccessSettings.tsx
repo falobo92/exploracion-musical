@@ -8,13 +8,13 @@ import { Button, Spinner } from './ui';
 function Field({ label, value, onChange, autoComplete }: { label: string; value: string; onChange: (v: string) => void; autoComplete: string }) {
   return (
     <label className="block">
-      <span className="text-[13px] font-semibold text-ink">{label}</span>
+      <span className="text-note font-semibold text-ink">{label}</span>
       <input
         type="password"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         autoComplete={autoComplete}
-        className="mt-1 block h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-[16px] outline-none transition-colors focus:border-ink"
+        className="mt-1 block h-10 w-full rounded-lg border border-line-2 bg-surface px-3 text-lead outline-none transition-colors focus:border-ink"
       />
     </label>
   );
@@ -68,8 +68,8 @@ export function AccessSettings() {
     <div>
       <div className="flex flex-wrap items-center gap-4 border-b border-line py-3.5">
         <div className="min-w-0 flex-1">
-          <div className="text-[15px] font-semibold text-ink">{session.user}</div>
-          <p className="text-[13px] text-ink-3">Única cuenta con acceso a esta página. La sesión dura 30 días en cada dispositivo.</p>
+          <div className="text-body font-semibold text-ink">{session.user}</div>
+          <p className="text-note text-ink-3">Única cuenta con acceso a esta página. La sesión dura 30 días en cada dispositivo.</p>
         </div>
         <Button size="sm" variant="ghost" icon={<LogOut size={14} />} disabled={busy} onClick={() => void logout()}>
           Cerrar sesión
@@ -77,7 +77,7 @@ export function AccessSettings() {
       </div>
 
       {session.initialPassword && (
-        <p className="mt-4 flex gap-2.5 border-l-2 border-warn pl-3 text-[14px] leading-relaxed text-ink-2">
+        <p className="mt-4 flex gap-2.5 border-l-2 border-warn pl-3 text-label leading-relaxed text-ink-2">
           <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden />
           <span>
             Sigues con la contraseña inicial, que es muy fácil de adivinar. Cámbiala por una de al menos {min} caracteres.
@@ -93,12 +93,12 @@ export function AccessSettings() {
             <Field label="Nueva contraseña" value={next} onChange={setNext} autoComplete="new-password" />
             <Field label="Repite la nueva" value={repeat} onChange={setRepeat} autoComplete="new-password" />
             {error && (
-              <p role="alert" className="text-[13px] text-danger">
+              <p role="alert" className="text-note text-danger">
                 {error}
               </p>
             )}
             <div className="flex gap-2">
-              <Button type="submit" variant="primary" disabled={busy || !current || !next} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined}>
+              <Button type="submit" variant="primary" disabled={busy || !current || !next} icon={busy ? <Spinner size={13} className="text-cta-ink" /> : undefined}>
                 Guardar contraseña
               </Button>
               <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -117,7 +117,7 @@ export function AccessSettings() {
           </div>
         )
       ) : (
-        <div className="mt-4 text-[14px] leading-relaxed text-ink-2">
+        <div className="mt-4 text-label leading-relaxed text-ink-2">
           <p className="font-semibold text-ink">Falta conectar dónde guardar tus datos</p>
           <p className="mt-1">
             Para cambiar la contraseña y sincronizar tu biblioteca entre dispositivos, abre tu proyecto en Vercel, entra en <b className="font-semibold">Storage</b>, elige <b className="font-semibold">Upstash</b>{' '}

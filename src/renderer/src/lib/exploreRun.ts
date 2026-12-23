@@ -87,6 +87,10 @@ export interface ExploreNote {
   similarTo?: string;
   /** La escena la eligió tu IA al azar. */
   surprise?: boolean;
+  /** Playlist «✦ Locura» de máxima variedad global. */
+  madness?: 'balanced' | 'wild' | 'rarities';
+  /** La lista quedó corta porque YouTube dejó de contestar. */
+  stalled?: boolean;
   /** Es un recorrido por los músicos de una ciudad (su nombre en el catálogo). */
   city?: { code: string; name: string };
 }

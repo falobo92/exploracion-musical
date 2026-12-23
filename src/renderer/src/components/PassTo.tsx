@@ -45,8 +45,8 @@ function Service({ id, name, title, tracks, locked }: { id: PassService; name: s
   return (
     <div className="flex items-center justify-between gap-4 border-b border-line py-4 last:border-0">
       <div className="min-w-0">
-        <div className={locked ? 'text-[16px] font-semibold text-ink-3' : 'text-[16px] font-semibold text-ink'}>{name}</div>
-        <p role={step.at === 'failed' ? 'alert' : 'status'} className={step.at === 'failed' ? 'mt-0.5 text-[14px] leading-snug text-danger' : 'mt-0.5 text-[14px] leading-snug text-ink-3'}>{text}</p>
+        <div className={locked ? 'text-lead font-semibold text-ink-3' : 'text-lead font-semibold text-ink'}>{name}</div>
+        <p role={step.at === 'failed' ? 'alert' : 'status'} className={step.at === 'failed' ? 'mt-0.5 text-label leading-snug text-danger' : 'mt-0.5 text-label leading-snug text-ink-3'}>{text}</p>
       </div>
       {step.at === 'ready' ? (
         // Un enlace de verdad, tocado con el dedo: así el iPhone abre la app y no otra página.
@@ -58,7 +58,7 @@ function Service({ id, name, title, tracks, locked }: { id: PassService; name: s
             // Que no suenen las dos a la vez.
             if (usePlayer.getState().wants) usePlayer.getState().toggle();
           }}
-          className="inline-flex h-11 shrink-0 items-center rounded-full bg-accent px-5 text-[15px] font-medium text-accent-ink"
+          className="inline-flex h-11 shrink-0 items-center rounded-full bg-cta px-5 text-body font-medium text-cta-ink"
         >
           Abrir
         </a>
@@ -77,7 +77,7 @@ export function PassTo({ title, tracks }: { title: string; tracks: Track[] }) {
   const accounts = useAccounts((s) => s.accounts);
   return (
     <div>
-      <p className="text-[14.5px] leading-relaxed text-ink-2">«{title}», {plural(tracks.length, 'canción', 'canciones')}. En su propia app sigue sonando con la pantalla apagada, si tu plan lo permite.</p>
+      <p className="text-label leading-relaxed text-ink-2">«{title}», {plural(tracks.length, 'canción', 'canciones')}. En su propia app sigue sonando con la pantalla apagada, si tu plan lo permite.</p>
       <div className="mt-2">
         <Service id="youtube" name={linked ? 'YouTube Music' : 'YouTube'} title={title} tracks={tracks} locked={linked && !accounts.youtube.connected ? bridge.platform === 'phone' ? 'Conecta YouTube Music en Ajustes.' : 'Conecta YouTube Music en el computador, en Ajustes.' : undefined} />
         <Service id="spotify" name="Spotify" title={title} tracks={tracks} locked={!linked ? 'Necesita tu computador conectado.' : !accounts.spotify.connected ? 'Conecta Spotify en el computador, en Ajustes.' : undefined} />

@@ -36,7 +36,7 @@
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line-2);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--surface) 90%, transparent);
 
   label {
@@ -51,7 +51,7 @@
       position: absolute;
       top: 10px;
       left: 16px;
-      font-size: 13px;
+      font-size: var(--text-note);
       color: var(--ink-3);
       pointer-events: none;
     }
@@ -63,7 +63,7 @@
     height: 62px;
     padding: 24px 16px 6px;
     background: transparent;
-    font-size: 17px;
+    font-size: var(--text-lead);
     color: var(--ink);
     outline: none;
 
@@ -88,7 +88,7 @@
     width: 44px;
     height: 44px;
     place-items: center;
-    border-radius: 10px;
+    border-radius: var(--radius-lg);
     color: var(--ink-3);
 
     &:hover {
@@ -130,7 +130,7 @@
   }
 
   .access-fields label span {
-    font-size: 14px;
+    font-size: var(--text-label);
   }
 
   .access-body :is(input, textarea, select) {
@@ -169,7 +169,7 @@
 
   .access-title {
     margin-bottom: 14px;
-    font-size: 36px;
+    font-size: var(--text-display);
   }
 
   .access-body {

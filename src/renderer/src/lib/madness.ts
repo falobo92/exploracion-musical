@@ -1,0 +1,377 @@
+import { PicksReader, type AiJob } from '@shared/aiTasks';
+import type { AtlasBridge } from '@shared/bridge';
+import { artistLookupKey } from '@shared/musicbrainz';
+import { normalize, shuffle } from '@shared/text';
+import type { Popularity, Track } from '@shared/types';
+import { countryByCode, type ContinentCode } from '@/data/countries';
+import { SCENES } from '@/data/scenes';
+import { activeAi, runAi } from './ai';
+import { audienceViews, resolveOnYouTube } from './discovery';
+import { findRarities } from './finds';
+import { isSingleTrack, looksLikeChannel } from './quality';
+
+/**
+ * «✦ Locura»: una playlist global de máxima variedad donde ninguna canción consecutiva
+ * repite artista, país, continente, estilo ni década cuando hay alternativas disponibles.
+ * Mezcla en paralelo hallazgos reales (Bandcamp, cruces raros, Discogs), escenas de
+ * distintos continentes y, si hay IA conectada, comodines de contraste extremo.
+ */
+export type MadnessFlavor = 'balanced' | 'wild' | 'rarities';
+
+export const MADNESS_FLAVORS: Array<{ id: MadnessFlavor; label: string; hint: string }> = [
+  { id: 'balanced', label: 'Equilibrada', hint: 'Contraste de países, épocas y rareza' },
+  { id: 'wild', label: 'Salvaje', hint: 'Cruces imposibles y giros radicales' },
+  { id: 'rarities', label: 'Solo rarezas', hint: 'Joyas poco oídas de todo el mundo' },
+];
+
+export interface MadnessOptions {
+  bridge: AtlasBridge;
+  count: number;
+  flavor?: MadnessFlavor;
+  avoidArtists?: readonly string[];
+  heard?: ReadonlySet<string>;
+  known?: ReadonlySet<string>;
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+  onPartial?: (tracks: Track[]) => void;
+  random?: () => number;
+  now?: () => number;
+  wait?: (ms: number) => Promise<void>;
+}
+
+export interface MadnessResult {
+  tracks: Track[];
+  countries: string[];
+  usedAi: boolean;
+  /** Quedó corta porque YouTube dejó de contestar, no porque no hubiera más. */
+  stalled: boolean;
+}
+
+const leadOf = (track: Track) => (track.artist.split(',')[0] ?? track.artist).trim();
+const artistKey = (track: Track) => normalize(leadOf(track));
+const continentOf = (track: Track): ContinentCode | undefined =>
+  track.countryCode ? countryByCode(track.countryCode)?.continent : undefined;
+const styleKey = (track: Track) => normalize(track.style ?? '');
+const decadeOf = (track: Track): string => {
+  const year = Number(track.year);
+  return Number.isFinite(year) && year >= 1900 ? String(Math.floor(year / 10) * 10) : '';
+};
+
+/** Máximo alcance permitido cuando se pide «Solo rarezas» y el servicio informa cifra. */
+const RARITY_MAX_VIEWS = 250_000;
+const RARITY_MAX_AUDIENCE_VIEWS = 900_000;
+
+function fitsRarity(track: Track): boolean {
+  if (track.views !== undefined && track.views > RARITY_MAX_VIEWS) return false;
+  if (track.audience && audienceViews(track.audience) > RARITY_MAX_AUDIENCE_VIEWS) return false;
+  return true;
+}
+
+/**
+ * Secuenciador greedy anti-monotonía: ordena las canciones para maximizar la distancia
+ * de artista, país, continente, estilo y década respecto a la canción anterior (y la anteúltima).
+ */
+export function sequenceForMaxVariety(tracks: Track[], random: () => number = Math.random): Track[] {
+  if (tracks.length <= 2) return [...tracks];
+  const pool = shuffle(tracks, random);
+  const out: Track[] = [pool.shift()!];
+
+  const penalty = (candidate: Track, prev: Track, weight: number): number => {
+    let p = 0;
+    const ca = artistKey(candidate);
+    if (ca && ca === artistKey(prev)) p -= 200 * weight;
+    if (candidate.countryCode && candidate.countryCode === prev.countryCode) p -= 100 * weight;
+    const cc = continentOf(candidate);
+    if (cc && cc === continentOf(prev)) p -= 45 * weight;
+    const cs = styleKey(candidate);
+    if (cs && cs === styleKey(prev)) p -= 35 * weight;
+    const cd = decadeOf(candidate);
+    if (cd && cd === decadeOf(prev)) p -= 25 * weight;
+    return p;
+  };
+
+  while (pool.length) {
+    const prev = out[out.length - 1];
+    const beforePrev = out.length >= 2 ? out[out.length - 2] : undefined;
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const candidate = pool[i];
+      let score = penalty(candidate, prev, 1) + random() * 4;
+      if (beforePrev) score += penalty(candidate, beforePrev, 0.35);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    out.push(pool.splice(bestIdx, 1)[0]);
+  }
+  return out;
+}
+
+/**
+ * Buscar «rock uruguayo» también trae a The Beatles. El catálogo de la app dice de dónde es cada artista: quien
+ * consta en otro país se va, quien consta en este va primero, y de quien no consta se admite que no se sabe.
+ */
+async function fromThere(bridge: AtlasBridge, found: Track[], code: string): Promise<Track[]> {
+  const known = await bridge.catalog?.identify(found.map((t) => ({ name: leadOf(t), youtubeId: t.artistId }))).catch(() => undefined) ?? {};
+  const sure: Track[] = [];
+  const unknown: Track[] = [];
+  for (const track of found) {
+    const own = known[artistLookupKey(leadOf(track))]?.map((a) => a.countryCode ?? a.countryHint).filter(Boolean) ?? [];
+    if (own.includes(code)) sure.push({ ...track, countryCode: code, countrySource: 'wikidata' });
+    else if (!own.length) unknown.push({ ...track, countryCode: track.countryCode ?? code, countryUnchecked: true });
+  }
+  return [...sure, ...unknown];
+}
+
+interface SceneCard {
+  code: string;
+  label: string;
+  query: string;
+}
+
+/**
+ * Todas las escenas del atlas, barajadas: primero una por país, alternando continentes y con lo que no se ha
+ * oído por delante; después, las demás de cada país. Alcanza para cualquier cantidad sin repetir búsqueda.
+ */
+export function sceneDeck(heard: ReadonlySet<string>, random: () => number): SceneCard[] {
+  const byContinent = new Map<ContinentCode, Array<{ code: string; cards: SceneCard[] }>>();
+  for (const code of shuffle(Object.keys(SCENES), random)) {
+    const info = countryByCode(code);
+    if (!info || info.continent === 'AN' || !SCENES[code]?.length) continue;
+    const cards = shuffle(SCENES[code], random).map((scene) => ({ code, label: scene.label, query: scene.query }));
+    byContinent.set(info.continent, [...(byContinent.get(info.continent) ?? []), { code, cards }]);
+  }
+  const lands = [...byContinent.values()].map((list) => [...list].sort((a, b) => Number(heard.has(a.code)) - Number(heard.has(b.code))));
+  const deck: SceneCard[] = [];
+  for (let depth = 0, more = true; more; depth++) {
+    more = false;
+    for (let turn = 0, any = true; any; turn++) {
+      any = false;
+      for (const list of shuffle(lands, random)) {
+        if (turn >= list.length) continue;
+        any = true;
+        const card = list[turn].cards[depth];
+        if (!card) continue;
+        more = true;
+        deck.push(card);
+      }
+    }
+  }
+  return deck;
+}
+
+function flavorPopularity(flavor: MadnessFlavor): Popularity {
+  if (flavor === 'rarities') return 'hidden';
+  if (flavor === 'wild') return 'cult';
+  return 'any';
+}
+
+function aiPromptForFlavor(flavor: MadnessFlavor): string {
+  if (flavor === 'rarities') {
+    return 'Locura musical extrema y rara: elige joyas muy poco conocidas, caras B, autoediciones y escenas locales de países, continentes, décadas e idiomas completamente distintos. Nunca repitas país, estilo ni década.';
+  }
+  if (flavor === 'wild') {
+    return 'Locura musical salvaje: cruces imposibles, instrumentación insólita, giros radicales de energía, humor o psicodelia. Mezcla continentes, épocas e idiomas distintos sin repetir jamás país, estilo ni década.';
+  }
+  return 'Locura musical global: arma una mezcla sorprendentemente variada saltando entre continentes, décadas (de los 60 a hoy), idiomas, géneros e intensidades distintas, combinando joyas raras con algunos hallazgos icónicos.';
+}
+
+/** Búsquedas de escenas a la vez. */
+const LANES = 4;
+/** Con unas cien consultas seguidas YouTube deja de contestar a esa conexión: de aquí no se pasa. */
+const MAX_SEARCHES = 45;
+/** Pasado este tiempo no se abren más búsquedas: lo que falte sale de lo que ya se encontró. */
+const PATIENCE = 30_000;
+/** Tantas escenas seguidas sin nada son un servicio caído, no mala suerte. */
+const GIVE_UP = 12;
+/** Si YouTube frena, se espera un poco y se sigue con otra escena; tras tantos fallos, se deja. */
+const BREATH = 3_000;
+/** Si no contesta tantas veces, está frenando esta conexión: insistir solo alarga la espera. */
+const MAX_FAILURES = 16;
+
+export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult> {
+  const {
+    bridge,
+    count = 20,
+    flavor = 'balanced',
+    signal,
+    onProgress,
+    onPartial,
+  } = opts;
+  const random = opts.random ?? Math.random;
+  const now = opts.now ?? Date.now;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const until = now() + PATIENCE;
+  const heard = opts.heard ?? new Set<string>();
+  const known = opts.known ?? new Set<string>();
+  const avoid = new Set((opts.avoidArtists ?? []).map((a) => normalize(a)).filter(Boolean));
+
+  const seenIds = new Set<string>();
+  const seenArtists = new Set<string>();
+  /** Rarezas e ideas de la IA: entran siempre. Las escenas completan lo que falte. */
+  const finds: Track[] = [];
+  const scenes: Track[] = [];
+  /** Lo que sobró de cada búsqueda, por si el mazo no alcanza. */
+  const spares: Track[] = [];
+  const perCountry = new Map<string, number>();
+  const missing = () => count - finds.length - scenes.length;
+  let usedAi = false;
+
+  // Lo que ya está a la vista no cambia de sitio mientras llegan más: solo se agrega al final.
+  const shown: Track[] = [];
+  const emit = (track: Track) => {
+    if (signal?.aborted || shown.length >= count) return;
+    shown.push(track);
+    onPartial?.([...shown]);
+  };
+
+  const accept = (track: Track, into: Track[], perPlace = Infinity): boolean => {
+    if (!isSingleTrack(track) || looksLikeChannel(track.artist)) return false;
+    if (seenIds.has(track.id)) return false;
+    const ak = artistKey(track);
+    if (!ak || seenArtists.has(ak) || avoid.has(ak)) return false;
+    if (flavor === 'rarities' && !fitsRarity(track)) return false;
+    const place = track.countryCode ?? '';
+    if ((perCountry.get(place) ?? 0) >= perPlace) return false;
+    seenIds.add(track.id);
+    seenArtists.add(ak);
+    perCountry.set(place, (perCountry.get(place) ?? 0) + 1);
+    into.push(track);
+    emit(track);
+    return true;
+  };
+
+  onProgress?.(
+    flavor === 'rarities'
+      ? 'Buscando rarezas en todos los continentes…'
+      : flavor === 'wild'
+        ? 'Cruzando fronteras y estilos improbables…'
+        : 'Saltando entre continentes, décadas y escenas…',
+  );
+
+  const tasks: Array<Promise<void>> = [];
+
+  // 1) Hallazgos reales de Bandcamp, cruces improbables y discos viejos. Cada vuelta trae cuatro como mucho:
+  // para listas largas se dan varias, y cada una evita los países que ya salieron.
+  if (bridge.indie) {
+    tasks.push(
+      (async () => {
+        const rounds = Math.max(1, Math.ceil(count / (flavor === 'balanced' ? 15 : 10)));
+        for (let round = 0; round < rounds && !signal?.aborted && now() < until; round++) {
+          await findRarities(
+            bridge,
+            { heard: new Set([...heard, ...perCountry.keys()]), known, avoid: new Set([...avoid, ...seenArtists]), random, signal },
+            (find) => {
+              if (!signal?.aborted) accept({ ...find.track, note: find.track.note || find.why }, finds);
+            },
+          ).catch(() => []);
+        }
+      })(),
+    );
+  }
+
+  // 2) Las escenas del atlas, una por país, hasta completar lo que se pidió.
+  const deck = sceneDeck(heard, random);
+  let empty = 0;
+  let failures = 0;
+  let searches = 0;
+  // Una por búsqueda da más países, pero en listas largas son demasiadas consultas.
+  const each = count > 20 ? 2 : 1;
+  const lane = async () => {
+    while (missing() > 0 && empty < GIVE_UP && failures < MAX_FAILURES && searches < MAX_SEARCHES && now() < until && !signal?.aborted) {
+      const card = deck.shift();
+      if (!card) return;
+      searches++;
+      const found = await bridge.ytm.search(card.query, { limit: 20, kinds: ['song'] }).catch(() => null);
+      if (signal?.aborted) return;
+      if (!found) {
+        failures++;
+        // La escena vuelve al mazo: el fallo no era suyo.
+        deck.push(card);
+        await wait(BREATH);
+        continue;
+      }
+      const mixed = (await fromThere(bridge, shuffle(found, random), card.code)).map((t): Track => ({
+        ...t,
+        style: t.style ?? card.label,
+        note: t.note ?? card.label,
+        origin: t.origin ?? 'ytm-search',
+      }));
+      // Lo que no se conoce va antes; pidiendo rarezas, además, lo menos oído.
+      const picks = [...mixed].sort((a, b) =>
+        Number(known.has(artistKey(a))) - Number(known.has(artistKey(b)))
+        || Number(Boolean(a.countryUnchecked)) - Number(Boolean(b.countryUnchecked))
+        || (flavor === 'rarities' ? (a.views ?? RARITY_MAX_VIEWS) - (b.views ?? RARITY_MAX_VIEWS) : 0));
+      let taken = 0;
+      const rest = picks.filter((t) => !(taken < each && missing() > 0 && accept(t, scenes, 2) && ++taken));
+      empty = found.length ? 0 : empty + 1;
+      spares.push(...rest.slice(0, 6));
+    }
+  };
+  for (let i = 0; i < LANES; i++) tasks.push(lane());
+
+  // 3) Comodines de contraste extremo con IA (opcional, si el usuario tiene una conectada).
+  const ai = activeAi();
+  if (ai && !signal?.aborted) {
+    const job: AiJob = {
+      task: 'picks',
+      input: {
+        text: aiPromptForFlavor(flavor).slice(0, 295),
+        popularity: flavorPopularity(flavor),
+        count: Math.min(12, Math.max(6, Math.ceil(count * 0.5))),
+        lean: true,
+        avoidArtists: [...avoid].slice(0, 60),
+      },
+    };
+    tasks.push(
+      (async () => {
+        try {
+          const res = await runAi(job, { signal });
+          const reader = new PicksReader();
+          reader.push(res.text);
+          if (!reader.picks.length) return;
+          usedAi = true;
+          for (const pick of shuffle(reader.picks, random).slice(0, 12)) {
+            if (signal?.aborted) break;
+            const resolved = await resolveOnYouTube(bridge, pick.artist, pick.title).catch(() => null);
+            if (!resolved) continue;
+            const candidate: Track = {
+              ...resolved,
+              year: resolved.year ?? pick.year,
+              estimatedYear: !resolved.year && Boolean(pick.year),
+              countryCode: resolved.countryCode ?? pick.countryCode,
+              city: pick.city ?? resolved.city,
+              style: pick.genre ?? resolved.style,
+              bpm: pick.bpm,
+              bpmSource: pick.bpm ? 'ai' : undefined,
+              instruments: pick.instruments,
+              instrumentsSource: pick.instruments?.length ? 'ai' : undefined,
+              origin: 'ai',
+              note: pick.why ?? (pick.genre && pick.countryCode ? `${pick.genre} · ${countryByCode(pick.countryCode)?.name ?? pick.countryCode}` : `Propuesta de ${ai.label}`),
+            };
+            accept(candidate, finds);
+          }
+        } catch {
+          // Si la IA falla o se corta, las otras fuentes siguen completando la mezcla.
+        }
+      })(),
+    );
+  }
+
+  await Promise.allSettled(tasks);
+
+  // Si el mazo o el tiempo no alcanzaron, se completa con lo que sobró, repitiendo países lo menos posible.
+  for (const perPlace of [2, 3, Infinity]) {
+    for (const track of spares) {
+      if (missing() <= 0 || signal?.aborted) break;
+      accept(track, scenes, perPlace);
+    }
+  }
+
+  const chosen = [...finds, ...scenes].slice(0, count);
+  const ordered = sequenceForMaxVariety(chosen, random);
+  const countries = [...new Set(ordered.map((t) => t.countryCode).filter((c): c is string => Boolean(c)))];
+  return { tracks: ordered, countries, usedAi, stalled: ordered.length < count && failures > 0 };
+}

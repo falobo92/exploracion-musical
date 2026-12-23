@@ -22,10 +22,10 @@ function Playing() {
   return (
     <div className="phone-pill mini-controls !pl-2">
       <button type="button" aria-label={`Abrir reproductor, ${current.title} de ${current.artist}`} onClick={() => useUi.getState().setPanel('now')} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 text-left">
-        <span data-flight="bar" className="size-11 shrink-0 overflow-hidden rounded-full"><Artwork src={current.thumbnail} videoId={current.videoId} className="size-full object-cover" fallback={<SleevePrint name={current.artist} id={current.id} />} /></span>
+        <span data-flight="bar" className="size-11 shrink-0 overflow-hidden rounded-sm"><Artwork src={current.thumbnail} videoId={current.videoId} className="size-full object-cover" fallback={<SleevePrint name={current.artist} id={current.id} />} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] leading-tight font-semibold">{splitTitle(current.title)[0]}</span>
-          <span className="block truncate text-[13.5px] text-ink-2">{current.artist}</span>
+          <span className="block truncate text-body leading-tight font-semibold">{splitTitle(current.title)[0]}</span>
+          <span className="block truncate text-note text-ink-2">{current.artist}</span>
         </span>
       </button>
       {outside && (
@@ -48,7 +48,7 @@ export function PhoneDock() {
     <div className="phone-dock">
       {playing ? <Playing /> : (
         <div className="phone-pill" role="group" aria-label="Buscar música">
-          <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 pl-3 text-left text-[16px] text-ink-2" onClick={() => openSearch()}><Search size={19} aria-hidden className="shrink-0" /><span className="truncate">Sonido, país o época</span></button>
+          <button type="button" className="flex min-h-12 min-w-0 flex-1 items-center gap-3 pl-3 text-left text-lead text-ink-2" onClick={() => openSearch()}><Search size={19} aria-hidden className="shrink-0" /><span className="truncate">Sonido, país o época</span></button>
           <IconButton label="Al azar" disabled={busy} onClick={() => askSurprise()}><Shuffle size={19} /></IconButton>
         </div>
       )}

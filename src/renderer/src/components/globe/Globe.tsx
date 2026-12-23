@@ -33,6 +33,14 @@ export interface Pin {
   reach?: number;
   /** Un punto propio (una ciudad). Con él, el marcador va clavado: no se corre para esquivar a otros. */
   at?: Vec;
+  /** Ancho de su rótulo, que va debajo y fuera de la caja. */
+  tag?: number;
+  /** Alto del rótulo, si lleva más de una línea. */
+  tagHeight?: number;
+  /** Si otro disco más importante le tapa buena parte, no se dibuja: dos medio encimados parecen un error. */
+  yields?: boolean;
+  /** Canciones que trae además de la que se ve: van en el sello, con los discos que tapa. */
+  more?: number;
   /** Qué marcador va encima. */
   z?: number;
   content: ReactNode;
@@ -159,10 +167,11 @@ export function Globe(props: GlobeProps) {
       role="group"
       aria-label="Globo. Flechas para girar, más y menos para acercar. Los mismos lugares están en la lista."
       data-globe
-      className={cx('globe absolute inset-0 touch-none overflow-hidden outline-offset-[-4px]', !active && 'invisible', className)}
+      className={cx('globe isolate absolute inset-0 touch-none overflow-hidden outline-offset-[-4px]', !active && 'invisible', className)}
     >
       <canvas ref={canvas} className="absolute inset-0 z-[1] size-full" aria-hidden />
-      <canvas ref={effects} className="pointer-events-none absolute inset-0 z-[4] size-full" aria-hidden />
+      <canvas ref={effects} className="pointer-events-none absolute inset-0 z-[400] size-full" aria-hidden />
+      {/* Las capas van de cien en cien: el orden de las carátulas cae entre medio y CSS solo admite enteros. */}
       {pins.map((pin) => (
         <div
           key={pin.key}
@@ -172,7 +181,7 @@ export function Globe(props: GlobeProps) {
           }}
           data-pin
           className="absolute top-0 left-0 will-change-transform"
-          style={{ width: pin.width, height: pin.height, zIndex: pin.z ?? 3 }}
+          style={{ width: pin.width, height: pin.height, zIndex: Math.round((pin.z ?? 3) * 100) }}
         >
           {pin.content}
         </div>
@@ -181,7 +190,7 @@ export function Globe(props: GlobeProps) {
         <>
           {/* El resplandor lo mueve el navegador: no obliga a pintar el globo. */}
           <div key={sounding.key} ref={glow} aria-hidden data-on={sounding.active || undefined} className="sound-glow" />
-          <div key={`${sounding.key}:${sounding.width}`} ref={tag} className="absolute top-0 left-0 z-[4] will-change-transform" style={{ width: sounding.width, height: sounding.height }}>{sounding.content}</div>
+          <div key={`${sounding.key}:${sounding.width}`} ref={tag} className="absolute top-0 left-0 z-[400] will-change-transform" style={{ width: sounding.width, height: sounding.height }}>{sounding.content}</div>
         </>
       )}
       <div ref={tip} role="tooltip" className="globe-tip" hidden />
@@ -213,6 +222,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   let camera: Camera = { lat: 9, lng: -48, radius: 0, x: 0, y: 0, tilt: 0, focal: 1200 };
   let width = 0;
   let height = 0;
+  let awaited: { at: Vec; near: number } | undefined;
   /** Píxeles de pantalla por píxel CSS con los que se reservaron los lienzos. */
   let ratio = 1;
   let palette: Palette | undefined;
@@ -388,6 +398,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     gl?.dispose();
     gl = null;
     glReady = false;
+    palette = undefined;
     revealAt = riseAt = 0;
   }
 
@@ -408,6 +419,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
             // La escena toma el relevo del dibujo 2D sin mover nada: la misma cámara y un fundido.
             fade();
             glReady = true;
+            // Con relieve, los nombres se escriben con otra tinta.
+            palette = undefined;
             syncCountries(true);
             gl!.reveal = 1;
             riseAt = calm() ? 0 : performance.now();
@@ -446,7 +459,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   function drawFx(now: number) {
     const ctx = layer(parts.effects.current);
     if (!ctx) return;
-    palette ??= readPalette(parts.box.current!);
+    palette ??= readPalette(parts.box.current!, lights());
     const raise = raiser();
     const { sounding, pins } = live.current;
     const position = fx.draw(ctx, {
@@ -547,7 +560,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   function render(ctx: CanvasRenderingContext2D, dt: number, scale: number) {
     const p = live.current;
     const axes = axesOf(camera);
-    palette ??= readPalette(parts.box.current!);
+    palette ??= readPalette(parts.box.current!, lights());
     const raise = raiser();
     const still = calm();
 
@@ -584,18 +597,40 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const r = spotSize(spot.count) + 2;
       return at.depth < 0.1 ? [] : [[at.x - r, at.y - r, at.x + r, at.y + r]];
     });
-    for (const pin of p.pins) {
+    const sleeves = p.pins.flatMap((pin) => {
+      const at = pin.at && project(camera, axes, raise ? raise(pin.at) : pin.at);
+      return at && at.depth > 0.1 ? [{ key: pin.key, box: [at.x + pin.dx, at.y + pin.dy, at.x + pin.dx + pin.width, at.y + pin.dy + pin.height] as [number, number, number, number] }] : [];
+    });
+    const standing: Array<{ el: HTMLElement; box: [number, number, number, number]; over: number }> = [];
+    for (const pin of [...p.pins].sort((a, b) => (b.z ?? 3) - (a.z ?? 3))) {
       const el = parts.pinEls.current.get(pin.key);
       const place = placeById(pin.place);
       if (!el || !place) continue;
       if (pin.at) {
         const at = project(camera, axes, raise ? raise(pin.at) : pin.at);
-        // Se desvanece al pasar al otro lado del mundo o bajo la cabecera y las tarjetas.
-        const room = Math.min(at.y - p.inset.top, height - p.inset.bottom - at.y);
-        const alpha = Math.max(0, Math.min(1, (at.depth - 0.1) / 0.14)) * Math.max(0, Math.min(1, (room + 14) / 18));
+        // Se desvanece al pasar al otro lado del mundo o bajo la cabecera, las tarjetas y las columnas.
+        const room = Math.min(at.y + pin.dy / 2 - p.inset.top, height - p.inset.bottom - at.y);
+        const aside = Math.min(at.x - p.inset.left, width - p.inset.right - at.x) - (pin.yields ? pin.width / 2 : -pin.width * 0.25);
+        const third = pin.width / 3;
+        const own: [number, number, number, number] = [at.x + pin.dx, at.y + pin.dy, at.x + pin.dx + pin.width, at.y + pin.dy + pin.height];
+        const cover = pin.yields ? standing.find(({ box: other }) => clash(other, [own[0] + third, own[1] + third, own[2] - third, own[3] - third]) || (clash(other, own) && Math.min(other[2], own[2]) - Math.max(other[0], own[0]) > third && Math.min(other[3], own[3]) - Math.max(other[1], own[1]) > third)) : undefined;
+        // El que queda detrás no se dibuja, pero el de delante lo cuenta.
+        if (cover && at.depth > 0.2) cover.over++;
+        const alpha = cover ? 0 : Math.max(0, Math.min(1, (at.depth - 0.1) / 0.14)) * Math.max(0, Math.min(1, pin.yields ? (room + 2) / 10 : (room + 14) / 18)) * Math.max(0, Math.min(1, pin.yields ? aside / 10 : (aside + 14) / 18));
         el.style.transform = `translate3d(${at.x + pin.dx}px, ${at.y + pin.dy}px, 0)`;
         el.style.opacity = String(alpha);
         el.style.visibility = alpha > 0.02 ? '' : 'hidden';
+        // El rótulo cede ante el disco vecino: medio nombre asomando se lee como un error.
+        if (pin.tag) {
+          const name: [number, number, number, number] = [at.x - pin.tag / 2, at.y + pin.dy + pin.height + 4, at.x + pin.tag / 2, at.y + pin.dy + pin.height + 22];
+          el.toggleAttribute('data-crowded', sleeves.some((other) => other.key !== pin.key && clash(other.box, name)));
+        }
+        // Una carátula con un nombre encima no se reconoce: los del mapa le dejan su sitio y el de su rótulo.
+        if (alpha > 0.3) {
+          standing.push({ el, box: own, over: pin.more ?? 0 });
+          const side = Math.max(4, ((pin.tag ?? 0) - pin.width) / 2);
+          blocked.push([at.x + pin.dx - side, at.y + pin.dy - 6, at.x + pin.dx + pin.width + side, at.y + pin.dy + pin.height + (pin.tag ? pin.tagHeight ?? 26 : 6)]);
+        }
         continue;
       }
       const at = project(camera, axes, raise ? raise(place.at) : place.at);
@@ -621,6 +656,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       blocked.push(box);
     }
 
+    for (const { el, over } of standing) if (el.dataset.over !== (over ? String(over) : undefined)) { if (over) el.dataset.over = String(over); else delete el.dataset.over; }
     placeSound(axes, blocked, obstacles);
     placeSpots(axes, blocked);
 
@@ -865,10 +901,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     framed = world;
     if (view.x === x && view.y === y && view.focal === focalFor(height) && Math.abs(was - world) < 0.5) return;
     // Con la hoja del teléfono, el mundo se acomoda mientras ella se mueve: entero, crece hasta llenar el sitio nuevo.
-    if (smooth && !trip?.following) {
-      const whole = was > 0 && view.radius < was * 1.3;
-      return fly(moved ? reframe(whole ? { ...view, radius: view.radius * (world / was) } : view) : target(), trip ? undefined : 380);
-    }
+    const whole = was > 0 && view.radius < was * 1.3;
+    const fitted = (from: Camera) => reframe(whole ? { ...from, radius: from.radius * (world / was) } : from);
+    // En el escritorio también: al abrir un panel, el mundo entero cabe en lo que queda y no se mete bajo la columna.
+    if ((smooth || whole) && !trip?.following) return fly(moved ? fitted(view) : target(), trip ? undefined : 380);
     if (trip) trip.resized = true;
     camera = moved || trip ? reframe(camera) : target();
     ask();
@@ -889,6 +925,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       if (first) {
         camera = target();
         framed = worldNow();
+        if (awaited) visit(awaited.at, awaited.near);
+        awaited = undefined;
       }
       else layout();
       // Al cambiar de tamaño el lienzo queda en blanco: se pinta ya, no en el próximo cuadro.
@@ -901,8 +939,13 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       gl?.theme();
       ask();
     };
-    const theme = new MutationObserver(recolor);
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const theme = new MutationObserver((changes) => {
+      if (changes.some((c) => c.attributeName === 'data-theme')) return recolor();
+      // Otra canción, otro color: solo cambia lo que se pinta encima, no el planeta.
+      palette = undefined;
+      ask();
+    });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-sound'] });
     const scheme = window.matchMedia('(prefers-color-scheme: dark)');
     scheme.addEventListener('change', recolor);
     const visibility = () => {
@@ -1130,7 +1173,12 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   }
 
   function visit(at: Vec, near = 1) {
-    if (!width || !live.current.active) return;
+    if (!width) {
+      // La pantalla se arma antes de medirse: el viaje espera, o la mira dice un lugar y señala otro.
+      awaited = { at, near };
+      return;
+    }
+    if (!live.current.active) return;
     led = true;
     leave();
     spinning = false;
@@ -1171,7 +1219,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const changed = lastFocus !== focusKey;
       lastIntent = intent;
       lastFocus = focusKey;
-      if (live.current.following || (!navigate && (!changed || moved))) return;
+      // Si hasta aquí lo trajo la app y no la mano, un lugar nuevo se encuadra igual.
+      if (live.current.following || (!navigate && (!changed || (moved && !led)))) return;
       moved = false;
       fly(target());
     },

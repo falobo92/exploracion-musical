@@ -27,7 +27,7 @@ export function SearchScreen() {
     <section role="dialog" aria-modal aria-label="Buscar" className="search-screen">
       <header className="flex shrink-0 items-center justify-between px-3 pt-1">
         <button type="button" className="round-button" aria-label="Cerrar búsqueda" onClick={close}><X size={20} aria-hidden /></button>
-        <nav aria-label="Secciones" className="flex gap-1 text-[15px] text-ink-2">
+        <nav aria-label="Secciones" className="flex gap-1 text-body text-ink-2">
           {LINKS.map(([id, label]) => <button key={id} type="button" className="min-h-11 px-2" onClick={() => useUi.getState().setView(id)}>{label}</button>)}
         </nav>
       </header>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { nameWidth } from '@/lib/nameWidth';
 import { RefreshCw } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
@@ -44,7 +45,7 @@ const Heading = ({ children, aside }: { children: ReactNode; aside?: ReactNode }
 /** Una barra fina: cuánto, frente al que más. */
 const Bar = ({ part }: { part: number }) => (
   <span aria-hidden className="mt-2 block h-1 overflow-hidden rounded-full bg-sunken">
-    <span className="block h-full rounded-full bg-accent" style={{ width: `${part ? Math.max(2, part * 100) : 0}%` }} />
+    <span className="block h-full rounded-full bg-ink-2" style={{ width: `${part ? Math.max(2, part * 100) : 0}%` }} />
   </span>
 );
 
@@ -92,11 +93,11 @@ function TopCountries({ ranked, covers }: { ranked: CountryListening[]; covers: 
             </span>
             <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-3">
-              <span className="truncate text-[17px] font-medium tracking-[-0.01em] text-ink">{countryByCode(row.code)!.name}</span>
-              <span className="num text-[14.5px] text-ink-2">{row.score}</span>
+              <span className="truncate text-lead font-medium tracking-[-0.01em] text-ink">{countryByCode(row.code)!.name}</span>
+              <span className="num text-label text-ink-2">{row.score}</span>
             </span>
             <Bar part={row.score / max} />
-            <span className="mt-1.5 block truncate text-[13.5px] text-ink-3">{describeListening(row)}</span>
+            <span className="mt-1.5 block truncate text-note text-ink-3">{describeListening(row)}</span>
             </span>
           </button>
         </li>
@@ -113,8 +114,8 @@ function Continents({ rows }: { rows: ReturnType<typeof coverage>['byContinent']
       {rows.map((c) => (
         <li key={c.code}>
           <div className="flex items-baseline justify-between gap-3">
-            <span className="truncate text-[16px] text-ink">{c.name}</span>
-            <span className="num shrink-0 text-[14.5px] text-ink-3">{c.heard} de {c.total}</span>
+            <span className="truncate text-lead text-ink">{c.name}</span>
+            <span className="num shrink-0 text-label text-ink-3">{c.heard} de {c.total}</span>
           </div>
           <Bar part={c.heard / c.total} />
         </li>
@@ -136,8 +137,8 @@ function Destinations({ codes, onReroll }: { codes: string[]; onReroll: () => vo
           return (
             <div key={code} className="flex items-center gap-4 py-3" {...point(code)}>
               <div className="min-w-0 flex-1">
-                <button type="button" onClick={() => useUi.getState().openPlace(code)} className="max-w-full truncate text-left text-[19px] font-medium tracking-[-0.015em] text-ink hover:text-accent-text">{country.name}</button>
-                <p className="truncate text-[14px] text-ink-3">{(SCENES[code] ?? []).slice(0, 3).map((s) => s.label).join(', ')}</p>
+                <button type="button" onClick={() => useUi.getState().openPlace(code)} className="max-w-full truncate text-left text-title font-medium tracking-[-0.015em] text-ink hover:text-ink">{country.name}</button>
+                <p className="truncate text-label text-ink-3">{(SCENES[code] ?? []).slice(0, 3).map((s) => s.label).join(', ')}</p>
               </div>
               <Button onClick={() => discover(code)} onPointerEnter={() => useExplore.getState().prefetch({ text: '', countryCode: code, scene: '', decade: '' })}>Escuchar</Button>
             </div>
@@ -166,7 +167,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
   return (
     <section>
       <Heading>De dónde sale esto</Heading>
-      <dl className="divide-y divide-line border-b border-line text-[14.5px]">
+      <dl className="divide-y divide-line border-b border-line text-label">
         {rows.map(([label, value]) => (
           <div key={label} className="flex items-baseline justify-between gap-4 py-2">
             <dt className="text-ink-2">{label}</dt>
@@ -174,7 +175,7 @@ function Sources({ input }: { input: ReturnType<typeof useListening>['input'] })
           </div>
         ))}
       </dl>
-      <div className="mt-4 text-[14.5px] text-ink-2">
+      <div className="mt-4 text-label text-ink-2">
         {linked ? (
           connected ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -250,8 +251,8 @@ export function ProfileView() {
   return (
     <section aria-label="Lo que escucho" className="pointer-events-none flex h-full w-[calc(var(--column)+48px)] flex-col">
       <div data-scroll className="fade-y pointer-events-auto min-h-0 w-full flex-1 overflow-y-auto pt-6 pr-3 pb-12 pl-9">
-        <h1 className="display text-[clamp(38px,4vw,64px)] text-ink">{heard}</h1>
-        <p className="mt-4 text-[15.5px] text-ink-2">
+        <h1 style={nameWidth(heard)} className="headline text-page text-ink">{heard}</h1>
+        <p className="mt-4 text-body text-ink-2">
           {cov.heard
             ? `De ${plural(continents, 'continente', 'continentes')}. Cuanto más escuchas un país, más se enciende. Quedan ${cov.total - cov.heard} por oír.`
             : 'Escucha una canción durante 30 segundos para iluminar su país en el globo.'}

@@ -7,7 +7,7 @@ import { useListening } from '@/hooks/useAtlas';
 import { useExplore } from '@/stores/explore';
 import { useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
-import { Finds, PlacesMenu } from '../atlas/Places';
+import { PlacesMenu } from '../atlas/Places';
 
 /** Con el campo vacío: por dónde empezar sin escribir. */
 export function SearchStart({ examples, onPick, onLeave }: { examples: string[]; onPick: (idea: string) => void; onLeave: () => void }) {
@@ -44,7 +44,7 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
       </div>
       <h2>Prueba con una idea</h2>
       <div className="rows">
-        {ideas.map((idea) => <button key={idea} type="button" onClick={() => onPick(idea)}><span className="flex-1 truncate text-[17px] first-letter:uppercase">{idea}</span></button>)}
+        {ideas.map((idea) => <button key={idea} type="button" onClick={() => onPick(idea)}><span className="flex-1 truncate text-lead first-letter:uppercase">{idea}</span></button>)}
       </div>
       <div className="flex items-center justify-between"><h2>Ir a una región</h2><PlacesMenu onLeave={onLeave} /></div>
       <div className="rows grid grid-cols-2 gap-x-6">
@@ -52,10 +52,9 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
           <button key={c.code} type="button" onClick={visit(() => {
             useUi.getState().setPane('places');
             useUi.getState().setMapContinent(c.code);
-          })}><span className="flex-1 truncate text-[16.5px]">{c.label}</span><span className="num text-ink-3">{COUNTRIES.filter((x) => x.continent === c.code).length}</span></button>
+          })}><span className="flex-1 truncate text-lead">{c.label}</span><span className="num text-ink-3">{COUNTRIES.filter((x) => x.continent === c.code).length}</span></button>
         ))}
       </div>
-      <Finds />
     </div>
   );
 }

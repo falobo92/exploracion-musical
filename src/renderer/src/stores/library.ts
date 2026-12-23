@@ -61,6 +61,12 @@ function withoutKey(record: Record<string, number>, key: string): Record<string,
   return rest;
 }
 
+/**
+ * Una marca nueva, siempre posterior a las que ya se conocen de eso. Los relojes del teléfono y del computador no
+ * coinciden: con uno atrasado, borrar (o volver a marcar) perdería contra lo que se quería cambiar.
+ */
+const after = (...known: (number | undefined)[]) => Math.max(Date.now(), ...known.map((mark) => (mark ?? 0) + 1));
+
 /** Quita campos pesados o efímeros antes de guardar. */
 function slim(track: Track): Track {
   const { note, ...rest } = track;
@@ -80,23 +86,37 @@ export const useLibrary = create<LibraryState>()(
       toggleFavorite: (track) => {
         const exists = get().favorites.some((t) => t.id === track.id);
         const key = `fav:${track.id}`;
-        const now = Date.now();
+        const mark = after(get().stamps[key], get().removed[key]);
         set({
           favorites: exists ? get().favorites.filter((t) => t.id !== track.id) : [slim(track), ...get().favorites],
-          stamps: exists ? get().stamps : { ...get().stamps, [key]: now },
-          removed: exists ? { ...get().removed, [key]: now } : withoutKey(get().removed, key),
+          stamps: exists ? get().stamps : { ...get().stamps, [key]: mark },
+          removed: exists ? { ...get().removed, [key]: mark } : withoutKey(get().removed, key),
         });
         return !exists;
       },
       isFavorite: (id) => get().favorites.some((t) => t.id === id),
-      addHistory: (track, at = Date.now()) => {
-        const { history } = get();
+      addHistory: (track, heardAt) => {
+        const { history, historyClearedAt } = get();
+        let at = heardAt ?? Date.now();
+        // La marca de vaciado puede venir de un reloj adelantado. Hasta alcanzarla, lo que suene se anota justo
+        // después de ella (y de lo último), o la mezcla lo daría por vaciado.
+        if (historyClearedAt >= Date.now()) {
+          if (heardAt !== undefined && history.some((h) => h.track.id === track.id && h.playedAt > historyClearedAt)) return;
+          at = Math.max(at, historyClearedAt + 1, (history[0]?.playedAt ?? 0) + 1);
+          // Esa hora puede ser la de una escucha ya vaciada, y llevaría su marca de borrado.
+          while (at !== heardAt && get().removed[`play:${track.id}@${at}`] !== undefined) at++;
+        }
         const before = history.filter((h) => h.playedAt > at).length;
         const near = [history[before - 1], history[before]];
         if (near.some((h) => h?.track.id === track.id && Math.abs(at - h.playedAt) < 10 * 60 * 1000)) return;
         set({ history: [...history.slice(0, before), { track: slim(track), playedAt: at }, ...history.slice(before)].slice(0, MAX_HISTORY) });
       },
-      clearHistory: () => set({ history: [], historyClearedAt: Date.now() }),
+      clearHistory: () => {
+        const mark = Math.max(Date.now(), get().historyClearedAt);
+        // Lo anotado por un reloj adelantado se borra una a una: llevar la marca hasta allí se tragaría lo que suene después.
+        const ahead = get().history.filter((h) => h.playedAt > mark).map((h) => [`play:${h.track.id}@${h.playedAt}`, mark] as const);
+        set({ history: [], historyClearedAt: mark, removed: { ...get().removed, ...Object.fromEntries(ahead) } });
+      },
       saveExploration: (name, criteria, tracks) => {
         const entry: SavedExploration = {
           id: `exp-${Date.now().toString(36)}`,
@@ -109,13 +129,17 @@ export const useLibrary = create<LibraryState>()(
         return entry;
       },
       renameExploration: (id, name) =>
-        set({ saved: get().saved.map((s) => (s.id === id ? { ...s, name } : s)), stamps: { ...get().stamps, [`saved:${id}`]: Date.now() } }),
-      removeExploration: (id) => set({ saved: get().saved.filter((s) => s.id !== id), removed: { ...get().removed, [`saved:${id}`]: Date.now() } }),
+        set({ saved: get().saved.map((s) => (s.id === id ? { ...s, name } : s)), stamps: { ...get().stamps, [`saved:${id}`]: after(get().stamps[`saved:${id}`], get().removed[`saved:${id}`]) } }),
+      removeExploration: (id) => {
+        const key = `saved:${id}`;
+        const created = get().saved.find((s) => s.id === id)?.createdAt;
+        set({ saved: get().saved.filter((s) => s.id !== id), removed: { ...get().removed, [key]: after(get().stamps[key], get().removed[key], created) } });
+      },
       restoreExploration: (entry) =>
         set({
           saved: [entry, ...get().saved.filter((s) => s.id !== entry.id)].sort((a, b) => b.createdAt - a.createdAt),
           removed: withoutKey(get().removed, `saved:${entry.id}`),
-          stamps: { ...get().stamps, [`saved:${entry.id}`]: Date.now() },
+          stamps: { ...get().stamps, [`saved:${entry.id}`]: after(get().stamps[`saved:${entry.id}`], get().removed[`saved:${entry.id}`]) },
         }),
       replaceData: (data) => set(data),
       setArtistCountry: (artist, code) => set({ artistCountry: { ...get().artistCountry, [artistKey(artist)]: code } }),

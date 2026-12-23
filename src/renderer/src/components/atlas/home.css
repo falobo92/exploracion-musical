@@ -1,0 +1,61 @@
+/* El inicio del escritorio: una pregunta, un campo y los discos de hoy. */
+.surprise { display: inline-flex; height: 42px; border-radius: var(--radius-full); background: var(--sunken); }
+.surprise > button { display: inline-flex; align-items: center; gap: 9px; font-size: var(--text-body); font-weight: 560; color: var(--ink); transition: background-color var(--fast); }
+.surprise > button:first-child { padding: 0 12px 0 17px; border-radius: var(--radius-full) 0 0 var(--radius-full); }
+.surprise > button:nth-child(2) { padding: 0 13px 0 9px; border-left: 1px solid var(--line); border-radius: 0 var(--radius-full) var(--radius-full) 0; color: var(--ink-2); }
+.surprise > button:enabled:hover { background: var(--line-2); }
+.surprise > button:disabled { opacity: 0.5; }
+
+/* La última búsqueda, a mano y sin encabezar nada. */
+.last-search { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 8px; margin-top: 18px; border-block: 1px solid var(--line); text-align: left; font-size: var(--text-body); color: var(--ink-2); }
+.last-search:hover { color: var(--ink); }
+.last-search > :nth-child(2) { margin-left: auto; }
+
+.play-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-2);
+  transition: background-color var(--fast), color var(--fast), transform var(--fast);
+}
+.play-mark:hover { background: var(--cta); color: var(--cta-ink); }
+.play-mark[data-on] { color: var(--accent-text); }
+.play-mark[data-on]:hover { color: var(--cta-ink); }
+.play-mark:active { transform: scale(0.94); }
+.play-mark[data-size='lg'] { width: 52px; height: 52px; background: var(--cta); color: var(--cta-ink); }
+.play-mark[data-size='lg'][data-on] { background: var(--accent); color: var(--accent-ink); }
+.play-mark[data-size='lg']:hover { transform: scale(1.05); }
+
+.feature { position: relative; display: grid; grid-template-columns: 172px minmax(0, 1fr); align-items: center; gap: 0 38px; }
+.feature-cover { position: relative; display: block; width: 172px; aspect-ratio: 1; }
+.feature-art { position: absolute; inset: 0; overflow: hidden; border-radius: var(--radius-sm); background: var(--sunken); box-shadow: 0 18px 40px -14px rgb(0 0 0 / 0.7); }
+.feature-disc {
+  position: absolute;
+  inset: 3%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ddd6c6 0 13%, #0b0b0c 13.5% 15%, transparent 15.5%), repeating-radial-gradient(circle closest-side, #0c0c0d 0 1px, #262529 1.7px, #0c0c0d 2.6px);
+  transform: translateX(14%);
+  transition: transform var(--travel) var(--ease);
+}
+.feature:hover .feature-disc { transform: translateX(26%); }
+.feature .play-mark { position: absolute; bottom: -10px; left: 134px; box-shadow: 0 0 0 4px var(--paper); }
+
+.showcase-row { display: flex; align-items: center; gap: 4px; margin-inline: -12px; padding: 6px 6px 6px 12px; border-radius: var(--radius-lg); }
+.showcase-row:is(:hover, :focus-within, [data-open]) { background: var(--sunken); }
+
+/* En pantallas anchas la columna crece: el destacado también. */
+@media (width >= 1660px) {
+  .feature { grid-template-columns: 232px minmax(0, 1fr); gap: 0 48px; }
+  .feature-cover { width: 232px; }
+  .feature .play-mark { left: 194px; }
+}
+@media (width < 1180px) {
+  /* En la columna angosta, un nombre corto y ancho se partiría en dos. */
+  .feature { --w-most: 88%; }
+  .feature { grid-template-columns: 132px minmax(0, 1fr); gap: 0 30px; }
+  .feature-cover { width: 132px; }
+  .feature .play-mark { left: 96px; }
+}

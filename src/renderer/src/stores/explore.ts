@@ -10,6 +10,7 @@ import { errorMessage, bridge } from '@/platform/bridge';
 import { describeCriteria, EMPTY_CRITERIA, hasAnyFilter, knownFame, mergeCriteria, scopeCriteria, type Criteria } from '@/lib/discovery';
 import { baseNote, cleanStory, runExploration, wikiStory, type ExploreNote } from '@/lib/exploreRun';
 import { buildForYou } from '@/lib/forYou';
+import { buildMadness, MADNESS_FLAVORS, type MadnessFlavor } from '@/lib/madness';
 import { locateArtists, measureAudience } from '@/lib/enrich';
 import { chooseTrackIdentity, identityKey, knownIdentities } from '@/lib/identity';
 import { interpret, type Interpretation } from '@/lib/interpret';
@@ -21,6 +22,7 @@ import { alreadyOut, leadName, pastOf } from '@/lib/past';
 import { matchesGenre, releaseFits } from '@/lib/relevance';
 import { countryListening, knownMusic, nextDestinations } from '@/lib/listening';
 import { listeningInput } from '@/hooks/useAtlas';
+import { passportCounts } from './library';
 import { countryByAi, withOrigins } from '@/lib/origins';
 import { mergeLeftOut, waiting, type LeftOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
@@ -87,6 +89,10 @@ interface ExploreStore {
   /** Si el usuario eligió manualmente la popularidad (para no pisarla con la popularidad mixta automática). */
   popularityPinned: boolean;
   setCriteria(patch: Partial<Criteria>, options?: { pinPopularity?: boolean }): void;
+  /** Al inicio: los filtros de la última lista ya no mandan sobre lo próximo que se pida. */
+  leaveResults(): void;
+  /** De vuelta a la lista: recupera los suyos. */
+  returnToResults(): void;
   run(override?: Partial<Criteria>, options?: { fresh?: boolean }): Promise<void>;
   /** Otra selección para la misma búsqueda (salta la caché y pide variedad). */
   again(): Promise<void>;
@@ -96,6 +102,8 @@ interface ExploreStore {
   discoverNew(countryCode?: string): Promise<void>;
   /** Playlist «Para mí»: música probablemente no escuchada basada en tus favoritas e historial. */
   forYou(): Promise<void>;
+  /** Playlist «✦ Locura»: mezcla global de máxima variedad sin repetir país, continente, década ni estilo. */
+  madness(flavor?: MadnessFlavor): Promise<void>;
   /** Elige de antemano el próximo destino de «Nuevo para mí». Solo decide: no consulta nada. */
   prepareNew(): void;
   /**
@@ -184,6 +192,8 @@ let runId = 0;
 export const explorationRunId = (): number => runId;
 /** Lo que se muestra ahora y si su búsqueda se puede volver a guardar cuando termina la verificación de fondo. */
 let shown: { criteria: Criteria; save: boolean } | null = null;
+/** Los filtros de la lista que quedó atrás al volver al inicio: allí se empieza de cero, y son suyos si se regresa a ella. */
+let aside: Criteria | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 /** Exploraciones preparándose en segundo plano, por clave. */
 const prefetching = new Map<string, Promise<CachedExploration | null>>();
@@ -263,6 +273,7 @@ function persistShownSoon(get: () => ExploreStore) {
 
 function forgetShown() {
   shown = null;
+  aside = null;
   clearTimeout(persistTimer);
 }
 
@@ -529,6 +540,19 @@ export const useExplore = create<ExploreStore>()(
             ...(options?.pinPopularity !== undefined ? { popularityPinned: options.pinPopularity } : {}),
           }),
 
+        leaveResults: () => {
+          const { criteria, status, results } = get();
+          if (aside || status === 'running' || !results.length) return;
+          aside = criteria;
+          set({ criteria: { ...EMPTY_CRITERIA, count: criteria.count, popularity: criteria.popularity } });
+        },
+
+        returnToResults: () => {
+          if (!aside) return;
+          set({ criteria: aside });
+          aside = null;
+        },
+
         run: async (override, options) => {
           const criteria = mergeCriteria(get().criteria, override);
           if (!options?.fresh) set({ variant: 0 });
@@ -537,6 +561,7 @@ export const useExplore = create<ExploreStore>()(
 
         again: async () => {
           set({ variant: get().variant + 1 });
+          if (get().note?.madness) return get().madness(get().note!.madness);
           if (get().note?.forYou) return get().forYou();
           const from = get().base;
           if (from) return get().similar(from.tracks, from.title);
@@ -641,6 +666,83 @@ export const useExplore = create<ExploreStore>()(
               error: res.tracks.length === 0
                 ? 'Escucha algunas canciones o guarda favoritas primero para que pueda armar tu playlist «Para mí».'
                 : null,
+            });
+            if (res.tracks.length) {
+              locateArtists(res.tracks);
+              void measureAudience(res.tracks);
+            }
+          } catch (error) {
+            if (!live()) return;
+            const message = errorMessage(error);
+            set({ status: 'error', error: message, progress: '' });
+            useUi.getState().toast(message, 'error');
+          } finally {
+            if (live()) controller = null;
+          }
+        },
+
+        madness: async (flavor = 'balanced') => {
+          const prevArtists = get().note?.madness
+            ? [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60)
+            : [];
+          runId++;
+          controller?.abort();
+          cancelPendingRun();
+          abortBackground();
+          forgetShown();
+          const local = new AbortController();
+          controller = local;
+          const live = () => controller === local;
+          const count = get().criteria.count || DEFAULT_COUNT;
+          const info = MADNESS_FLAVORS.find((f) => f.id === flavor) ?? MADNESS_FLAVORS[0];
+          useUi.getState().beginResults();
+          set({
+            status: 'running',
+            progress: 'Preparando una mezcla de máxima variedad…',
+            error: null,
+            results: [],
+            note: {
+              title: 'Locura',
+              interpretation: '',
+              chips: [info.label],
+              story: '',
+              storyStatus: 'done',
+              method: '',
+              countries: [],
+              madness: flavor,
+            },
+            base: null,
+          });
+          try {
+            const input = listeningInput();
+            const res = await buildMadness({
+              bridge,
+              count,
+              flavor,
+              avoidArtists: prevArtists,
+              heard: new Set(passportCounts(input.history, input.artistCountry).keys()),
+              known: knownMusic(input).artists,
+              signal: local.signal,
+              onProgress: (progress) => live() && set({ progress }),
+              onPartial: (partial) => live() && set({ results: partial }),
+            });
+            if (!live()) return;
+            set({
+              results: res.tracks,
+              status: 'done',
+              progress: '',
+              note: {
+                title: 'Locura',
+                interpretation: '',
+                chips: [info.label, ...(res.usedAi ? ['IA y catálogos'] : ['Catálogos y escenas'])],
+                story: '',
+                storyStatus: 'done',
+                method: `Cada canción queda lo más lejos posible de la anterior: otro continente, otra época y otro estilo cuando se puede. Primero entran las rarezas de Bandcamp y del archivo${res.usedAi ? ', y las ideas de tu IA' : ''}; el resto se completa con escenas del atlas, una por país.`,
+                countries: res.countries,
+                madness: flavor,
+                stalled: res.stalled || undefined,
+              },
+              error: res.tracks.length === 0 ? (res.stalled ? 'YouTube está frenando las búsquedas. Prueba de nuevo en unos minutos.' : 'No encontré canciones para la mezcla. Prueba de nuevo.') : null,
             });
             if (res.tracks.length) {
               locateArtists(res.tracks);
@@ -788,7 +890,7 @@ export const useExplore = create<ExploreStore>()(
         patchTracks: (patches) => {
           const fix = (t: Track) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t);
           const { results, note } = get();
-          set(admit(results.map(fix), note?.leftOut?.some((r) => r.why === 'unsure' && patches.has(r.track.id)) ? { ...note, leftOut: note.leftOut.map((r) => (r.why === 'unsure' ? { ...r, track: fix(r.track) } : r)) } : note, get().criteria));
+          set(admit(results.map(fix), note?.leftOut?.some((r) => r.why === 'unsure' && patches.has(r.track.id)) ? { ...note, leftOut: note.leftOut.map((r) => (r.why === 'unsure' ? { ...r, track: fix(r.track) } : r)) } : note, aside ?? get().criteria));
         },
 
         keep: (id, wanted = true) => {
@@ -923,7 +1025,7 @@ export const useExplore = create<ExploreStore>()(
             const rows = nextNote?.leftOut?.map((r) => (still.has(r.track.id) ? { ...r, track: still.get(r.track.id)! } : r)).filter((r) => !gone.some((g) => g.track.id === r.track.id));
             nextNote = nextNote && { ...nextNote, leftOut: gone.length ? mergeLeftOut(nextResults, [], gone, rows) : rows };
           }
-          const next = admit(nextResults, nextNote, get().criteria);
+          const next = admit(nextResults, nextNote, aside ?? get().criteria);
           set({
             ...next,
             ...(next.results.length && get().error ? { error: null } : {}),
@@ -946,7 +1048,7 @@ export const useExplore = create<ExploreStore>()(
         const searches = (p.recent ?? []).map((r): PastSearch => ({ key: searchId({ ...EMPTY_CRITERIA, ...r.criteria }), title: describeCriteria({ ...EMPTY_CRITERIA, ...r.criteria }), criteria: { ...EMPTY_CRITERIA, ...r.criteria }, at: r.at, uses: r.uses }));
         return { ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria, popularity: 'any' as const }, searches: [...new Map(searches.reverse().map((s) => [s.key, s])).values()].reverse(), results: [], note: null };
       },
-      partialize: (s) => ({ criteria: s.criteria, results: s.results.slice(0, 200), note: s.note && storable(s.note), recent: s.recent, searches: s.searches, base: s.base && { ...s.base, tracks: s.base.tracks.slice(0, 200) } }),
+      partialize: (s) => ({ criteria: aside ?? s.criteria, results: s.results.slice(0, 200), note: s.note && storable(s.note), recent: s.recent, searches: s.searches, base: s.base && { ...s.base, tracks: s.base.tracks.slice(0, 200) } }),
       merge: (persisted, current) => {
         const p = persisted as Partial<ExploreStore>;
         return { ...current, ...p, criteria: { ...EMPTY_CRITERIA, ...p.criteria, area: cleanFilter(p.criteria?.area) }, recent: p.recent ?? [], searches: p.searches ?? [], base: p.base ?? null, status: p.results?.length ? 'done' : 'idle' };

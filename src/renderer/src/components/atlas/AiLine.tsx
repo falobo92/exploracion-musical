@@ -25,9 +25,9 @@ export function AiLine() {
   const checked = useAccounts((s) => s.aiChecked);
   if (!checked && hasAccounts) return null;
   return (
-    <p className="mt-10 border-t border-line pt-4 text-[13.5px] leading-relaxed text-ink-3">
+    <p className="mt-10 border-t border-line pt-4 text-note leading-relaxed text-ink-3">
       {ai ? `${name} propone canciones y los catálogos las comprueban.${usage ? ` ${usage}.` : ''} ` : 'Las canciones vienen de los catálogos y las notas de Wikipedia. '}
-      <button type="button" onClick={() => useUi.getState().showSettings('ai')} className="link text-ink-2 hover:text-ink">
+      <button type="button" onClick={() => useUi.getState().showSettings('ai')} className="link text-ink-2 hover:text-ink max-md:min-h-11">
         {ai ? 'Cambiar modelo' : hasAccounts ? 'Conectar tu IA' : 'Activar Gemini'}
       </button>
     </p>

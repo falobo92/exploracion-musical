@@ -33,7 +33,7 @@ export function Toasts({ mobile }: { mobile: boolean }) {
             {t.tone === 'success' && <CircleCheck size={16} className="text-[color-mix(in_oklab,var(--ok)_55%,var(--paper))]" />}
             {t.tone === 'error' && <CircleAlert size={16} className="text-[color-mix(in_oklab,var(--danger)_55%,var(--paper))]" />}
           </span>}
-          <p className="flex-1 text-[14px] leading-snug">{t.message}</p>
+          <p className="flex-1 text-label leading-snug">{t.message}</p>
           {t.action && (
             <button
               type="button"
@@ -41,7 +41,7 @@ export function Toasts({ mobile }: { mobile: boolean }) {
                 t.action!.run();
                 useUi.getState().dismissToast(t.id);
               }}
-              className="min-h-8 shrink-0 text-[14px] font-semibold underline underline-offset-4"
+              className="min-h-8 shrink-0 text-label font-semibold underline underline-offset-4"
             >
               {t.action.label}
             </button>
@@ -145,7 +145,7 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && void save()}
-          className="h-10 rounded-lg border border-line-2 bg-surface px-3 text-[16px] text-ink outline-none focus:border-ink"
+          className="h-10 rounded-lg border border-line-2 bg-surface px-3 text-lead text-ink outline-none focus:border-ink"
         />
       </label>
       <div className="flex flex-col gap-2" role="radiogroup" onKeyDown={choiceKeys} aria-label="Dónde guardar">
@@ -167,14 +167,14 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
               {dest === o.id && <span className="size-2 rounded-full bg-ink" />}
             </span>
             <span>
-              <span className={cx('block text-[14.5px] text-ink', dest === o.id ? 'font-semibold' : 'font-medium')}>{o.title}</span>
-              <span className={cx('block text-[13px]', dest === o.id ? 'text-ink-2' : 'text-ink-3')}>{o.disabled ?? o.text}</span>
+              <span className={cx('block text-label text-ink', dest === o.id ? 'font-semibold' : 'font-medium')}>{o.title}</span>
+              <span className={cx('block text-note', dest === o.id ? 'text-ink-2' : 'text-ink-3')}>{o.disabled ?? o.text}</span>
             </span>
           </button>
         ))}
       </div>
       <div className="flex items-center justify-between gap-3">
-        <span className="num text-[13px] text-ink-3">{plural(tracks.length, 'canción', 'canciones')}</span>
+        <span className="num text-note text-ink-3">{plural(tracks.length, 'canción', 'canciones')}</span>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={close}>
             Cancelar
@@ -213,13 +213,13 @@ function ExportDialog({ title, tracks, search }: { title: string; tracks: Track[
             title={f.hint}
             aria-pressed={format === f.id}
             onClick={() => setFormat(f.id)}
-            className={cx('-mb-px h-9 min-w-8 border-b-2 text-[14px]', format === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
+            className={cx('-mb-px h-9 min-w-8 border-b-2 text-label', format === f.id ? 'border-ink font-semibold text-ink' : 'border-transparent text-ink-3 hover:text-ink')}
           >
             {f.label}
           </button>
         ))}
       </div>
-      <pre className="max-h-[260px] select-text overflow-auto rounded-lg border border-line bg-paper p-3 font-mono text-[12px] leading-relaxed text-ink-2">
+      <pre className="max-h-[260px] select-text overflow-auto rounded-lg border border-line bg-paper p-3 font-mono text-micro leading-relaxed text-ink-2">
         {text.split('\n').slice(0, 40).join('\n')}
         {text.split('\n').length > 40 ? '\n…' : ''}
       </pre>

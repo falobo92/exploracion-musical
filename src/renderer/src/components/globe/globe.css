@@ -11,6 +11,7 @@
   --globe-light: #ffd591;
   --globe-shade: #03070f;
   --globe-halo: rgb(4 10 20 / 0.78);
+  --globe-halo-relief: rgb(4 8 14 / 0.94);
 
   /* Paleta 3D oscura: estudio orbital crepuscular (zafiro profundo, relieve sereno y luz ámbar). */
   --globe-sea-deep: #040a14;
@@ -19,8 +20,8 @@
   --globe-graticule: #5f87a8;
   --globe-sheen: #cfe3f5;
   --globe-star: #d4deed;
-  --globe-atmos: #5ca8ff;
-  --globe-atmos-warm: #e88e5a;
+  --globe-atmos: #86b4d6;
+  --globe-atmos-warm: #d9a884;
   --globe-land-low: #2b3532;
   --globe-land-high: #b8b2a6;
   --globe-outline: #f4ece0;
@@ -29,10 +30,10 @@
   --globe-city-lit: #fff1cf;
   --globe-gain-graticule: 0.045;
   --globe-gain-sheen: 0.34;
-  --globe-gain-atmos: 0.68;
+  --globe-gain-atmos: 0.4;
   --globe-gain-stars: 0.30;
   --globe-gain-ring: 0;
-  --globe-gain-halo: 0.52;
+  --globe-gain-halo: 0.2;
   --globe-mode-light: 0;
 }
 
@@ -47,6 +48,7 @@
   --globe-light: #8c3f18;
   --globe-shade: #8ca4b5;
   --globe-halo: rgb(244 241 234 / 0.9);
+  --globe-halo-relief: rgb(248 246 240 / 0.96);
 
   /* Paleta 3D clara: atlas cartográfico de luz diurna (porcelana azul, papel cálido y tinta siena). */
   --globe-sea-deep: #6e97b8;
@@ -84,6 +86,7 @@
     --globe-light: #8c3f18;
     --globe-shade: #8ca4b5;
     --globe-halo: rgb(244 241 234 / 0.9);
+    --globe-halo-relief: rgb(248 246 240 / 0.96);
 
     --globe-sea-deep: #6e97b8;
     --globe-sea-lit: #b9d0e2;
@@ -125,7 +128,7 @@
 .globe-ghost {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 200;
   width: 100%;
   height: 100%;
   pointer-events: none;
@@ -134,16 +137,16 @@
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 5;
+  z-index: 500;
   max-width: 260px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-2);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--ink);
   box-shadow: var(--shadow);
   backdrop-filter: blur(12px);
-  font-size: 14px;
+  font-size: var(--text-label);
   line-height: 1.3;
   pointer-events: none;
 }
@@ -153,12 +156,12 @@
 }
 .globe-tip span {
   display: block;
-  font-size: 13px;
+  font-size: var(--text-note);
   color: var(--ink-2);
 }
 /* Sobre los puntos, nombres y ayudas del globo, sin interceptar gestos. */
 .globe-jet {
-  z-index: 6;
+  z-index: 600;
   pointer-events: none;
   filter: drop-shadow(0 0 1px rgb(12 17 30 / 0.8)) drop-shadow(0 2px 2px rgb(8 15 25 / 0.45));
   will-change: transform;
@@ -168,7 +171,7 @@
   position: absolute;
   top: -34px;
   left: -34px;
-  z-index: 2;
+  z-index: 200;
   width: 68px;
   height: 68px;
   border-radius: 50%;
@@ -193,7 +196,7 @@
   align-items: center;
   gap: 9px;
   padding: 0 13px 0 11px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   color: var(--ink);
@@ -221,8 +224,11 @@
   border-color: color-mix(in srgb, var(--accent) 78%, var(--surface));
   color: var(--accent-text);
 }
+/* El avión solo lleva sus colores mientras se lo sigue. */
+.follow-flight:not([aria-pressed='true']) .jet { filter: grayscale(1) brightness(1.7); }
+:root[data-theme='light'] .follow-flight:not([aria-pressed='true']) .jet { filter: grayscale(1) brightness(0.7); }
 .follow-flight:hover {
-  border-color: var(--accent);
+  border-color: var(--ink-3);
 }
 @media (max-width: 767px) {
   .follow-flight {

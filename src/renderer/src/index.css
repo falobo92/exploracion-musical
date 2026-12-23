@@ -1,124 +1,10 @@
 @import 'tailwindcss';
+@import './tokens.css';
 
 /*
- * Atlas Sónico. El globo es la interfaz: todo lo demás flota encima, en negro cálido y tinta clara,
- * con un solo color de acento. Ese color dice siempre lo mismo: aquí hay música sonando o por sonar.
+ * Atlas Sónico. El globo es la interfaz: todo lo demás flota encima, en el tono de su mar de noche.
+ * La app no tiene color propio: lo pone la carátula que está sonando.
  */
-
-:root {
-  --paper: #09090a;
-  --surface: #17181c;
-  --sunken: #222328;
-  --ink: #f4f1ec;
-  --ink-2: #c9c9cf;
-  --ink-3: #a1a2ad;
-  --line: #292b31;
-  --line-2: #3c3f47;
-  --accent: #ff6b2c;
-  --accent-strong: #ff8650;
-  --accent-ink: #160700;
-  --accent-text: #ff8a53;
-  --danger: #ff9385;
-  --ok: #86cf9d;
-  --warn: #ecbb62;
-
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 18px 48px -12px rgb(0 0 0 / 0.75);
-  /* La lámpara: cálida, arriba a la izquierda. */
-  --lamp: rgb(255 214 170 / 0.075);
-  --tint-mix: 26%;
-  --arm: #cfc9c0;
-  /* Cartón de las fundas genéricas. */
-  --kraft: #443b31;
-  /* Ancho de la columna que flota sobre el globo (la misma cuenta que `columnWidth`). */
-  --column: clamp(324px, calc(36vw - 24px), 460px);
-  color-scheme: dark;
-}
-
-:root[data-theme='light'] {
-  --paper: #eeedea;
-  --surface: #ffffff;
-  --sunken: #e2e0db;
-  --ink: #171411;
-  --ink-2: #453f39;
-  --ink-3: #655e56;
-  --line: #d9d6d0;
-  --line-2: #b7b2a9;
-  --accent: #cf430a;
-  --accent-strong: #b03705;
-  --accent-ink: #ffffff;
-  --accent-text: #ab3604;
-  --danger: #b3261e;
-  --ok: #17683d;
-  --warn: #855000;
-  --shadow: 0 1px 2px rgb(40 30 20 / 0.12), 0 18px 48px -14px rgb(40 30 20 / 0.32);
-  --lamp: rgb(255 255 255 / 0.85);
-  --tint-mix: 20%;
-  --arm: #6f6a63;
-  --kraft: #c9b594;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme]) {
-    --paper: #eeedea;
-    --surface: #ffffff;
-    --sunken: #e2e0db;
-    --ink: #171411;
-    --ink-2: #453f39;
-    --ink-3: #655e56;
-    --line: #d9d6d0;
-    --line-2: #b7b2a9;
-    --accent: #cf430a;
-    --accent-strong: #b03705;
-    --accent-ink: #ffffff;
-    --accent-text: #ab3604;
-    --danger: #b3261e;
-    --ok: #17683d;
-    --warn: #855000;
-    --shadow: 0 1px 2px rgb(40 30 20 / 0.12), 0 18px 48px -14px rgb(40 30 20 / 0.32);
-    --lamp: rgb(255 255 255 / 0.85);
-    --tint-mix: 20%;
-    --arm: #6f6a63;
-    --kraft: #c9b594;
-    color-scheme: light;
-  }
-}
-
-@theme {
-  --color-accent: var(--accent);
-  --color-accent-strong: var(--accent-strong);
-  --color-accent-ink: var(--accent-ink);
-  --color-accent-text: var(--accent-text);
-  --color-paper: var(--paper);
-  --color-surface: var(--surface);
-  --color-sunken: var(--sunken);
-  --color-place: var(--globe-playing, #8ec5ff);
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
-  --color-line: var(--line);
-  --color-line-2: var(--line-2);
-  --color-youtube: #ff0033;
-  --color-danger: var(--danger);
-  --color-ok: var(--ok);
-  --color-warn: var(--warn);
-  --font-sans: 'Instrument Sans Variable', 'Instrument Sans', ui-sans-serif, sans-serif;
-
-  --radius-sm: 5px;
-  --radius-md: 7px;
-  --radius-lg: 10px;
-  --radius-xl: 14px;
-  --radius-2xl: 18px;
-
-  --shadow-card: var(--shadow);
-  --shadow-float: var(--shadow);
-
-  --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-  --animate-fade: fade 0.2s ease both;
-  --animate-slide-in: slide-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  --animate-enter-next: enter-next 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-  --animate-enter-back: enter-back 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
-}
 
 /* Entrar y salir tienen dirección: se avanza desde la derecha y se vuelve desde la izquierda. */
 @keyframes enter-next {
@@ -222,7 +108,7 @@
     background: var(--paper);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-size: 15px;
+    font-size: var(--text-body);
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
@@ -284,7 +170,7 @@
       }
       ::-webkit-scrollbar-thumb {
         border: 4px solid transparent;
-        border-radius: 12px;
+        border-radius: var(--radius-lg);
         background: transparent;
         background-clip: padding-box;
       }
@@ -310,7 +196,7 @@
 
   /* Nombre de una sección o de una columna. */
   .kicker {
-    font-size: 13px;
+    font-size: var(--text-note);
     font-weight: 600;
     color: var(--ink);
   }
@@ -319,12 +205,17 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Títulos: grandes, apretados y un punto condensados. */
-  .title {
-    font-weight: 600;
-    font-stretch: 92%;
-    letter-spacing: -0.042em;
-    line-height: 0.96;
+  /*
+   * Titulares. Una sola familia, y el ancho hace el trabajo: un nombre corto se escribe ancho, como el rótulo de un
+   * equipo de sonido; uno largo se angosta en vez de achicarse (`lib/nameWidth.ts` pone `--w`).
+   */
+  .headline {
+    font-weight: 580;
+    font-stretch: min(var(--w, 100%), var(--w-most, 116%));
+    letter-spacing: -0.032em;
+    /* Con las letras tan juntas, el espacio de siempre se pierde. */
+    word-spacing: 0.06em;
+    line-height: 1.04;
     text-wrap: balance;
     overflow-wrap: break-word;
   }
@@ -340,13 +231,13 @@
     box-shadow: inset 0 1px rgb(255 255 255 / 4%), 0 10px 30px -18px rgb(0 0 0 / 30%);
   }
   .search-hero:focus-within {
-    border-color: var(--accent-text);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+    border-color: var(--ink-2);
+    box-shadow: 0 0 0 3px var(--line-2);
   }
 
   /* Texto largo (Wikipedia o tu IA). */
   .prose-note {
-    font-size: 15.5px;
+    font-size: var(--text-body);
     line-height: 1.52;
     user-select: text;
     color: var(--ink-2);
@@ -362,7 +253,7 @@
     text-decoration-color: var(--line-2);
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
-    transition: text-decoration-color 120ms;
+    transition: text-decoration-color var(--fast);
   }
   .link:hover {
     text-decoration-color: currentColor;
@@ -389,16 +280,6 @@
     }
   }
 
-  /* Nombres de lugar y títulos de página: el eje de ancho, apretado. */
-  .display {
-    font-weight: 620;
-    font-stretch: 90%;
-    letter-spacing: -0.042em;
-    line-height: 1.02;
-    text-wrap: balance;
-    overflow-wrap: break-word;
-  }
-
   /* Encabezados de sección y grupos de canciones. */
   .divider {
     display: flex;
@@ -410,7 +291,7 @@
   }
   .divider > :first-child {
     color: var(--ink);
-    font-size: 17px;
+    font-size: var(--text-lead);
     font-weight: 600;
     letter-spacing: -0.02em;
   }
@@ -477,7 +358,7 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: var(--sunken);
     box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.8);
   }
@@ -502,31 +383,31 @@
     width: 94%;
     visibility: hidden;
     transition:
-      transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+      transform 0.5s var(--ease),
       visibility 0s 0.5s;
   }
   .record[data-out] > .vinyl {
     visibility: visible;
     transform: translateX(var(--out));
     transition:
-      transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+      transform 0.5s var(--ease),
       visibility 0s;
   }
 
   /* La fila señalada levanta su carpeta hacia el puntero. */
   .tilt {
-    transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: transform var(--slow) var(--ease);
   }
   .group:hover .tilt {
     transform: perspective(320px) rotateX(calc(var(--ty, 0) * -16deg)) rotateY(calc(var(--tx, 0) * 16deg)) translateY(-2px) scale(1.07);
-    transition-duration: 0.12s;
+    transition-duration: var(--fast);
   }
   .group:hover .record > .vinyl,
   .group:focus-within .record > .vinyl {
     visibility: visible;
     transform: translateX(var(--peek, 34%));
     transition:
-      transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1),
+      transform 0.5s var(--ease),
       visibility 0s;
   }
   .group:hover .record[data-out] > .vinyl,
@@ -540,7 +421,7 @@
     opacity: 0;
     pointer-events: none;
     transform: translate(calc(var(--tx, 0) * 26%), calc(var(--ty, 0) * 26%));
-    transition: opacity 0.2s;
+    transition: opacity var(--base);
   }
   .group:hover .glare {
     opacity: 1;
@@ -548,11 +429,11 @@
 
   .crate {
     transform-origin: bottom;
-    animation: from-crate 0.46s cubic-bezier(0.2, 0.75, 0.2, 1) backwards;
+    animation: from-crate var(--travel) var(--ease) backwards;
     animation-delay: calc(var(--n, 0) * 38ms);
   }
   .crate-text {
-    animation: from-crate-text 0.34s ease-out backwards;
+    animation: from-crate-text var(--slow) ease-out backwards;
     animation-delay: calc(var(--n, 0) * 38ms + 60ms);
   }
 
@@ -590,7 +471,7 @@
   .fan > * {
     grid-area: 1 / 1;
     transform-origin: 50% 120%;
-    transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: transform var(--slow) var(--ease);
     box-shadow: 0 4px 10px -4px rgb(0 0 0 / 0.55);
   }
   .fan > :nth-child(1) {
@@ -630,69 +511,9 @@
     border-radius: 50%;
     background: var(--warn);
     color: var(--paper);
-    font-size: 12px;
+    font-size: var(--text-micro);
     font-weight: 700;
     box-shadow: 0 0 0 2px var(--paper);
-  }
-
-  /* El tocadiscos del panel. */
-  .deck {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 348 / 224;
-  }
-  .deck-disc {
-    position: absolute;
-    top: 4.5%;
-    left: 38.5%;
-    width: 58.6%;
-    transition: transform 0.75s cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  /* Mientras llega el audio, el disco espera casi entero en la carpeta. */
-  .deck[data-out='false'] .deck-disc {
-    transform: translateX(-30%);
-  }
-  .deck-sleeve {
-    position: absolute;
-    top: 6%;
-    left: 0;
-    width: 57.5%;
-    aspect-ratio: 1;
-  }
-  .deck-arm {
-    position: absolute;
-    top: 6.2%;
-    left: 96.4%;
-    width: 33.9%;
-    height: 3px;
-    margin-top: -1.5px;
-    transform-origin: 0 50%;
-    border-radius: 2px;
-    background: var(--arm);
-    box-shadow: 3px 5px 8px rgb(0 0 0 / 0.45);
-    transition: transform 0.9s cubic-bezier(0.3, 0.7, 0.2, 1);
-    pointer-events: none;
-  }
-  .deck-arm::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: 0;
-    width: 22px;
-    height: 22px;
-    margin: -11px 0 0 -11px;
-    border: 3px solid var(--arm);
-    border-radius: 50%;
-    background: var(--surface);
-  }
-  .deck-arm > span {
-    position: absolute;
-    top: -3px;
-    right: -5px;
-    width: 14px;
-    height: 9px;
-    border-radius: 2px;
-    background: var(--arm);
   }
 
   /* La copia que viaja de un sitio a otro. */
@@ -700,7 +521,7 @@
     position: fixed;
     z-index: 55;
     transform-origin: 0 0;
-    border-radius: 5px;
+    border-radius: var(--radius-sm);
     background-size: cover;
     background-position: center;
     box-shadow: 0 22px 40px -14px rgb(0 0 0 / 0.75);
@@ -736,6 +557,235 @@
     background: var(--accent);
     animation: progress-line 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
+
+  .curiosity-card {
+    background: var(--sunken);
+    border-radius: var(--radius-xl);
+    padding: 13px 15px;
+    font-size: var(--text-label);
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+  .live-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 12px;
+  }
+  .live-bars > i {
+    display: block;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--accent);
+    animation: live-bar 0.9s ease-in-out infinite alternate;
+  }
+  .live-bars > i:nth-child(2) { animation-delay: 0.25s; }
+  .live-bars > i:nth-child(3) { animation-delay: 0.5s; }
+
+  .glass-obsidian {
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    border: 1px solid var(--line-2);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), var(--shadow);
+  }
+  :root[data-theme='light'] .glass-obsidian {
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.75), var(--shadow);
+  }
+
+  /* ───────────── Discos puestos en el globo ───────────── */
+  .disc-pin {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline-offset: 5px;
+  }
+  .disc-pin-body {
+    position: relative;
+    display: block;
+    margin-inline: auto;
+    transition: transform var(--base) var(--ease);
+  }
+  .disc-pin:is(:hover, :focus-visible) .disc-pin-body {
+    transform: translateY(-4px) scale(1.12);
+  }
+  /* La carpeta entera, sin recortarla en un círculo: el arte es lo que se reconoce. */
+  .disc-pin-face {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2), 0 10px 22px -6px rgb(0 0 0 / 0.75);
+  }
+  /* Varias canciones del mismo sitio: asoman las carpetas de atrás. */
+  .disc-pin[data-many] .disc-pin-body::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-sm);
+    background: var(--ink-3);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
+    transform: rotate(7deg);
+  }
+  .disc-pin-disc {
+    position: absolute;
+    inset: 4%;
+    border-radius: 50%;
+    background: radial-gradient(circle, #ddd6c6 0 15%, #0b0b0c 15.5% 18%, transparent 18.5%), repeating-radial-gradient(circle closest-side, #0b0b0c 0 1px, #2a292d 1.7px, #0b0b0c 2.6px);
+    transition: transform var(--slow) var(--ease);
+  }
+  .disc-pin:is(:hover, :focus-visible, .is-front, .is-playing) .disc-pin-disc {
+    transform: translateX(36%);
+  }
+  .disc-pin.is-front .disc-pin-face {
+    box-shadow: 0 0 0 2.5px var(--ink), 0 14px 30px -6px rgb(0 0 0 / 0.85);
+  }
+  /* El destacado del día lleva la luz de su ciudad. */
+  .disc-pin.is-lead:not(.is-playing) .disc-pin-face { box-shadow: 0 0 0 2px var(--globe-light), 0 14px 30px -6px rgb(0 0 0 / 0.85); }
+  .disc-pin.is-lead .disc-pin-name { font-weight: 650; }
+  /* Discos que quedaron detrás por falta de sitio: al acercarse, aparecen. */
+  [data-over]::after {
+    content: '+' attr(data-over);
+    position: absolute;
+    z-index: 2;
+    top: -8px;
+    right: -8px;
+    min-width: 22px;
+    padding: 2px 6px;
+    border-radius: var(--radius-full);
+    background: var(--ink);
+    color: var(--paper);
+    font-size: var(--text-micro);
+    font-weight: 650;
+    line-height: 18px;
+    text-align: center;
+    pointer-events: none;
+  }
+  .disc-pin.is-playing .disc-pin-face {
+    box-shadow: 0 0 0 2.5px var(--accent), 0 14px 30px -6px rgb(0 0 0 / 0.85);
+  }
+  /* El rótulo se escribe como los demás nombres del mapa; al señalarlo, dice qué canción es. */
+  [data-crowded] .disc-pin:not(:hover, :focus-visible) .disc-pin-name { opacity: 0; }
+  .disc-pin-name,
+  .disc-pin-song {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: max-content;
+    max-width: 210px;
+    margin-top: 6px;
+    translate: -50%;
+    text-align: center;
+    pointer-events: none;
+    transition: opacity var(--fast);
+  }
+  .disc-pin-name {
+    font-size: var(--text-note);
+    font-weight: 560;
+    line-height: 1.3;
+    white-space: nowrap;
+    color: var(--ink);
+    text-shadow: 0 0 3px var(--globe-halo), 0 0 6px var(--globe-halo), 0 0 12px var(--globe-halo);
+  }
+  .disc-pin-song {
+    margin-top: 11px;
+    padding: 7px 11px;
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line-2), var(--shadow);
+    font-size: var(--text-note);
+    line-height: 1.3;
+    text-align: left;
+    color: var(--ink-2);
+    opacity: 0;
+  }
+  .disc-pin-song b {
+    display: block;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+  }
+  .disc-pin:is(:hover, :focus-visible) .disc-pin-song { opacity: 1; }
+  .disc-pin:is(:hover, :focus-visible) .disc-pin-name { opacity: 0; }
+
+  /* La portada del panel: el disco, limpio, y nada girando al lado. */
+  .now-sleeve {
+    width: min(100%, 300px);
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    box-shadow: 0 24px 50px -20px rgb(0 0 0 / 0.7);
+  }
+
+  /* Una opción entre pocas. Lo elegido se levanta en gris: el botón lleno es solo para escuchar. */
+  .segments { display: inline-flex; max-width: 100%; padding: 3px; border-radius: var(--radius-full); background: var(--sunken); }
+  .segments button { min-height: 34px; padding-inline: 15px; border-radius: var(--radius-full); font-size: var(--text-label); font-weight: 500; white-space: nowrap; color: var(--ink-2); transition: background-color var(--fast), color var(--fast); }
+  .segments button:enabled:hover { color: var(--ink); }
+  .segments button[aria-pressed='true'] { background: var(--line-2); color: var(--ink); }
+  .segments button:disabled { opacity: 0.5; }
+  [data-mobile] .segments button { min-height: 44px; }
+
+  /* Encima de una lista: qué parte se mira. */
+  .list-head { display: flex; min-height: 40px; align-items: center; justify-content: space-between; gap: 16px; margin-top: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); font-size: var(--text-label); }
+
+  .nav-link {
+    position: relative;
+    height: 36px;
+    padding-inline: 13px;
+    font-size: var(--text-body);
+    color: var(--ink-2);
+    transition: color var(--fast);
+  }
+  .nav-link:hover { color: var(--ink); }
+  .nav-link[aria-current] { font-weight: 600; color: var(--ink); }
+  .nav-link[aria-current]::after {
+    content: '';
+    position: absolute;
+    inset: auto 13px 3px;
+    height: 2px;
+    background: var(--ink);
+  }
+
+  /* ───────────── Reproductor del escritorio ───────────── */
+  .player-bar {
+    position: absolute;
+    z-index: 35;
+    inset: auto 0 0;
+    display: grid;
+    height: 84px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 20px;
+    padding-inline: 24px;
+    /* Lo que suena alumbra su esquina. */
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 9%, var(--paper)), var(--paper) 46%);
+  }
+  .player-cover {
+    width: 58px;
+    height: 58px;
+    flex: none;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--sunken);
+    transition: transform var(--base) var(--ease);
+  }
+  .player-cover:hover { transform: scale(1.05); }
+  /* La línea mide 2 px, pero se agarra en 16. */
+  .player-edge { position: absolute; z-index: 1; inset: -8px 0 auto; height: 16px; }
+  .player-edge .range { --track: 2px; display: block; width: 100%; }
+  .player-edge:hover .range { --track: 5px; }
+
+}
+
+@keyframes live-bar {
+  from { height: 3px; }
+  to { height: 12px; }
 }
 
 @layer utilities {
@@ -757,7 +807,7 @@
   cursor: pointer;
 }
 .range::-webkit-slider-runnable-track {
-  height: 4px;
+  height: var(--track, 4px);
   border-radius: 2px;
   background: linear-gradient(to right, var(--range-fill, var(--accent)) var(--fill, 0%), var(--line-2) var(--fill, 0%));
 }
@@ -765,11 +815,11 @@
   -webkit-appearance: none;
   width: 12px;
   height: 12px;
-  margin-top: -4px;
+  margin-top: calc((var(--track, 4px) - 12px) / 2);
   border-radius: 50%;
   background: var(--ink);
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--fast) ease;
 }
 .range::-moz-range-track {
   height: 4px;

@@ -4,6 +4,8 @@ import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { askSurprise } from '@/lib/askFirst';
+import { PANEL_WIDTH } from '@/lib/atlasLayout';
+import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
 import { trackUrl } from '@/lib/export';
@@ -22,8 +24,8 @@ import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
 import { Glow, PlayButton, Progress } from './PlayerBar';
-import { Record, Turntable } from './Record';
-import { Artwork, Button, IconButton, Spinner } from './ui';
+import { Record } from './Record';
+import { Artwork, Button, IconButton, SleevePrint, Spinner } from './ui';
 import { PASS_LABEL } from './PassTo';
 import { TrackInfo } from './TrackInfo';
 
@@ -72,7 +74,7 @@ export function VideoSlot({ videoId, thumbnail }: { videoId?: string; thumbnail?
   return (
     <div ref={ref} className="video-slot relative aspect-video w-full overflow-hidden rounded-xl bg-sunken">
       <Artwork src={thumbnail} videoId={videoId} className="size-full object-cover" />
-      {!hasTrack && <div className="absolute inset-0 grid place-items-center text-[13.5px] text-ink-3">Sin vídeo</div>}
+      {!hasTrack && <div className="absolute inset-0 grid place-items-center text-note text-ink-3">Sin vídeo</div>}
     </div>
   );
 }
@@ -119,11 +121,11 @@ function QueueRow({ track, index, position }: { track: Track; index: number; pos
       >
         <Record src={track.thumbnail} videoId={track.videoId} alt={`${track.artist} ${track.title}`} size={42} />
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[15px] text-ink" title={track.title}>{splitTitle(track.title)[0]}</div>
-          <div className="truncate text-[13px] text-ink-3">{track.artist}</div>
+          <div className="truncate text-body text-ink" title={track.title}>{splitTitle(track.title)[0]}</div>
+          <div className="truncate text-note text-ink-3">{track.artist}</div>
         </div>
       </button>
-      <span className="num text-[12.5px] text-ink-3">{formatDuration(track.durationSec)}</span>
+      <span className="num text-note text-ink-3">{formatDuration(track.durationSec)}</span>
       <IconButton size="xs" label="Quitar de la cola" onClick={() => usePlayer.getState().removeAt(index)}>
         <X size={13} />
       </IconButton>
@@ -136,14 +138,14 @@ function Past({ tracks }: { tracks: Track[] }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="-mb-3">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-9 items-center gap-1.5 text-[14px] text-ink-3 hover:text-ink">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-9 items-center gap-1.5 text-label text-ink-3 hover:text-ink">
         <ChevronRight size={15} aria-hidden className={cx('transition-transform', open && 'rotate-90')} />
         {tracks.length === 1 ? 'Ya sonó 1' : `Ya sonaron ${tracks.length}`}
       </button>
       {open && tracks.map((t, i) => (
         <button key={`${t.id}-${i}`} type="button" onClick={() => usePlayer.getState().jumpTo(i)} title="Volver a esta" className="flex w-full items-center gap-2.5 rounded-lg py-1 pl-6 text-left hover:bg-sunken">
           <Record src={t.thumbnail} videoId={t.videoId} alt={`${t.artist} ${t.title}`} size={32} />
-          <span className="min-w-0 flex-1 truncate text-[14px] text-ink-2">{splitTitle(t.title)[0]}<span className="text-ink-3">, {t.artist}</span></span>
+          <span className="min-w-0 flex-1 truncate text-label text-ink-2">{splitTitle(t.title)[0]}<span className="text-ink-3">, {t.artist}</span></span>
         </button>
       ))}
     </div>
@@ -170,7 +172,7 @@ export function Queue() {
         <div className="flex items-end justify-between gap-2 border-b border-line-2 pb-1.5">
           <div className="min-w-0">
             <div className="kicker">Cola</div>
-            <div className="num text-[13.5px] text-ink-3">{upcoming ? `${upcoming} por sonar` : 'No queda nada por sonar'}</div>
+            <div className="num text-note text-ink-3">{upcoming ? `${upcoming} por sonar` : 'No queda nada por sonar'}</div>
           </div>
           <div className="flex shrink-0">
             <Button size="sm" variant="ghost" icon={<Sparkles size={14} />} title="Otra lista con el mismo aire, con otros artistas" onClick={() => {
@@ -187,17 +189,17 @@ export function Queue() {
             </IconButton>
           </div>
         </div>
-        {repeat === 'one' && <p className="mt-2 text-[13.5px] text-accent-text">Se repite la que suena. Lo de abajo entra si pulsas «Siguiente».</p>}
+        {repeat === 'one' && <p className="mt-2 text-note text-accent-text">Se repite la que suena. Lo de abajo entra si pulsas «Siguiente».</p>}
         {sections.map((section) => (
           <div key={section.items[0].index}>
-            <h4 className={cx('mt-3 mb-0.5 truncate text-[13.5px] font-semibold', section.mine ? 'text-ink' : 'text-ink-2')}>
+            <h4 className={cx('mt-3 mb-0.5 truncate text-note font-semibold', section.mine ? 'text-ink' : 'text-ink-2')}>
               {section.mine ? 'Añadidas por ti' : label ? `Sigue de ${label}` : 'Sigue de la lista'}
             </h4>
             {section.items.map(({ track, index: at }) => <QueueRow key={`${track.id}-${at}`} track={track} index={at} position={position++} />)}
           </div>
         ))}
         {repeat !== 'one' && (
-          <p className="mt-3 border-t border-dashed border-line-2 pt-2.5 text-[13.5px] text-ink-3">
+          <p className="mt-3 border-t border-dashed border-line-2 pt-2.5 text-note text-ink-3">
             {end === 'repeat-all' ? 'Al terminar, vuelve a la primera.' : end === 'radio' ? 'Al terminar, sigue la radio de YouTube Music.' : 'Al terminar, se detiene.'}
           </p>
         )}
@@ -224,7 +226,7 @@ export function StageFoot({ current, video }: { current: Track; video: boolean }
   const kbps = usePlayer((s) => s.state.kbps);
   const needsTap = usePlayer((s) => s.state.needsTap === true);
   return (
-    <div className="deck-switch mt-2 flex min-h-9 items-center justify-between gap-3 text-[13.5px]">
+    <div className="deck-switch mt-2 flex min-h-9 items-center justify-between gap-3 text-note">
       <span className="flex min-w-0 items-center gap-2 text-ink-3" aria-live="polite">
         {waiting && <Spinner size={12} className="text-accent-text" />}
         <span className="truncate">{needsTap ? <span className="text-ink">Toca el vídeo o reproducir para empezar</span> : phase === 'finding' ? 'Buscando en YouTube Music…' : phase === 'loading' ? 'Cargando el audio…' : isAd ? 'Anuncio de YouTube' : kbps ? <span title={kbps >= 256 ? 'La mejor calidad de YouTube Music, con Premium' : 'YouTube Music no ofrece más para esta grabación o esta cuenta'}>{kbps} kb/s</span> : ''}</span>
@@ -232,7 +234,7 @@ export function StageFoot({ current, video }: { current: Track; video: boolean }
       {isAd || needsTap ? null : (isEmbedded || current.kind === 'video') && hasVideo ? (
         <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Qué se ve" className="flex shrink-0 rounded-full border border-line-2 p-0.5">
           {([['Disco', false], ['Vídeo', true]] as const).map(([name, value]) => (
-            <button key={name} type="button" role="radio" aria-checked={video === value} tabIndex={video === value ? 0 : -1} onClick={() => useSettings.getState().set({ showVideo: value })} className={cx('h-7 rounded-full px-3 transition-colors', video === value ? 'bg-ink font-medium text-paper' : 'text-ink-2 hover:text-ink')}>
+            <button key={name} type="button" role="radio" aria-checked={video === value} tabIndex={video === value ? 0 : -1} onClick={() => useSettings.getState().set({ showVideo: value })} className={cx('h-7 rounded-full px-3 transition-colors', video === value ? 'bg-line-2 font-medium text-ink' : 'text-ink-2 hover:text-ink')}>
               {name}
             </button>
           ))}
@@ -242,13 +244,6 @@ export function StageFoot({ current, video }: { current: Track; video: boolean }
       ) : null}
     </div>
   );
-}
-
-/** El disco en el plato. */
-function Deck({ current }: { current: Track | null }) {
-  const phase = usePlayer(phaseOf);
-  const progress = usePlayer((s) => (s.state.duration > 0 ? s.state.position / s.state.duration : 0));
-  return <Turntable src={current?.thumbnail} videoId={current?.videoId} alt={current ? `${current.artist} ${current.title}` : ''} phase={phase} progress={progress} />;
 }
 
 export function Transport() {
@@ -287,8 +282,8 @@ function NowPlaying({ video }: { video: boolean }) {
 
   const metadata = current && (
     <>
-      {label && <div className="mt-0.5 line-clamp-2 text-[13.5px] text-ink-3">Desde: <span className="text-ink-2">{label}</span></div>}
-      <div className="mt-1 text-[13.5px] text-ink-3">
+      {label && <div className="mt-0.5 line-clamp-2 text-note text-ink-3">Desde: <span className="text-ink-2">{label}</span></div>}
+      <div className="mt-1 text-note text-ink-3">
         {[
           current.year,
           current.album,
@@ -300,10 +295,10 @@ function NowPlaying({ video }: { video: boolean }) {
           .join(', ')}
       </div>
       {current.instruments && current.instruments.length > 0 && (
-        <p className="mt-1 text-[13.5px] text-ink-3">{current.instruments.join(', ')} ({current.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</p>
+        <p className="mt-1 text-note text-ink-3">{current.instruments.join(', ')} ({current.instrumentsSource === 'verified' ? 'créditos de MusicBrainz' : 'estimados por tu IA'})</p>
       )}
       {current.note && <p className="prose-note mt-3">{current.note}</p>}
-      <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-[14px] text-ink-2">
+      <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 text-label text-ink-2">
         {country && (
           <button
             type="button"
@@ -336,22 +331,22 @@ function NowPlaying({ video }: { video: boolean }) {
   return (
     <div className="now-playing flex flex-col gap-5">
       {/* Con vídeo, el hueco va fijo arriba, fuera de lo que se desplaza. */}
-      {!video && (
+      {!video && current && (
         <div className="now-deck">
-          <Deck current={current} />
-          {current && <StageFoot current={current} video={false} />}
+          <div data-flight="panel" className="now-sleeve"><Artwork key={current.id} src={current.thumbnail} videoId={current.videoId} className="size-full object-cover" fallback={<SleevePrint name={current.artist} id={current.id} />} /></div>
+          <StageFoot current={current} video={false} />
         </div>
       )}
       {current ? (
         <div className={video ? undefined : '-mt-3'}>
-          <h3 className="display line-clamp-3 text-[34px] text-ink" title={current.title}>{name}</h3>
-          {rest && <p className="mt-1.5 line-clamp-2 text-[14px] text-ink-3" title={rest}>{rest}</p>}
-          <div className="mt-1.5 text-[16px] text-ink-2">{current.artist}</div>
+          <h3 style={nameWidth(name)} className="headline line-clamp-3 text-hero text-ink" title={current.title}>{name}</h3>
+          {rest && <p className="mt-1.5 line-clamp-2 text-label text-ink-3" title={rest}>{rest}</p>}
+          <div className="mt-1.5 text-lead text-ink-2">{current.artist}</div>
           {metadata}
         </div>
       ) : (
         <div>
-          <p className="text-[15px] text-ink-2">Cuando suene algo, aquí verás el disco, de dónde viene y qué sigue.</p>
+          <p className="text-body text-ink-2">Cuando suene algo, aquí verás el disco, de dónde viene y qué sigue.</p>
           <Button className="mt-4" icon={<Dices size={16} />} onClick={() => {
             if (window.innerWidth < 1100) useUi.getState().setPanel(null);
             askSurprise();
@@ -406,9 +401,9 @@ export function SidePanel({ floating }: { floating: boolean }) {
         ref={aside}
         data-slide
         data-video={panel === 'now' && video || undefined}
-        aria-label="Reproduciendo"
-        className="absolute inset-y-0 top-[72px] right-7 z-40 flex min-h-0 w-[388px] animate-slide-in flex-col rounded-2xl border border-line bg-surface shadow-float"
-        style={{ bottom: hasPlayer ? 112 : 28 }}
+        aria-label="Lo que suena y su ficha"
+        className="absolute right-0 z-30 flex min-h-0 animate-slide-in flex-col border-l border-line bg-surface"
+        style={{ width: PANEL_WIDTH, top: 64, bottom: hasPlayer ? 84 : 0 }}
       >
         <Glow src={current?.thumbnail} videoId={current?.videoId} at="460px 340px at 50% 90px" />
         <div className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
@@ -416,7 +411,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
             {(
               [
                 ['now', 'Suena ahora'],
-                ['info', 'Sobre la canción'],
+                ['info', 'La ficha'],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -432,7 +427,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
                   else if (id === 'info') useUi.getState().showInfo(useUi.getState().infoTrack);
                   else useUi.getState().setPanel('now');
                 }}
-                className={cx('h-9 text-[15.5px] transition-colors', panel === id ? 'font-[580] text-ink' : 'text-ink-3 hover:text-ink')}
+                className={cx('h-9 text-body transition-colors', panel === id ? 'font-[580] text-ink' : 'text-ink-3 hover:text-ink')}
               >
                 {label}
               </button>

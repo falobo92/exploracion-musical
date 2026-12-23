@@ -40,12 +40,12 @@ function ArtistRow({ artist }: { artist: ArtistIdentity }) {
     <div className="group relative -mx-3 flex items-center gap-3 rounded-xl px-3 py-2 transition-colors hover:bg-sunken">
       {/* Toda la fila es el botón; el enlace del aviso queda por encima. */}
       <button type="button" disabled={busy} onClick={() => void listen()} aria-label={`Escuchar a ${artist.name}`} className="absolute inset-0 rounded-xl" />
-      <span className={cx('grid size-9 shrink-0 place-items-center rounded-full border border-line-2 transition-colors', why ? 'text-ink-3' : 'text-ink-2 group-hover:border-accent group-hover:bg-accent group-hover:text-accent-ink')}>
+      <span className={cx('grid size-9 shrink-0 place-items-center rounded-full border border-line-2 transition-colors', why ? 'text-ink-3' : 'text-ink-2 group-hover:border-cta group-hover:bg-cta group-hover:text-cta-ink')}>
         {busy ? <Spinner size={14} /> : <Play size={14} className="ml-0.5 fill-current" aria-hidden />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cx('block truncate text-[17px] font-medium tracking-[-0.01em]', why ? 'text-ink-2' : 'text-ink')}>{artist.name}</span>
-        <span role="status" className="block text-[14px] text-ink-3 empty:hidden">
+        <span className={cx('block truncate text-lead font-medium tracking-[-0.01em]', why ? 'text-ink-2' : 'text-ink')}>{artist.name}</span>
+        <span role="status" className="block text-label text-ink-3 empty:hidden">
           {why ? (
             <>{why}. <button type="button" className="link relative hover:text-ink" onClick={() => void bridge.system.openExternal(`https://music.youtube.com/search?q=${encodeURIComponent(artist.name)}`)}>Buscar en YouTube Music</button></>
           ) : detail && detail[0].toUpperCase() + detail.slice(1)}
@@ -96,7 +96,7 @@ export function CityPage({ code, name }: { code: string; name: string }) {
               <div role="group" aria-label="Filtrar por estilo" className="mb-3 flex flex-wrap gap-1.5">
                 {styles.map(([tag, count]) => (
                   <button key={tag} type="button" aria-pressed={style === tag} onClick={() => setStyle(style === tag ? null : tag)}
-                    className={cx('flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13.5px] transition-colors', style === tag ? 'border-ink bg-ink font-medium text-paper' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
+                    className={cx('flex h-8 items-center gap-1.5 rounded-full border px-3 text-note transition-colors', style === tag ? 'border-transparent bg-line-2 font-medium text-ink' : 'border-line-2 text-ink-2 hover:border-ink-3 hover:text-ink')}>
                     {tag}<span className="num opacity-65">{count}</span>
                   </button>
                 ))}
@@ -107,7 +107,7 @@ export function CityPage({ code, name }: { code: string; name: string }) {
           </Section>}
           {others.length > 0 && (
             <Section title="También son de aquí">
-              <p className="mb-2 text-[14.5px] text-ink-3">Sin perfil conocido en YouTube ni en Spotify: puede que solo toquen con otros o que no haya nada a su nombre.</p>
+              <p className="mb-2 text-label text-ink-3">Sin perfil conocido en YouTube ni en Spotify: puede que solo toquen con otros o que no haya nada a su nombre.</p>
               {others.slice(0, more ? 200 : 6).map((a) => <ArtistRow key={a.wikidataId ?? a.name} artist={a} />)}
               {!more && others.length > 6 && <Button size="sm" className="mt-3" onClick={() => setMore(true)}>Ver {Math.min(200, others.length) - 6} más</Button>}
             </Section>
@@ -116,10 +116,10 @@ export function CityPage({ code, name }: { code: string; name: string }) {
       )}
       {around.length > 0 && (
         <Section title="Cerca de aquí">
-          <p className="flex flex-wrap gap-x-5 gap-y-2 text-[17px] tracking-[-0.01em]">
+          <p className="flex flex-wrap gap-x-5 gap-y-2 text-lead tracking-[-0.01em]">
             {around.map((c) => (
-              <button key={`${c.code}|${c.name}`} type="button" className="text-ink-2 hover:text-accent-text" onClick={() => useUi.getState().openCity(c.code, c.name)}>
-                {cityName(c.name)}{c.code !== code && <span className="text-[14px] text-ink-3"> {countryByCode(c.code)?.name}</span>}
+              <button key={`${c.code}|${c.name}`} type="button" className="text-ink-2 hover:text-ink" onClick={() => useUi.getState().openCity(c.code, c.name)}>
+                {cityName(c.name)}{c.code !== code && <span className="text-label text-ink-3"> {countryByCode(c.code)?.name}</span>}
               </button>
             ))}
           </p>

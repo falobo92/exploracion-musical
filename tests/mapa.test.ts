@@ -120,6 +120,14 @@ describe('estilos escritos sobre el globo', () => {
     expect(blocked.some((p) => p.label === marker.label)).toBe(false);
   });
 
+  it('de cerca, junto a los resultados, los vecinos conservan su nombre pero pocos muestran estilos', () => {
+    const near: Camera = { ...camera, lat: -13.5, lng: 28, radius: 1500 };
+    const placed = placeLabels(near, axesOf(near), { ...options, world: 430, results: true, forced: new Set(['ZM']) });
+    const others = placed.filter((p) => p.label.place.id !== 'ZM');
+    expect(others.filter((p) => p.lines.some((l) => l.style))).toHaveLength(5);
+    expect(others.length).toBeGreaterThan(8);
+  });
+
   it('el lugar elegido siempre se nombra; el que ya lleva título, no', () => {
     const rapanui = viewOf(placeById('rapa-nui')!);
     const near: Camera = { ...camera, lat: -27, lng: -109, radius: radiusFor(rapanui, 800, 800) };

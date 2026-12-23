@@ -28,12 +28,12 @@ export function DataSettings() {
     <div className="grid gap-0">
       <div className="flex items-center justify-between gap-4 border-b border-line py-3.5">
         <div>
-          <div className="text-[15px] font-semibold text-ink">Caché de este dispositivo</div>
-          <p className="text-[13px] text-ink-3">
+          <div className="text-body font-semibold text-ink">Caché de este dispositivo</div>
+          <p className="text-note text-ink-3">
             {count === null ? 'Contando…' : plural(count, 'respuesta guardada', 'respuestas guardadas')}, {plural(recent, 'búsqueda reciente', 'búsquedas recientes')} para sugerirte
           </p>
           {known && (known.searches > 0 || known.tracks > 0) && (
-            <p className="text-[13px] text-ink-3">
+            <p className="text-note text-ink-3">
               {plural(known.searches, 'búsqueda guardada', 'búsquedas guardadas')} y {plural(known.tracks, 'canción', 'canciones')} con el país del artista comprobado en catálogos
             </p>
           )}
@@ -56,8 +56,8 @@ export function DataSettings() {
       {!hasAccounts && (
         <div className="flex items-center justify-between gap-4 py-3.5">
           <div>
-            <div className="text-[15px] font-semibold text-ink">Sincronización entre dispositivos</div>
-            <p className="text-[13px] text-ink-3">
+            <div className="text-body font-semibold text-ink">Sincronización entre dispositivos</div>
+            <p className="text-note text-ink-3">
               {!storage
                 ? 'Necesita Redis conectado en Vercel (ver Acceso).'
                 : sync.status === 'syncing'

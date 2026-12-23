@@ -1,5 +1,11 @@
 /** Lo que mide la columna de la izquierda (la misma cuenta que `--column` en la hoja de estilos). */
-export const columnWidth = (width: number) => Math.max(360, Math.min(496, width * 0.36 + 12));
+export const columnWidth = (width: number) => Math.max(360, Math.min(496, width * 0.36 + 12)) + Math.max(0, Math.min(144, (width - 1440) * 0.32));
+
+/** Lo que mide el panel de la derecha del escritorio. */
+export const PANEL_WIDTH = 440;
+
+/** Desde este ancho caben la columna, el globo entero y un panel a la derecha. Más angosto, el panel tapa la columna y no el mundo. */
+export const ROOMY = 1100;
 
 /** El buscador del teléfono con su margen, sin contar la barra de estado. */
 export const PHONE_HEADER = 60;

@@ -64,36 +64,36 @@ export function ResetApp() {
     <>
       <div className="flex items-center justify-between gap-4 border-t border-line py-3.5">
         <div>
-          <div className="text-[15px] font-semibold text-ink">Restablecer</div>
-          <p className="text-[13px] text-ink-3">Vuelve a los valores por defecto o empieza de cero.</p>
+          <div className="text-body font-semibold text-ink">Restablecer</div>
+          <p className="text-note text-ink-3">Vuelve a los valores por defecto o empieza de cero.</p>
         </div>
         <Button size="sm" variant="ghost" icon={<RotateCcw size={14} />} onClick={() => setOpen(true)}>
           Restablecer…
         </Button>
       </div>
       <Modal open={open} onClose={() => !busy && setOpen(false)} title="Restablecer la app" width={520}>
-        <p className="text-[14px] leading-relaxed text-ink-2">Elige qué borrar de este equipo. La app se reinicia al terminar.</p>
+        <p className="text-label leading-relaxed text-ink-2">Elige qué borrar de este equipo. La app se reinicia al terminar.</p>
         <div className="mt-3 divide-y divide-line border-y border-line">
           {available.map((p) => (
             <label key={p.id} className="flex cursor-pointer items-start gap-3 py-2.5">
-              <input type="checkbox" checked={chosen.has(p.id)} onChange={() => toggle(p.id)} className="mt-0.5 size-4 accent-[var(--accent)]" />
+              <input type="checkbox" checked={chosen.has(p.id)} onChange={() => toggle(p.id)} className="mt-0.5 size-4 accent-[var(--ink)]" />
               <span className="min-w-0">
-                <span className="block text-[14.5px] text-ink">
+                <span className="block text-label text-ink">
                   {p.label}
-                  {p.risky && <span className="ml-1.5 text-[13px] text-ink-3">(no se puede deshacer)</span>}
+                  {p.risky && <span className="ml-1.5 text-note text-ink-3">(no se puede deshacer)</span>}
                 </span>
-                <span className="block text-[13px] text-ink-3">{p.hint}</span>
+                <span className="block text-note text-ink-3">{p.hint}</span>
               </span>
             </label>
           ))}
         </div>
         {!hasAccounts && chosen.has('library') && (
-          <p className="mt-2 text-[13px] text-ink-3">Si tu biblioteca se sincroniza entre dispositivos, se vuelve a bajar del servidor.</p>
+          <p className="mt-2 text-note text-ink-3">Si tu biblioteca se sincroniza entre dispositivos, se vuelve a bajar del servidor.</p>
         )}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            className="link min-h-8 text-[13px] text-ink"
+            className="link min-h-8 text-note text-ink"
             onClick={() => setChosen(all ? new Set(['settings', 'cache', 'explore']) : new Set(available.map((p) => p.id)))}
           >
             {all ? 'Solo lo básico' : 'Marcar todo (volver de cero)'}
@@ -102,7 +102,7 @@ export function ResetApp() {
             <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
               Cancelar
             </Button>
-            <Button variant="primary" disabled={busy || chosen.size === 0} icon={busy ? <Spinner size={13} className="text-accent-ink" /> : undefined} onClick={() => void reset()}>
+            <Button variant="primary" disabled={busy || chosen.size === 0} icon={busy ? <Spinner size={13} className="text-cta-ink" /> : undefined} onClick={() => void reset()}>
               {all ? 'Borrar todo y empezar' : 'Restablecer'}
             </Button>
           </div>

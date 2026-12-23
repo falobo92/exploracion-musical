@@ -5,13 +5,13 @@ import { setAiChoice, useSettings } from '@/stores/settings';
 function Select({ label, value, options, onChange, disabled }: { label: string; value: string; options: Choice[]; onChange: (v: string) => void; disabled?: boolean }) {
   return (
     <label className="flex items-center gap-2">
-      <span className="text-[13px] text-ink-2">{label}</span>
+      <span className="text-note text-ink-2">{label}</span>
       <select
         aria-label={label}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
-        className="h-9 max-w-[220px] rounded-lg border border-line-2 bg-surface px-2.5 text-[13.5px] text-ink focus:border-ink disabled:opacity-60"
+        className="h-9 max-w-[220px] rounded-lg border border-line-2 bg-surface px-2.5 text-note text-ink focus:border-ink disabled:opacity-60"
       >
         {options.map((o) => (
           <option key={o.id || 'auto'} value={o.id}>
@@ -51,7 +51,7 @@ export function ModelPicker({ provider, note }: { provider: AiProviderStatus; no
         <Select label="Razonamiento" value={choice.effort} options={efforts} disabled={efforts.length < 2} onChange={(value) => setAiChoice(provider.id, { effort: value })} />
       </div>
       {tooSlow && (
-        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-l-2 border-warn pl-3 text-[13px] text-ink-2">
+        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-l-2 border-warn pl-3 text-note text-ink-2">
           <span>
             El razonamiento «{effort.label}» puede tardar más de 1–2 minutos antes de empezar a escribir y agotar el tiempo de espera.
           </span>
@@ -64,7 +64,7 @@ export function ModelPicker({ provider, note }: { provider: AiProviderStatus; no
           </button>
         </p>
       )}
-      <p className="mt-1.5 text-[13px] leading-relaxed text-ink-2">
+      <p className="mt-1.5 text-note leading-relaxed text-ink-2">
         {model?.hint}. {effort.id ? `Razonamiento ${effort.label.toLowerCase()}: ${effort.hint?.toLowerCase()}.` : efforts.length < 2 ? 'Esta IA no deja elegir el razonamiento.' : `${effort.hint}.`}
         {note && <span className="text-ink-3"> {note}</span>}
       </p>
