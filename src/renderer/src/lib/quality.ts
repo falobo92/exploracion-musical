@@ -124,7 +124,10 @@ export function looksLikeChannel(artist: string, countries: string[] = []): bool
 const HATE_TAGS = /\b(?:rock against communism|rac|nsbm|national socialist black metal|white power|nazi punk|neo ?nazi|hatecore)\b/;
 // Solo nombres que no comparte ningún artista ajeno a eso.
 const HATE_ACTS = new Set(['skrewdriver', 'whitelaw', 'landser', 'stahlgewitter', 'ultima frontiera', 'zetazeroalfa', 'estirpe imperial', 'division 250', 'batallon de castigo', 'brutal attack', 'bound for glory', 'rahowa', 'prussian blue', 'konkwista 88', 'kolovrat', 'lunikoff verschworung', 'definite hate', 'max resist', 'blue eyed devils']);
-export function isHateMusic(artist: string, tags: string[] = []): boolean {
+/** Títulos que celebran matar a alguien por lo que es o piensa. «Free helicopter» es el lema de los vuelos de la muerte. */
+const HATE_TITLES = /\bfree helicopter (?:rides?|tours?)\b|\b(?:cazar|cazando|matar|maten|muerte|muerte a)(?: a)?(?: un| una| los| las| al)? (?:comunistas?|rojos|zurdos?|judios?|negros|moros|inmigrantes?|gitanos|maricones)\b|\bpinochet(?:ito)? (?:heroe|salvador|gracias)\b/;
+export function isHateMusic(artist: string, tags: string[] = [], title = ''): boolean {
+  if (title && HATE_TITLES.test(normalize(title).replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/ s\b/g, 's'))) return true;
   const name = normalize(artist.split(',')[0]).trim();
   return tags.some((t) => HATE_TAGS.test(normalize(t))) || HATE_ACTS.has(name);
 }

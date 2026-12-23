@@ -17,6 +17,8 @@ import { WHY_OUT, type LeftOut } from '@/lib/leftOut';
 import { TRACK_SORT_OPTIONS, sortTracks, type TrackSort } from '@/lib/sortTracks';
 import { trackTrust } from '@/lib/trust';
 import { bridge, isDesktop } from '@/platform/bridge';
+import { openSearch } from '@/lib/openSearch';
+import { useAsked } from '@/hooks/useShown';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useActiveAi } from '@/stores/accounts';
 import { shownQuery, useExplore } from '@/stores/explore';
@@ -264,6 +266,15 @@ function PopularityPick({ running, chip }: { running: boolean; chip?: boolean })
   );
 }
 
+/** Otra vuelta de lo mismo, con otras canciones. */
+export function repeatSearch(): void {
+  const store = useExplore.getState();
+  const { note } = store;
+  if (note?.city) return void listenToCity(note.city.code, note.city.name, false);
+  void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
+}
+export const againLabel = (note: ExploreNote | null) => (note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones');
+
 export function Results() {
   const mobile = useIsMobile();
   const results = useExplore((s) => s.results);
@@ -295,17 +306,9 @@ export function Results() {
   const spread = useMemo(() => placesOf(results, cityOf, cache), [results, cityOf, cache]);
   const displayed = useMemo(() => sortTracks(tracksIn(results, only, cityOf, cache), sort), [results, only, cityOf, cache, sort]);
   const meant = note?.strictPremise && centuryMeant(note.strictPremise);
-  const asked = useMemo<Asked>(
-    () => ({ strictPremise: note?.strictPremise, strictName: note?.strictName, subjective: note?.subjective, strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
-    [note?.strictPremise, note?.strictName, note?.subjective, note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
-  );
+  const asked = useAsked();
   // El tempo casi nunca se pide: ordenar por él solo se ofrece si hay datos.
   const sorts = useMemo(() => TRACK_SORT_OPTIONS.filter((o) => !o.value.startsWith('bpm') || results.filter((t) => t.bpm).length >= 3), [results]);
-  const repeat = () => {
-    const store = useExplore.getState();
-    if (note?.city) return void listenToCity(note.city.code, note.city.name, false);
-    return void (note?.forYou ? store.forYou() : note?.novelty ? store.discoverNew() : store.again());
-  };
   // Con un continente entero, los países que de verdad salieron.
   const named = note?.strictLabel ? results.flatMap((t) => t.countryCode ?? []) : note?.countries ?? [];
   const places = [...new Set(named)].map((c) => countryByCode(c)).filter((c) => c !== undefined);
@@ -321,12 +324,12 @@ export function Results() {
   // La historia y los datos pendientes deben tener identidades distintas aunque
   // procedan de la misma búsqueda. Las claves repetidas dejaban filas huérfanas.
   const story = note && <SelectionStory key={`historia-${note.title}`} note={note} mobile={mobile} />;
-  const again = note?.forYou ? 'Otra mezcla' : note?.novelty ? 'Otro país' : note?.similarTo ? 'Otra parecida' : 'Otras canciones';
+  const again = againLabel(note);
 
   const another: MenuItem | null = note?.list && base
     ? { label: 'Crear una parecida', icon: <Sparkles size={15} />, disabled: running, onSelect: () => void useExplore.getState().similar(base.tracks, base.title) }
     : note?.forYou || note?.novelty || note?.city || canRepeat
-      ? { label: again, icon: <RefreshCw size={15} />, disabled: running, onSelect: repeat }
+      ? { label: again, icon: <RefreshCw size={15} />, disabled: running, onSelect: repeatSearch }
       : null;
   const pass = { label: PASS_LABEL, icon: <ExternalLink size={15} />, onSelect: () => useUi.getState().openDialog('pass', title, displayed) };
   const popularityPick = !note?.forYou && !note?.city;
@@ -448,7 +451,7 @@ export function Results() {
                 Quitar filtro de popularidad
               </Button>
             ) : null}
-            <Button onClick={() => document.getElementById('search-input')?.focus()}>Nueva búsqueda</Button>
+            <Button onClick={() => openSearch()}>Nueva búsqueda</Button>
           </div>
           <Directions items={note?.directions} title="Prueba por aquí" className="mt-7" />
           {leftOut.length > 0 && <LeftOutList rows={leftOut} open={showOut} onToggle={setShowOut} label={title} />}

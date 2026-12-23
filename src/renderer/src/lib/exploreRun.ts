@@ -19,7 +19,7 @@ import { findAffinities } from './affinity';
 import { findByEvidence, namedBy } from './evidence';
 import { premiseOf, type Premise } from './premise';
 import { isNamed, plausible, proven, withEvidence, type Asked } from './trust';
-import { avoids, isExcluded, mentionsAny } from './quality';
+import { avoids, isExcluded, isHateMusic, mentionsAny } from './quality';
 import { describeCodes, describeFilter, filterChip, ofPlace, placeScope } from './placeFilter';
 import { runScenePipeline, type SceneAiSource } from './scenePipeline';
 
@@ -274,7 +274,7 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
 
   const ai = activeAi();
   const avoidArtists = [...new Set([...(interp.excludeArtists ?? []), ...(hooks.avoidArtists ?? [])])];
-  const exclude = (t: Track) => isExcluded(t.artist, avoidArtists) || avoids(t, interp.avoid);
+  const exclude = (t: Track) => isExcluded(t.artist, avoidArtists) || avoids(t, interp.avoid) || isHateMusic(t.artist, [], t.title);
   // «Que no sea chilena», «latinoamericana» o lo elegido en el mapa: vale para todos los caminos.
   const artistsFrom = scope.filter ? scope.strict : undefined;
   const notFrom = scope.filter?.mode === 'except' ? describeCodes(scope.filter.codes) : undefined;
@@ -394,8 +394,9 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
   if (twin) patch({ alternatives: [{ label: `al artista ${twin}`, text: `"${twin}"` }] });
   if (!tracks.length && affinity.silent) throw new Error(evidence.unreachable ? 'No contesta ninguna fuente ni YouTube Music. Revisa tu conexión y vuelve a intentarlo.' : 'YouTube Music no responde y no pude buscar canciones. Vuelve a intentarlo en un momento.');
   if (!tracks.length && evidence.unsearched) throw new Error('Encontré canciones que cumplen, pero YouTube Music no responde y no pude buscar sus grabaciones. Vuelve a intentarlo en un momento.');
+  const unheard = tracks.filter((t) => !t.videoId).length;
   patch({
-    ...(evidence.unsearched ? { interpretation: 'YouTube Music dejó de responder y la lista quedó corta. Prueba «Buscar de nuevo» en un momento.' } : {}),
+    ...(unheard ? { interpretation: `YouTube Music está frenando las consultas: ${unheard === 1 ? 'una canción se busca' : `${unheard} canciones se buscan`} al tocarla${unheard === 1 ? '' : 's'}.` } : evidence.unsearched ? { interpretation: 'YouTube Music dejó de responder y la lista quedó corta. Prueba «Buscar de nuevo» en un momento.' } : {}),
     method: [evidence.method, affinity.method].filter(Boolean).join(' '),
     sceneSources: evidence.sources.length ? evidence.sources.slice(0, 12) : undefined,
     leftOut: mergeLeftOut(tracks, [], all.slice(criteria.count).map((track): LeftOut => ({ track, why: 'spare' })), evidence.leftOut, affinity.leftOut),

@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { FileText, ListMusic, Moon, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { FileText, ListMusic, Pause, Play, Radio, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { useCoverTint } from '@/lib/coverTint';
 import { cx } from '@/lib/cx';
-import { pauseHere, useKeepListening, useSilencedNotice } from '@/lib/keepListening';
 import { phaseOf, upNext, type Next, type Phase } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { nextSentence, nextWords } from '@/lib/upNextText';
@@ -236,46 +235,5 @@ export function PlayerBar() {
         {!isPhone && <Volume />}
       </div>
     </footer>
-  );
-}
-
-/** Reproductor compacto para pantallas pequeñas. */
-export function MiniPlayer() {
-  const current = useCurrent();
-  const phase = usePhase();
-  const next = useUpNext();
-  const position = usePlayer((s) => s.state.position);
-  const duration = usePlayer((s) => s.state.duration);
-  const outside = useKeepListening();
-  useSilencedNotice(outside);
-  if (!current) return null;
-  const waiting = phase === 'finding' || phase === 'loading';
-  const out = phase === 'playing' || phase === 'paused';
-  const pct = duration > 0 && !waiting ? Math.min(100, (position / duration) * 100) : 0;
-  return (
-    <div className="relative z-30 shrink-0 border-t border-line bg-paper">
-      <Glow src={current.thumbnail} videoId={current.videoId} at="300px 90px at 40px 50%" />
-      <div className={cx('mini-progress absolute inset-x-0 -top-px h-0.5', waiting && 'loading-line')}>
-        <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="mini-controls relative flex items-center gap-2 px-3 py-2">
-        <button type="button" aria-label={`Abrir reproductor, ${current.title} de ${current.artist}`} onClick={() => useUi.getState().setPanel('now')} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left">
-          <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={42} out={out ? 0.42 : 0.1} spinning={phase === 'playing'} flight="bar" className={cx('transition-[margin] duration-300', out ? 'mr-4' : 'mr-1')} />
-          <div className="min-w-0">
-            <div className="truncate text-[14.5px] font-semibold">{splitTitle(current.title)[0]}</div>
-            <div className="truncate text-[13px] text-ink-2">{current.artist}</div>
-          </div>
-          {/* Lo que sigue, solo si cabe. */}
-          <div className="ml-auto max-w-[44%] truncate pl-3 text-[12.5px] text-ink-3 max-[559px]:hidden">{nextSentence(next)}</div>
-        </button>
-        {outside && (
-          <a href={outside.url()} target="_blank" rel="noopener noreferrer" aria-label="Seguir con la pantalla apagada, en YouTube Music" title="Seguir con la pantalla apagada"
-            className="grid shrink-0 place-items-center rounded-full text-ink-2 active:bg-sunken"
-            onClick={(e) => { e.currentTarget.href = outside.url(); pauseHere(); }}><Moon size={18} aria-hidden /></a>
-        )}
-        <PlayButton size="md" />
-        <IconButton label="Siguiente" onClick={() => void usePlayer.getState().next()}><SkipForward size={17} className="fill-current" /></IconButton>
-      </div>
-    </div>
   );
 }

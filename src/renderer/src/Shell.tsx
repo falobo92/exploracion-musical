@@ -18,11 +18,15 @@ import { PHONE_HEADER, phoneLayout } from '@/lib/atlasLayout';
 import { useShortcuts } from '@/hooks/useShortcuts';
 import { cx } from '@/lib/cx';
 import { useEnter } from '@/lib/motion';
-import { MobileTabs, NAV, TitleBar } from '@/components/Chrome';
+import { NAV, TitleBar } from '@/components/Chrome';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DialogHost, Toasts } from '@/components/Overlays';
 import { PhoneArea } from '@/components/MobileSheet';
-import { MiniPlayer, PlayerBar } from '@/components/PlayerBar';
+import { PhoneDock } from '@/components/phone/Dock';
+import { PhoneNow } from '@/components/phone/Now';
+import { PhoneTop } from '@/components/phone/Top';
+import { SearchScreen } from '@/components/phone/SearchScreen';
+import { PlayerBar } from '@/components/PlayerBar';
 import { SidePanel } from '@/components/SidePanel';
 import { Spinner } from '@/components/ui';
 import { AtlasView } from '@/views/AtlasView';
@@ -64,8 +68,7 @@ export default function Shell() {
   const roomForPanel = useMediaQuery('(min-width: 1100px)');
   const panel = useUi((s) => s.panel);
   const hasPlayer = usePlayer((s) => s.queue.length > 0);
-  const [searching, setSearching] = useState(false);
-  const results = useUi((s) => s.pane === 'results' && s.view === 'explore');
+  const searching = useUi((s) => s.searching) && mobile;
   const area = useStageSize(mobile);
   const phoneTop = area.safeTop + PHONE_HEADER;
   const phone = phoneLayout(area.width, area.height, phoneTop);
@@ -105,9 +108,6 @@ export default function Shell() {
   useEffect(() => {
     if (!roomForPanel) useUi.getState().setPanel(null);
   }, [view, roomForPanel]);
-  useEffect(() => {
-    if (document.activeElement?.id !== 'search-input') setSearching(false);
-  }, [view, results]);
   useShortcuts();
 
   // Biblioteca y Ajustes son páginas; el atlas y «Lo que escucho» flotan sobre el globo.
@@ -125,18 +125,15 @@ export default function Shell() {
     <div
       className={cx('atlas-shell relative flex h-full flex-col bg-paper text-ink', !mobile && 'pt-[var(--safe-top)]')}
       data-mobile={mobile || undefined}
-      data-searching={mobile && searching || undefined}
       data-split={mobile && phone.split || undefined}
-      onFocusCapture={(e) => { if (e.target.id === 'search-input') setSearching(true); }}
-      onBlurCapture={(e) => { if (e.target.id === 'search-input') setSearching(false); }}
     >
-      <div ref={area.ref} inert={mobile && Boolean(panel)} className="stage-area relative min-h-0 flex-1 overflow-hidden">
+      <div ref={area.ref} inert={mobile && (Boolean(panel) || searching)} className="stage-area relative min-h-0 flex-1 overflow-hidden">
         {/* En el teléfono el mundo llega a los bordes de la pantalla, también bajo la barra de estado. */}
         <div className={mobile ? 'absolute bottom-0 left-0 z-0' : 'contents'}
           style={mobile ? { top: phone.split ? phoneTop : 0, width: phone.mapWidth, visibility: showMap ? 'visible' : 'hidden' } : undefined}
           aria-hidden={mobile && !showMap || undefined}
         >
-          <Suspense fallback={null}><Stage top={mobile ? (phone.split ? 0 : phoneTop) : undefined} hidden={mobile && !showMap} /></Suspense>
+          <Suspense fallback={null}><Stage top={mobile ? (phone.split ? 0 : phoneTop) : undefined} hidden={mobile && !showMap} orbit={mobile && phone.floats} /></Suspense>
         </div>
         <main
           className={cx('absolute inset-x-0 top-16', page ? 'z-10' : 'pointer-events-none z-10')}
@@ -158,18 +155,15 @@ export default function Shell() {
             </div>
           </PhoneArea>
         </main>
-        <TitleBar />
+        {mobile ? <PhoneTop /> : <TitleBar />}
         {!mobile && <SidePanel floating={!roomForPanel} />}
         {!mobile && <PlayerBar />}
       </div>
       {mobile && (
         <>
-          {/* La hoja cubre las pestañas sin mover el mapa ni la portada de origen. */}
-          <div className="shrink-0" inert={Boolean(panel)}>
-            <div className="player-dock"><MiniPlayer /></div>
-            <MobileTabs />
-          </div>
-          <SidePanel floating />
+          <div className="shrink-0" inert={Boolean(panel) || searching}><PhoneDock /></div>
+          {searching && <SearchScreen />}
+          <PhoneNow />
         </>
       )}
       <Toasts mobile={mobile} />

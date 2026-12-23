@@ -558,6 +558,18 @@ export class SpotifyService {
     return (data.tracks?.items ?? []).filter((t) => t?.id && t.name && t.artists?.length && t.uri?.startsWith('spotify:track:')).map(toTrack);
   }
 
+  /** Listas públicas de personas. Las propias de Spotify vienen vacías o no se dejan leer: se saltan. */
+  async searchPlaylists(query: string, limit = 8): Promise<PlaylistSummary[]> {
+    // El acceso prestado de la web está siempre saturado: aquí solo entra la conexión oficial.
+    if (!query.trim() || !(await this.pkceStatus()).connected) return [];
+    type Item = { id: string; name: string; owner?: { id?: string; display_name?: string }; images?: SpotifyImage[]; items?: { total?: number }; tracks?: { total?: number }; external_urls?: { spotify?: string } };
+    const data = await this.#api<{ playlists?: { items?: Array<Item | null> } }>(`/search?${new URLSearchParams({ q: query.trim().slice(0, 200), type: 'playlist', limit: String(Math.max(1, Math.min(limit, 10))) })}`);
+    return (data.playlists?.items ?? []).filter((p): p is Item => Boolean(p?.id && p.name && p.owner?.id !== 'spotify')).map((p) => {
+      const total = p.items?.total ?? p.tracks?.total;
+      return { id: p.id, title: p.name, author: p.owner?.display_name, thumbnail: pickImage(p.images), count: total === undefined ? undefined : `${total} canciones`, url: p.external_urls?.spotify ?? `${SPOTIFY_URL}/playlist/${p.id}`, service: 'spotify' as const };
+    });
+  }
+
   async myPlaylists(): Promise<PlaylistSummary[]> {
     type Item = { id: string; name: string; owner?: { display_name?: string }; images?: SpotifyImage[]; tracks?: { total?: number }; external_urls?: { spotify?: string } };
     const items: Item[] = [];

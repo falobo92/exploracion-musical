@@ -671,7 +671,7 @@ describe('búsquedas que antes fallaban', () => {
     }
   });
 
-  it('resolveOnYouTube busca canción y vídeo en una sola llamada', async () => {
+  it('resolveOnYouTube se conforma con el catálogo si la canción está ahí', async () => {
     const calls: Array<Array<'song' | 'video'> | undefined> = [];
     const bridge = fakeBridge({
       search: (_q, opts) => {
@@ -681,7 +681,7 @@ describe('búsquedas que antes fallaban', () => {
     });
     const found = await resolveOnYouTube(bridge, 'Los Tres', 'La espada y la pared');
     expect(found).toMatchObject({ videoId: 'v1' });
-    expect(calls).toEqual([['song', 'video']]);
+    expect(calls).toEqual([['song']]);
   });
 
   it('sin filtro de país ni época, no bloquea esperando a MusicBrainz y conserva ciudad y género de la IA', async () => {

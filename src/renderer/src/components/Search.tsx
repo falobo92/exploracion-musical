@@ -1,21 +1,23 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, History, MapPin, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
-import { CONTINENTS, countryByCode } from '@/data/countries';
+import { countryByCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { DECADES } from '@/data/styles';
 import { POPULARITY, hasAnyFilter, mergeCriteria, popularityInfo } from '@/lib/discovery';
 import { cx } from '@/lib/cx';
 import { findPlaces, type FoundPlace } from '@/lib/findPlaces';
 import { listenTo, openPlaceId } from '@/lib/go';
+import { searchInput } from '@/lib/openSearch';
 import { interpret } from '@/lib/interpret';
 import { describeFilter, filterChip, filterFrom, patchFrom } from '@/lib/placeFilter';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { COUNT_CHOICES, DEFAULT_COUNT, snapCount, useExplore, type RecentSearch } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
+import { SearchStart } from './phone/SearchStart';
 import { PlacePicker } from './PlacePicker';
 import { Button, Combobox, Floating, IconButton, Spinner, useOverlay, type ComboOption } from './ui';
 
@@ -114,25 +116,25 @@ const KIND_ICON = { recent: History, suggest: Search, example: Search, place: Ma
 
 /**
  * El buscador: una frase, un país, una isla o un estilo, todo en el mismo campo. Nunca hay dos a la
- * vista: en el inicio va grande en la columna; en lo demás, en la barra de arriba.
+ * vista: en el inicio va grande en la columna; en lo demás, en la barra de arriba. En el teléfono tiene su propia pantalla.
  */
-export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el teléfono, lo que abre la barra: el logo o volver. */ lead?: ReactNode }) {
+export function SearchBox({ hero = false }: { hero?: boolean }) {
   const mobile = useIsMobile();
   const text = useExplore((s) => s.criteria.text);
   const running = useExplore((s) => s.status === 'running');
-  const [draft, setDraft] = useState(hero ? '' : text);
+  const [draft, setDraft] = useState(hero || mobile ? '' : text);
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const hasFilters = useExplore((s) => Boolean(s.criteria.countryCode || s.criteria.area || s.criteria.scene || s.criteria.decade));
   const listId = useId();
   useEffect(() => {
-    if (!hero) setDraft(text);
-  }, [text, hero]);
+    if (!hero && !mobile) setDraft(text);
+  }, [text, hero, mobile]);
 
-  const items = useSuggestions(draft, focused);
+  const items = useSuggestions(draft, focused || mobile);
   // En el teléfono la búsqueda ocupa la pantalla: sus sugerencias no se cierran por separado.
-  const showList = (open || mobile) && focused && items.length > 0;
+  const showList = (mobile || (open && focused)) && items.length > 0;
   useOverlay(showList);
   useEffect(() => setActive(-1), [draft, focused]);
   useEffect(() => {
@@ -147,14 +149,18 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
     return () => clearTimeout(id);
   }, [highlighted]);
 
-  const input = () => document.getElementById('search-input') as HTMLInputElement | null;
+  const input = searchInput;
+  const close = () => {
+    setOpen(false);
+    input()?.blur();
+    if (mobile) useUi.getState().setSearching(false);
+  };
   const search = (value: string) => {
     useUi.getState().setView('explore');
     submitExplore(value);
   };
   const choose = (item: Suggestion) => {
-    setOpen(false);
-    input()?.blur();
+    close();
     if (item.place) {
       setDraft(hero ? '' : text);
       if (item.place.style) {
@@ -168,7 +174,8 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
   };
 
   return (
-    <div className="relative w-full min-w-0">
+    <div className={mobile ? 'search-column' : 'relative w-full min-w-0'}>
+      {mobile && <FilterButton hero={false} text={draft} row />}
       <form
         role="search"
         onSubmit={(e) => {
@@ -176,23 +183,15 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
           if (showList && active >= 0 && items[active]) return choose(items[active]);
           // Sin frase ni filtros no hay nada que buscar: el azar tiene su propio botón.
           if (!draft.trim() && !hasFilters) return input()?.focus();
-          setOpen(false);
-          input()?.blur();
+          close();
           search(draft.trim());
         }}
         className={cx(
           'flex items-center rounded-full border transition-colors focus-within:border-ink-3',
-          hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'h-11 border-line-2 bg-surface pr-1 pl-4 max-md:h-12 max-md:pl-0.5',
+          hero ? 'search-hero h-[54px] border-line-2 bg-surface pr-1.5 pl-4 md:h-[60px] md:pr-2 md:pl-5' : 'border-line-2 bg-surface pl-4', !hero && (mobile ? 'h-[58px] shrink-0 pr-1.5' : 'h-11 pr-1'),
         )}
       >
-        {mobile && !focused && lead}
-        {mobile && focused && (
-          <button type="button" className="grid size-11 shrink-0 place-items-center"
-            aria-label="Cerrar búsqueda" onMouseDown={(e) => e.preventDefault()} onClick={() => input()?.blur()}>
-            <ArrowLeft size={20} />
-          </button>
-        )}
-        {!mobile && <Search size={hero ? 19 : 16} aria-hidden className={cx('search-glass mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && 'max-[500px]:hidden')} />}
+        <Search size={hero || mobile ? 19 : 16} aria-hidden className={cx('search-glass mr-2.5 shrink-0 text-ink-3', isDesktop && !hero && !mobile && 'max-[500px]:hidden')} />
         <input
           id="search-input"
           value={draft}
@@ -223,10 +222,10 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
               e.stopPropagation();
               if (showList && !mobile) setOpen(false);
               else if (draft && hero) setDraft('');
-              else input()?.blur();
+              else close();
             }
           }}
-          placeholder={mobile ? '¿Qué quieres escuchar?' : hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
+          placeholder={mobile ? 'Sonido, país o época' : hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
           enterKeyHint="search"
           title="Escríbelo como lo dirías: «punk escocés de los 70», «para dormir, sin voz» (Ctrl K)"
           aria-keyshortcuts="Control+k Meta+k"
@@ -240,28 +239,28 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
           spellCheck={false}
           className={cx('min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-ink-3', hero ? 'text-[16px] md:text-[17px]' : 'text-[16px] md:text-[15px]')}
         />
-        {draft && focused && (
+        {draft && (focused || mobile) && (
           <button type="button" aria-label="Borrar" title="Borrar" onMouseDown={(e) => e.preventDefault()} onClick={() => setDraft('')} className="grid size-9 shrink-0 place-items-center text-ink-3 hover:text-ink">
             <X size={16} />
           </button>
         )}
         {!hero && <PlaceChip compact className="mr-1 max-w-[46%] !shrink max-lg:hidden" />}
-        <FilterButton hero={hero} text={draft} />
-        {hero && (
-          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className="ml-1 grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-ink transition-colors hover:bg-accent-strong">
+        {!mobile && <FilterButton hero={hero} text={draft} />}
+        {(hero || mobile) && (
+          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className={cx('ml-1 grid size-11 shrink-0 place-items-center rounded-full transition-colors', mobile ? 'bg-ink text-paper' : 'bg-accent text-accent-ink hover:bg-accent-strong')}>
             {running ? <Spinner size={16} /> : <ArrowRight size={19} aria-hidden />}
           </button>
         )}
       </form>
       {hero && <PlaceChip className="mt-3 ml-1 max-w-full" />}
 
-      {(mobile ? focused : showList) && <div className="search-panel" onMouseDown={mobile ? (e) => e.preventDefault() : undefined}>
+      {(mobile || showList) && <div className="search-panel" data-scroll>
       {showList && (
         <ul
           id={listId}
           role="listbox"
           aria-label="Sugerencias"
-          className={mobile ? 'px-2' : 'absolute inset-x-0 top-full z-40 mt-2 max-h-[min(420px,50dvh)] animate-fade overflow-y-auto rounded-2xl border border-line-2 bg-surface p-1.5 shadow-card'}
+          className={mobile ? undefined : 'absolute inset-x-0 top-full z-40 mt-2 max-h-[min(420px,50dvh)] animate-fade overflow-y-auto rounded-2xl border border-line-2 bg-surface p-1.5 shadow-card'}
           onMouseDown={(e) => e.preventDefault()}
         >
           {items.map((item, i) => {
@@ -290,38 +289,8 @@ export function SearchBox({ hero = false, lead }: { hero?: boolean; /** En el te
           })}
         </ul>
       )}
-      {mobile && !draft.trim() && <SearchStart onPick={(idea) => choose({ text: idea, kind: 'example' })} onPlace={() => input()?.blur()} />}
+      {mobile && !draft.trim() && <SearchStart examples={EXAMPLES} onPick={(idea) => choose({ text: idea, kind: 'example' })} onLeave={close} />}
       </div>}
-    </div>
-  );
-}
-
-/** Con el campo vacío, en el teléfono: por dónde empezar sin escribir. */
-function SearchStart({ onPick, onPlace }: { onPick: (idea: string) => void; onPlace: () => void }) {
-  const [ideas] = useState(() => {
-    const from = Math.floor(Math.random() * EXAMPLES.length);
-    return Array.from({ length: 6 }, (_, i) => EXAMPLES[(from + i) % EXAMPLES.length]);
-  });
-  return (
-    <div className="px-5 pt-3 pb-6">
-      <h2 className="text-[17px] font-semibold tracking-[-0.02em]">Prueba con</h2>
-      <div className="mt-2.5 flex flex-wrap gap-2">
-        {ideas.map((idea) => <button key={idea} type="button" className="idea" onClick={() => onPick(idea)}>{idea}</button>)}
-      </div>
-      <h2 className="mt-6 text-[17px] font-semibold tracking-[-0.02em]">Explora un continente</h2>
-      <div className="mt-1.5 grid grid-cols-2 gap-x-4">
-        {CONTINENTS.filter((c) => c.code !== 'AN').map((c) => (
-          <button key={c.code} type="button" className="flex min-h-11 items-center gap-2.5 text-left text-[15.5px] text-ink-2 active:text-ink" onClick={() => {
-            onPlace();
-            const ui = useUi.getState();
-            ui.setView('explore');
-            ui.setPane('places');
-            ui.setMapContinent(c.code);
-          }}>
-            <MapPin size={16} aria-hidden className="shrink-0 text-accent-text" />{c.label}
-          </button>
-        ))}
-      </div>
     </div>
   );
 }
@@ -380,7 +349,7 @@ function Field({ label, aside, quiet, children }: { label: string; aside?: strin
 }
 
 /** Cuántas, qué tan conocidas, de dónde y de cuándo. Con resultados a la vista, cambiar algo busca de nuevo. */
-function FilterButton({ hero, text }: { hero: boolean; text: string }) {
+export function FilterButton({ hero, text, row }: { hero: boolean; text: string; /** Con lo elegido escrito al lado, en la pantalla de buscar. */ row?: boolean }) {
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -398,6 +367,7 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
   const chosen = filterFrom(criteria.countryCode, criteria.area);
   const active = [chosen, criteria.scene, criteria.decade, count !== DEFAULT_COUNT, pinned].filter(Boolean).length;
 
+  const chosenWords = [chosen && filterChip(chosen), criteria.scene, criteria.decade && `años ${criteria.decade}`, count !== DEFAULT_COUNT && `${count} canciones`, pinned && popularityInfo(criteria.popularity).label.toLowerCase()].filter(Boolean).join(', ');
   const change = (patch: Parameters<typeof set>[0], options?: { pinPopularity?: boolean }) => {
     set(patch, options);
     // Cambiar varios seguidos es una sola búsqueda.
@@ -417,13 +387,14 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
         // el botón se aparta del dedo y Safari pierde el toque.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          document.getElementById('search-input')?.blur();
+          searchInput()?.blur();
           setOpen(!open);
         }}
-        className={cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-accent-text' : 'text-ink-3')}
+        className={row ? 'num filter-row' : cx('num relative grid shrink-0 place-items-center rounded-full transition-colors hover:bg-sunken hover:text-ink', hero ? 'size-11' : 'size-9', active ? 'text-accent-text' : 'text-ink-3')}
       >
-        <SlidersHorizontal size={hero ? 18 : 16} aria-hidden />
-        {active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-accent', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
+        <SlidersHorizontal size={hero || mobile ? 18 : 16} aria-hidden />
+        {row && <span className="truncate">{chosenWords || 'Cualquier lugar y época'}</span>}
+        {!row && active > 0 && <span aria-hidden className={cx('absolute size-1.5 rounded-full bg-accent', hero ? 'top-2 right-2' : 'top-1.5 right-1.5')} />}
       </button>
       <Floating focusInside anchor={anchor.current} open={open} onClose={() => setOpen(false)} align="end" width={416} className="search-filters rounded-2xl p-5 max-md:shadow-2xl">
         {mobile && <div className="-mt-2 -mr-2 flex items-center justify-between">
@@ -463,7 +434,8 @@ function FilterButton({ hero, text }: { hero: boolean; text: string }) {
           <Button variant="primary" size="sm" onClick={() => {
             setOpen(false);
             if (autoRun) anchor.current?.focus({ preventScroll: true });
-            else (document.getElementById('search-input') as HTMLInputElement | null)?.form?.requestSubmit();
+            else if (searchInput()) searchInput()!.form?.requestSubmit();
+            else submitExplore('');
           }}>{autoRun ? 'Listo' : 'Buscar'}</Button>
         </div>
       </Floating>

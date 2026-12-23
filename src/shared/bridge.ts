@@ -120,6 +120,8 @@ export interface AtlasBridge {
 
   spotify: {
     search(query: string, limit?: number): Promise<Track[]>;
+    /** Listas públicas hechas por personas. Solo con la conexión oficial (tu propia app de Spotify). */
+    searchPlaylists?(query: string, limit?: number): Promise<PlaylistSummary[]>;
     myPlaylists(): Promise<PlaylistSummary[]>;
     playlistTracks(playlistId: string, limit?: number): Promise<Track[]>;
     createPlaylist(name: string, description: string, tracks: Track[]): Promise<CreatedPlaylist>;
@@ -329,6 +331,7 @@ export type InvokeChannel =
   | 'ytm.createPlaylist'
   | 'ytm.rate'
   | 'spotify.search'
+  | 'spotify.searchPlaylists'
   | 'spotify.myPlaylists'
   | 'spotify.playlistTracks'
   | 'spotify.createPlaylist'

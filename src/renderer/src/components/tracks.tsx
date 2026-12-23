@@ -150,7 +150,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
   const [menuOpen, setMenuOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
-  const resolvable = Boolean(track.videoId) || hasAccounts;
+  const resolvable = Boolean(track.videoId || track.unheard) || hasAccounts;
   const sleeve = useRef<HTMLButtonElement>(null);
   // La canción se pide primero; el viaje de la portada no la retrasa.
   const play = () => {

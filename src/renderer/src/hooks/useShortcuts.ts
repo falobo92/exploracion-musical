@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { goAhead, goBack, startTrail } from '@/lib/trail';
+import { openSearch } from '@/lib/openSearch';
 import { arrowVolume } from '@/lib/volume';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
@@ -19,11 +20,7 @@ function typing(target: EventTarget | null): boolean {
 function focusSearch(select: boolean) {
   const ui = useUi.getState();
   if (ui.panel && window.innerWidth < 1100) ui.setPanel(null);
-  setTimeout(() => {
-    const input = document.getElementById('search-input') as HTMLInputElement | null;
-    input?.focus();
-    if (select) input?.select();
-  }, 30);
+  setTimeout(() => openSearch(select), 30);
 }
 
 /** Atajos globales de teclado (desactivados mientras escribes o con un diálogo abierto). */

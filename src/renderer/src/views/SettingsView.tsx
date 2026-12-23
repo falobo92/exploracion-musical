@@ -670,7 +670,7 @@ export function SettingsView() {
     <div data-scroll ref={scroll} className="lamp @container h-full min-h-0 overflow-y-auto overscroll-y-contain">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-6 max-md:items-center max-md:gap-2 max-md:pb-1">
-          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[32px]">Ajustes</h1>
+          {mobile ? <h2 className="text-[16px] text-ink-2">Apariencia</h2> : <h1 className="display text-[clamp(40px,4vw,60px)] text-ink">Ajustes</h1>}
           <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Tema de apariencia" className="flex rounded-full border border-line bg-surface p-1">
             {themeOptions.map(({ id, label }) => {

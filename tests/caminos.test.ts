@@ -85,6 +85,10 @@ describe('una búsqueda por tema abre caminos en vez de excluir', () => {
     expect(tracks).toHaveLength(6);
     expect(isHateMusic('Cualquiera', ['rock against communism'])).toBe(true);
     expect(isHateMusic('La Polla Records', ['punk rock'])).toBe(false);
+    expect(isHateMusic('Alguien', [], "Free Helicopter Tour's")).toBe(true);
+    expect(isHateMusic('Alguien', [], 'Cazar un comunista')).toBe(true);
+    expect(isHateMusic('Reincidentes', [], 'Nazis nunca más')).toBe(false);
+    expect(isHateMusic('Víctor Jara', [], 'Plegaria a un labrador')).toBe(false);
   });
 
   it('lo que se pidió no oír no entra por ningún camino', async () => {

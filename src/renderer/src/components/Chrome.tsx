@@ -7,7 +7,6 @@ import { goAhead, goBack, useTrail } from '@/lib/trail';
 import { useActiveAi } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useUi, type View } from '@/stores/ui';
-import { useIsMobile } from '@/hooks/useMediaQuery';
 import { SearchBox } from './Search';
 import { IconButton } from './ui';
 
@@ -93,36 +92,15 @@ export function TitleBar() {
   useEffect(() => {
     void bridge.system.version?.().then((v) => v && setVersion(v)).catch(() => undefined);
   }, []);
-  const mobile = useIsMobile();
   // En el inicio el buscador va grande en la columna: aquí arriba sobraría.
   const home = useUi((s) => s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
-  const inside = useUi((s) => s.view === 'explore' && !home && (s.pane === 'results' || Boolean(s.mapCountry || s.mapContinent)));
   const goHome = () => {
     const ui = useUi.getState();
     ui.setView('explore');
     ui.setPane('places');
     ui.setMapContinent(null);
-    ui.setSheet('half');
     document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
   };
-  /** Por donde se vino; sin recorrido (al abrir la app), un nivel hacia el mundo. */
-  const back = () => {
-    if (goBack()) return;
-    const ui = useUi.getState();
-    if (ui.pane === 'results') ui.setPane('places');
-    else ui.mapUp();
-  };
-  if (mobile) {
-    return (
-      <header className="phone-header pointer-events-none absolute inset-x-0 top-0 z-30">
-        <SearchBox lead={inside ? (
-          <button type="button" onClick={back} aria-label="Volver" className="grid size-11 shrink-0 place-items-center text-ink-2"><ArrowLeft size={21} /></button>
-        ) : (
-          <button type="button" onClick={goHome} aria-label="Atlas Sónico, ir al inicio" className="grid size-11 shrink-0 place-items-center"><Logo size={26} /></button>
-        )} />
-      </header>
-    );
-  }
   return (
     <header
       className={cx('drag absolute inset-x-0 top-0 z-30 flex h-16 items-center gap-1.5 pl-5 md:pl-9', view === 'explore' || view === 'profile' ? 'veil-top' : 'bg-paper')}
@@ -166,37 +144,5 @@ export function TitleBar() {
         <Settings size={18} />
       </IconButton>
     </header>
-  );
-}
-
-export function MobileTabs() {
-  const view = useUi((s) => s.view);
-  return (
-    <nav className="phone-tabs relative z-30 grid shrink-0 grid-cols-4 border-t border-line bg-paper pb-[var(--safe-bottom)]" aria-label="Secciones">
-      {NAV.map((item) => {
-        const Icon = item.icon;
-        const active = view === item.id;
-        const label = item.id === 'profile' ? 'Mi mapa' : item.label;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              const ui = useUi.getState();
-              if (ui.panel) ui.setPanel(null);
-              if (active) {
-                ui.setSheet('half');
-                document.querySelector('main [data-scroll]')?.scrollTo({ top: 0 });
-              } else ui.setView(item.id);
-            }}
-            aria-current={active ? 'page' : undefined}
-            aria-label={label} className={cx('flex min-w-0 flex-col items-center justify-center gap-0.5 text-[11.5px]', active ? 'font-semibold text-accent-text' : 'text-ink-3')}
-          >
-            <Icon size={20} strokeWidth={active ? 2.2 : 1.7} aria-hidden />
-            {label}
-          </button>
-        );
-      })}
-    </nav>
   );
 }

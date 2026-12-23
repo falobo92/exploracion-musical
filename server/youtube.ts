@@ -1,4 +1,5 @@
 import { Innertube } from 'youtubei.js';
+import { paced } from '../src/shared/paced';
 import type { Years } from '../src/shared/searchIntent';
 import type { ArtistListing, ArtistPage, PlaylistSummary, Track } from '../src/shared/types';
 import { ytAlbum, ytArtistPage, ytArtists, ytArtistSongs, ytPlaylistTracks, ytRadio, ytSearch, ytSearchPlaylists, ytSuggestions, type SearchOptions } from '../src/shared/ytCore';
@@ -12,11 +13,11 @@ import { cached, cacheKey } from './cache';
 let client: Promise<Innertube> | null = null;
 
 /** YouTube a veces tarda o bloquea por IP: mejor fallar pronto y con un mensaje claro. */
-const timedFetch: typeof fetch = (input, init) => {
+const timedFetch = paced(((input, init) => {
   const timeout = AbortSignal.timeout(8000);
   const supplied = init?.signal ?? (input instanceof Request ? input.signal : undefined);
   return fetch(input, { ...init, signal: supplied ? AbortSignal.any([supplied, timeout]) : timeout });
-};
+}) as typeof fetch, { blocked: (status) => status === 429 || status === 403 });
 
 export class BlockedError extends Error {}
 
@@ -32,6 +33,8 @@ function explain(error: unknown): never {
     }
     throw new BlockedError('YouTube está frenando las búsquedas desde el servidor. Prueba de nuevo en unos minutos.');
   }
+  // Que no conteste también es frenar: así quien llama puede pedírselo al computador.
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError' || /aborted|timeout/i.test(message))) throw new BlockedError('YouTube está frenando las búsquedas: no respondió a tiempo. Prueba de nuevo en un momento.');
   throw error;
 }
 
@@ -47,7 +50,7 @@ function youtube(): Promise<Innertube> {
     generate_session_locally: true,
   }).catch((error: unknown) => {
     client = null;
-    throw error;
+    return explain(error);
   });
   return client;
 }

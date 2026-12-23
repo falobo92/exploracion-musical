@@ -11,7 +11,7 @@ export const LINK_CHANNELS = [
   'accounts.get',
   'ytm.search', 'ytm.searchPlaylists', 'ytm.playlistTracks', 'ytm.radio', 'ytm.artistSongs', 'ytm.artists', 'ytm.artistPage',
   'ytm.album', 'ytm.suggestions', 'ytm.myPlaylists', 'ytm.likedSongs', 'ytm.createPlaylist', 'ytm.rate',
-  'spotify.search', 'spotify.myPlaylists', 'spotify.playlistTracks', 'spotify.createPlaylist',
+  'spotify.search', 'spotify.searchPlaylists', 'spotify.myPlaylists', 'spotify.playlistTracks', 'spotify.createPlaylist',
   'musicbrainz.artists', 'musicbrainz.recordings', 'musicbrainz.locate', 'musicbrainz.identify', 'musicbrainz.areaCountries',
   'musicbrainz.status', 'musicbrainz.credits',
   'wikidata.artists', 'wikidata.identify',

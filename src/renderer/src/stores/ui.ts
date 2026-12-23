@@ -28,6 +28,22 @@ export interface Toast {
 }
 
 interface UiState {
+  /** Teléfono: la pantalla de buscar está abierta. */
+  searching: boolean;
+  setSearching(searching: boolean): void;
+  /** Teléfono: el lugar que quedó en la mira del globo, y el estilo que se tocó de él. */
+  tuned: { id: string; style?: string } | null;
+  setTuned(id: string): void;
+  /** Lleva la mira a un lugar. `turn` cambia en cada pedido, aunque sea el mismo. */
+  tune(id: string, style?: string): void;
+  tuneTurn: number;
+  /** Teléfono: los resultados como lista, en vez de tarjetas sobre el globo. */
+  listing: boolean;
+  setListing(listing: boolean): void;
+  /** Teléfono: la canción de la tarjeta que está al frente; el globo viaja a su lugar. */
+  card: string | null;
+  cardTurn: number;
+  setCard(id: string | null): void;
   /** Teléfono: hasta dónde sube la hoja sobre el mundo. */
   sheet: Detent;
   setSheet(sheet: Detent): void;
@@ -102,6 +118,17 @@ interface UiState {
 let nextToast = 1;
 
 export const useUi = create<UiState>((set, get) => ({
+  searching: false,
+  setSearching: (searching) => get().searching !== searching && set({ searching }),
+  tuned: null,
+  setTuned: (id) => get().tuned?.id !== id && set({ tuned: { id } }),
+  tuneTurn: 0,
+  tune: (id, style) => set({ tuned: { id, style }, tuneTurn: get().tuneTurn + 1 }),
+  listing: false,
+  setListing: (listing) => set({ listing, sheet: listing ? 'full' : 'half' }),
+  card: null,
+  cardTurn: 0,
+  setCard: (card) => set({ card, cardTurn: get().cardTurn + 1 }),
   sheet: 'half',
   setSheet: (sheet) => get().sheet !== sheet && set({ sheet }),
   sheetRoom: 0,
@@ -116,7 +143,7 @@ export const useUi = create<UiState>((set, get) => ({
   pane: 'places',
   setPane: (pane) => set({ pane }),
   resultRevision: 0,
-  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null })),
+  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
@@ -147,7 +174,7 @@ export const useUi = create<UiState>((set, get) => ({
   overlays: 0,
   pushOverlay: () => set({ overlays: get().overlays + 1 }),
   popOverlay: () => set({ overlays: Math.max(0, get().overlays - 1) }),
-  setView: (view) => set({ view, settingsSection: 'ai', ...(get().view !== view ? { sheet: 'half' as const } : {}) }),
+  setView: (view) => set({ view, searching: false, settingsSection: 'ai', ...(get().view !== view ? { sheet: 'half' as const } : {}) }),
   showSettings: (settingsSection) => set({ view: 'settings', settingsSection }),
   setPanel: (panel) => set({ panel }),
   togglePanel: (panel) => set({ panel: get().panel === panel ? null : panel }),

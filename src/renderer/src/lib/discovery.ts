@@ -189,8 +189,13 @@ export async function resolveOnYouTube(
   exclude?: ReadonlySet<string>,
   rules: SongRules = {},
 ): Promise<Track | null> {
-  const tracks = await bridge.ytm.search(`${artist} ${title}`, { limit: 12, kinds: ['song', 'video'] });
-  return bestRecording(tracks.filter((t) => isSingleTrack(t, rules) && !exclude?.has(t.videoId ?? '')), artist, title);
+  // Primero el catálogo; los vídeos, solo si no está. Pedir siempre los dos doblaba las consultas a YouTube.
+  for (const kind of ['song', 'video'] as const) {
+    const tracks = await bridge.ytm.search(`${artist} ${title}`, { limit: 12, kinds: [kind] });
+    const best = bestRecording(tracks.filter((t) => isSingleTrack(t, rules) && !exclude?.has(t.videoId ?? '')), artist, title);
+    if (best) return best;
+  }
+  return null;
 }
 
 /** Una canción del artista; si se piden desconocidas, la primera que lo sea y no su gran éxito. */

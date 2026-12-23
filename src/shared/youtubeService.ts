@@ -1,4 +1,5 @@
 import { Innertube, YTNodes } from 'youtubei.js';
+import { paced } from './paced';
 import type { Years } from './searchIntent';
 import { encodeBridgeError, type YtmSearchOptions } from './bridge';
 import type { AccountStatus, ArtistListing, ArtistPage, CreatedPlaylist, PlaylistSummary, Track } from './types';
@@ -55,7 +56,12 @@ export class YouTubeService {
   #anonymous: Promise<Innertube> | null = null;
   #invalidateTimer: ReturnType<typeof setTimeout> | null = null;
 
+  readonly #fetch: typeof fetch;
+  readonly #anonymousFetch: typeof fetch;
+
   constructor(private readonly host: YouTubeHost) {
+    this.#fetch = paced(host.fetch);
+    this.#anonymousFetch = paced(host.anonymousFetch, { blocked: (status) => status === 429 || status === 403 });
     host.onChange(() => {
       if (this.#invalidateTimer) clearTimeout(this.#invalidateTimer);
       this.#invalidateTimer = setTimeout(() => this.invalidate(), 500);
@@ -77,7 +83,7 @@ export class YouTubeService {
         const cookie = loggedIn ? await this.host.cookie() : undefined;
         const base = {
           cookie,
-          fetch: this.host.fetch,
+          fetch: this.#fetch,
           lang: 'es',
           location: 'CL',
           retrieve_player: false,
@@ -99,7 +105,7 @@ export class YouTubeService {
 
   #anonymousClient(): Promise<Innertube> {
     this.#anonymous ??= Innertube.create({
-      fetch: this.host.anonymousFetch,
+      fetch: this.#anonymousFetch,
       lang: 'es',
       location: 'CL',
       retrieve_player: false,

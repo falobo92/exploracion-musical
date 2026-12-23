@@ -144,6 +144,7 @@ export function createPhoneBridge(): AtlasBridge {
     },
     spotify: {
       search: (...a) => mustDesk('Buscar en Spotify', () => parts.spotify.search(...a)),
+      searchPlaylists: (...a) => mustDesk('Buscar en Spotify', () => parts.spotify.searchPlaylists(...a)),
       myPlaylists: () => mustDesk('Ver tus listas de Spotify', () => parts.spotify.myPlaylists()),
       playlistTracks: (...a) => mustDesk('Abrir listas de Spotify', () => parts.spotify.playlistTracks(...a)),
       createPlaylist: (...a) => mustDesk('Guardar en Spotify', () => parts.spotify.createPlaylist(...a)),

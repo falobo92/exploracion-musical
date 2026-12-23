@@ -1,19 +1,17 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type TouchEvent } from 'react';
-import { ChevronRight, Dices, ExternalLink, GripVertical, ListMusic, ListX, Moon, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
-import { pauseHere, useKeepListening } from '@/lib/keepListening';
-import { listeningLinks } from '@/lib/listenOutside';
 import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
 import { isLiked, toggleLike } from '@/lib/likes';
-import { flyCover, reducedMotion } from '@/lib/motion';
+import { flyCover } from '@/lib/motion';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
-import { bridge, hasAccounts, isDesktop, isEmbedded } from '@/platform/bridge';
+import { bridge, isDesktop, isEmbedded } from '@/platform/bridge';
 import { useAccounts } from '@/stores/accounts';
 import { playOnDesk, useDesk } from '@/stores/desk';
 import { useExternal } from '@/stores/external';
@@ -22,11 +20,9 @@ import { countryOfTrack, useLibrary } from '@/stores/library';
 import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
-import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Glow, PlayButton, Progress } from './PlayerBar';
 import { Record, Turntable } from './Record';
 import { Artwork, Button, IconButton, Spinner } from './ui';
-import { HeartButton } from './HeartButton';
 import { PASS_LABEL } from './PassTo';
 import { TrackInfo } from './TrackInfo';
 
@@ -34,7 +30,7 @@ import { TrackInfo } from './TrackInfo';
  * Hueco donde se dibuja el reproductor de YouTube Music (una vista nativa encima de la
  * interfaz). Informa su posición; se oculta si hay menús o diálogos abiertos.
  */
-function VideoSlot({ videoId, thumbnail }: { videoId?: string; thumbnail?: string }) {
+export function VideoSlot({ videoId, thumbnail }: { videoId?: string; thumbnail?: string }) {
   const hasTrack = Boolean(videoId);
   const ref = useRef<HTMLDivElement>(null);
   const overlays = useUi((s) => s.overlays);
@@ -154,7 +150,7 @@ function Past({ tracks }: { tracks: Track[] }) {
 }
 
 /** La cola: lo tuyo, lo que sigue de la lista y qué pasa al terminar. */
-function Queue() {
+export function Queue() {
   const queue = usePlayer((s) => s.queue);
   const index = usePlayer((s) => s.index);
   const mine = usePlayer((s) => s.mine);
@@ -210,7 +206,7 @@ function Queue() {
 }
 
 /** El disco es lo principal; el vídeo, si lo pides y la grabación lo tiene. Con un anuncio, siempre. */
-function useVideo(current: Track | null): boolean {
+export function useVideo(current: Track | null): boolean {
   const wanted = useSettings((s) => s.showVideo);
   const isAd = usePlayer((s) => s.state.isAd);
   const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
@@ -219,7 +215,7 @@ function useVideo(current: Track | null): boolean {
 }
 
 /** Qué se está haciendo y, si la grabación tiene vídeo, qué quieres ver. */
-function StageFoot({ current, video }: { current: Track; video: boolean }) {
+export function StageFoot({ current, video }: { current: Track; video: boolean }) {
   const phase = usePlayer(phaseOf);
   const isAd = usePlayer((s) => s.state.isAd);
   const hasVideo = usePlayer((s) => s.state.hasVideo !== false);
@@ -254,7 +250,7 @@ function Deck({ current }: { current: Track | null }) {
   return <Turntable src={current?.thumbnail} videoId={current?.videoId} alt={current ? `${current.artist} ${current.title}` : ''} phase={phase} progress={progress} />;
 }
 
-function Transport() {
+export function Transport() {
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
   return (
@@ -277,34 +273,6 @@ function Transport() {
   );
 }
 
-/** Una página de iPhone se calla al bloquear la pantalla; la app oficial, con tu plan, no. */
-function ListenOutside({ track }: { track: Track }) {
-  const outside = useKeepListening();
-  const [music, spotify] = listeningLinks(track);
-  const songs = outside?.songs ?? 1;
-  return (
-    <section className="listen-outside" aria-label="Seguir con la pantalla apagada">
-      <a href={outside?.url() ?? music.href} target="_blank" rel="noopener noreferrer"
-        className="flex min-h-[58px] items-center gap-3.5 rounded-2xl bg-sunken px-4 py-2.5 active:opacity-80"
-        onClick={(e) => {
-          if (outside) e.currentTarget.href = outside.url();
-          pauseHere();
-        }}>
-        <Moon size={20} aria-hidden className="shrink-0 text-accent-text" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15.5px] font-semibold">Seguir con la pantalla apagada</span>
-          <span className="num block text-[13.5px] leading-snug text-ink-2">{songs > 1 ? `En YouTube Music, con las ${songs} de la cola` : music.label.startsWith('Buscar') ? music.label : 'Esta canción, en YouTube Music'}</span>
-        </span>
-        <ExternalLink aria-hidden size={16} className="shrink-0 text-ink-3" />
-      </a>
-      <div className="flex items-center justify-between px-1">
-        <a href={spotify.href} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center text-[14px] text-ink-2 active:text-ink" onClick={pauseHere}>{spotify.label === 'Spotify' ? 'Abrir en Spotify' : spotify.label}</a>
-        <button type="button" className="min-h-11 text-[14px] text-ink-2 active:text-ink" onClick={passQueue}>Pasar como lista</button>
-      </div>
-    </section>
-  );
-}
-
 function NowPlaying({ video }: { video: boolean }) {
   const current = usePlayer((s) => s.queue[s.index] ?? null);
   const hasQueue = usePlayer((s) => s.queue.length > 0);
@@ -312,9 +280,6 @@ function NowPlaying({ video }: { video: boolean }) {
   const cache = useLibrary((s) => s.artistCountry);
   const yt = useAccounts((s) => s.accounts.youtube);
   const liked = useExternal((s) => (current ? isLiked(s.liked, current) : false));
-  const isMobile = useIsMobile();
-  const favorite = useLibrary((s) => current ? s.favorites.some((f) => f.id === current.id) : false);
-  const outside = isMobile && !isDesktop;
   const deskOnline = useDesk((s) => s.online);
   const country = current ? countryByCode(countryOfTrack(current, cache)) : undefined;
   const [name, rest] = current ? splitTitle(current.title) : ['', ''];
@@ -360,9 +325,8 @@ function NowPlaying({ video }: { video: boolean }) {
             {liked ? 'Te gusta' : 'Me gusta'}
           </button>
         )}
-        {!outside && <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>}
-        {!isDesktop && !outside && <button type="button" className="link hover:text-ink" onClick={() => passQueue()}>{PASS_LABEL}</button>}
-        {isMobile && hasAccounts && <button type="button" className="link hover:text-ink" onClick={() => void usePlayer.getState().startRadio(current)}>Radio parecida</button>}
+        <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(trackUrl(current))}>Abrir en YouTube Music</button>
+        {!isDesktop && <button type="button" className="link hover:text-ink" onClick={() => passQueue()}>{PASS_LABEL}</button>}
         {deskOnline && <button type="button" className="link hover:text-ink" onClick={() => void playOnDesk()}>Seguir en el computador</button>}
       </div>
     </>
@@ -379,22 +343,10 @@ function NowPlaying({ video }: { video: boolean }) {
       )}
       {current ? (
         <div className={video ? undefined : '-mt-3'}>
-          <div className={isMobile ? 'song-heading flex items-center gap-2' : undefined}>
-            <div className="min-w-0 flex-1">
-              <h3 className="display line-clamp-3 text-[34px] text-ink" title={current.title}>{name}</h3>
-              {rest && <p className="mt-1.5 line-clamp-2 text-[14px] text-ink-3" title={rest}>{rest}</p>}
-              <div className="mt-1.5 text-[16px] text-ink-2">{current.artist}</div>
-            </div>
-            {isMobile && <HeartButton key={current.id} track={current} favorite={favorite} size={21} />}
-          </div>
-          {isMobile && <Transport />}
-          {outside && <ListenOutside track={current} />}
-          {isMobile ? (
-            <details key={current.id} className="song-details text-[14px]">
-              <summary className="cursor-pointer py-3 font-medium text-ink-2">Detalles de la canción</summary>
-              {metadata}
-            </details>
-          ) : metadata}
+          <h3 className="display line-clamp-3 text-[34px] text-ink" title={current.title}>{name}</h3>
+          {rest && <p className="mt-1.5 line-clamp-2 text-[14px] text-ink-3" title={rest}>{rest}</p>}
+          <div className="mt-1.5 text-[16px] text-ink-2">{current.artist}</div>
+          {metadata}
         </div>
       ) : (
         <div>
@@ -413,7 +365,7 @@ function NowPlaying({ video }: { video: boolean }) {
 }
 
 /** Lo que falta por oír, a la app de YouTube Music o de Spotify. */
-function passQueue() {
+export function passQueue() {
   const { queue, index, label } = usePlayer.getState();
   useUi.getState().openDialog('pass', label || 'Mi cola', queue.slice(Math.max(0, index)));
 }
@@ -433,44 +385,10 @@ function useRecordTrip(open: boolean) {
   return panel;
 }
 
-/** En el teléfono el reproductor también se cierra bajándolo con el dedo desde la cabecera. */
-function useSwipeDown(panel: RefObject<HTMLElement | null>, close: () => void) {
-  const from = useRef<{ x: number; y: number; at: number } | null>(null);
-  const settle = (el: HTMLElement, y: string, done?: () => void) => {
-    const ms = reducedMotion() ? 0 : 200;
-    el.style.transition = `transform ${ms}ms ease-out`;
-    el.style.transform = y;
-    window.setTimeout(() => {
-      done?.();
-      el.style.transition = '';
-      el.style.transform = '';
-    }, ms);
-  };
-  return {
-    onTouchStart: (e: TouchEvent) => { from.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, at: e.timeStamp }; },
-    onTouchMove: (e: TouchEvent) => {
-      const el = panel.current;
-      if (!el || !from.current) return;
-      const down = e.touches[0].clientY - from.current.y;
-      if (down > 6 && down > Math.abs(e.touches[0].clientX - from.current.x)) el.style.transform = `translate3d(0, ${down}px, 0)`;
-    },
-    onTouchEnd: (e: TouchEvent) => {
-      const el = panel.current;
-      const start = from.current;
-      from.current = null;
-      if (!el?.style.transform || !start) return;
-      const down = e.changedTouches[0].clientY - start.y;
-      if (down > 130 || (down > 36 && down / Math.max(1, e.timeStamp - start.at) > 0.5)) settle(el, 'translate3d(0, 100%, 0)', close);
-      else settle(el, 'translate3d(0, 0, 0)');
-    },
-  };
-}
-
 export function SidePanel({ floating }: { floating: boolean }) {
   const panel = useUi((s) => s.panel);
   const hasPlayer = usePlayer((s) => s.queue.length > 0);
   const current = usePlayer((s) => s.queue[s.index] ?? null);
-  const mobile = useIsMobile();
   const aside = useRecordTrip(Boolean(panel));
   const visible = Boolean(panel);
   useLayoutEffect(() => {
@@ -480,7 +398,6 @@ export function SidePanel({ floating }: { floating: boolean }) {
     return () => previous?.focus({ preventScroll: true });
   }, [visible, floating, aside]);
   const video = useVideo(current);
-  const swipe = useSwipeDown(aside, () => useUi.getState().setPanel(null));
   if (!panel) return null;
   return (
     <>
@@ -490,11 +407,11 @@ export function SidePanel({ floating }: { floating: boolean }) {
         data-slide
         data-video={panel === 'now' && video || undefined}
         aria-label="Reproduciendo"
-        className="absolute inset-0 z-40 flex min-h-0 animate-slide-in flex-col bg-surface shadow-float md:top-[72px] md:right-7 md:left-auto md:w-[388px] md:rounded-2xl md:border md:border-line"
-        style={{ bottom: mobile ? 0 : hasPlayer ? 112 : 28 }}
+        className="absolute inset-y-0 top-[72px] right-7 z-40 flex min-h-0 w-[388px] animate-slide-in flex-col rounded-2xl border border-line bg-surface shadow-float"
+        style={{ bottom: hasPlayer ? 112 : 28 }}
       >
         <Glow src={current?.thumbnail} videoId={current?.videoId} at="460px 340px at 50% 90px" />
-        <div {...(mobile ? swipe : {})} className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
+        <div className="side-header relative flex shrink-0 items-center justify-between pt-3 pr-3 pb-1 pl-5">
           <div role="tablist" onKeyDown={choiceKeys} aria-label="Panel" className="flex min-w-0 gap-5">
             {(
               [
@@ -517,18 +434,11 @@ export function SidePanel({ floating }: { floating: boolean }) {
                 }}
                 className={cx('h-9 text-[15.5px] transition-colors', panel === id ? 'font-[580] text-ink' : 'text-ink-3 hover:text-ink')}
               >
-                {mobile && id === 'info' ? 'Información' : label}
+                {label}
               </button>
             ))}
           </div>
-          {mobile && panel === 'now' && hasPlayer && (
-            <button type="button" className="jump-queue flex min-h-11 items-center gap-1.5 text-sm font-medium text-ink-2" onClick={() => {
-              const queue = document.getElementById('play-queue');
-              queue?.focus({ preventScroll: true });
-              queue?.scrollIntoView({ block: 'start' });
-            }}><ListMusic size={18} aria-hidden />Cola</button>
-          )}
-          <IconButton label={mobile ? 'Cerrar reproductor' : 'Cerrar (Esc)'} onClick={() => useUi.getState().setPanel(null)}>
+          <IconButton label="Cerrar (Esc)" onClick={() => useUi.getState().setPanel(null)}>
             <X size={18} />
           </IconButton>
         </div>

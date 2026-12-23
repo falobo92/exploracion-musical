@@ -284,7 +284,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           throw new Error(`No encontré “${track.title}” en YouTube Music.`);
         }
         videoId = found.videoId;
-        const patch: Partial<Track> = { videoId, kind: found.kind, thumbnail: track.thumbnail ?? found.thumbnail, durationSec: track.durationSec ?? found.durationSec };
+        const patch: Partial<Track> = { videoId, unheard: undefined, kind: found.kind, thumbnail: track.thumbnail ?? found.thumbnail, durationSec: track.durationSec ?? found.durationSec };
         set({ queue: get().queue.map((t, i) => (i === get().index ? { ...t, ...patch } : t)) });
         propagate(track.id, patch);
       } catch (error) {

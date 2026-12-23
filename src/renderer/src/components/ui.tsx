@@ -315,7 +315,7 @@ export interface MenuItem {
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
-  hint?: string;
+  hint?: ReactNode;
   danger?: boolean;
   divider?: boolean;
 }

@@ -41,6 +41,9 @@ function db(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+/** Lo caducado se guarda un tiempo más: si la fuente no contesta, algo viejo vale más que nada. */
+const SPARE = 21 * 24 * 3600_000;
+
 function sweep(database: IDBDatabase) {
   try {
     const now = Date.now();
@@ -48,7 +51,7 @@ function sweep(database: IDBDatabase) {
     cursor.onsuccess = () => {
       const row = cursor.result;
       if (!row) return;
-      if (((row.value as Entry | undefined)?.exp ?? 0) <= now) row.delete();
+      if (((row.value as Entry | undefined)?.exp ?? 0) + SPARE <= now) row.delete();
       row.continue();
     };
   } catch {
@@ -93,6 +96,11 @@ export async function cacheSet<T>(key: string, value: T, ttlMs: number): Promise
   await tx('readwrite', (s) => s.put(entry, key));
 }
 
+/** Lo último que se supo, aunque haya caducado. */
+async function cacheStale<T>(key: string): Promise<Entry<T> | null> {
+  return (memory.get(key) as Entry<T> | undefined) ?? ((await tx('readonly', (s) => s.get(key))) as Entry<T> | undefined) ?? null;
+}
+
 /** Cuántas entradas hay guardadas (aprox.). */
 export async function cacheCount(): Promise<number> {
   return (await tx('readonly', (s) => s.count())) ?? memory.size;
@@ -112,6 +120,10 @@ export async function cached<T>(key: string, ttlMs: number, produce: () => Promi
   const task = produce().then((value) => {
     if (keep(value)) void cacheSet(key, value, ttlMs);
     return value;
+  }, async (error: unknown) => {
+    const old = await cacheStale<T>(key);
+    if (old) return old.v;
+    throw error;
   });
   inflight.set(key, task);
   try {
@@ -156,6 +168,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
     },
     spotify: {
       ...spotify,
+      searchPlaylists: spotify.searchPlaylists ? (q, limit) => cached(k('spotify.lists', q.trim().toLowerCase(), limit), 3 * DAY, () => spotify.searchPlaylists!(q, limit), notEmpty) : undefined,
       search: (q, limit) => cached(k('spotify.search', q.trim().toLowerCase(), limit), 3 * DAY, () => spotify.search(q, limit), notEmpty),
     },
     musicbrainz: {

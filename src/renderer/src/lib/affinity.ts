@@ -135,12 +135,14 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
   const saysPlace = (text: string) => !placeWords.length || namesCountry(text, placeWords);
   const sceneIn = (text: string) => themes.flatMap((t) => t.scenes).find((s) => namesAll(text, s));
 
-  const usable = (t: Track) => Boolean(t.videoId) && !isHateMusic(t.artist) && !(interp.likeTo && sameArtist(t.artist.split(',')[0], interp.likeTo)) && !/^\d{1,2}\s*[-.]/.test(t.artist) && isSingleTrack(t) && (t.kind !== 'video' || !looksLikeChannel(t.artist)) && !options.exclude?.(t);
+  // Sin grabación de YouTube solo pasa lo que otro camino conoce con nombre y apellido: se busca al tocarla.
+  const usable = (t: Track) => Boolean(t.videoId || t.id.startsWith('later:') || t.spotifyUri) && !isHateMusic(t.artist, [], t.title) && !(interp.likeTo && sameArtist(t.artist.split(',')[0], interp.likeTo)) && !/^\d{1,2}\s*[-.]/.test(t.artist) && isSingleTrack(t) && (t.kind !== 'video' || !looksLikeChannel(t.artist)) && !options.exclude?.(t);
   const add = (t: Track, sign: Signal | null, extra: { styled?: boolean } = {}): void => {
     if (!usable(t)) return;
     const key = songOf(t);
     let c = pool.get(key);
     if (!c) pool.set(key, (c = { track: t, signals: [], order: pool.size }));
+    else if (!c.track.videoId && t.videoId) c.track = t;
     if (extra.styled) c.styled = true;
     // Dos listas distintas son dos personas distintas; la misma razón repetida no suma.
     if (sign && !c.signals.some((s) => s.says === sign.says) && c.signals.filter((s) => s.kind === sign.kind).length < 2) c.signals.push(sign);
@@ -279,7 +281,7 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
         for (const t of tracks) counts.set(artistKeyOf(t.artist), (counts.get(artistKeyOf(t.artist)) ?? 0) + 1);
         if (tracks.length >= 4 && Math.max(0, ...counts.values()) > tracks.length * 0.5) return;
         // Hay listas «antisistema» que son propaganda neonazi: basta una banda conocida de esas para saber de cuál se trata.
-        if (tracks.some((t) => isHateMusic(t.artist))) return;
+        if (tracks.some((t) => isHateMusic(t.artist, [], t.title))) return;
         lists++;
         options.onProgress?.(`Escuchando la lista «${l.title}»…`);
         const name = tidy(l.title);
@@ -311,22 +313,64 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
   let refused = 0;
   const waiting: Array<() => void> = [];
   /** Como mucho seis grabaciones buscándose a la vez. */
-  const locate = async (artist: string, title: string): Promise<Track | null> => {
+  const locate = async (artist: string, title: string, other?: Track): Promise<Track | null> => {
+    const later = (): Track => ({ ...other, id: other?.id ?? `later:${artistKeyOf(artist)}:${songKey(title)}`, artist, title, videoId: undefined, unheard: true });
     if (resolving >= 6) await new Promise<void>((next) => waiting.push(next));
     resolving++;
     try {
       // Si YouTube dejó de contestar, insistir solo lo empeora.
-      if (aborted() || refused >= 4) return null;
+      if (aborted()) return null;
+      if (refused >= 4) return later();
       const found = await resolveOnYouTube(bridge, artist, title);
       refused = 0;
       return found;
     } catch {
       refused++;
-      return null;
+      return aborted() ? null : later();
     } finally {
       resolving--;
       waiting.shift()?.();
     }
+  };
+
+  /** Las listas públicas de Spotify: otra gente y otro buscador, así que valen como segunda opinión. Solo con tu conexión oficial. */
+  const fromSpotify = async () => {
+    const search = bridge.spotify?.searchPlaylists;
+    if (!search) return;
+    const seen = new Set<string>();
+    const wanted: Array<{ t: Track; sign: Signal; styled: boolean }> = [];
+    // Un cupo de Spotify es para todas tus apps: pocas consultas y bien elegidas.
+    await Promise.all(plans.lists.slice(0, 2).map((query) => step(async () => {
+      const found = (await search(query, 8)).filter((l) => isUsefulList(l.title) && listFitsExclusion(l.title, avoid) && !mentionsAny(l.title, avoid) && !seen.has(l.id));
+      const chosen = rotate(found.map((l) => ({ l, direct: saysIt(l.title), scene: sceneIn(l.title), style: saysStyle(l.title) })).filter((r) => r.direct || r.scene).sort((a, b) => Number(b.direct) - Number(a.direct))).slice(0, 2);
+      chosen.forEach(({ l }) => seen.add(l.id));
+      await Promise.all(chosen.map(({ l, direct, style }) => step(async () => {
+        const tracks = await bridge.spotify.playlistTracks(l.id, 50);
+        const counts = new Map<string, number>();
+        for (const t of tracks) counts.set(artistKeyOf(t.artist), (counts.get(artistKeyOf(t.artist)) ?? 0) + 1);
+        if (aborted() || (tracks.length >= 4 && Math.max(0, ...counts.values()) > tracks.length * 0.5) || tracks.some((t) => isHateMusic(t.artist, [], t.title))) return;
+        lists++;
+        const name = tidy(l.title);
+        const source = { label: `Lista «${name}», en Spotify`, url: l.url ?? `https://open.spotify.com/playlist/${l.id}`, says: 'La armó una persona' };
+        for (const artist of counts.keys()) listsOf.set(artist, (listsOf.get(artist) ?? new Map<string, { source: EvidenceSource; direct: boolean }>()).set(name, { source, direct }));
+        const sign: Signal = { kind: direct ? 'list' : 'scene', says: `Lista «${name}», en Spotify`, source };
+        for (const t of tracks) {
+          if (pool.has(songOf(t))) add({ ...pool.get(songOf(t))!.track }, sign);
+          else wanted.push({ t, sign, styled: premise.genres.length > 0 && style });
+        }
+        arrived();
+      })));
+    })));
+    // Primero quien ya apareció por otro camino, y un artista cada vez.
+    const artists = new Set<string>();
+    const picked = wanted.sort((a, b) => (listsOf.get(artistKeyOf(b.t.artist))?.size ?? 0) - (listsOf.get(artistKeyOf(a.t.artist))?.size ?? 0))
+      .filter(({ t }) => { const key = artistKeyOf(t.artist); return !artists.has(key) && Boolean(artists.add(key)); }).slice(0, Math.min(14, Math.ceil(count * 0.6)));
+    await Promise.all(picked.map(async ({ t, sign, styled }) => {
+      const found = await locate(t.artist, t.title, t);
+      if (!found || aborted()) return;
+      add({ ...found, spotifyUri: t.spotifyUri, year: found.year ?? t.year, origin: 'spotify', note: 'De una lista pública de Spotify' }, sign, { styled });
+      arrived();
+    }));
   };
 
   /** Lo que la comunidad de MusicBrainz etiquetó con el tema o con sus estilos. */
@@ -407,7 +451,7 @@ export async function findAffinities(options: AffinityOptions): Promise<Affinity
   // Ningún camino retiene a los demás: lo que no llegó a tiempo queda fuera de esta vuelta.
   const stopped = new Promise<void>((r) => signal?.addEventListener('abort', () => r(), { once: true }));
   const within = (ms: number, job: Promise<unknown>) => Promise.race([job, stopped, new Promise((r) => setTimeout(r, ms))]);
-  await Promise.all([within(24_000, Promise.all([fromLists, fromTitles, fromTags, fromNeighbours, fromLikeness].map(step))), within(120_000, step(fromAi))]);
+  await Promise.all([within(24_000, Promise.all([fromLists, fromTitles, fromSpotify, fromTags, fromNeighbours, fromLikeness].map(step))), within(120_000, step(fromAi))]);
   identify();
   await within(6000, identifying);
   clearTimeout(queued);

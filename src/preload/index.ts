@@ -49,6 +49,7 @@ const bridge: AtlasBridge = {
   },
   spotify: {
     search: (query, limit) => invoke('spotify.search', query, limit),
+    searchPlaylists: (query, limit) => invoke('spotify.searchPlaylists', query, limit),
     myPlaylists: () => invoke('spotify.myPlaylists'),
     playlistTracks: (id, limit) => invoke('spotify.playlistTracks', id, limit),
     createPlaylist: (name, description, tracks) => invoke('spotify.createPlaylist', name, description, tracks),

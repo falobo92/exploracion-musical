@@ -215,6 +215,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       player.rate(videoId, rating).catch((error: unknown) => youtube.rate(videoId, rating).catch(() => Promise.reject(error))),
 
     'spotify.search': (query: string, limit?: number) => spotify.search(query, limit),
+    'spotify.searchPlaylists': (query: string, limit?: number) => spotify.searchPlaylists(query, limit),
     'spotify.myPlaylists': () => spotify.myPlaylists(),
     'spotify.playlistTracks': (id: string, limit?: number) => spotify.playlistTracks(id, limit),
     'spotify.createPlaylist': (name: string, description: string, tracks: Track[]) =>

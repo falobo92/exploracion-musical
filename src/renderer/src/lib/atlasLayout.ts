@@ -32,6 +32,9 @@ export function phoneDisc(width: number, height: number): number {
   return Math.max(72, Math.min(height * 0.551, wide));
 }
 
+/** Con el mundo de protagonista (inicio y tarjetas) se sale de la pantalla por los lados: se mira una región, no una bolita. */
+export const vastDisc = (width: number, height: number): number => Math.max(phoneDisc(width, height), Math.min(width * 0.86, height * 0.74));
+
 /** Qué altura toma la hoja al soltarla: la más cercana a donde la llevaba el impulso (px/ms, hacia arriba positivo). */
 export function settle(height: number, speed: number, at: SheetHeights): Detent {
   const aim = height + speed * 180;

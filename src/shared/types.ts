@@ -91,6 +91,8 @@ export interface Track {
   origin?: DiscoveryOrigin;
   /** Si la propuso tu IA: cuánta seguridad declaró. Ordena, pero nunca cuenta como comprobación. */
   certainty?: 'alta' | 'media';
+  /** YouTube no contestaba y no se pudo buscar su grabación: se busca al tocarla. */
+  unheard?: boolean;
   /** Reproducciones/visitas que informa YouTube (aprox.), para medir qué tan conocida es. */
   views?: number;
   /** Público del artista en YouTube Music (del artista, no de esta canción). */

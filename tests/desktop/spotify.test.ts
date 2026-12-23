@@ -94,6 +94,19 @@ describe('selección de grabaciones en Spotify y YouTube Music', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('busca listas públicas solo con la conexión oficial, y salta las que arma Spotify', async () => {
+    const { client, fetch } = service(() => Response.json({ playlists: { items: [
+      null,
+      { id: 'suya', name: 'Punk Mix', owner: { id: 'spotify' } },
+      { id: 'gente', name: 'Punk antisistema', owner: { id: 'alguien', display_name: 'Alguien' }, items: { total: 40 } },
+    ] } }));
+    expect(await client.searchPlaylists('punk')).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    vi.spyOn(client, 'pkceStatus').mockResolvedValue({ configured: true, connected: true, clientId: 'x', redirectUri: 'x' });
+    expect(await client.searchPlaylists('punk')).toEqual([expect.objectContaining({ id: 'gente', author: 'Alguien', count: '40 canciones', url: 'https://open.spotify.com/playlist/gente', service: 'spotify' })]);
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.get('type')).toBe('playlist');
+  });
+
   it('una pausa de horas se acota a 15 minutos', async () => {
     const { client } = service(() => new Response(null, { status: 429, headers: { 'Retry-After': '86400' } }));
     await expect(client.search('norte')).rejects.toThrow('15 minutos');

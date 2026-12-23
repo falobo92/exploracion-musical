@@ -657,9 +657,9 @@ export function LibraryView() {
   return (
     <div data-scroll className="lamp h-full min-h-0 overflow-y-auto overscroll-y-contain [container:library/size]">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
-        <header className="pb-6 max-md:pb-2">
-          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[32px]">Biblioteca</h1>
-        </header>
+        {!mobile && <header className="pb-6">
+          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink">Biblioteca</h1>
+        </header>}
         <div role="tablist" onKeyDown={choiceKeys} aria-label="Biblioteca" className={mobile ? 'phone-chips' : 'flex flex-wrap gap-x-2 gap-y-1 border-b border-line pb-3'}>
           {tabs.map((t) => (
             <button

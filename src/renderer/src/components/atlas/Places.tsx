@@ -119,7 +119,7 @@ export function PlaceHead({ title, detail, play = 'Escuchar', disabled, onPlay, 
 
 /* ─────────────── Inicio ─────────────── */
 
-function PlacesMenu() {
+export function PlacesMenu({ onLeave }: { /** Antes de irse al lugar elegido. */ onLeave?: () => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -129,16 +129,23 @@ function PlacesMenu() {
         <MapPin size={15} aria-hidden /> Por lugar <ChevronDown size={14} aria-hidden />
       </button>
       <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} items={[
-        ...CONTINENTS.filter((c) => c.code !== 'AN').map((c) => ({ label: c.label, onSelect: () => useUi.getState().setMapContinent(c.code) })),
+        ...CONTINENTS.filter((c) => c.code !== 'AN').map((c) => ({ label: c.label, onSelect: () => {
+          onLeave?.();
+          useUi.getState().setMapContinent(c.code);
+        } })),
         { label: 'Varios países…', onSelect: () => setPicking(true), divider: true },
       ]} />
-      <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} align="end" action="Ver canciones" onDone={(filter) => filter && void exploreArea(filter)} />
+      <PlacePicker anchor={anchor.current} open={picking} onClose={() => setPicking(false)} align="end" action="Ver canciones" onDone={(filter) => {
+        if (!filter) return;
+        onLeave?.();
+        void exploreArea(filter);
+      }} />
     </>
   );
 }
 
 /** Lo que la app encontró por su cuenta, con el porqué de cada canción. Se busca con la portada ya quieta. */
-function Finds() {
+export function Finds() {
   const { finds, loading, today, more } = useFinds();
   const busy = useExplore((s) => s.status === 'running');
   const playing = usePlayer((s) => s.current()?.id);

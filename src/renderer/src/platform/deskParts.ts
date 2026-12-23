@@ -24,6 +24,7 @@ export function deskParts(desk: LinkClient) {
     } satisfies AtlasBridge['ytm'],
     spotify: {
       search: (...a) => desk.call('spotify.search', a),
+      searchPlaylists: (...a) => desk.call('spotify.searchPlaylists', a),
       myPlaylists: () => desk.call('spotify.myPlaylists', []),
       playlistTracks: (...a) => desk.call('spotify.playlistTracks', a),
       createPlaylist: (...a) => desk.call('spotify.createPlaylist', a),

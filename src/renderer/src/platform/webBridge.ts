@@ -98,7 +98,8 @@ export function createWebBridge(): AtlasBridge {
       return await server(...args);
     } catch (error) {
       if (!/YouTube está frenando/.test((error as Error)?.message)) throw error;
-      blockedUntil = Date.now() + 5 * 60_000;
+      // Un silencio suele ser pasajero; un bloqueo del servidor, no.
+      blockedUntil = Date.now() + (/no respondió/.test((error as Error).message) ? 60_000 : 5 * 60_000);
       if (!online()) throw error;
       return theirs(...args);
     }
@@ -132,6 +133,7 @@ export function createWebBridge(): AtlasBridge {
     },
     spotify: {
       search: needsDesk('Buscar en Spotify', parts.spotify.search),
+      searchPlaylists: (...a) => ifDesk(() => parts.spotify.searchPlaylists(...a), []),
       myPlaylists: needsDesk('Ver tus listas', parts.spotify.myPlaylists),
       playlistTracks: needsDesk('Abrir listas de Spotify', parts.spotify.playlistTracks),
       createPlaylist: needsDesk('Guardar en Spotify', parts.spotify.createPlaylist),

@@ -147,19 +147,20 @@ describe('usePlayer store', () => {
 
     stateListener!({ videoId: 'vid-bad', status: 'error', position: 0, duration: 0, volume: 80, muted: false, isAd: false, error: 'fallo' });
     await flush();
-    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(1);
+    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(2);
 
+    // Cada recuperación mira el catálogo y luego los vídeos.
     // Segundo error sin carga manual: no vuelve a lanzar recuperación.
     stateListener!({ videoId: 'vid-bad', status: 'error', position: 0, duration: 0, volume: 80, muted: false, isAd: false, error: 'fallo' });
     await flush();
-    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(1);
+    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(2);
 
     // Reproducir manualmente desde estado de error (toggle): limpia recoveredFor y failedVersions.
     store.toggle();
     await flush();
     stateListener!({ videoId: 'vid-bad', status: 'error', position: 0, duration: 0, volume: 80, muted: false, isAd: false, error: 'fallo' });
     await flush();
-    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(2);
+    expect(bridgeMock.ytm.search).toHaveBeenCalledTimes(4);
   });
 
   it('con repeat one, un fallo repetido pasa a la siguiente en vez de reciclar', async () => {
