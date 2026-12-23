@@ -23,6 +23,15 @@ export function phoneLayout(width: number, height: number, top: number) {
   return { split, mapWidth: split ? Math.round(width * 0.43) : width, floats, full, half: floats ? half : full };
 }
 
+/**
+ * Radio del mundo entero en el espacio libre del teléfono. A media pantalla asoma un poco por detrás del
+ * buscador y de la hoja; con la hoja abajo llena el alto y se sale por los lados, en vez de flotar en el vacío.
+ */
+export function phoneDisc(width: number, height: number): number {
+  const wide = Math.max(width * 0.456, Math.min(height * 0.47, width * 0.62));
+  return Math.max(72, Math.min(height * 0.551, wide));
+}
+
 /** Qué altura toma la hoja al soltarla: la más cercana a donde la llevaba el impulso (px/ms, hacia arriba positivo). */
 export function settle(height: number, speed: number, at: SheetHeights): Detent {
   const aim = height + speed * 180;

@@ -1,6 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isTouch, inPhoneApp } from '@/platform/device';
 
+/**
+ * Abierta desde la pantalla de inicio, iOS 26 entrega la página más corta que la pantalla, en lo que mide
+ * la barra de estado, y corta lo que se dibuje más abajo (WebKit 313800). Devuelve cuánto falta: esa franja
+ * ya aparta las pestañas de la barra de inicio, así que se descuenta del margen inferior.
+ */
+export function missingStrip(): number {
+  if ((navigator as Navigator & { standalone?: boolean }).standalone !== true) return 0;
+  const tall = innerHeight >= innerWidth;
+  const [short, long] = [Math.min(screen.width, screen.height), Math.max(screen.width, screen.height)];
+  // Una ventana que no ocupa el ancho (iPad dividido) o un teclado no son esta franja.
+  if (Math.abs(innerWidth - (tall ? short : long)) > 1) return 0;
+  const missing = Math.round((tall ? long : short) - innerHeight);
+  return missing > 0 && missing <= 100 ? missing : 0;
+}
+
 /** En Safari el teclado modifica la parte visible de la página sin cambiar innerHeight. */
 export function useViewport() {
   useLayoutEffect(() => {
@@ -12,20 +27,19 @@ export function useViewport() {
       frame = 0;
       // En una PWA, Safari a veces conserva el alto anterior de visualViewport
       // tras cerrar el teclado. Fuera de la edición manda el alto de CSS.
-      // Abierta desde la pantalla de inicio, iOS le resta a la página la barra de estado y la zona de
-      // abajo aunque la página las ocupe: quedaba una franja vacía bajo las pestañas.
-      const installed = (navigator as Navigator & { standalone?: boolean }).standalone === true;
-      const tall = innerHeight >= innerWidth;
-      const whole = installed ? (tall ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height)) : 0;
       const typing = document.activeElement?.matches('input:not([type=range]):not([readonly]), textarea:not([readonly]), [contenteditable=true]');
       const keyboard = Boolean(typing && vv && Math.abs(vv.scale - 1) < 0.01 && innerHeight - vv.height > 90);
       root.toggleAttribute('data-keyboard', keyboard);
+      if (!keyboard) {
+        const missing = missingStrip();
+        root.toggleAttribute('data-short', missing > 0);
+        root.style.setProperty('--missing', missing + 'px');
+      }
       if (keyboard && vv) {
         root.style.setProperty('--app-height', Math.round(vv.height) + 'px');
         root.style.setProperty('--app-offset', Math.round(vv.offsetTop) + 'px');
       } else {
-        if (whole) root.style.setProperty('--app-height', whole + 'px');
-        else root.style.removeProperty('--app-height');
+        root.style.removeProperty('--app-height');
         root.style.removeProperty('--app-offset');
         // Al cerrarse el teclado, Safari puede dejar la página corrida hacia arriba.
         if (!typing && (scrollY || (vv && vv.scale === 1 && vv.offsetTop))) scrollTo(0, 0);
@@ -35,6 +49,10 @@ export function useViewport() {
       if (!frame) frame = requestAnimationFrame(sync);
     }
     sync();
+    // iOS puede entregar la pantalla entera un momento después de abrir, a veces sin avisar con `resize`.
+    const grown = new ResizeObserver(measure);
+    const app = document.getElementById('root');
+    if (app) grown.observe(app);
     window.addEventListener('resize', measure);
     window.addEventListener('pageshow', measure);
     document.addEventListener('visibilitychange', measure);
@@ -44,6 +62,7 @@ export function useViewport() {
     document.addEventListener('focusout', measure);
     return () => {
       cancelAnimationFrame(frame);
+      grown.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('pageshow', measure);
       document.removeEventListener('visibilitychange', measure);

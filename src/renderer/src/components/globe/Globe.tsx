@@ -3,6 +3,7 @@ import { clampLat, drag, ease, flight, musicRoute, trackFlight, radiusFor, radiu
 import { PLACES, angle, placeById, shapeAt, toLatLng, toVec, type Vec, type View } from '@/lib/worldGeometry';
 import { cityName } from '@shared/cities';
 import jetUrl from '@/assets/globe/avion.webp?url';
+import { phoneDisc } from '@/lib/atlasLayout';
 import { cx } from '@/lib/cx';
 import { cityNear, loadCities, musicians, type City } from './cities';
 import { createFx } from './fx';
@@ -158,7 +159,7 @@ export function Globe(props: GlobeProps) {
         <>
           {/* El resplandor lo mueve el navegador: no obliga a pintar el globo. */}
           <div key={sounding.key} ref={glow} aria-hidden data-on={sounding.active || undefined} className="sound-glow" />
-          <div ref={tag} className="absolute top-0 left-0 z-[4] will-change-transform" style={{ width: sounding.width, height: sounding.height }}>{sounding.content}</div>
+          <div key={`${sounding.key}:${sounding.width}`} ref={tag} className="absolute top-0 left-0 z-[4] will-change-transform" style={{ width: sounding.width, height: sounding.height }}>{sounding.content}</div>
         </>
       )}
       <div ref={tip} role="tooltip" className="globe-tip" hidden />
@@ -209,7 +210,9 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   /** De qué lado del punto va la etiqueta de lo que suena: no cambia mientras quepa. */
   let side = 0;
   let shownSpots: ShownSpot[] = [];
-  let trip: { path: (now: number) => Camera; end: number; following?: boolean; resized?: boolean } | null = null;
+  let trip: { path: (now: number) => Camera; end: number; following?: boolean; resized?: boolean; /** Dónde termina. */ aim?: Camera } | null = null;
+  /** El tamaño del mundo entero en el último encuadre. */
+  let framed = 0;
   let lastIntent = live.current.intent;
   let lastFocus = live.current.focusKey;
   let glide: { dx: number; dy: number } | null = null;
@@ -243,8 +246,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   const worldNow = () => {
     const area = free();
     if (width > 0 && width < 768) {
-      // El mundo asoma un poco por detrás del buscador y de la hoja: más grande y sin cortes a la vista.
-      return worldRadius(area.w * 0.96, area.h * 1.16, focalFor(height));
+      return radiusForDisc(phoneDisc(area.w, area.h), focalFor(height));
     }
     return worldRadius(area.w, area.h, focalFor(height));
   };
@@ -736,7 +738,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const start = performance.now();
       const duration = ms ?? Math.min(1700, 620 + way * 650 + Math.abs(Math.log(to.radius / camera.radius)) * 260);
       const path = flight(camera, to);
-      trip = { path: (now) => path(ease(Math.max(0, Math.min(1, (now - start) / duration)))), end: start + duration };
+      trip = { path: (now) => path(ease(Math.max(0, Math.min(1, (now - start) / duration)))), end: start + duration, aim: to };
     }
     ask();
   }
@@ -770,9 +772,15 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
   function layout(smooth = false) {
     if (!width || !height) return;
     const { x, y } = free();
-    if (camera.x === x && camera.y === y && camera.focal === focalFor(height)) return;
-    // Con la hoja del teléfono, el mundo se acomoda mientras ella se mueve.
-    if (smooth && !trip) return fly(moved ? reframe(camera) : target(), 380);
+    const view = trip?.aim ?? camera;
+    const [was, world] = [framed, worldNow()];
+    framed = world;
+    if (view.x === x && view.y === y && view.focal === focalFor(height)) return;
+    // Con la hoja del teléfono, el mundo se acomoda mientras ella se mueve: entero, crece hasta llenar el sitio nuevo.
+    if (smooth && !trip?.following) {
+      const whole = was > 0 && view.radius < was * 1.3;
+      return fly(moved ? reframe(whole ? { ...view, radius: view.radius * (world / was) } : view) : target(), trip ? undefined : 380);
+    }
     if (trip) trip.resized = true;
     camera = moved || trip ? reframe(camera) : target();
     ask();
@@ -795,7 +803,10 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       over.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (!width) return;
       gl?.resize(width, height);
-      if (first) camera = target();
+      if (first) {
+        camera = target();
+        framed = worldNow();
+      }
       else layout();
       // Al cambiar de tamaño el lienzo queda en blanco: se pinta ya, no en el próximo cuadro.
       repaint();

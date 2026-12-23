@@ -250,6 +250,7 @@ export function MiniPlayer() {
   useSilencedNotice(outside);
   if (!current) return null;
   const waiting = phase === 'finding' || phase === 'loading';
+  const out = phase === 'playing' || phase === 'paused';
   const pct = duration > 0 && !waiting ? Math.min(100, (position / duration) * 100) : 0;
   return (
     <div className="relative z-30 shrink-0 border-t border-line bg-paper">
@@ -259,7 +260,7 @@ export function MiniPlayer() {
       </div>
       <div className="mini-controls relative flex items-center gap-2 px-3 py-2">
         <button type="button" aria-label={`Abrir reproductor, ${current.title} de ${current.artist}`} onClick={() => useUi.getState().setPanel('now')} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left">
-          <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={42} out={phase === 'playing' || phase === 'paused' ? 0.42 : 0.1} spinning={phase === 'playing'} flight="bar" className="mr-4" />
+          <Record src={current.thumbnail} videoId={current.videoId} alt={`${current.artist} ${current.title}`} size={42} out={out ? 0.42 : 0.1} spinning={phase === 'playing'} flight="bar" className={cx('transition-[margin] duration-300', out ? 'mr-4' : 'mr-1')} />
           <div className="min-w-0">
             <div className="truncate text-[14.5px] font-semibold">{splitTitle(current.title)[0]}</div>
             <div className="truncate text-[13px] text-ink-2">{current.artist}</div>

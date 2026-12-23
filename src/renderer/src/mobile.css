@@ -4,6 +4,13 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
 }
+/* Con un documento tan alto como la pantalla, iOS entrega la pantalla entera a la app instalada.
+   Si aun así se queda corta, `--missing` dice cuánto (useViewport). */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html[data-phone], html[data-phone] body { height: 100vh; }
+}
+/* La franja que iOS no deja usar se pinta con este color: el de las pestañas. */
+html[data-phone] { background: var(--paper); --safe-bottom: max(0px, env(safe-area-inset-bottom, 0px) - var(--missing, 0px)); }
 html[data-phone] #root {
   position: fixed;
   top: var(--app-offset, 0px);
@@ -13,7 +20,7 @@ html[data-phone] #root {
 html[data-phone] :is(input:not([type=range]), textarea, select) {
   font-size: max(16px, 1rem);
 }
-html[data-keyboard] { --safe-bottom: 0px; }
+html[data-phone][data-keyboard] { --safe-bottom: 0px; }
 html[data-phone] .modal-layer {
   top: var(--app-offset, 0px);
   bottom: auto;
@@ -65,7 +72,7 @@ html[data-keyboard] :is(.phone-tabs, .player-dock),
 
 .phone-tabs button { height: 53px; }
 .phone-tabs [aria-current] svg { stroke-width: 2.25; }
-.phone-tabs [aria-current] { background: radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 8%, transparent), transparent 73%); }
+.phone-tabs [aria-current] { background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 8%, transparent), transparent 73%); }
 [data-mobile] .map-controls { transition: bottom 0.38s cubic-bezier(0.22, 0.9, 0.3, 1); }
 [data-mobile] .map-controls button { width: 44px; height: 45px; }
 [data-mobile] .follow-flight { width: 44px; height: 44px; transition: bottom 0.38s cubic-bezier(0.22, 0.9, 0.3, 1), background-color 0.15s, border-color 0.15s; }
@@ -150,6 +157,11 @@ html[data-keyboard] :is(.phone-tabs, .player-dock),
   width: auto;
   border: 0;
   border-radius: 0;
+}
+/* Si iOS se queda con la franja de abajo, el reproductor termina en su mismo color y los diálogos flotan sobre ella. */
+html[data-short] [data-mobile] aside[data-slide] { background: linear-gradient(var(--surface) calc(100% - 120px), var(--paper)); }
+@media (max-width: 639px) {
+  html[data-short] .modal-layer [role=dialog] { width: calc(100% - 16px); margin: 0 8px 8px; border-radius: 22px; }
 }
 [data-mobile] .side-header {
   min-height: 50px;

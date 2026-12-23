@@ -163,7 +163,7 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact
     const name = city ? `${cityName(city.name)}, ${country}` : `${place.name}${sure ? '' : '?'}`;
     const nameWidth = widthOf(name, `600 14px ${FONT}`);
     // En el teléfono, el título ya está en el minirreproductor.
-    const width = compact ? Math.min(168, Math.ceil(nameWidth) + 56)
+    const width = compact ? Math.min(200, Math.ceil(nameWidth) + 58)
       : Math.min(250, Math.ceil(Math.max(nameWidth, widthOf(title, `480 13px ${FONT}`))) + 54);
     const said = city ? `Artista de ${name}` : sure ? `Artista de ${name}; su ciudad no consta` : `${place.name}, sin confirmar`;
     return {
@@ -172,8 +172,9 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact
         <button type="button" className="sound-tag" title={said} aria-label={`Suena ${title}, de ${track.artist}. Abrir ${city ? cityName(city.name) : place.name}`}
           onClick={() => (city ? useUi.getState().openCity(city.code, city.name) : openPlaceId(id))}>
           <AudioLines size={17} aria-hidden className="shrink-0 text-accent-text" />
-          <span className="min-w-0 leading-[1.3]">
-            <span className="block truncate text-[14px] font-semibold">{name}</span>
+          {/* Sin recorte salvo que no quepa: en el iPhone, el nombre recortado llegó a salir en blanco. */}
+          <span className={cx('leading-[1.3]', compact && width < 200 ? 'shrink-0' : 'min-w-0')}>
+            <span className={cx('block text-[14px] font-semibold', !(compact && width < 200) && 'truncate')}>{name}</span>
             {!compact && <span className="block truncate text-[13px] text-ink-2">{title}</span>}
           </span>
         </button>
