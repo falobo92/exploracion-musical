@@ -255,7 +255,7 @@ export function MiniPlayer() {
   return (
     <div className="relative z-30 shrink-0 border-t border-line bg-paper">
       <Glow src={current.thumbnail} videoId={current.videoId} at="300px 90px at 40px 50%" />
-      <div className={cx('absolute inset-x-0 -top-px h-0.5', waiting && 'loading-line')}>
+      <div className={cx('mini-progress absolute inset-x-0 -top-px h-0.5', waiting && 'loading-line')}>
         <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
       <div className="mini-controls relative flex items-center gap-2 px-3 py-2">

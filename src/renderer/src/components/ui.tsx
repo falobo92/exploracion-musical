@@ -30,8 +30,8 @@ export function Button({ variant = 'secondary', size = 'md', icon, className, ch
       type={type}
       className={cx(
         'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors duration-150',
-        size === 'sm' && 'h-8 px-3 text-[13px]',
-        size === 'md' && 'h-9 px-4 text-[14px]',
+        size === 'sm' && 'h-8 px-3 text-[13px] max-md:h-10',
+        size === 'md' && 'h-9 px-4 text-[14px] max-md:h-11',
         size === 'lg' && 'h-11 px-5 text-[15px] max-[361px]:px-2',
         VARIANTS[variant],
         className,
@@ -59,10 +59,10 @@ export function IconButton({ label, active, size = 'md', className, children, ty
       aria-pressed={active}
       className={cx(
         'inline-grid shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:opacity-30',
-        // Los chicos se ven de 28/32 px, pero responden en 36 px (pseudo-elemento).
-        size === 'xs' && "relative size-7 after:absolute after:-inset-1 after:content-['']",
-        size === 'sm' && "relative size-8 after:absolute after:-inset-0.5 after:content-['']",
-        size === 'md' && 'size-9',
+        // Los chicos se ven de 28/32 px, pero responden en 36 px, y en 44 en el teléfono (pseudo-elemento).
+        size === 'xs' && "relative size-7 after:absolute after:-inset-1 max-md:after:-inset-2 after:content-['']",
+        size === 'sm' && "relative size-8 after:absolute after:-inset-0.5 max-md:after:-inset-1.5 after:content-['']",
+        size === 'md' && 'size-9 max-md:size-11',
         size === 'lg' && 'size-11',
         active ? 'bg-sunken text-ink' : 'text-ink-2 enabled:hover:bg-sunken enabled:hover:text-ink',
         className,

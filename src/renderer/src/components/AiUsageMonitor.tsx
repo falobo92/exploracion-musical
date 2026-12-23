@@ -96,7 +96,7 @@ function DailyChart({ entries }: { entries: UsageEntry[] }) {
     <figure className="mt-1">
       <figcaption className="flex items-baseline justify-between gap-3">
         <span className="kicker">Tokens por día, últimos 7 días</span>
-        <button type="button" onClick={() => setTable((t) => !t)} className="link min-h-8 text-[13px] text-ink-2 hover:text-ink">
+        <button type="button" onClick={() => setTable((t) => !t)} className="link min-h-8 max-md:min-h-11 text-[13px] text-ink-2 hover:text-ink">
           {table ? 'Ver gráfico' : 'Ver tabla'}
         </button>
       </figcaption>
@@ -247,7 +247,7 @@ export function AiUsageMonitor() {
             value={budget || ''}
             placeholder="sin límite"
             onChange={(e) => useAiUsage.getState().setBudget(Number(e.target.value))}
-            className="num h-8 w-32 rounded-lg border border-line-2 bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink"
+            className="num h-8 max-md:h-11 w-32 rounded-lg border border-line-2 bg-surface px-3 text-[14px] text-ink outline-none focus:border-ink"
           />
         </label>
       </div>
@@ -273,7 +273,7 @@ export function AiUsageMonitor() {
           <div className="flex items-center justify-between">
             <div className="kicker">Últimas consultas</div>
             {entries.length > 0 && (
-              <button type="button" className="link min-h-8 text-[13px] text-ink-2 hover:text-ink" onClick={() => useAiUsage.getState().clear()}>
+              <button type="button" className="link min-h-8 max-md:min-h-11 text-[13px] text-ink-2 hover:text-ink" onClick={() => useAiUsage.getState().clear()}>
                 Borrar historial
               </button>
             )}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Track } from '@shared/types';
 import { bridge } from '@/platform/bridge';
+import { isTouch } from '@/platform/device';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 
@@ -69,37 +70,45 @@ export function useKeepListening(): { url: () => string; songs: number } | null 
   return { songs: list ? ids.length : 1, url: () => outsideUrl(current, list, usePlayer.getState().state.position) };
 }
 
-/** Que no suenen las dos a la vez. */
+/** Que no suenen las dos a la vez. El enlace lo abre el propio toque: así iOS abre la app. */
 export function pauseHere(): void {
   if (usePlayer.getState().wants) usePlayer.getState().toggle();
 }
 
+const LEFT = 'atlas.leftPlaying';
+/** Al volver después de más tiempo ya nadie espera que siga sonando. */
+const RECENT = 6 * 3600_000;
+
 let told = false;
-/** Al volver y encontrar la música callada, se dice por qué y cómo evitarlo. Una vez por sesión. */
+/**
+ * Al volver y encontrar la música callada, dice por qué y cómo evitarlo. Se guarda cuándo se salió porque iOS
+ * suele descargar la página entera mientras tanto.
+ */
 export function useSilencedNotice(link: ReturnType<typeof useKeepListening>): void {
   const now = useRef(link);
   now.current = link;
   useEffect(() => {
-    if (!canPassQueue) return;
-    let left = 0;
+    if (!canPassQueue || !isTouch) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const back = () => {
+      const left = Number(localStorage.getItem(LEFT));
+      localStorage.removeItem(LEFT);
+      if (told || !left || Date.now() - left < 3000 || Date.now() - left > RECENT) return;
+      timer = setTimeout(() => {
+        if (!now.current || usePlayer.getState().state.status === 'playing') return;
+        told = true;
+        useUi.getState().toast('El teléfono calla las páginas al bloquearse. En la app de YouTube Music tu cola sigue sonando.', 'info', {
+          duration: 12_000,
+          action: { label: 'Seguir ahí', run: () => { if (now.current) window.open(now.current.url(), '_blank', 'noopener'); } },
+        });
+      }, 1500);
+    };
     const change = () => {
       clearTimeout(timer);
-      if (document.visibilityState === 'hidden') {
-        left = usePlayer.getState().state.status === 'playing' ? Date.now() : 0;
-        return;
-      }
-      if (told || !left || Date.now() - left < 3000) return;
-      timer = setTimeout(() => {
-        const next = now.current;
-        if (!next || usePlayer.getState().state.status === 'playing') return;
-        told = true;
-        useUi.getState().toast('El teléfono calla las páginas al salir de ellas. En YouTube Music tu cola sigue sonando con la pantalla apagada.', 'info', {
-          duration: 12_000,
-          action: { label: 'Seguir ahí', run: () => { pauseHere(); window.open(next.url(), '_blank', 'noopener'); } },
-        });
-      }, 1200);
+      if (document.visibilityState !== 'hidden') back();
+      else if (usePlayer.getState().wants && usePlayer.getState().state.status === 'playing') localStorage.setItem(LEFT, String(Date.now()));
     };
+    back();
     document.addEventListener('visibilitychange', change);
     return () => {
       clearTimeout(timer);

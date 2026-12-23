@@ -11,6 +11,7 @@ import { device, isTouch } from '@/platform/device';
 import { useMusicAccounts } from '@/stores/desk';
 import { limitedLabel, pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useUi, type SettingsSection } from '@/stores/ui';
 import { useUpdates } from '@/stores/updates';
 import { Button, IconButton, Kbd, Spinner, Toggle } from '@/components/ui';
@@ -54,12 +55,11 @@ function Section({ title, description, children, aside }: { title: string; descr
   return (
     <section className="min-w-0 border-t border-line pt-8 first:border-0 first:pt-0 max-md:pt-5">
       <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="display text-[32px] text-ink max-md:text-[25px]">{title}</h2>
-          {description && <p className="mt-2.5 max-w-[560px] text-[15px] leading-relaxed text-ink-2 max-md:mt-1.5">{description}</p>}
-        </div>
-        {aside}
+        <h2 className="display min-w-0 text-[32px] text-ink max-md:text-[25px]">{title}</h2>
+        {/* Sin alto propio: el botón no separa el título de su descripción. */}
+        {aside && <div className="flex h-0">{aside}</div>}
       </div>
+      {description && <p className="mt-2.5 max-w-[560px] text-[15px] leading-relaxed text-ink-2 max-md:mt-1.5">{description}</p>}
       <div className="mt-4 min-w-0 max-md:mt-3">{children}</div>
     </section>
   );
@@ -263,7 +263,7 @@ function AiSection() {
               </p>
             </div>
           </div>
-          {AI_GROUPS.map((group) => (
+          {AI_GROUPS.filter((group) => group.ids.some((id) => lockedOn(device, id) || ai.providers.some((p) => p.id === id))).map((group) => (
             <div key={group.title}>
               <h3 className="mt-6 border-b border-line pb-2 text-[13.5px] text-ink-3">{group.title}</h3>
               {group.ids.map((id) => {
@@ -639,12 +639,16 @@ const SETTINGS_SECTIONS = ([
   { id: 'about', title: 'Acerca de' },
 ] as const).filter(({ id }) => (id === 'access' ? !hasAccounts : id !== 'keys' || !isPhone));
 
+/** La sección abierta, a la vista en la fila aunque se llegue desde otra pantalla. */
+const centerChip = (el: HTMLElement | null) => el?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+
 export function SettingsView() {
   const linked = useMusicAccounts();
   const continueWithRadio = useSettings((s) => s.continueWithRadio);
   const theme = useSettings((s) => s.theme);
   const [version, setVersion] = useState('');
   const section = useUi((s) => s.settingsSection);
+  const mobile = useIsMobile();
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void bridge.system.version().then(setVersion).catch(() => undefined);
@@ -662,8 +666,8 @@ export function SettingsView() {
   return (
     <div data-scroll ref={scroll} className="lamp @container h-full min-h-0 overflow-y-auto overscroll-y-contain">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
-        <header className="flex flex-wrap items-end justify-between gap-4 pb-6 max-md:items-center max-md:gap-2 max-md:pb-2">
-          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[30px]">Ajustes</h1>
+        <header className="flex flex-wrap items-end justify-between gap-4 pb-6 max-md:items-center max-md:gap-2 max-md:pb-1">
+          <h1 className="display text-[clamp(40px,4vw,60px)] text-ink max-md:text-[32px]">Ajustes</h1>
           <div className="flex flex-wrap items-center gap-2">
           <div role="radiogroup" onKeyDown={choiceKeys} aria-label="Tema de apariencia" className="flex rounded-full border border-line bg-surface p-1">
             {themeOptions.map(({ id, label }) => {
@@ -676,7 +680,7 @@ export function SettingsView() {
                   aria-checked={active}
                   tabIndex={active ? 0 : -1}
                   onClick={() => useSettings.getState().set({ theme: id })}
-                  className={cx('h-9 rounded-full px-4 text-[14px] transition-colors max-md:h-11 max-md:px-2.5', active ? 'bg-ink font-semibold text-paper' : 'text-ink-2 hover:text-ink')}
+                  className={cx('h-9 rounded-full px-4 text-[14px] transition-colors max-md:h-10 max-md:px-3', active ? 'bg-ink font-semibold text-paper' : 'text-ink-2 hover:text-ink')}
                 >
                   {label}
                 </button>
@@ -685,8 +689,15 @@ export function SettingsView() {
           </div>
           </div>
         </header>
+        {mobile && (
+          <nav aria-label="Secciones de ajustes" className="phone-chips mb-3">
+            {SETTINGS_SECTIONS.map(({ id, title }) => (
+              <button key={id} type="button" aria-current={section === id ? 'page' : undefined} ref={section === id ? centerChip : undefined} onClick={() => useUi.getState().showSettings(id)}>{title}</button>
+            ))}
+          </nav>
+        )}
         <div className="grid grid-cols-1 items-start gap-4 md:mt-4 md:gap-6 @min-[800px]:grid-cols-[230px_minmax(0,780px)] @min-[800px]:gap-16 max-md:gap-2">
-          <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-4 @min-[800px]:bg-transparent @min-[800px]:py-0">
+          {!mobile && <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-4 @min-[800px]:bg-transparent @min-[800px]:py-0">
             <div className="relative @min-[800px]:hidden">
               <select
                 className="h-11 w-full appearance-none rounded-xl border border-line-2 bg-surface pr-10 pl-3.5 text-[16px] font-medium"
@@ -714,7 +725,7 @@ export function SettingsView() {
                 </button>
               ))}
             </div>
-          </nav>
+          </nav>}
           <div className="min-w-0 rounded-2xl border border-line bg-surface p-5 md:p-8 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:[&_input]:text-[16px] max-md:[&_select]:text-[16px] max-md:[&_textarea]:text-[16px]">
             {/* Lo que consulta datos al montarse (IA, uso, caché, acceso) se monta solo al verlo. */}
             {!hasAccounts && section === 'access' && (
@@ -799,7 +810,7 @@ export function SettingsView() {
                 </p>
                 {isDesktop && <CrateNote />}
                 {isDesktop && <UpdatesRow />}
-                <button type="button" className="link mt-2 min-h-8 text-[14px] text-ink" onClick={() => useUi.getState().setView('explore')}>
+                <button type="button" className="link mt-2 min-h-8 max-md:min-h-11 text-[14px] text-ink" onClick={() => useUi.getState().setView('explore')}>
                   Volver al atlas
                 </button>
               </Section>
