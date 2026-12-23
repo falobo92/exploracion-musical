@@ -140,6 +140,43 @@ const notEmpty = (value: unknown[]) => value.length > 0;
 export const searchBlock = (limit: number) => (limit <= 20 ? 20 : 50);
 const k = (...parts: unknown[]) => JSON.stringify(parts);
 
+type Tempos = NonNullable<AtlasBridge['knowledge']['tempos']>;
+type Tempo = Awaited<ReturnType<Tempos>>[number];
+/** Lo que admite cada llamada a la fuente. */
+const TEMPO_BATCH = 60;
+
+/**
+ * Como `cached`, pero canción por canción: cada lista repite muchas de la anterior y la fuente tiene cuota.
+ */
+async function cachedTempos(songs: Parameters<Tempos>[0], fetchTempos: Tempos): Promise<Tempo[]> {
+  const keys = songs.map((s) => k('dz.tempo.v1', s.artist.trim().toLowerCase(), s.title.trim().toLowerCase()));
+  const hits = await Promise.all(keys.map((key) => cacheGet<Tempo>(key)));
+  const missing = new Map<string, Parameters<Tempos>[0][number]>();
+  keys.forEach((key, i) => {
+    if (!hits[i] && !inflight.has(key)) missing.set(key, songs[i]);
+  });
+  const wanted = [...missing];
+  for (let from = 0; from < wanted.length; from += TEMPO_BATCH) {
+    const batch = wanted.slice(from, from + TEMPO_BATCH);
+    const request = fetchTempos(batch.map(([, song]) => song));
+    batch.forEach(([key], i) => {
+      const task = request
+        .then((found) => {
+          const value = found[i] ?? null;
+          if (!value?.failed) void cacheSet(key, value, value?.bpm ? 90 * DAY : 7 * DAY);
+          return value;
+        }, async (error: unknown) => {
+          const old = await cacheStale<Tempo>(key);
+          if (old) return old.v;
+          throw error;
+        })
+        .finally(() => inflight.delete(key));
+      inflight.set(key, task);
+    });
+  }
+  return Promise.all(keys.map((key, i) => (hits[i] ? hits[i].v : (inflight.get(key) as Promise<Tempo>))));
+}
+
 /** Envuelve el puente con caché en todas las lecturas que no dependen de tu sesión. */
 /** Las respuestas de la IA se guardan aparte (lib/ai.ts), por tarea y modelo. */
 export function withCache(bridge: AtlasBridge): AtlasBridge {
@@ -224,6 +261,7 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
         ? (query) => (query.text ? knowledge.pages!(query) : cached(k('wiki.pages.v1', query), 7 * DAY, () => knowledge.pages!(query), notEmpty))
         : undefined,
       tagged: knowledge.tagged ? (query) => cached(k('lb.tags.v1', query), 14 * DAY, () => knowledge.tagged!(query), notEmpty) : undefined,
+      tempos: knowledge.tempos ? (songs) => cachedTempos(songs, knowledge.tempos!) : undefined,
     },
   };
 }

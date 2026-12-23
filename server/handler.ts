@@ -22,6 +22,7 @@ import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
 import { ALBUM_ID } from '../src/shared/ytCore';
 import { indieReleases } from './indie';
+import { MAX_TEMPO_SONGS, deezerTempos } from '../src/shared/deezer';
 import { deskRoute, dropDesk, relayBodyLimit, relayRoute } from './relay';
 
 /**
@@ -119,6 +120,8 @@ export function requestBodyLimit(path: string): number {
   if (route === '/api/state') return MAX_LIBRARY_BYTES;
   const relay = relayBodyLimit(route);
   if (relay) return relay;
+  // Hasta 60 canciones con nombres largos.
+  if (route === '/api/tempos') return 32 * 1024;
   return route === '/api/ai/run' ? 16 * 1024 : 4096;
 }
 
@@ -281,6 +284,17 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       const q = url.searchParams;
       const list = await indieReleases({ countryCode: q.get('country') ?? undefined, tag: q.get('tag') ?? undefined, order: q.get('order') ?? undefined }).catch((error: unknown) => error as Error);
       return list instanceof Error ? upstreamError(list) : json(list, 200, { 'Cache-Control': 'private, max-age=3600' });
+    }
+
+    // ── Deezer: tampoco admite al navegador ──
+    if (path === '/api/tempos' && method === 'POST') {
+      const data = await body<{ songs?: unknown }>(request, requestBodyLimit(path));
+      if (!Array.isArray(data?.songs) || data.songs.length > MAX_TEMPO_SONGS) return fail(400, 'BAD_REQUEST', 'Petición inválida.');
+      try {
+        return json(await deezerTempos((url, init) => fetch(url, init), data.songs));
+      } catch (error) {
+        return upstreamError(error);
+      }
     }
 
     // ── IA: Gemini con tu clave gratis, o la AI Gateway de tu cuenta de Vercel ──

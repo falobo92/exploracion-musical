@@ -1,13 +1,15 @@
 import { Moon, Search, Shuffle } from 'lucide-react';
 import { askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
-import { pauseHere, useKeepListening, useSilencedNotice } from '@/lib/keepListening';
+import { useKeepListening, useSilencedNotice } from '@/lib/keepListening';
 import { openSearch } from '@/lib/openSearch';
 import { splitTitle } from '@/lib/title';
 import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
+import { pocketable, usePocket } from '@/stores/pocket';
 import { useUi } from '@/stores/ui';
 import { PlayButton, usePhase } from '../PlayerBar';
+import { PocketSheet } from './Pocket';
 import { Artwork, IconButton, SleevePrint } from '../ui';
 
 function Playing() {
@@ -28,10 +30,8 @@ function Playing() {
           <span className="block truncate text-note text-ink-2">{current.artist}</span>
         </span>
       </button>
-      {outside && (
-        <a href={outside.url()} target="_blank" rel="noopener noreferrer" aria-label="Seguir con la pantalla apagada, en YouTube Music"
-          className="grid shrink-0 place-items-center rounded-full text-ink-2"
-          onClick={(e) => { e.currentTarget.href = outside.url(); pauseHere(); }}><Moon size={19} aria-hidden /></a>
+      {pocketable && (
+        <button type="button" aria-label="Seguir con la pantalla apagada" aria-haspopup="dialog" className="grid shrink-0 place-items-center rounded-full text-ink-2" onClick={() => usePocket.getState().choose()}><Moon size={19} aria-hidden /></button>
       )}
       <PlayButton size="md" />
       <IconButton label="Buscar" onClick={() => openSearch()}><Search size={20} /></IconButton>
@@ -52,6 +52,7 @@ export function PhoneDock() {
           <IconButton label="Al azar" disabled={busy} onClick={() => askSurprise()}><Shuffle size={19} /></IconButton>
         </div>
       )}
+      {pocketable && <PocketSheet />}
     </div>
   );
 }

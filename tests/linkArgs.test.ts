@@ -69,6 +69,7 @@ const VALID: Record<LinkChannel, unknown[]> = {
   'knowledge.scene': [{ countryCode: 'CL', genre: 'folk', formedFrom: 1960, formedTo: 1970 }],
   'knowledge.pages': [{ lang: 'es', titles: ['Cueca'], namespace: 0, limit: 20, offset: 0, text: true }],
   'knowledge.tagged': [{ tags: ['folk'], all: true, limit: 50 }],
+  'knowledge.tempos': [[{ artist: 'Soda Stereo', title: 'De música ligera' }]],
   'library.sync': [data],
   'desk.play': [{ tracks: [track], index: 0, position: 73, title: 'Lista' }],
 };

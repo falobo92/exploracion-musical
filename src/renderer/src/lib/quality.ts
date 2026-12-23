@@ -1,6 +1,9 @@
 import type { Track } from '@shared/types';
 import { normalize } from '@shared/text';
+import { genreId } from '@shared/genreTree';
 import { countryByCode } from '@/data/countries';
+import { identityKey, knownIdentities } from './identity';
+import { matchesGenre } from './relevance';
 
 /**
  * Qué cuenta como canción de verdad. Las búsquedas generales de YouTube traen mezclas de una hora,
@@ -13,6 +16,8 @@ export interface SongRules {
   allowFreestyle?: boolean;
   /** Versiones y tributos: solo si se piden. */
   allowCovers?: boolean;
+  /** Duración pedida, en segundos: entonces una pieza de 25 minutos no es una mezcla, es lo buscado. */
+  length?: { min?: number; max?: number };
 }
 
 const word = (pattern: string) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'iu');
@@ -57,7 +62,8 @@ const STOCK_ARTIST = /royalty|copyright|background ?music|stock ?music|music ?fo
 
 /** Descarta lo que no es una canción de un artista: queremos canciones. */
 export function isSingleTrack(track: Track, rules: SongRules = {}): boolean {
-  if (track.durationSec && (track.durationSec > 15 * 60 || track.durationSec < 40)) return false;
+  const { min = 0, max = Infinity } = rules.length ?? {};
+  if (track.durationSec && (track.durationSec > (min >= 420 ? 45 * 60 : 15 * 60) || track.durationSec < (max <= 150 ? 15 : 40))) return false;
   const { title } = track;
   // Una frase entera como título es el chiste o la descripción de quien subió el vídeo.
   if (track.kind === 'video' && title.length > 100) return false;
@@ -87,13 +93,26 @@ export function excludesSound(avoid: string[]): boolean {
 /** ¿La frase pide versiones o tributos? */
 export const asksForCovers = (text: string): boolean => /\b(covers?|versiones|tributos?|tribute|homenajes?)\b/.test(normalize(text));
 
-/** «rock sin guitarras»: fuera las pistas que nombran lo que no se quiere (filtro débil, solo títulos). */
+/** Cuántas etiquetas cuentan: «metal» en octavo lugar no convierte a un grupo de rock en uno de metal. */
+const MAIN_TAGS = 3;
+
+/** «Música chilena sin cumbia»: el estilo de la canción, o lo principal de su artista, es uno de los que no se quieren. */
+function ofStyle(track: Track, words: string[]): boolean {
+  const styles = words.filter((w) => genreId(normalize(w)));
+  if (!styles.length) return false;
+  if (track.style && matchesGenre([track.style], styles)) return true;
+  const known = knownIdentities([track.artist]).get(identityKey(track.artist));
+  // Con varios artistas del mismo nombre no se sabe de cuál son las etiquetas.
+  return known?.length === 1 && matchesGenre((known[0].tags ?? []).slice(0, MAIN_TAGS), styles);
+}
+
+/** Fuera las pistas que nombran lo que no se quiere en su título, o cuyo estilo conocido es ese. */
 export function avoids(track: Track, words: string[]): boolean {
   if (!words.length) return false;
   const hay = ` ${normalize(`${track.title} ${track.artist}`)} `;
-  return words.some((w) => {
+  return ofStyle(track, words) || words.some((w) => {
     const n = normalize(w);
-    return n.length > 2 && new RegExp(`(?<![a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(hay);
+    return n.length > 2 && new RegExp(`(?<![a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:e?s)?(?![a-z0-9])`).test(hay);
   });
 }
 

@@ -15,6 +15,7 @@ import { playOnDesk, useDesk } from '@/stores/desk';
 import { useExplore } from '@/stores/explore';
 import { useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
+import { pocketable, usePocket } from '@/stores/pocket';
 import { useUi } from '@/stores/ui';
 import { HeartButton } from '../HeartButton';
 import { Glow } from '../PlayerBar';
@@ -87,7 +88,9 @@ function Exits({ track, left }: { track: Track; left: number }) {
         queue?.scrollIntoView({ block: 'start', behavior: reducedMotion() ? 'instant' : 'smooth' });
       }}><ListMusic size={18} aria-hidden />Cola{left > 0 && <span className="num text-ink-3">{left}</span>}</button>
       <button type="button" onClick={() => useUi.getState().showInfo(track)}><Disc3 size={18} aria-hidden />Historia</button>
-      {!isDesktop && (
+      {pocketable ? (
+        <button type="button" aria-haspopup="dialog" onClick={() => usePocket.getState().choose()}><Moon size={17} aria-hidden />Pantalla apagada</button>
+      ) : !isDesktop && (
         <a href={outside?.url() ?? music.href} target="_blank" rel="noopener noreferrer" aria-label="Seguir con la pantalla apagada, en YouTube Music"
           onClick={(e) => {
             if (outside) e.currentTarget.href = outside.url();

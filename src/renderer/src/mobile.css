@@ -299,6 +299,27 @@ html[data-keyboard] .phone-dock { display: none; }
 .phone-sheet-end { position: sticky; bottom: 0; display: flex; align-items: center; gap: 18px; margin-top: 18px; padding-top: 12px; background: var(--surface); }
 .phone-sheet-end > button:first-child:not(:last-child) { min-height: 48px; flex: none; font-size: var(--text-body); color: var(--ink-2); }
 
+/* Seguir con la pantalla apagada: las dos salidas y el reproductor de fragmentos. */
+.pocket-choices { display: flex; flex-direction: column; }
+.pocket-choice { display: flex; min-height: 72px; align-items: center; gap: 14px; border-top: 1px solid var(--line); text-align: left; }
+.pocket-choice:first-child { border-top: 0; }
+.pocket-choice:disabled { opacity: 0.55; }
+.pocket-choice:active:not(:disabled) { opacity: 0.7; }
+.pocket-choice > svg { flex: none; color: var(--ink-2); }
+.pocket-choice b { display: block; font-size: var(--text-lead); font-weight: 600; line-height: 1.25; }
+.pocket-choice b + span { display: block; font-size: var(--text-label); color: var(--ink-3); }
+.pocket { display: flex; flex-direction: column; gap: 14px; }
+.pocket-cover { width: min(100%, 260px, max(112px, 100dvh - 500px)); align-self: center; aspect-ratio: 1; flex: none; overflow: hidden; border-radius: var(--radius-sm); }
+.pocket-progress { height: 3px; overflow: hidden; border-radius: var(--radius-sm); background: var(--line); }
+.pocket-progress i { display: block; height: 100%; transform-origin: left; background: var(--accent); }
+.pocket-controls { display: flex; align-items: center; justify-content: center; gap: 22px; }
+.pocket-controls > button { width: 48px; height: 48px; }
+.pocket-controls > .pocket-play { width: 68px; height: 68px; border-radius: 50%; background: var(--cta); color: var(--cta-ink); }
+.pocket-status { font-size: var(--text-label); color: var(--ink-2); }
+.pocket-status:empty { margin-top: -14px; }
+.pocket-link { display: inline-flex; min-height: 44px; align-items: center; gap: 5px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.pocket-exits { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; font-size: var(--text-body); }
+
 /* La única barra de abajo: con silencio busca; con música, es el reproductor. */
 .phone-dock { position: relative; z-index: 30; padding: 6px 12px calc(var(--safe-bottom) * 0.6 + 8px); background: linear-gradient(transparent, color-mix(in srgb, var(--paper) 92%, transparent) 40%, var(--paper)); }
 /* Lo que se desplaza se desvanece antes de llegar a la barra. */

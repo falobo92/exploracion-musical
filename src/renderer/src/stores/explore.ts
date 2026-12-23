@@ -24,7 +24,7 @@ import { countryListening, knownMusic, nextDestinations } from '@/lib/listening'
 import { listeningInput } from '@/hooks/useAtlas';
 import { passportCounts } from './library';
 import { countryByAi, withOrigins } from '@/lib/origins';
-import { mergeLeftOut, waiting, type LeftOut } from '@/lib/leftOut';
+import { mergeLeftOut, waiting, type LeftOut, type WhyOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
 import { askedOf, proven, withEvidence } from '@/lib/trust';
 import { SCENES } from '@/data/scenes';
@@ -126,6 +126,8 @@ interface ExploreStore {
   patchTrack(id: string, patch: Partial<Track>): void;
   /** Lo mismo para varias a la vez, con un solo repintado. */
   patchTracks(patches: ReadonlyMap<string, Partial<Track>>): void;
+  /** Saca una canción que un dato nuevo contradice, y la deja entre lo descartado con su motivo. */
+  reject(id: string, why: WhyOut, patch: Partial<Track>): void;
   /** Pasa a la lista una canción que había quedado fuera; con `false`, la devuelve. */
   keep(id: string, wanted?: boolean): void;
   /** Aplica hallazgos tardíos y descarta pistas que contradicen los filtros estrictos de la exploración. */
@@ -886,6 +888,15 @@ export const useExplore = create<ExploreStore>()(
         },
 
         patchTrack: (id, patch) => set({ results: get().results.map((t) => (t.id === id ? { ...t, ...patch } : t)) }),
+
+        reject: (id, why, patch) => {
+          const { results, note } = get();
+          const track = results.find((t) => t.id === id);
+          if (!track || !note) return;
+          const rest = results.filter((t) => t.id !== id);
+          set({ results: rest, note: { ...note, leftOut: mergeLeftOut(rest, [], [{ track: { ...track, ...patch }, why }], note.leftOut) } });
+          persistShownSoon(get);
+        },
 
         patchTracks: (patches) => {
           const fix = (t: Track) => (patches.has(t.id) ? { ...t, ...patches.get(t.id) } : t);

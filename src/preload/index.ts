@@ -95,6 +95,7 @@ const bridge: AtlasBridge = {
     scene: (options) => invoke('knowledge.scene', options),
     pages: (query) => invoke('knowledge.pages', query),
     tagged: (query) => invoke('knowledge.tagged', query),
+    tempos: (songs) => invoke('knowledge.tempos', songs),
   },
   player: {
     load: (videoId, options) => invoke('player.load', videoId, options),

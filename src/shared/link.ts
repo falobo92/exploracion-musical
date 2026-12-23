@@ -18,7 +18,7 @@ export const LINK_CHANNELS = [
   'indie.releases',
   'crates.info', 'crates.dig', 'crates.alive', 'crates.past', 'crates.discs',
   'ai.status', 'ai.run', 'ai.cancel', 'ai.limits', 'ai.keyStatus',
-  'knowledge.summary', 'knowledge.scene', 'knowledge.pages', 'knowledge.tagged',
+  'knowledge.summary', 'knowledge.scene', 'knowledge.pages', 'knowledge.tagged', 'knowledge.tempos',
 ] as const satisfies readonly InvokeChannel[];
 
 /** Lo que contesta la ventana del computador, donde viven la biblioteca y la cola. */

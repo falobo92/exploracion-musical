@@ -21,7 +21,7 @@
  *
  * Limitaciones conocidas:
  *  - `avoid` es un filtro DÉBIL sobre títulos: solo sirve para descartar pistas cuyo título contenga
- *    esas palabras; no sabe si una canción realmente lleva guitarras.
+ *    esas palabras. Si una canción lleva guitarras de verdad lo mira `soundProof.ts`, con `conditions`.
  *  - "indio/a" y "hindú" → India (no "indie", que es un estilo). "americano" NO se mapea (puede ser Americana).
  *  - "congo" sin más → ['CD','CG']. "gaita" → ES y GB (ambigua). "acordeón", "ukelele", "sintetizador": sin país.
  *  - Los países implícitos son una pista, no una afirmación: el que llama decide cuánto pesan.
@@ -36,6 +36,7 @@ import { regionIn } from '@shared/regions';
 import { centuryIn, searchIntent, yearLabel } from '@shared/searchIntent';
 import { THEMES, themesIn, type Theme } from '@shared/themes';
 import { genreId, genreLabel } from '@shared/genreTree';
+import { describeConditions, readConditions, SOUNDS, type Conditions, type SoundId } from '@shared/conditions';
 import { askOf, correctWord, wordsOf } from './asking';
 
 export interface Interpretation {
@@ -113,6 +114,8 @@ export interface Interpretation {
   region?: boolean;
   /** Id de esa región en `REGIONS`, si se puede comprobar por la ciudad del artista. */
   regionId?: string;
+  /** Cómo debe sonar o cuánto durar («sin guitarras», «más de 10 minutos», «a 150 bpm»): se comprueba canción por canción. */
+  conditions?: Conditions;
   /** «De África», «que no sean de Chile»: de dónde pueden ser los artistas. No dice de dónde es el estilo. */
   area?: PlaceFilter;
   /** «Cueca chilena de países que no son Chile»: de dónde se pidió expresamente que fuera el estilo. */
@@ -913,6 +916,12 @@ const AVOID_WORDS: Record<string, string[]> = {
   cover: ['cover'],
   electronica: ['electronic', 'electrónica'],
 };
+/** Lo que delata en un título al sonido que no se quiere. «Bajo» no: «Bajo la lluvia» no habla del instrumento. */
+const SOUND_TITLES: Record<SoundId, string[]> = {
+  guitar: ['guitar', 'guitarra'], bass: ['bass', 'contrabajo'], drums: ['drums', 'drum', 'batería', 'bateria', 'percussion', 'percusión', 'percusion'], keyboard: ['piano', 'keyboard', 'organ', 'órgano'],
+  synth: ['synth', 'synthesizer', 'sintetizador'], sax: ['saxophone', 'sax', 'saxofón', 'saxo'], brass: ['trumpet', 'trompeta', 'trombone', 'trombón'], strings: ['violin', 'violín', 'cello', 'strings'],
+  accordion: ['accordion', 'acordeón'], flute: ['flute', 'flauta'], voice: ['vocal', 'lyrics', 'letra'],
+};
 const NEG_STOP = new Set([
   'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'ningun', 'ninguna', 'de', 'del', 'any', 'the', 'a', 'mucho', 'mucha', 'muchos', 'muchas', 'demasiado', 'tanto', 'tantos', 'tantas', 'nada',
   // «no quiero reggaetón», «que no tenga guitarras»: el verbo no corta la negación.
@@ -986,6 +995,18 @@ function parseNegations(norm: string, used: boolean[]): Negation {
           continue;
         }
         if (NEG_END.has(w) || NEG_CONNECT.has(w)) break;
+        // «Que no sea bossa nova», «sin nueva ola»: un estilo de varias palabras se quita entero.
+        const style = i === 0 && t.text === 'sin' ? undefined : [3, 2].map((size) => tokens.slice(j, j + size)).find((group) => group.length > 1 && !group.some((x) => NEG_CONNECT.has(x.text)) && genreId(group.map((x) => x.text).join(' ')));
+        if (style) {
+          const name = style.map((x) => x.text).join(' ');
+          result.avoid.push(name, normalize(genreLabel(genreId(name)!) ?? name));
+          result.words.push(name);
+          j += style.length - 1;
+          consumedEnd = tokens[j].end;
+          found = true;
+          expectItem = false;
+          continue;
+        }
         // «Sin Bandera», «Sin Dios»: si no hay nada delante, no se quita nada de ninguna parte. Es un nombre.
         const r = resolveNegated(w, strict || (i === 0 && t.text === 'sin'));
         if (!r) break;
@@ -1244,6 +1265,13 @@ export function interpret(input: string): Interpretation {
   return second.confidence > first.confidence || second.themes || second.rest.length < first.rest.length ? { ...second, text: raw, said: second.said ?? text, fixed } : first;
 }
 
+/** ¿Acaba en un estilo o en «canciones»? «Techno rápido» sí; «Julieta Venegas lento» es una canción suya. */
+const MUSIC_NOUN = /(?:musica|music|canciones|cancion|temas?|songs?|tracks|algo|baladas?|instrumentales)$/;
+const isMusic = (before: string): boolean => {
+  const said = before.trim();
+  return MUSIC_NOUN.test(said) || GENRES.some((g) => [...said.matchAll(g.re)].some((m) => m.index + m[0].length === said.length)) || Boolean(genreId(said.split(' ').slice(-2).join(' ')) ?? genreId(said.split(' ').at(-1)!));
+};
+
 function read(input: string): Interpretation {
   const full = (input ?? '').trim().slice(0, 300);
   // «hip-hop», «post-punk», «k-pop», «lo-fi»: el guion cuenta como espacio (mismo largo, mismas posiciones).
@@ -1259,7 +1287,9 @@ function read(input: string): Interpretation {
   // «Busca», «ponme algo de», «por favor»: es la forma de pedirlo, no lo pedido.
   const asking = askOf(whole);
   const placeSpans = [...exclusions.spans, ...elsewhere];
-  const spans = [...placeSpans, ...asking];
+  // Cómo suena y cuánto dura no es el tema: fuera de la frase, o «minutos» se buscaría en las letras.
+  const { conditions, spans: conditionSpans } = readConditions(cut(whole, [...placeSpans, ...asking]), isMusic);
+  const spans = [...placeSpans, ...asking, ...conditionSpans];
   const norm = cut(whole, spans);
   /** La frase sin esa parte: es la que se busca. */
   const text = spans.length ? cut(whole.length === full.length ? full : whole, spans).replace(/\s+/g, ' ').trim() : full;
@@ -1268,6 +1298,9 @@ function read(input: string): Interpretation {
   // 1) Negaciones ("sin guitarras", "no vocals") y artistas excluidos ("que no sea de Víctor Jara").
   const excludeArtists = parseExcludedArtists(norm, whole.length === full.length ? cut(full, spans) : '', used);
   const neg = parseNegations(norm.replace(/./gsu, (c, i: number) => (used[i] ? '·' : c)), used);
+  const banned = conditions?.without ?? [];
+  neg.avoid = uniq([...banned.flatMap((s) => SOUND_TITLES[s.id]), ...neg.avoid]);
+  if (banned.some((s) => s.id === 'voice')) neg.vocal = true;
   const semanticCue = excludeArtists.length > 0 || SEMANTIC_CUE_RE.test(norm);
 
   // 2) Idiomas ("en quechua").
@@ -1278,6 +1311,8 @@ function read(input: string): Interpretation {
   // "instrumental" suelto (no negado): sin voz.
   const instrumentalHits = scan(norm, rx('instrumental(?:es)?|solo instrumental|sin cantar'), used);
   const instrumental = instrumentalHits.length > 0 || neg.vocal;
+  // «Rock instrumental» pide lo mismo que «rock sin voz», y se comprueba igual.
+  const checked: Conditions | undefined = instrumental && !banned.some((s) => s.id === 'voice') ? { with: [], notMood: [], ...conditions, without: [...banned, { id: 'voice' }] } : conditions;
 
   // 3) Instrumentos (en orden de aparición).
   const instHits: Array<{ pos: number; ins: Instrument }> = [];
@@ -1457,6 +1492,8 @@ function read(input: string): Interpretation {
   const M = explicitMood ? explicitMood.qEs : '';
   const MEn = explicitMood ? explicitMood.qEn : '';
 
+  /** Lo que ocupa el lugar de lo que no se quiere. La voz ya tiene su palabra: «instrumental». */
+  const instead = banned.filter((s) => s.id !== 'voice').flatMap((s) => SOUNDS[s.id].instead);
   const queries: string[] = [];
   const seen = new Set<string>();
   const add = (...parts: Array<string | undefined | false>): void => {
@@ -1487,11 +1524,7 @@ function read(input: string): Interpretation {
     if (C) add(S, C);
     // Sin guitarras: lo que suele sonar en su lugar. «rock sin guitarras» trae vídeos que las nombran,
     // y esos títulos son justo los que se descartan después.
-    if (neg.avoid.includes('guitar')) {
-      add(Sh, 'synth', C);
-      add(Sh, 'piano', C);
-      add(Sh, 'electronic', C);
-    }
+    for (const word of instead) add(Sh, word, C);
     for (const c of combo) for (const q of c.queries) add(q, D);
     // En inglés: «scottish punk 70s». Sin forma inglesa del lugar, no se busca el estilo a secas.
     if (englishWord || CEn || LEn || !C) {
@@ -1518,7 +1551,7 @@ function read(input: string): Interpretation {
       }
     }
     // «rock» a secas es casi todo guitarras y ningún catálogo lo avisa: solo queda lo que las reemplaza.
-    if (neg.avoid.includes('guitar')) queries.splice(0, queries.length, ...queries.filter((q) => / (?:synth|piano|electronic)\b/.test(q)));
+    if (banned.some((s) => s.id === 'guitar')) queries.splice(0, queries.length, ...queries.filter((q) => instead.some((word) => normalize(q).includes(` ${word}`))));
     // El estilo a secas solo si no hay nada más específico.
     if (queries.length < 2) {
       add(S, F, M);
@@ -1561,6 +1594,11 @@ function read(input: string): Interpretation {
     finalQueries = uniq([...withInstr.slice(0, 3), ...queries.slice(0, 3), ...withInstr.slice(3)]);
   } else if (instrumental) {
     finalQueries = ['instrumental'];
+  }
+  // «En vivo» se comprueba, pero antes hay que encontrarlo: el buscador sí entiende esas palabras.
+  if (conditions?.live && finalQueries.length > 0) {
+    const [q, ...rest] = finalQueries;
+    finalQueries = uniq([`${q} en vivo`, `${q} live`, ...rest.slice(0, 1).map((r) => `${r} en vivo`), ...finalQueries]);
   }
   if (period || intent.emerging) {
     // Las alternativas generales perdían el intervalo, el país y la condición de emergente.
@@ -1609,6 +1647,7 @@ function read(input: string): Interpretation {
       ...(feel ? [FEEL.label] : []),
       ...(activity ? [activity.label] : []),
       ...(instrumental ? ['Instrumental'] : []),
+      ...describeConditions(conditions && { ...conditions, with: [], without: banned.filter((s) => s.id !== 'voice') }).map(cap),
     ].filter(Boolean),
   );
 
@@ -1631,8 +1670,9 @@ function read(input: string): Interpretation {
   if (activity) parts.push(activity.phrase);
   if (explicitMood) parts.push(explicitMood.id === 'raro' ? 'rarezas' : `ánimo ${moodLabel(explicitMood.id, explicitMood.label).toLowerCase()}`);
   if (feel) parts.push('melancólico');
-  if (instrumental && !neg.words.some((w) => VOCAL_RE.test(w))) parts.push('solo instrumental');
+  if (instrumental && instrumentalHits.length) parts.push('solo instrumental');
   if (neg.words.length > 0) parts.push(`sin ${neg.words.join(' ni ')}`);
+  parts.push(...describeConditions(conditions && { ...conditions, with: [], without: banned.filter((s) => s.id !== 'voice' || !instrumentalHits.length) }));
   if (impliedUsed && !area && foundInstruments.length === 0 && countries.length > 0) parts.push(`(${countries.map(countryName).join(', ')})`);
 
   // ── Confianza: suma de señales reconocidas, tope 1. ──
@@ -1647,7 +1687,7 @@ function read(input: string): Interpretation {
   if (activity) score += 0.3;
   if (feel) score += 0.1;
   if (themes.length) score += 0.3;
-  if (neg.words.length > 0) score += 0.1;
+  if (neg.words.length > 0 || conditions) score += 0.1;
   if (instrumental && neg.words.length === 0) score += 0.1;
   const confidence = Math.min(1, Math.round(score * 100) / 100);
 
@@ -1709,6 +1749,7 @@ function read(input: string): Interpretation {
     avoid: uniq([...neg.avoid]),
     excludeArtists: excludeArtists.length ? excludeArtists : undefined,
     semantic: semantic || undefined,
+    conditions: checked,
     summary: parts.filter(Boolean).join(', '),
     confidence,
   };

@@ -8,6 +8,7 @@ import { MusicBrainzClient } from '@shared/musicbrainz';
 import { WikidataClient } from '@shared/wikidata';
 import { taggedSongs } from '@shared/listenbrainz';
 import { wikiPages } from '@shared/wikiPages';
+import { deezerTempos } from '@shared/deezer';
 import { wikipediaSummary } from '@shared/wikipedia';
 import { wikiScene } from '@shared/wikiScene';
 import { createDesk } from '../desk';
@@ -176,6 +177,7 @@ export function createPhoneBridge(): AtlasBridge {
       scene: (options) => wikiScene(web, options, AGENT),
       pages: (query) => wikiPages(web, query, AGENT),
       tagged: (query) => taggedSongs(web, query, AGENT),
+      tempos: (songs) => deezerTempos(web, songs, AGENT),
     },
     ai: {
       status: async () => {

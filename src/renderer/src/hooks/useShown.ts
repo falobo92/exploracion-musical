@@ -12,8 +12,8 @@ export function useAsked(): Asked {
   const note = useExplore((s) => s.note);
   const popularity = useExplore((s) => s.criteria.popularity);
   return useMemo<Asked>(
-    () => ({ strictPremise: note?.strictPremise, strictName: note?.strictName, subjective: note?.subjective, strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, popularity: note?.list ? 'any' : popularity }),
-    [note?.strictPremise, note?.strictName, note?.subjective, note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.list, popularity],
+    () => ({ strictPremise: note?.strictPremise, strictName: note?.strictName, subjective: note?.subjective, strictCountries: note?.strictCountries, strictRegion: note?.strictRegion, strictGenres: note?.strictGenres, strictPeriod: note?.strictPeriod, styleFrom: note?.styleFrom, conditions: note?.conditions, popularity: note?.list ? 'any' : popularity }),
+    [note?.strictPremise, note?.strictName, note?.subjective, note?.strictCountries, note?.strictRegion, note?.strictGenres, note?.strictPeriod, note?.styleFrom, note?.conditions, note?.list, popularity],
   );
 }
 

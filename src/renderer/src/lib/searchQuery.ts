@@ -1,3 +1,4 @@
+import type { Conditions } from '@shared/conditions';
 import { placeScope } from './placeFilter';
 import type { Popularity } from '@shared/types';
 import { normalize } from '@shared/text';
@@ -41,6 +42,7 @@ export interface SearchQuery {
   activity?: string;
   instruments?: string[];
   avoid?: string[];
+  conditions?: Conditions;
   excludeArtists?: string[];
   popularity: Popularity;
 }
@@ -89,6 +91,8 @@ export function canonicalQuery(criteria: Criteria, interp: Interpretation | null
     activity: interp?.activity,
     instruments: sorted(interp?.instruments),
     avoid: sorted(interp?.avoid),
+    // Lo guardado antes de comprobar cómo suena cada canción no sirve: otra clave, otra búsqueda.
+    conditions: interp?.conditions,
     excludeArtists: sorted(interp?.excludeArtists),
     popularity: criteria.popularity,
   };

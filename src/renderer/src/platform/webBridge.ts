@@ -235,6 +235,8 @@ export function createWebBridge(): AtlasBridge {
       scene: (options) => wikiScene((url, init) => fetch(url, init), options),
       pages: (query) => wikiPages((url, init) => fetch(url, init), query),
       tagged: (query) => taggedSongs((url, init) => fetch(url, init), query),
+      // Deezer no permite CORS: lo consulta el servidor.
+      tempos: (songs) => call<Array<{ bpm?: number; seconds?: number } | null>>('tempos', { body: { songs } }),
     },
     player: {
       load: (id, o) => getPlayer().load(id, o),

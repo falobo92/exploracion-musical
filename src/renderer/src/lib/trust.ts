@@ -1,5 +1,6 @@
 import { cityName } from '@shared/cities';
 import { leadArtist, titleKey } from '@shared/trackMatch';
+import { isCheckable, type Conditions } from '@shared/conditions';
 import type { Evidence, EvidenceSource, Track } from '@shared/types';
 import { regionById } from '@shared/regions';
 import { countryByCode } from '@/data/countries';
@@ -14,7 +15,7 @@ import type { ExploreNote } from './exploreRun';
 export type TrustState = 'ok' | 'said' | 'missing' | /** Se sabe, pero no demuestra que cumpla nada. */ 'info';
 
 export interface TrustCheck {
-  what: 'Petición' | 'Nombre' | 'Origen' | 'Género' | 'Año' | 'Popularidad' | 'Apreciación' | 'Grabación';
+  what: 'Petición' | 'Nombre' | 'Origen' | 'Género' | 'Año' | 'Popularidad' | 'Sonido' | 'Apreciación' | 'Grabación';
   state: TrustState;
   /** «Edimburgo, Escocia, Wikidata». */
   detail: string;
@@ -34,7 +35,7 @@ export interface Trust {
 
 const CATALOG = { musicbrainz: 'MusicBrainz', wikidata: 'Wikidata', wikipedia: 'Wikipedia', bandcamp: 'según su página de Bandcamp', discogs: 'según sus primeros discos en Discogs', youtube: 'según su ficha de YouTube Music' } as const;
 
-export type Asked = Partial<Pick<ExploreNote, 'strictCountries' | 'strictRegion' | 'strictGenres' | 'strictPeriod' | 'styleFrom' | 'strictPremise' | 'strictName' | 'subjective'>> & { popularity?: string };
+export type Asked = Partial<Pick<ExploreNote, 'strictCountries' | 'strictRegion' | 'strictGenres' | 'strictPeriod' | 'styleFrom' | 'strictPremise' | 'strictName' | 'subjective'>> & { popularity?: string; conditions?: Conditions };
 
 export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const checks: TrustCheck[] = [];
@@ -90,6 +91,13 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   if (t.views !== undefined || crowd) checks.push({ what: 'Popularidad', state: 'ok', detail: [t.views !== undefined && `${formatViews(t.views)} reproducciones en YouTube`, crowd].filter(Boolean).join('; ') });
   else if (wanted.has('Popularidad') || t.popularityUnchecked) checks.push({ what: 'Popularidad', state: 'missing', detail: 'YouTube no da la cifra' });
 
+  // Cómo suena: lo que consta de su formación, sus créditos, su duración o su tempo.
+  if (isCheckable(asked.conditions)) {
+    wanted.add('Sonido');
+    const s = t.sound;
+    checks.push({ what: 'Sonido', state: s?.state === 'ok' ? 'ok' : s?.state === 'said' ? 'said' : 'missing', detail: s?.says ?? 'no consta cómo suena' });
+  }
+
   // El ánimo o el momento son una opinión: se dicen, pero no se dan por comprobados.
   if (asked.subjective?.length) checks.push({ what: 'Apreciación', state: 'info', detail: `${asked.subjective.join(' y ')}: es una apreciación, ninguna fuente lo comprueba` });
   checks.push(t.kind === 'video'
@@ -101,16 +109,21 @@ export function trackTrust(t: Track, asked: Asked = {}): Trust {
   const unsure = t.origin === 'ai' && t.certainty === 'media' && !t.countrySource && !t.genreSource;
   const missing = relevant.filter((c) => c.state === 'missing');
   const level = missing.length ? 'open' : relevant.some((c) => c.state === 'said') || unsure ? 'partial' : wanted.size && !asked.subjective?.length ? 'checked' : 'plain';
-  const names = { Origen: 'el origen', Género: asked.styleFrom ? `que el estilo sea de ${asked.styleFrom}` : 'el género', Año: 'el año', Popularidad: 'las reproducciones', Petición: 'que cumpla lo pedido', Nombre: 'que sea lo que buscaste', Apreciación: '', Grabación: '' } as const;
+  const names = { Origen: 'el origen', Género: asked.styleFrom ? `que el estilo sea de ${asked.styleFrom}` : 'el género', Año: 'el año', Popularidad: 'las reproducciones', Petición: 'que cumpla lo pedido', Nombre: 'que sea lo que buscaste', Sonido: 'cómo suena', Apreciación: '', Grabación: '' } as const;
   const list = (items: TrustCheck[]) => new Intl.ListFormat('es').format(items.map((c) => names[c.what]));
   const said = relevant.filter((c) => c.state === 'said');
   if (t.kept) return { level: 'yours', checks, gap: '' };
+  // Un parecido o una fuente sobre el tema no dicen cómo suena: si eso falta, se avisa igual.
+  const sound = relevant.find((c) => c.what === 'Sonido' && c.state !== 'ok');
+  if (sound && (t.match || asked.strictPremise)) return { level: sound.state === 'said' ? 'partial' : 'open', checks, gap: SOUND_GAP, reason: t.match?.why[0] ?? t.evidence?.claim, short: true };
   if (t.match?.near) return { level: t.match.tier, checks, gap: '', reason: t.match.why[0], short: true };
   if (asked.strictPremise && t.evidence?.status === 'verified') return { level: missing.length ? 'open' : 'checked', checks, gap: missing.length ? `Falta confirmar ${list(missing)}` : '', reason: t.evidence.claim, ...(missing.length ? { short: true } : {}) };
   if (asked.strictPremise && t.match) return { level: t.match.tier, checks, gap: '', reason: t.match.why[0], short: true };
-  const gap = missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';
+  const gap = sound && relevant.every((c) => c === sound || c.state === 'ok') ? SOUND_GAP : missing.length ? `Falta confirmar ${list(missing)}` : said.length ? `Solo tu IA indica ${list(said)}` : unsure ? 'Tu IA no está segura de esta' : '';
   return { level, checks, gap, ...(relevant.some((c) => c.state !== 'ok') ? { short: true } : {}) };
 }
+
+const SOUND_GAP = 'Falta una fuente que confirme cómo suenan';
 
 /** Lo que pidió la búsqueda de esta nota. */
 export const askedOf = (note: ExploreNote | null, popularity: string): Asked => ({ ...note, popularity: note?.list ? 'any' : popularity });
@@ -144,7 +157,7 @@ export function catalogEvidence(t: Track, asked: Asked, request: string, now = D
   const trust = trackTrust(t, asked);
   const wanted: Partial<Record<TrustCheck['what'], boolean>> = {
     Nombre: Boolean(asked.strictName), Origen: Boolean(asked.strictCountries?.length || asked.strictRegion), Género: Boolean(asked.strictGenres?.length),
-    Año: Boolean(asked.strictPeriod), Popularidad: Boolean(asked.popularity && asked.popularity !== 'any'), Petición: Boolean(asked.strictPremise),
+    Año: Boolean(asked.strictPeriod), Popularidad: Boolean(asked.popularity && asked.popularity !== 'any'), Petición: Boolean(asked.strictPremise), Sonido: isCheckable(asked.conditions),
   };
   const sure = trust.checks.filter((c) => wanted[c.what] && c.state === 'ok');
   const artist = t.artist.split(',')[0].trim();
@@ -160,7 +173,8 @@ export function catalogEvidence(t: Track, asked: Asked, request: string, now = D
   if (t.countryCode && !t.countryUnchecked) cite(t.countrySource, `Es de ${[cityName(t.city), countryByCode(t.countryCode)?.name].filter(Boolean).join(', ')}`);
   if (asked.strictGenres?.length) cite(t.genreSource, `Hace ${asked.strictGenres[0]}`);
   if ((wanted.Año || wanted.Popularidad) && t.videoId) sources.push({ label: 'La grabación, en YouTube Music', url: `https://music.youtube.com/watch?v=${t.videoId}`, says: [wanted.Año && t.year && !t.estimatedYear && `Año ${t.year}`, wanted.Popularidad && t.views !== undefined && `${formatViews(t.views)} reproducciones`].filter(Boolean).join('; ') || 'Es la grabación encontrada' });
-  const names: Partial<Record<TrustCheck['what'], string>> = { Nombre: 'el nombre buscado', Origen: 'el origen', Género: 'el estilo', Año: 'el año', Popularidad: 'la popularidad' };
+  if (wanted.Sonido && t.sound?.url) sources.push({ label: t.sound.source === 'wikipedia' ? `${artist}, en Wikipedia` : `${artist}, en ${t.sound.source === 'deezer' ? 'Deezer' : 'MusicBrainz'}`, url: t.sound.url, says: t.sound.says, ...(t.sound.quote ? { quote: t.sound.quote } : {}) });
+  const names: Partial<Record<TrustCheck['what'], string>> = { Sonido: 'cómo suena', Nombre: 'el nombre buscado', Origen: 'el origen', Género: 'el estilo', Año: 'el año', Popularidad: 'la popularidad' };
   const how = t.note && !t.note.startsWith('Búsqueda') ? t.note : undefined;
   return {
     premise: request,

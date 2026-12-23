@@ -651,7 +651,7 @@ export async function discover(
     selection: '',
   };
   const allowFreestyle = Boolean(interp?.genres?.some((g) => /^(hip[- ]?hop|rap)$/i.test(g)));
-  const songRules: SongRules = { allowFreestyle, allowCovers: asksForCovers(criteria.text) };
+  const songRules: SongRules = { allowFreestyle, allowCovers: asksForCovers(criteria.text), length: interp?.conditions?.length };
   // El canal de un vídeo no es su artista: «Cumbia Mix», «Rock Radio».
   const isSong = (t: Track) => isSingleTrack(t, songRules) && (t.kind !== 'video' || named(t) || !looksLikeChannel(t.artist));
   // País pedido (en el mapa o con nombre en la frase): solo entran artistas de allí, comprobados.
@@ -901,7 +901,7 @@ export async function discover(
     const { pool, unknown } = candidates(final);
     const clean = pool.filter((t) => !avoids(t, avoid));
     log.droppedByAvoid = pool.length - clean.length;
-    log.soundUnchecked = !log.aiVerified && excludesSound(avoid);
+    log.soundUnchecked = !log.aiVerified && !interp?.conditions && excludesSound(avoid);
     // El artista escrito, con todas sus canciones (sin el límite por artista de la mezcla).
     const pinned = asked
       ? mergeResults([allGroups().flat().filter((t) => named(t) && dated(t) && !avoids(t, avoid))], count, count)

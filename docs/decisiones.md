@@ -2,6 +2,16 @@
 
 Una entrada por decisión con alternativas reales: qué, por qué y qué se descartó. La más nueva, arriba.
 
+## 2026-12-23 · Se comprueba cómo suena cada canción
+
+- **«Rock sin guitarras» es una condición, no una palabra.** Antes «guitarras» solo descartaba títulos que la nombraran, así que Guns N' Roses pasaba. Ahora lo que se excluye, la duración, los BPM y «en vivo» se leen aparte (`src/shared/conditions.ts`) y se comprueban canción por canción (`lib/soundProof.ts`).
+- **La prueba sale de Wikipedia, MusicBrainz y Deezer, nunca de la IA.** Wikipedia dice quién toca qué en cada grupo y en cada disco; MusicBrainz, en cada grabación; Deezer mide el tempo. Lo que solo afirma la IA se muestra aparte. De 51 canciones que Gemini propuso para «rock sin guitarras» en tres pruebas, las fuentes contradicen 10, repartidas entre el prompt viejo y los nuevos: un prompt mejor no reemplaza la comprobación.
+- **También se busca por cómo suenan.** La enciclopedia cuenta «a guitarless trio»; ningún buscador de música entiende «sin guitarras». Es lo que responde sin IA.
+- **Los músicos que acompañan a una persona no la definen.** De un grupo, su formación contradice. De un solista solo vale lo que él toca, porque cada grabación suya puede llevar otra banda.
+- **Se descartaron** AcousticBrainz (cerrado a datos nuevos y pide un identificador que casi nunca hay), los créditos por ListenBrainz (piden sesión) y analizar el audio en el equipo (YouTube no lo entrega).
+- **Los cupos de IA se cuidan en `lib/ai.ts`.** Una respuesta vale entre 14 y 60 días según la tarea, dos pedidos iguales comparten la misma consulta, y un proveedor sin cupo descansa en vez de recibir reintentos.
+- **Con la pantalla apagada: fragmentos o YouTube Music.** iOS detiene el vídeo de YouTube de una página al bloquear. Los fragmentos de 30 s que presta Apple son audio normal y pueden seguir; las canciones enteras se pasan a la app de YouTube Music. Se descartó extraer el audio de YouTube: lo prohíben sus condiciones.
+
 ## 2026-12-23 · El color es de lo que suena, y Locura llena su cupo
 
 - **Sin color de marca.** El naranja estaba en botones, filtros y adornos, y ya no decía nada. Ahora el acento sale de la carátula que suena, con la luz fija para que siempre se lea. Se descartó otro color de marca: competiría con las carátulas.

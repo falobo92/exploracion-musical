@@ -15,6 +15,7 @@ import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikip
 import { wikiScene, type WikiSceneOptions } from '@shared/wikiScene';
 import { taggedSongs } from '@shared/listenbrainz';
 import { wikiPages } from '@shared/wikiPages';
+import { deezerTempos } from '@shared/deezer';
 import { Crates } from './crates';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { forgetKeys, keyStatus, knownKey, removeKey, saveKey } from './aiKeys';
@@ -282,6 +283,7 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'knowledge.scene': (options: WikiSceneOptions) => wikiScene(nodeFetch, options, userAgent),
     'knowledge.pages': (query: unknown) => wikiPages(nodeFetch, query, userAgent),
     'knowledge.tagged': (query: unknown) => taggedSongs(nodeFetch, query, userAgent),
+    'knowledge.tempos': (songs: unknown) => deezerTempos(nodeFetch, songs),
 
     'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
     'player.prepare': (videoId: string) => player.prepare(videoId),

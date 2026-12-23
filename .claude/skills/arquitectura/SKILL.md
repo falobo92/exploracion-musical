@@ -28,7 +28,9 @@ description: Mapa de Atlas Sónico. Dónde vive cada cosa, por dónde pasan los 
 
 `Search.tsx` → `lib/askFirst.ts` (confirma filtros) → `stores/explore.ts` → `lib/exploreRun.ts` → `lib/interpret.ts` (frase a intención, sin IA) → `lib/scenePipeline.ts` y `lib/discovery.ts` (candidatas) → `lib/identity.ts`, `lib/evidence.ts` y `lib/crateProof.ts` (pruebas) → `lib/trust.ts` (qué está comprobado) → `lib/ranking.ts` → `components/atlas/Results.tsx`. Lo descartado sigue en `lib/leftOut.ts`, con su motivo.
 
-Qué suena y qué sigue: `stores/player.ts` y `lib/playback.ts`, en ningún otro sitio. El globo: `components/globe/` (WebGL2 propio; `scene.ts` con relieve, `flatScene.ts` plano, `labels.ts` nombres). Los discos clavados en él: `hooks/useShowcase.ts` elige, `phone/covers.tsx` los dibuja en las dos plataformas y `globe/Gatefold.tsx` es el disco abierto del escritorio. Los valores visuales: `tokens.css`.
+Si la frase pide cómo debe sonar o cuánto durar (`src/shared/conditions.ts`), `exploreRun.ts` envuelve esa búsqueda en `exploreSound`: reúne de más, junta datos con `lib/lineup.ts` (Wikipedia) y `knowledge.tempos` (Deezer), juzga con `lib/soundProof.ts` y suma lo que encuentra `lib/soundSearch.ts`. Las llamadas a la IA pasan por `lib/ai.ts` (caché, vuelos compartidos) y `lib/aiQuota.ts` (descansos por cupo).
+
+Qué suena y qué sigue: `stores/player.ts` y `lib/playback.ts`, en ningún otro sitio. Los fragmentos de 30 s del teléfono: `lib/pocket.ts` y `stores/pocket.ts`, con su propio `<audio>`. El globo: `components/globe/` (WebGL2 propio; `scene.ts` con relieve, `flatScene.ts` plano, `labels.ts` nombres). Los discos clavados en él: `hooks/useShowcase.ts` elige, `phone/covers.tsx` los dibuja en las dos plataformas y `globe/Gatefold.tsx` es el disco abierto del escritorio. Los valores visuales: `tokens.css`.
 
 ## Deuda conocida
 

@@ -3,7 +3,7 @@ import { songKey } from '@shared/trackMatch';
 import type { Track } from '@shared/types';
 
 /** Por qué una canción encontrada no quedó en la lista. */
-export type WhyOut = 'spare' | 'unsure' | 'genre' | 'year' | 'country' | 'popularity' | 'missing' | 'unproven' | 'norecording' | 'other';
+export type WhyOut = 'spare' | 'unsure' | 'genre' | 'year' | 'country' | 'popularity' | 'missing' | 'unproven' | 'norecording' | 'other' | 'sound';
 
 export interface LeftOut {
   track: Track;
@@ -20,6 +20,7 @@ export const WHY_OUT: Array<{ why: WhyOut | undefined; label: string }> = [
   { why: undefined, label: 'Salieron de la lista al comprobarlas' },
   { why: 'missing', label: 'Las propuso tu IA, pero no las encontré en YouTube Music' },
   { why: 'other', label: 'No son de quien buscaste' },
+  { why: 'sound', label: 'Un dato contradice cómo pediste que sonaran' },
   { why: 'genre', label: 'De otro estilo, según los catálogos' },
   { why: 'year', label: 'De otra época, o sin año' },
   { why: 'country', label: 'De un lugar que no pediste' },

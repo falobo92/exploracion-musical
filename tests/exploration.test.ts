@@ -5,6 +5,7 @@ import { runAi } from '@/lib/ai';
 import { useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useAiUsage } from '@/stores/aiUsage';
+import { cacheClear } from '@/lib/cache';
 import { bridge } from '@/platform/bridge';
 
 /** El oyente de fragmentos que registra lib/ai (una sola vez por módulo). */
@@ -31,8 +32,10 @@ vi.mock('@/platform/bridge', () => ({
 }));
 
 const criteria = { ...EMPTY_CRITERIA, text: 'bandas chilenas de rock emergente entre 2024 y 2026', popularity: 'any' as const };
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks();
+  // Las respuestas de la IA se guardan: cada prueba repite el mismo pedido y necesita empezar de cero.
+  await cacheClear();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   useAccounts.setState({ ai: { providers: [{ id: 'chatgpt', label: 'ChatGPT', installed: true, signedIn: true, models: ['modelo'] }] } });
   useSettings.setState({ aiProvider: 'chatgpt', aiChoices: { chatgpt: { model: 'retirado', effort: 'low' } } });
@@ -114,6 +117,7 @@ it('Gemini respeta el tope total incluso si envía texto al principio y después
   useGemini();
   vi.mocked(bridge.ai.run).mockImplementationOnce(() => new Promise(() => {}));
   const failure = expect(runAi(iran)).rejects.toMatchObject({ kind: 'total' });
+  await vi.advanceTimersByTimeAsync(0);
   delta.emit({ id: streamId(), text: '{"description":' });
   await vi.advanceTimersByTimeAsync(144_999);
   expect(bridge.ai.cancel).not.toHaveBeenCalled();

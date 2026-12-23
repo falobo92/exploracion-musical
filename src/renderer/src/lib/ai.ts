@@ -1,18 +1,21 @@
-import { AI_PROMPT_VERSION, PicksReader, SceneReader, cacheableAnswer, jobKey, type AiJob, type AiResult } from '@shared/aiTasks';
+import { AI_PROMPT_VERSION, JsonObjectStream, PicksReader, SceneReader, cacheableAnswer, jobKey, type AiJob, type AiResult, type AiTaskId } from '@shared/aiTasks';
 import { modelLabel, resolveChoice } from '@shared/aiModels';
 import { picksBudget, reportsLimits, sceneBudget, type AiFailureKind } from '@shared/aiUsage';
 import type { AiProviderStatus, AiRunResult } from '@shared/types';
 import { COMPAT_PROVIDERS, isCompatId } from '@shared/aiApi';
 import { isCli } from '@shared/aiDevices';
+import { normalize } from '@shared/text';
 import { bridge, errorMessage, isLoginError } from '@/platform/bridge';
 import { pickAi, useAccounts } from '@/stores/accounts';
 import { useSettings } from '@/stores/settings';
 import { useAiUsage } from '@/stores/aiUsage';
 import { cacheGet, cacheSet } from './cache';
+import { clearQuota, isQuotaFailure, noteQuotaFailure, quotaBlockedUntil, quotaMessage, quotaResetKnown } from './aiQuota';
 
 /**
  * Todas las llamadas a la IA pasan por aquí: elige la IA y el modelo de Ajustes, recibe el texto
- * mientras se escribe, guarda en caché lo que no cambia (notas y fichas) y anota el uso.
+ * mientras se escribe, anota el uso y cuida el cupo: guarda lo que se puede repetir, une pedidos
+ * idénticos y no insiste donde ya no queda.
  */
 
 export interface AiRun extends AiResult {
@@ -27,7 +30,7 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Texto completo recibido hasta ahora (se llama con cada parte nueva). */
   onText?: (text: string) => void;
-  /** Guardar la respuesta (ms). Sin valor, no se guarda. */
+  /** Guardar la respuesta (ms). Sin valor, lo que corresponda a la tarea. */
   cacheMs?: number;
   /** Ignorar la caché (y reemplazarla). */
   fresh?: boolean;
@@ -78,6 +81,16 @@ export function failureKind(error: unknown): AiFailureKind {
   return error instanceof AiRunError ? error.kind : 'error';
 }
 
+/** La IA contestó que no recuerda canciones seguras: es una respuesta, no un fallo que otra deba reintentar. */
+class NoSongsError extends AiRunError {
+  constructor(provider: AiProviderStatus) {
+    super('empty', `${provider.label} no recordó canciones seguras para esto, así que busqué en YouTube Music y en los catálogos.`);
+  }
+}
+
+/** `{"picks":[]}` entero: un texto cortado antes de las canciones no cuenta. */
+const NO_SONGS_RE = /"picks"\s*:\s*\[\s*\]/;
+
 /**
  * Una selección sin canciones válidas no es un éxito aunque el texto no esté en blanco:
  * `{"picks":[]}` es respuesta vacía; prosa o un JSON que no se entiende, formato inválido.
@@ -102,17 +115,55 @@ const SCENE_CLIS = new Set(['claude', 'chatgpt', 'gemini']);
 let counter = 0;
 const newStreamId = () => `s${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+const DAY = 24 * 3600_000;
+const DEFAULT_TTL: Partial<Record<AiTaskId, number>> = { picks: 14 * DAY, leads: 14 * DAY, doubts: 30 * DAY, places: 60 * DAY };
+const NO_SONGS_TTL = DAY;
+
+function cacheTtl(job: AiJob, explicit?: number): number {
+  if (explicit !== undefined) return explicit;
+  // Al azar, «otra selección» y «Para mí» se piden para oír algo distinto.
+  if (job.task === 'picks' && (job.input.surprise || job.input.variant || job.input.lean)) return 0;
+  return DEFAULT_TTL[job.task] ?? 0;
+}
+
+/**
+ * La tarea tal como cuenta para reconocerla. Los artistas que evitar dependen de cuánto alcanzaron a
+ * responder los catálogos (y quien usa las canciones los filtra igual), y el enfoque se sortea: con
+ * ellos en la clave, casi ningún pedido repetido coincidiría.
+ */
+function keyedJob(job: AiJob): AiJob {
+  const text = (value: string) => normalize(value).replace(/\s+/g, ' ').trim();
+  if (job.task === 'picks') {
+    const { avoidArtists, angle, ...input } = job.input;
+    return { task: 'picks', input: { ...(input.variant ? job.input : input), text: text(input.text) } };
+  }
+  if (job.task === 'leads') {
+    const { avoidArtists, ...input } = job.input;
+    return { task: 'leads', input: { ...input, text: text(input.text) } };
+  }
+  return job;
+}
+
 function cacheKeyFor(job: AiJob, provider: AiProviderStatus): string {
   const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
-  return JSON.stringify(['ai.run', AI_PROMPT_VERSION, provider.id, choice.model, choice.effort, jobKey(job)]);
+  return JSON.stringify(['ai.run', AI_PROMPT_VERSION, provider.id, choice.model, choice.effort, jobKey(keyedJob(job))]);
+}
+
+/** Lo que se guarda: la respuesta, o que no hubo canciones. */
+type Stored = AiResult & { noSongs?: boolean };
+
+/** Una respuesta en prosa a una tarea que pide JSON no se guarda: repetiría el fallo durante semanas. */
+function worthKeeping(task: AiTaskId, result: AiResult): boolean {
+  if (!cacheableAnswer(task, result)) return false;
+  return (task !== 'leads' && task !== 'doubts' && task !== 'places') || new JsonObjectStream().push(result.text).length > 0;
 }
 
 /** Lo guardado para esa tarea con la IA activa, sin llamarla (o null). */
 export async function cachedAi(job: AiJob): Promise<AiRun | null> {
   const provider = activeAi();
   if (!provider) return null;
-  const hit = await cacheGet<AiResult>(cacheKeyFor(job, provider));
-  return hit ? { ...hit.v, provider, cached: true, at: hit.at } : null;
+  const hit = await cacheGet<Stored>(cacheKeyFor(job, provider));
+  return hit && !hit.v.noSongs ? { ...hit.v, provider, cached: true, at: hit.at } : null;
 }
 
 /** Las IA que entran solas como respaldo: con clave y con uso gratis, para que no cueste dinero. */
@@ -128,25 +179,94 @@ export function aiChain(first: AiProviderStatus): AiProviderStatus[] {
   return [first, ...backups];
 }
 
+/** Una llamada en curso y quienes la esperan. */
+interface Flight {
+  controller: AbortController;
+  waiting: number;
+  listeners: Set<(text: string) => void>;
+  /** Texto del intento actual, para quien se suma tarde. */
+  text: string;
+  /** Alguien ya lo vio en pantalla: no se cambia de IA. */
+  written: boolean;
+  answer: Promise<AiRun>;
+}
+
+const flights = new Map<string, Flight>();
+
 export async function runAi(job: AiJob, options: RunOptions = {}): Promise<AiRun> {
-  options.signal?.throwIfAborted();
+  const { signal, onText, fresh, cacheMs } = options;
+  signal?.throwIfAborted();
   const first = activeAi();
   if (!first) throw new NoAiError();
+  const key = JSON.stringify([cacheKeyFor(job, first), Boolean(fresh), cacheMs]);
+  let flight = flights.get(key);
+  const joined = Boolean(flight);
+  if (!flight) {
+    flight = { controller: new AbortController(), waiting: 0, listeners: new Set(), text: '', written: false } as unknown as Flight;
+    flights.set(key, flight);
+  }
+  const shared = flight;
+  shared.waiting++;
+  if (onText) {
+    shared.listeners.add(onText);
+    if (shared.text) {
+      shared.written ||= Boolean(shared.text.trim());
+      onText(shared.text);
+    }
+  }
+  if (!joined) {
+    shared.answer = runChain(first, job, options, shared).finally(() => {
+      if (flights.get(key) === shared) flights.delete(key);
+    });
+  }
+
+  let leave: () => void = () => undefined;
+  try {
+    if (!signal) return await shared.answer;
+    return await new Promise<AiRun>((resolve, reject) => {
+      leave = () => {
+        if (onText) shared.listeners.delete(onText);
+        // Cancelar corta la llamada solo cuando ya nadie la espera.
+        if (--shared.waiting === 0) {
+          if (flights.get(key) === shared) flights.delete(key);
+          shared.controller.abort();
+        }
+        reject(new DOMException('cancelado', 'AbortError'));
+      };
+      signal.addEventListener('abort', leave, { once: true });
+      shared.answer.then(resolve, reject);
+      if (signal.aborted) leave();
+    });
+  } finally {
+    signal?.removeEventListener('abort', leave);
+    if (onText) shared.listeners.delete(onText);
+  }
+}
+
+async function runChain(first: AiProviderStatus, job: AiJob, options: RunOptions, flight: Flight): Promise<AiRun> {
   // Investigar escenas en la web solo lo hacen las herramientas con cuenta: no hay respaldo con clave.
   const chain = job.task === 'scene' ? [first] : aiChain(first);
+  const { signal } = flight.controller;
+  let unreadable = 0;
   for (let i = 0; ; i++) {
-    let written = false;
+    flight.text = '';
     try {
       return await runWith(chain[i], job, {
-        ...options,
+        cacheMs: options.cacheMs,
+        fresh: options.fresh,
+        signal,
         onText: (text) => {
-          written ||= Boolean(options.onText && text.trim());
-          options.onText?.(text);
+          flight.text = text;
+          flight.written ||= Boolean(flight.listeners.size && text.trim());
+          for (const listener of flight.listeners) listener(text);
         },
       });
     } catch (error) {
+      // Una respuesta ilegible o en blanco pasa al respaldo una sola vez: cada intento gasta cupo.
+      const kind = failureKind(error);
+      if (kind === 'invalid' || kind === 'empty') unreadable++;
       // Con texto ya en pantalla no se mezclan dos respuestas; cancelar es cancelar.
-      if (written || options.signal?.aborted || i + 1 >= chain.length) throw error;
+      if (flight.written || signal.aborted || error instanceof NoSongsError || unreadable > 1 || i + 1 >= chain.length) throw error;
     }
   }
 }
@@ -155,17 +275,23 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
   if (job.task === 'scene' && !SCENE_CLIS.has(provider.id)) {
     throw new AiRunError('error', `${provider.label} no admite investigación web de escenas.`);
   }
-  const key = options.cacheMs ? cacheKeyFor(job, provider) : '';
+  const ttl = cacheTtl(job, options.cacheMs);
+  const key = ttl ? cacheKeyFor(job, provider) : '';
   if (key && !options.fresh) {
-    const hit = await cacheGet<AiResult>(key);
+    const hit = await cacheGet<Stored>(key);
     if (hit) {
       options.onText?.(hit.v.text);
+      if (hit.v.noSongs) throw new NoSongsError(provider);
       return { ...hit.v, provider, cached: true, at: hit.at };
     }
   }
 
   const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
   options.signal?.throwIfAborted();
+  // Lo guardado se sigue sirviendo sin cupo; llamar, no.
+  // «Actualizar» es pedirlo a propósito: puede que el cupo ya haya vuelto.
+  const blockedUntil = options.fresh ? null : quotaBlockedUntil(provider.id, choice.model);
+  if (blockedUntil) throw new AiRunError('error', quotaMessage(provider.label, blockedUntil, quotaResetKnown(provider.id, choice.model)));
   const id = newStreamId();
   let text = '';
   const started = Date.now();
@@ -213,6 +339,7 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
   options.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     const result: AiResult = await Promise.race([bridge.ai.run(job, provider.id, choice, id), interrupted]);
+    clearQuota(provider.id, choice.model);
     // Una respuesta entregada de una vez también tiene tiempo al primer texto.
     if (result.text.trim()) firstMs ??= Date.now() - started;
     const problem =
@@ -225,6 +352,10 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
             : 'empty';
     if (problem) {
       if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
+      if (job.task === 'picks' && problem === 'empty' && !result.truncated && NO_SONGS_RE.test(result.text)) {
+        if (key) void cacheSet<Stored>(key, { ...result, limits: undefined, noSongs: true }, Math.min(ttl, NO_SONGS_TTL));
+        throw new NoSongsError(provider);
+      }
       throw new AiRunError(problem, problem === 'invalid'
         ? `${provider.label} respondió en un formato que no pude leer.`
         : result.text.trim()
@@ -233,11 +364,12 @@ async function runWith(provider: AiProviderStatus, job: AiJob, options: RunOptio
     }
     if (result.text !== text && !options.signal?.aborted) options.onText?.(result.text);
     record(provider, job, result, true, { firstMs });
-    if (key && cacheableAnswer(job.task, result)) void cacheSet(key, { ...result, limits: undefined }, options.cacheMs!);
+    if (key && worthKeeping(job.task, result)) void cacheSet(key, { ...result, limits: undefined }, ttl);
     return { ...result, provider };
   } catch (error) {
     if (!options.signal?.aborted) {
       record(provider, job, { text: '', model: choice.model || undefined, ms: Date.now() - started }, false, { firstMs, failure: failureKind(error) });
+      if (isQuotaFailure(error)) noteQuotaFailure(provider.id, choice.model);
       // Sesión caducada: se vuelve a mirar el estado de la IA para que Ajustes lo muestre.
       if (isLoginError(error) && isCli(provider.id)) void useAccounts.getState().refreshAi();
     }

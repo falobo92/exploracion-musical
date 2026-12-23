@@ -22,7 +22,7 @@ import type { AiPick, AiPlan, AiRunResult, ExploreDescription, Popularity, Track
  */
 
 /** Sube cuando cambian las instrucciones: así no se reutilizan respuestas guardadas con las anteriores. */
-export const AI_PROMPT_VERSION = 12;
+export const AI_PROMPT_VERSION = 14;
 /** Versión independiente del prompt de investigación de escenas (no invalida cachés de picks/fichas). */
 export const SCENE_PROMPT_VERSION = 1;
 /** Versión del prompt de la ficha de una canción. */
@@ -101,6 +101,8 @@ export interface PicksInput {
   tempo?: boolean;
   /** La petición habla de instrumentos: se piden los de cada canción. */
   instruments?: boolean;
+  /** Cómo debe sonar o cuánto durar, ya leído de la frase: «sin guitarras», «más de 10 minutos». */
+  conditions?: string[];
 }
 
 export interface TrackRef {
@@ -129,6 +131,7 @@ export interface PlacesInput {
 export interface LeadsInput {
   text: string;
   count: number;
+  conditions?: string[];
   avoidArtists?: string[];
 }
 
@@ -202,7 +205,7 @@ const PICK_FIELDS: Array<{ key: string; schema: unknown; sample: string; help: s
   { key: 'city', schema: stringProp, sample: '"…"', help: 'su ciudad de origen' },
   { key: 'genre', schema: stringProp, sample: '"…"', help: 'subgénero concreto' },
   { key: 'bpm', schema: { type: 'integer' }, sample: '0', help: 'tempo aproximado, 0 si no lo sabes', when: 'tempo' },
-  { key: 'instruments', schema: stringList, sample: '[]', help: 'hasta 3 que se oigan en ella, en español', when: 'instruments' },
+  { key: 'instruments', schema: stringList, sample: '[]', help: 'los que de verdad se oyen en esa grabación, el principal primero, hasta 5 y en español; también los que incomoden a la petición', when: 'instruments' },
   { key: 'touch', schema: { type: 'boolean' }, sample: 'false', help: 'true si no es ese estilo, sino que se inspira en él o lo roza', when: 'touch' },
   { key: 'why', schema: stringProp, sample: '"…"', help: 'de 6 a 12 palabras con algo propio de esta canción (un sonido, un hecho), sin elogios' },
 ];
@@ -299,6 +302,20 @@ const REAL_ONLY =
 const EXACT_NAMES = '- Artista y título como en su catálogo, sin «Official Video» ni «Remaster».';
 const HOLES = '- Un dato que no recuerdes va vacío y la canción se queda.';
 
+/**
+ * La petición entera, parte por parte. Sin esto los modelos se quedan con el estilo y sueltan lo demás:
+ * «rock sin guitarras» volvía con los clásicos del rock.
+ */
+const WHOLE_REQUEST =
+  '- Cada canción cumple la petición ENTERA. Antes de escribirla, repásala parte por parte: estilo, lugar, época, sonido, ánimo y lo que excluye. Si falla en una sola, no va, por famosa que sea.';
+/** Lo que se comprobará después canción por canción. Se dice cómo se comprueba, para que no pruebe suerte. */
+const conditionLines = (conditions?: string[]) => (conditions?.length ? [
+  `- Obligatorio en cada grabación: ${conditions.join('; ')}. Manda sobre la fama y sobre el estilo.`,
+  '- Busca primero a quienes trabajan así siempre, por formación o por disco entero. Que alguien sea conocido por el piano o los sintetizadores no basta si el grupo también lleva lo excluido.',
+  '- De un grupo que suele hacer lo contrario, solo una versión cuya instrumentación sea notoria, como un piano solo o una pieza a capela. Si dudas, no la pongas.',
+  '- Atlas contrastará cada una con los créditos y la formación del grupo, y descartará las que fallen.',
+] : []);
+
 const avoidLine = (names?: string[]) => (names?.length ? `No repitas a estos artistas: ${names.slice(0, 80).join(', ')}.` : '');
 
 const isDecade = (decade?: string) => (decade ? { from: +decade, to: +decade + 9 } : undefined);
@@ -366,22 +383,24 @@ export function buildPicksPrompt(input: PicksInput, maxPicks = Infinity): string
     period ? `- Primera publicación en ${yearLabel(period)}. Una reedición o un remaster de esos años no vale.` : '',
     debut ? `- Proyectos que empezaron en ${yearLabel(debut)}. Un veterano con disco nuevo no vale.` : '',
     searchIntent(input.text).bands ? '- Solo bandas, sin solistas.' : '',
+    ...conditionLines(input.conditions),
     `- Popularidad: ${POPULARITY_HINT[input.popularity]}`,
     input.angle ? `- Enfoque, si encaja: ${input.angle}.` : '',
     input.variant ? '- Es otra selección de la misma petición: cambia de artistas.' : '',
     input.avoidArtists?.length ? `- ${avoidLine(input.avoidArtists)}` : '',
     '',
     `Propón hasta ${ask} canciones, de la más pertinente a la menos:`,
+    WHOLE_REQUEST,
     REAL_ONLY,
     EXACT_NAMES,
     '- Una canción por artista, salvo que la petición sea sobre un artista.',
     HOLES,
     '',
     'Campos:',
-    '- "description": se lee antes que las canciones. Una o dos frases por parte, con nombres, lugares o fechas y sin enumerar tu lista: "summary" (qué define esta música), "sound" (cómo suena) y "context" (de dónde sale).',
+    '- "description": se lee antes que las canciones. Una o dos frases por parte, con nombres, lugares o fechas y sin enumerar tu lista: "summary" (qué define esta música), "sound" (cómo suena) y "context" (de dónde sale). Habla de lo que se pidió con todas sus partes, no del género en general: de un rock sin guitarras interesa qué ocupó su lugar y quiénes lo hicieron.',
     '- "title" (corto) e "interpretation" (en una frase, qué se pidió; no comentes tu lista ni sus límites).',
     '- "location": países en ISO-2 y ciudades o regiones de esta música.',
-    period || debut ? '- "queries": [].' : '- "queries": 2 búsquedas para YouTube Music, en el idioma de la escena.',
+    period || debut ? '- "queries": [].' : '- "queries": 2 búsquedas para YouTube Music, en el idioma de la escena. Nombra lo que sí debe sonar: el buscador ignora «sin» y «no», y traería justo lo excluido.',
     '- "avoid": palabras que descartan un título, solo si la petición excluye algo.',
     `- En cada canción: ${fieldHelp(needs)}.`,
     '',
@@ -476,6 +495,7 @@ export function buildLeadsPrompt(input: LeadsInput): string {
     '',
     `Dame hasta ${input.count} canciones que la cumplan ENTERA, no solo el país, el estilo o una palabra suelta. Primero piensa qué cosas concretas cumplen la condición (obras, hechos, personas, premios) y después qué canciones reales están unidas a cada una.`,
     'Atlas abrirá los artículos que indiques y descartará toda canción que no conste ahí. Una canción que dudas es peor que ninguna.',
+    ...conditionLines(input.conditions).map((l) => l.slice(2)),
     input.avoidArtists?.length ? `Sin estos artistas: ${input.avoidArtists.slice(0, 60).join(', ')}.` : '',
     '',
     '- artist y title: la grabación que cumple la petición, con su nombre exacto.',
@@ -592,6 +612,11 @@ function trackRef(r: Record<string, unknown>): TrackRef | null {
   };
 }
 
+const conditionList = (raw: unknown): string[] | undefined => {
+  const list = (Array.isArray(raw) ? raw : []).map((c) => s(c, 80)).filter(Boolean).slice(0, 8);
+  return list.length ? list : undefined;
+};
+
 function themeRef(raw: unknown): PicksInput['theme'] {
   const r = (raw ?? {}) as Record<string, unknown>;
   const label = s(r.label, 120);
@@ -630,6 +655,7 @@ export function sanitizeJob(raw: unknown): AiJob | null {
           lean: r.lean === true || undefined,
           tempo: r.tempo === true || undefined,
           instruments: r.instruments === true || undefined,
+          conditions: conditionList(r.conditions),
           avoidArtists: Array.isArray(r.avoidArtists)
             ? r.avoidArtists.filter((a): a is string => typeof a === 'string').map((a) => s(a, 80)).filter(Boolean).slice(0, 80)
             : undefined,
@@ -662,6 +688,7 @@ export function sanitizeJob(raw: unknown): AiJob | null {
         task: 'leads',
         input: {
           text,
+          conditions: conditionList(r.conditions),
           count: Math.max(5, Math.min(Math.round(Number(r.count)) || 20, 50)),
           avoidArtists: Array.isArray(r.avoidArtists)
             ? r.avoidArtists.filter((a): a is string => typeof a === 'string').map((a) => s(a, 80)).filter(Boolean).slice(0, 60)
@@ -852,7 +879,7 @@ function toPick(o: Record<string, unknown>): AiPick | null {
   const album = filled(o.album, 160) || undefined;
   const rawBpm = Number(o.bpm);
   const bpm = Number.isFinite(rawBpm) && rawBpm >= 40 && rawBpm <= 240 ? Math.round(rawBpm) : undefined;
-  const instruments = strList(o.instruments, 4);
+  const instruments = strList(o.instruments, 5);
   return {
     artist,
     title,

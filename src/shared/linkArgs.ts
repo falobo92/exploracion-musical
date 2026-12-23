@@ -3,10 +3,11 @@ import { sanitizeJob, type AiChoice } from './aiTasks';
 import type { IndieOrder, IndieQuery } from './bandcamp';
 import { encodeBridgeError, type MusicBrainzQuery, type YtmSearchOptions } from './bridge';
 import type { CrateQuery } from './crates';
+import { MAX_TEMPO_SONGS, type SongRef } from './deezer';
 import type { DeskPlay, LinkChannel } from './link';
 import type { TagQuery } from './listenbrainz';
 import type { Years } from './searchIntent';
-import type { AiProviderId, ArtistLookup, Audience, Evidence, EvidenceSource, Track } from './types';
+import type { AiProviderId, ArtistLookup, Audience, Evidence, EvidenceSource, SoundProof, Track } from './types';
 import type { WikiLang, WikiPageQuery } from './wikiPages';
 import type { WikiSceneOptions } from './wikiScene';
 import type { WikiKind, WikiOptions } from './wikipedia';
@@ -176,6 +177,11 @@ const track = shape<Track>(
     bpmSource: oneOf<NonNullable<Track['bpmSource']>>(ESTIMATE),
     instruments: kept(TEXT, 100),
     instrumentsSource: oneOf<NonNullable<Track['instrumentsSource']>>(ESTIMATE),
+    sound: shape<SoundProof>(
+      { state: oneOf<SoundProof['state']>({ ok: true, said: true, missing: true, against: true }), says: LONG, source: oneOf<NonNullable<SoundProof['source']>>({ wikipedia: true, musicbrainz: true, deezer: true }), url: LONG, quote: LONG },
+      ['state', 'says'],
+      true,
+    ),
   },
   ['id', 'title', 'artist'],
   true,
@@ -300,6 +306,7 @@ export const LINK_ARGS = {
     ['lang'],
   ))),
   'knowledge.tagged': params(need(shape<TagQuery>({ tags: strings(500), all: bool, limit: count }, ['tags']))),
+  'knowledge.tempos': params(need(list(shape<SongRef>({ artist: TEXT, title: TEXT }, ['artist', 'title']), MAX_TEMPO_SONGS))),
   'library.sync': params(need(library)),
   'desk.play': params(need(shape<DeskPlay>({ tracks: kept(track, 5000), index: num, position: num, title: TEXT }, ['tracks']))),
 } satisfies Record<LinkChannel, Validator>;

@@ -41,6 +41,8 @@ interface PlayerStore {
   /** Cambia lo que viene de la lista, sin cortar lo que suena ni tocar lo que añadiste. */
   setUpcoming(tracks: Track[]): void;
   jumpTo(index: number): void;
+  /** Deja esa canción de la cola elegida, sin arrancarla: al salir de los fragmentos. */
+  cueAt(index: number): void;
   toggle(): void;
   next(auto?: boolean): Promise<void>;
   previous(): void;
@@ -762,6 +764,12 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       });
       if (unshuffled) unshuffled = [...kept, ...rest];
       set({ queue: [...kept, ...own, ...(unshuffled ? shuffleList(rest) : rest)] });
+    },
+
+    cueAt: (index) => {
+      if (index === get().index || !get().queue[index]) return;
+      goTo(index);
+      void loadCurrent(false, { manual: true });
     },
 
     jumpTo: (i) => {

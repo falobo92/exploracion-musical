@@ -1,3 +1,4 @@
+import { creditsDeny } from './soundProof';
 import type { ArtistIdentity, ArtistLookup, Track } from '@shared/types';
 import { IDENTIFY_BATCH, musicBrainzRetryAt } from '@shared/musicbrainz';
 import { plausibleTags } from '@shared/genreEra';
@@ -105,11 +106,17 @@ export function retryArtistVerification(tracks: Track[]): void {
 
 /** Se comprueban primero los países y luego los créditos de las pistas sin instrumentos. */
 export function enrichCredits(tracks: Track[], max = 2): void {
+  const sounds = Boolean(useExplore.getState().note?.conditions?.without.length);
+  // Si se excluyó un sonido, los créditos deciden: se miran más, primero los de las que nada confirma.
+  if (sounds) {
+    max = 12;
+    tracks = [...tracks].filter((t) => t.sound?.state !== 'ok');
+  }
   if (bridge.musicbrainz?.credits) {
     let added = 0;
     for (const t of tracks) {
       if (added >= max) break;
-      if (t.instrumentsSource === 'verified' || t.instruments?.length || creditPending.has(t.id)) continue;
+      if (t.instrumentsSource === 'verified' || (t.instruments?.length && !sounds) || creditPending.has(t.id)) continue;
       creditPending.set(t.id, { artist: t.artist, title: t.title });
       added++;
     }
@@ -187,7 +194,13 @@ async function checkCredits(): Promise<void> {
   }
   creditPending.delete(id);
   creditTries.delete(id);
-  if (instruments.length) useExplore.getState().patchTrack(id, { instruments, instrumentsSource: 'verified' });
+  if (!instruments.length) return;
+  const { note, results } = useExplore.getState();
+  const track = results.find((t) => t.id === id);
+  // Se pidió «sin guitarras» y los créditos de esta grabación la nombran: sale, con su motivo a la vista.
+  const denied = track && !track.kept && creditsDeny(instruments, note?.conditions);
+  if (denied) useExplore.getState().reject(id, 'sound', { instruments, instrumentsSource: 'verified', sound: denied });
+  else useExplore.getState().patchTrack(id, { instruments, instrumentsSource: 'verified' });
 }
 
 async function drain(retries = 0): Promise<void> {

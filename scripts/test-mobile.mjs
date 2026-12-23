@@ -149,7 +149,9 @@ async function run() {
   await wait(`${detent} === 'full' && ${world} === 'hidden'`, 'la lista arriba de nuevo');
   assert.equal(await evaluate('document.querySelector(".stage-area").scrollTop'), 0, 'La pantalla no se corre');
   // La cola pasa a la app que sigue sonando con la pantalla apagada, por la canción actual.
-  await wait(`/[?&]v=00000000000&list=TLGGprueba123/.test(document.querySelector('a[aria-label^="Seguir con la pantalla apagada"]')?.href)`, 'el enlace con la cola');
+  // La hoja ofrece dos salidas; la de canciones enteras sigue siendo un enlace normal, que iOS abre con un toque.
+  await clickButton('Seguir con la pantalla apagada');
+  await wait(`/^https:.*[?&]v=00000000000&list=TLGGprueba123/.test([...document.querySelectorAll('a')].find((el) => el.textContent.includes('YouTube Music') && el.getClientRects().length)?.href)`, 'el enlace con la cola');
   console.log('Regresión móvil correcta: una sola nota al abrir y cerrar el menú y volver al atlas.');
 }
 

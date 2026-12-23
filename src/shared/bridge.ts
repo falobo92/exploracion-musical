@@ -209,6 +209,11 @@ export interface AtlasBridge {
     pages?(query: WikiPageQuery): Promise<WikiDoc[]>;
     /** Canciones que la comunidad de MusicBrainz etiquetó así. */
     tagged?(query: TagQuery): Promise<TaggedSong[]>;
+    /**
+     * Tempo y duración según Deezer, en el mismo orden. `null`: no se encontró. Sin `bpm`: la tiene, pero no
+     * publica su tempo.
+     */
+    tempos?(songs: Array<{ artist: string; title: string }>): Promise<Array<{ bpm?: number; seconds?: number; failed?: true } | null>>;
   };
 
   player: {
@@ -363,6 +368,7 @@ export type InvokeChannel =
   | 'knowledge.scene'
   | 'knowledge.pages'
   | 'knowledge.tagged'
+  | 'knowledge.tempos'
   | 'player.load'
   | 'player.prepare'
   | 'player.play'

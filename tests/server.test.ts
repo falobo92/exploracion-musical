@@ -616,3 +616,27 @@ describe('claves de Groq, OpenRouter, Mistral y DeepSeek', () => {
     expect(calls.filter((c) => c.url.endsWith('/chat/completions')).every((c) => String(c.body!.model).endsWith(':free'))).toBe(true);
   });
 });
+
+describe('tempo de las canciones, por el servidor', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('pide sesión, rechaza lo que no es una lista y no le cuenta a Deezer de quién es la app', async () => {
+    const seen: Array<RequestInit | undefined> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push(init);
+      const song = { id: 7, title: 'De Música Ligera', artist: { name: 'Soda Stereo' }, bpm: 124.2, duration: 213 };
+      return new Response(JSON.stringify(String(url).includes('/search') ? { data: [song] } : song));
+    }));
+    const songs = [{ artist: 'Soda Stereo', title: 'De música ligera' }];
+    expect((await request('tempos', { body: { songs } })).status).toBe(401);
+    expect(seen).toHaveLength(0);
+
+    const cookie = sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+    expect((await request('tempos', { cookie, body: { songs: 'malo' } })).status).toBe(400);
+    const res = await request('tempos', { cookie, body: { songs } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ bpm: 124.2, seconds: 213 }]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(JSON.stringify(seen)).not.toMatch(/github|atlas/i);
+  });
+});

@@ -151,7 +151,7 @@ function useCatalogStatus(active: boolean): { status?: MusicBrainzStatus; second
 /** Cuántas hay y cuántas están comprobadas. */
 function countOf(tracks: Track[], asked: Asked, running: boolean, where = ''): string {
   const count = plural(tracks.length, 'canción', 'canciones');
-  const strict = Boolean(asked.strictPremise || asked.strictName || asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod);
+  const strict = Boolean(asked.strictPremise || asked.strictName || asked.strictCountries?.length || asked.strictRegion || asked.strictGenres?.length || asked.strictPeriod || asked.conditions);
   if (!strict || !tracks.length) return count;
   const levels = tracks.map((t) => trackTrust(t, asked).level);
   const checked = levels.filter((l) => l === 'checked').length;

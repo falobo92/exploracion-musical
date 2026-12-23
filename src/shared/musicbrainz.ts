@@ -614,7 +614,8 @@ export class MusicBrainzClient {
           .map((a) => a.trim().toLowerCase())
           .filter((a) => a.length >= 2 && a.length <= 40),
       ),
-    ].slice(0, 4);
+    // Con cuatro, la guitarra podía quedar fuera justo cuando se pidió que no la hubiera.
+    ].slice(0, 12);
     this.#creditsCache.set(key, instruments);
     return instruments;
   }

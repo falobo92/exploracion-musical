@@ -115,6 +115,19 @@ export interface Track {
   /** Instrumentos destacados de la pista (estimados por IA o créditos verificados en MusicBrainz). */
   instruments?: string[];
   instrumentsSource?: 'ai' | 'verified';
+  /** Si se pidió cómo debe sonar o cuánto durar: qué consta de esta canción, y dónde. */
+  sound?: SoundProof;
+}
+
+/** `ok`: consta en una fuente. `said`: lo dice tu IA o lo sugiere una señal. `missing`: no se sabe. `against`: una fuente lo contradice. */
+export interface SoundProof {
+  state: 'ok' | 'said' | 'missing' | 'against';
+  /** «Su formación no incluye guitarra». */
+  says: string;
+  source?: 'wikipedia' | 'musicbrainz' | 'deezer';
+  url?: string;
+  /** La frase o las líneas que lo dicen. */
+  quote?: string;
 }
 
 export type ServiceId = 'youtube' | 'spotify';

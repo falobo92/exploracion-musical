@@ -8,7 +8,7 @@ enum Hosts {
 
     private static let exact: Set<String> = [
         "music.youtube.com", "www.youtube.com", "youtubei.googleapis.com",
-        "musicbrainz.org", "www.wikidata.org", "query.wikidata.org", "bandcamp.com",
+        "musicbrainz.org", "www.wikidata.org", "query.wikidata.org", "bandcamp.com", "api.deezer.com",
         "generativelanguage.googleapis.com",
         // Los proveedores de COMPAT_PROVIDERS (src/shared/aiApi.ts).
         "api.groq.com", "openrouter.ai", "api.mistral.ai", "api.deepseek.com",
