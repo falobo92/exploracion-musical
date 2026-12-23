@@ -1,0 +1,8 @@
+{
+  "name": "atlas-herramientas-claude",
+  "description": "Comprobaciones de interfaz para Claude Code. Aparte de la app: no entra en sus dependencias ni en sus instaladores.",
+  "private": true,
+  "dependencies": {
+    "axe-core": "4.14.1"
+  }
+}

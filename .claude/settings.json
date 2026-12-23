@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2"
+  },
+  "workflowSizeGuideline": "small",
+  "enabledPlugins": {
+    "frontend-design@claude-plugins-official": true
+  },
+  "skillOverrides": {
+    "superpowers": "user-invocable-only",
+    "impeccable": "name-only",
+    "ui-ux-pro-max": "name-only",
+    "make-interfaces-feel-better": "name-only",
+    "web-design-guidelines": "name-only",
+    "animate": "name-only",
+    "gestures": "name-only",
+    "animation-performance": "name-only"
+  },
+  "permissions": {
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(gh release *)",
+      "Bash(gh workflow run *)",
+      "Bash(vercel)",
+      "Bash(vercel *)",
+      "Bash(npx vercel *)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Edit(*.generated.ts)",
+      "Edit(*.generated.txt)"
+    ]
+  },
+  "worktree": {
+    "baseRef": "head",
+    "symlinkDirectories": ["node_modules"]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/control.mjs", "anotar"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/control.mjs", "cerrar"],
+            "timeout": 120,
+            "statusMessage": "Tipos y pruebas…"
+          }
+        ]
+      }
+    ]
+  }
+}
