@@ -73,6 +73,8 @@ export interface Track {
   countrySource?: ArtistCatalog | 'youtube';
   /** Ciudad o región de origen del artista, cuando se conoce. */
   city?: string;
+  /** La ciudad la propuso la IA o no coincide con la del catálogo. */
+  cityUnchecked?: boolean;
   /** País del contexto en que se encontró (la búsqueda o la escena); se usa si no se sabe el real. */
   countryHint?: string;
   /** Estilo o escena con el que se encontró. */

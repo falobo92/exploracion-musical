@@ -173,6 +173,7 @@ const track = shape<Track>(
     artistSince: num,
     popularityUnchecked: bool,
     countryUnchecked: bool,
+    cityUnchecked: bool,
     evidence,
     match: shape<NonNullable<Track['match']>>(
       { tier: oneOf<NonNullable<Track['match']>['tier']>({ strong: true, maybe: true }), why: kept(TEXT, 100), near: TEXT },

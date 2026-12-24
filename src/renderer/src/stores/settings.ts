@@ -8,6 +8,11 @@ import { cleanMix, EMPTY_MIX, type Mix } from '@/lib/mix';
 import { safeStorage } from '@/lib/storageNotice';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
+export type TabletopViewMode = 'desk' | 'top' | 'sleeve';
+export type TabletopFinish = 'auto' | 'obsidian' | 'silver' | 'walnut';
+
+const isTabletopView = (v: unknown): v is TabletopViewMode => v === 'desk' || v === 'top' || v === 'sleeve';
+const isTabletopFinish = (v: unknown): v is TabletopFinish => v === 'auto' || v === 'obsidian' || v === 'silver' || v === 'walnut';
 
 interface SettingsState {
   volume: number;
@@ -34,6 +39,10 @@ interface SettingsState {
   roamSound: boolean;
   /** El color de Sobremesa: el del disco o uno fijo. */
   tabletopAccent: TabletopAccent;
+  /** Vista del tocadiscos 3D en Sobremesa (escritorio). */
+  tabletopView: TabletopViewMode;
+  /** Acabado del plinto del tocadiscos 3D. */
+  tabletopFinish: TabletopFinish;
   /** Con qué se arma el recorrido del mapa limpio. */
   mix: Mix;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
@@ -56,6 +65,8 @@ const DEFAULTS = {
   aiBackup: true,
   roamSound: false,
   tabletopAccent: 'cover' as TabletopAccent,
+  tabletopView: 'desk' as TabletopViewMode,
+  tabletopFinish: 'auto' as TabletopFinish,
   mix: EMPTY_MIX,
 };
 
@@ -94,6 +105,8 @@ export function migrateSettings(old: Record<string, unknown> | undefined): Parti
     aiBackup: typeof s.aiBackup === 'boolean' ? s.aiBackup : DEFAULTS.aiBackup,
     roamSound: s.roamSound === true,
     tabletopAccent: isAccent(s.tabletopAccent) ? s.tabletopAccent : DEFAULTS.tabletopAccent,
+    tabletopView: isTabletopView(s.tabletopView) ? s.tabletopView : DEFAULTS.tabletopView,
+    tabletopFinish: isTabletopFinish(s.tabletopFinish) ? s.tabletopFinish : DEFAULTS.tabletopFinish,
     mix: cleanMix(s.mix),
   };
 }

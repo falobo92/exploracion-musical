@@ -1,5 +1,5 @@
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { BadgeCheck, Compass, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, Share, ThumbsUp, Trash2 } from '@/components/icons';
+import { BadgeCheck, Compass, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, Share2, ThumbsUp, Trash2 } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
@@ -86,7 +86,7 @@ export function trackMenuItems(track: Track, extra: MenuItem[] = []): MenuItem[]
       icon: <Earth size={15} />,
       onSelect: () => ui.openPlace(country),
     }] : []),
-    { label: 'Compartir', icon: <Share size={15} />, onSelect: () => ui.openDialog('share', 'Compartir', [track]), divider: true },
+    { label: 'Compartir', icon: <Share2 size={15} />, onSelect: () => ui.openDialog('share', 'Compartir', [track]), divider: true },
     { label: 'Abrir en YouTube Music', icon: <ExternalLink size={15} />, onSelect: () => void bridge.system.openExternal(trackUrl(track)) },
     {
       label: track.spotifyUri ? 'Abrir en Spotify' : 'Buscar en Spotify',

@@ -8,7 +8,7 @@ import { useExplore, type LateTrackUpdate } from '@/stores/explore';
 import { artistKeyOf, knownAudience, probeArtistFame } from './discovery';
 import { underReview } from './leftOut';
 import { distinctiveName } from './catalog';
-import { countryByAi } from './origins';
+import { countryByAi, countryGuessed } from './origins';
 import { artistReferences, chooseIdentity, chooseTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
 /**
@@ -45,6 +45,15 @@ export function queueArtists(lookups: ArtistLookup[]): void {
   if (!added.size) return;
   urgent = added;
   wake(true);
+}
+
+/** Pregunta a los catálogos por los artistas cuyo país solo dijo la IA: sin eso, el pasaporte no los sella. */
+export function confirmGuesses(tracks: Track[], max = 40): void {
+  const cache = useLibrary.getState().artistCountry;
+  const guessed = tracks.filter((t) => countryGuessed(t) && !(t.artistId && cache[t.artistId]) && !cache[artistKey(t.artist)]);
+  const references = artistReferences(guessed);
+  const lookups = new Map(guessed.map((t) => [artistKey(t.artist), references.get(identityKey(t.artist)) ?? { name: t.artist }]));
+  queueArtists([...lookups.values()].slice(0, max));
 }
 
 export function resumeArtists(): void {

@@ -224,6 +224,7 @@ export async function buildForYou(opts: ForYouOptions): Promise<ForYouResult> {
             estimatedYear: !resolved.year && Boolean(pick.year),
             countryCode: resolved.countryCode ?? pick.countryCode,
             city: pick.city ?? resolved.city,
+            cityUnchecked: Boolean(pick.city) || undefined,
             style: pick.genre ?? resolved.style,
             bpm: pick.bpm,
             bpmSource: pick.bpm ? 'ai' : undefined,

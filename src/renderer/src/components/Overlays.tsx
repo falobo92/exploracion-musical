@@ -20,7 +20,7 @@ import { onStorageQuota } from '@/lib/storageNotice';
 import { useUi } from '@/stores/ui';
 import { PASS_LABEL, PassTo } from './PassTo';
 import { WhySong } from './WhySong';
-import { ShareDialog } from './ShareDialog';
+import { PassportDialog, ShareDialog } from './ShareDialog';
 import { Button, Modal, Spinner, useOverlay } from './ui';
 
 /* ─────────────── Avisos ─────────────── */
@@ -281,12 +281,14 @@ export function DialogHost() {
   return (
     <Modal
       open={Boolean(dialog)}
+      width={dialog?.type === 'share' || dialog?.type === 'passport' ? 780 : undefined}
       onClose={close}
-      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : dialog.type === 'journey' ? 'Un viaje con esta lista' : dialog.type === 'why' ? dialog.title : dialog.type === 'share' ? 'Compartir' : 'Exportar lista') : ''}
+      title={dialog ? (dialog.type === 'save' ? 'Guardar lista' : dialog.type === 'pass' ? PASS_LABEL : dialog.type === 'journey' ? 'Un viaje con esta lista' : dialog.type === 'why' ? dialog.title : dialog.type === 'share' ? 'Compartir' : dialog.type === 'passport' ? 'Pasaporte sonoro' : 'Exportar lista') : ''}
     >
       {dialog?.type === 'journey' && <JourneyDialog title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'save' && <SaveDialog title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'why' && <WhySong track={dialog.tracks[0]} />}
+      {dialog?.type === 'passport' && <PassportDialog />}
       {dialog?.type === 'share' && <ShareDialog key={dialog.tracks[0].id} track={dialog.tracks[0]} />}
       {dialog?.type === 'pass' && <PassTo title={dialog.title} tracks={dialog.tracks} />}
       {dialog?.type === 'export' && <ExportDialog title={dialog.title} tracks={dialog.tracks} search={dialog.search} />}

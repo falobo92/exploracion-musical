@@ -242,6 +242,8 @@ export async function runScenePipeline(opts: ScenePipelineOptions): Promise<Scen
           countryUnchecked: unsure || undefined,
           popularityUnchecked: t.popularityUnchecked || undefined,
           city: other ? t.city : admission.city ?? t.city,
+          // La ficha puede ser de un catálogo y la ciudad, de la IA que propuso al artista.
+          cityUnchecked: other || !admission.city ? t.cityUnchecked : admission.city !== catalog?.area || undefined,
           ...(about && catalog && !other ? { about, aboutSource: source, aboutUrl: identityUrl(catalog) } : {}),
           style: t.style ?? plan.genre,
           genreSource: other ? undefined : genreSource,

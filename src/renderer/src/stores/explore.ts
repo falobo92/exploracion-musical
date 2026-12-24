@@ -1058,7 +1058,8 @@ export const useExplore = create<ExploreStore>()(
                 verifiedChanged = true;
               }
             }
-            if (info.city && info.city !== t.city && (!t.city || t.aboutSource === 'ai')) patch.city = info.city;
+            if (info.city && info.city !== t.city && (!t.city || t.aboutSource === 'ai' || t.cityUnchecked)) patch.city = info.city;
+            if (info.city && t.cityUnchecked) patch.cityUnchecked = undefined;
             const source = info.aboutSource ?? 'musicbrainz';
             if (info.about && (info.about !== t.about || t.aboutSource !== source)) {
               patch.about = info.about;

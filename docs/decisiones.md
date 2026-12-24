@@ -2,6 +2,15 @@
 
 Una entrada por decisión con alternativas reales: qué, por qué y qué se descartó. La más nueva, arriba.
 
+## 2026-12-24 · Sobremesa 3D («Estudio Cartográfico») con Three.js diferido
+
+- **Three.js en chunk `lazy`, no WebGL2 propio.** Para lograr biseles CNC, entorno de estudio PMREM, sombras suaves PCF, reflejo de microsurcos PBR, brazo con elevación física en Z y múltiples ángulos de cámara (`Mesa`, `Cenital`), disco con mapa normal radial y fundas físicas que avanzan de atrás hacia adelante, `three` reduce código frágil y permite iteración visual limpia sin añadir peso al arranque inicial (0 KB hasta abrir Sobremesa).
+- **Excluido explícitamente del teléfono.** El usuario eligió conservar la vista ligera de funda y vinilo en CSS en móvil; `Turntable3D` solo se importa cuando `!phone`.
+- **Visor cartográfico procedural.** En vez de una pantalla decorativa fija, el visor fresado en el plinto dibuja la silueta vectorial real del país desde `SHAPES` (`worldGeometry.ts`), sus coordenadas y la hora local viva, y actúa como puerta directa a «Ver en el globo».
+- **Disco en coordenadas polares.** La textura del vinilo va del centro al borde y da la vuelta, con la tangente hacia fuera: el brillo en haces lo calcula el material (`anisotropy`). Se descartaron los surcos dibujados uno a uno en un mapa plano, que de cerca parecían ondas en agua, y el brillo pintado encima.
+- **Sombras solo cuando algo se mueve.** `shadowMap.autoUpdate` está apagado; quien mueva una pieza nueva tiene que avisar en `moved`.
+- **Se descartó** cargar archivos HDR externos: el entorno de estudio se genera con `PMREMGenerator` en memoria para funcionar sin red y sin descargas.
+
 ## 2026-12-24 · Vuelve el inicio simple, y menos de todo
 
 - **Se retiró «La portada del día».** Se eligió sobre un dibujo y se descartó al usarla: tenía ruido, cargaba y saltaba. Volvieron «¿De dónde suena hoy?» y «Órbita», con los modos en un menú.

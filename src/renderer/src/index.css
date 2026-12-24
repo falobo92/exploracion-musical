@@ -798,6 +798,26 @@
   .segments button:disabled { opacity: 0.5; }
   [data-mobile] .segments button { min-height: 44px; }
 
+  /* Compartir: la imagen manda; al lado, o debajo en el teléfono, los estilos en pequeño. */
+  .picture-picker { display: grid; gap: 14px; }
+  .picture-stage { display: grid; height: min(42dvh, 400px); place-items: center; }
+  .picture-side { display: flex; min-width: 0; flex-direction: column; gap: 14px; }
+  .picture-styles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  /* El hueco es siempre 4:5: al cambiar de formato no se mueve nada. */
+  .picture-styles button { position: relative; aspect-ratio: 4 / 5; min-height: 44px; overflow: hidden; border-radius: var(--radius-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line);  }
+  .picture-styles img { width: 100%; height: 100%; object-fit: contain; }
+  /* El marco va por dentro: por fuera, la hoja del teléfono lo cortaría en los bordes. */
+  .picture-styles button::after { position: absolute; inset: 0; border-radius: inherit; content: ''; transition: box-shadow var(--fast); }
+  .picture-styles button:focus-visible { outline-offset: 3px; }
+  .picture-styles button:hover::after { box-shadow: inset 0 0 0 2px var(--ink-3); }
+  .picture-styles button[aria-pressed='true']::after { box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 5px var(--surface); }
+  @media (min-width: 640px) {
+    .picture-picker { grid-template-columns: minmax(0, 1fr) 272px; gap: 28px; }
+    /* A lo sumo, lo que mide un 4:5 a todo el ancho: así la imagen y la columna empiezan y acaban juntas. */
+    .picture-stage { height: min(68dvh, 528px); justify-items: start; }
+    .picture-styles { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  }
+
   /* El viaje: de parada en parada, con la distancia escrita en el tramo que las une. */
   .journey-stops { max-height: min(46dvh, 420px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; padding-bottom: 28px; mask-image: linear-gradient(to top, transparent, #000 28px); }
   .journey-stops::-webkit-scrollbar { display: none; }

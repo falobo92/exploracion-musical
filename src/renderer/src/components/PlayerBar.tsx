@@ -19,6 +19,7 @@ import { radioFollows, usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { labMapOf, useUi } from '@/stores/ui';
 import { HeartButton } from './HeartButton';
+import { ShareButton } from './ShareButton';
 import { StationHeart } from './StationHeart';
 import { Artwork, IconButton, SleevePrint, Spinner } from './ui';
 
@@ -300,7 +301,10 @@ function QueueBar() {
                 <Status />
               </div>
             </div>
-            <HeartButton key={current.id} track={current} favorite={favorite} size={18} />
+            <div className="flex shrink-0 items-center">
+              <HeartButton key={current.id} track={current} favorite={favorite} size={18} />
+              <ShareButton track={current} />
+            </div>
           </>
         ) : (
           <span className="text-body text-ink-3">Elige una canción</span>

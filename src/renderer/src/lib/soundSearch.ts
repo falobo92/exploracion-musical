@@ -153,8 +153,8 @@ export async function moreFrom(options: { bridge: AtlasBridge; conditions: Condi
       if (options.length && !(t.durationSec && inside(t.durationSec))) continue;
       options.have.add(key);
       taken++;
-      const { countryCode, countrySource, countryUnchecked, city, style, genreSource, about, aboutSource, aboutUrl, match } = sibling;
-      out.push({ ...t, countryCode, countrySource, countryUnchecked, city, style, genreSource, about, aboutSource, aboutUrl, match, note: 'De un artista que ya cumplía' });
+      const { countryCode, countrySource, countryUnchecked, city, cityUnchecked, style, genreSource, about, aboutSource, aboutUrl, match } = sibling;
+      out.push({ ...t, countryCode, countrySource, countryUnchecked, city, cityUnchecked, style, genreSource, about, aboutSource, aboutUrl, match, note: 'De un artista que ya cumplía' });
     }
   }, () => Boolean(signal?.aborted) || out.length >= options.need * 3);
   return out;

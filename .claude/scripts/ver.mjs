@@ -24,7 +24,7 @@ const insideElectron = Boolean(process.versions.electron);
 
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, phone: true };
-/** `results`: abre la búsqueda guardada de prueba antes de capturar. `clicks`: lo que pulsa después. */
+/** `results`: abre la búsqueda guardada de prueba antes de capturar. `clicks`: lo que pulsa después. `wait`: cuánto espera a que termine de dibujarse. */
 const SCENES = {
   'escritorio-inicio': { ...DESKTOP },
   'escritorio-resultados': { ...DESKTOP, results: true },
@@ -58,11 +58,23 @@ const SCENES = {
   'escritorio-ciego': { ...DESKTOP, clicks: ['Modos', 'Ciego al mapa'] },
   'escritorio-lados': { ...DESKTOP, clicks: ['Modos', 'Lado A, lado B'] },
   'escritorio-sobremesa': { ...DESKTOP, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Modo sobremesa'] },
+  'escritorio-sobremesa-compartir': { ...DESKTOP, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Modo sobremesa', 'Compartir'], wait: 6000 },
+  'escritorio-sobremesa-claro': { width: 1280, height: 700, theme: 'light', clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Modo sobremesa'], wait: 2500 },
+  'escritorio-sobremesa-cenital': { ...DESKTOP, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Modo sobremesa', 'Cenital'], wait: 2500 },
+  'tableta-reproductor': { width: 768, height: 900, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke'] },
   'tableta-museo': { width: 1024, height: 768, clicks: ['Modos', 'Museo de vinilos'] },
   'movil-museo': { ...PHONE, clicks: ['Sonido, país o época', 'Museo de vinilos'] },
   'movil-dial': { ...PHONE, clicks: ['Sonido, país o época', 'Dial de época'] },
   'movil-radio': { ...PHONE, clicks: ['Sonido, país o época', 'Radio del mundo'] },
   'movil-seis': { width: 320, height: 640, phone: true, clicks: ['Sonido, país o época', 'Seis grados musicales'] },
+  // Compartir: `heard: 24` es un historial de tantos países, para que el pasaporte tenga qué sellar.
+  'escritorio-compartir': { ...DESKTOP, results: true, clicks: ['Más opciones', 'Compartir'], wait: 6000 },
+  'escritorio-pasaporte': { ...DESKTOP, heard: 24, clicks: ['Mi mapa', 'Mi pasaporte'], wait: 7000 },
+  'escritorio-pasaporte-claro': { width: 1280, height: 700, theme: 'light', heard: 2, clicks: ['Mi mapa', 'Mi pasaporte'], wait: 7000 },
+  'movil-compartir': { ...PHONE, results: true, clicks: ['Escuchar Khala My Friend, de Amanaz', 'Abrir reproductor, Khala My Friend de Amanaz', 'Compartir'], wait: 6000 },
+  'movil-pasaporte': { ...PHONE, heard: 24, clicks: ['Sonido, país o época', 'Mi mapa', 'Mi pasaporte'], wait: 7000 },
+  'movil-pasaporte-angosto': { width: 320, height: 640, phone: true, theme: 'light', heard: 24, clicks: ['Sonido, país o época', 'Mi mapa', 'Mi pasaporte'], wait: 7000 },
+  'movil-compartir-angosto': { width: 320, height: 640, phone: true, results: true, clicks: ['Escuchar Khala My Friend, de Amanaz', 'Abrir reproductor, Khala My Friend de Amanaz', 'Compartir'], wait: 6000 },
 };
 
 function options(argv) {
@@ -172,7 +184,7 @@ function cover(n) {
     `<rect x="48" y="48" width="150" height="304" fill="${ink}"/><rect x="212" y="48" width="140" height="146" fill="${spot}"/>`,
     `<g stroke="${ink}" stroke-width="18">${[60, 110, 160, 210, 260, 310].map((y) => `<path d="M40 ${y} H${360 - (y % 90)}"/>`).join('')}</g><circle cx="310" cy="320" r="44" fill="${spot}"/>`,
   ][Math.floor(n / 6 + n) % 4];
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><rect width="400" height="400" fill="${ground}"/>${art}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 400 400"><rect width="400" height="400" fill="${ground}"/>${art}</svg>`;
 }
 
 /** Corre en la página antes que la app: una búsqueda guardada y un reproductor simulado. */
@@ -222,7 +234,18 @@ function fixture(theme, globeStyle, madness, heard) {
   }
   localStorage.setItem('atlas.explore.v3', JSON.stringify({ version: 3, state: { results, note, criteria } }));
   // Algo escuchado antes, para que el inicio ofrezca seguir por ahí.
-  if (heard) localStorage.setItem('atlas.library.v2', JSON.stringify({ version: 0, state: { history: [{ track: { id: 'yt:30000000000', videoId: '30000000000', kind: 'song', title: 'Khala My Friend', artist: 'Amanaz', countryCode: 'ZM', durationSec: 202, thumbnail: art(0), origin: 'ytm-search', source: 'youtube' }, playedAt: Date.now() - 3_600_000 }] } }));
+  if (heard === true) localStorage.setItem('atlas.library.v2', JSON.stringify({ version: 0, state: { history: [{ track: { id: 'yt:30000000000', videoId: '30000000000', kind: 'song', title: 'Khala My Friend', artist: 'Amanaz', countryCode: 'ZM', durationSec: 202, thumbnail: art(0), origin: 'ytm-search', source: 'youtube' }, playedAt: Date.now() - 3_600_000 }] } }));
+  // Historial de varios países, repartido por el año: los primeros, más oídos.
+  if (heard > 1) {
+    const codes = ['BR', 'ET', 'JP', 'ML', 'CL', 'TR', 'GB', 'NG', 'CO', 'IN', 'CV', 'US', 'PT', 'PE', 'FR', 'ZM', 'CU', 'GR', 'AR', 'KR', 'SN', 'IS', 'VN', 'GE'].slice(0, heard);
+    const history = codes.flatMap((countryCode, i) => Array.from({ length: Math.max(1, 26 - i) }, (_, n) => ({
+      playedAt: Date.now() - ((i * 37 + n * 53) % 330 + 1) * 86_400_000,
+      track: { id: `yt:4000000${i}`, videoId: `4000000${i}`, kind: 'song', title: `Canción ${i + 1}`, artist: `Artista ${i + 1}`, countryCode, durationSec: 202, thumbnail: art(i), origin: 'ytm-search', source: 'youtube' },
+    }))).sort((a, b) => b.playedAt - a.playedAt);
+    // Una sin país confirmado: no entra en el pasaporte, y el diálogo lo dice.
+    if (heard === 2) history.push({ playedAt: Date.now() - 340 * 86_400_000, track: { ...history[0].track, id: 'yt:50000000000', countryCode: 'PE', countryUnchecked: true } });
+    localStorage.setItem('atlas.library.v2', JSON.stringify({ version: 0, state: { history } }));
+  }
   window.YT = { Player: class {
     constructor(_el, { events }) { this.events = events; setTimeout(() => events.onReady(), 1); }
     setVolume() {}
@@ -345,7 +368,7 @@ async function inElectron() {
     const theme = job.theme ?? scene.theme ?? 'dark';
     const result = { name, width: scene.width, height: scene.height, console: [] };
     const isolated = session.fromPartition(`ver-${name}`, { cache: false });
-    isolated.protocol.handle(scheme, respond(theme, Boolean(scene.madness), Boolean(scene.heard)));
+    isolated.protocol.handle(scheme, respond(theme, Boolean(scene.madness), scene.heard ?? false));
     isolated.webRequest.onBeforeRequest(({ url }, done) => done({ cancel: !/^(atlas-ver|data|blob|devtools):/.test(url) }));
     // Fuera de pantalla: una ventana oculta a veces no dibuja ningún cuadro y la captura se queda esperando.
     const window = new BrowserWindow({ show: false, width: scene.width, height: scene.height, useContentSize: true, webPreferences: { session: isolated, sandbox: true, contextIsolation: true, backgroundThrottling: false, offscreen: true } });
@@ -390,7 +413,7 @@ async function inElectron() {
         await pause(500);
       }
       await evaluate('document.fonts.ready.then(() => true)');
-      await pause(job.relief ? 7000 : 1500);
+      await pause(job.relief ? 7000 : scene.wait ?? 1500);
       for (const key of job.keys ?? []) {
         const code = { Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[key];
         const text = key === 'Enter' ? { text: '\r' } : {};

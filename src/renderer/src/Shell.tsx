@@ -6,6 +6,7 @@ import { locateArtists } from '@/lib/enrich';
 import { followQueue } from '@/lib/queuePlace';
 import { markScrolling } from '@/lib/motion';
 import { useExplore } from '@/stores/explore';
+import { watchFirstHeard } from '@/stores/firstHeard';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
 import { useHasPlayer } from '@/stores/channel';
@@ -108,6 +109,7 @@ export default function Shell() {
     const stopPlayer = usePlayer.getState().init();
     const stopPlaces = followQueue();
     const stopScrolling = markScrolling();
+    watchFirstHeard();
     return () => {
       if (window.cancelIdleCallback) window.cancelIdleCallback(preload);
       else window.clearTimeout(preload);

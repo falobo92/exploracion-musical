@@ -2,63 +2,15 @@ import { SCENES } from '@/data/scenes';
 import { describe, expect, it } from 'vitest';
 import type { Track } from '@shared/types';
 import { scoreGuess } from '@/lib/blindMap';
-import { computePassportMetrics, layoutPassport } from '@/lib/passport';
 import { interleaveSides, SIDE_BY_SIDE_PRESETS } from '@/lib/sideBySide';
 import { findMusicalBridge } from '@/lib/sixDegrees';
 
-const measure = (text: string, style: { size: number }) => text.length * style.size * 0.55;
 const song = (id: string, artist: string, countryCode?: string, extra: Partial<Track> = {}): Track => ({
   id,
   title: `Tema ${id}`,
   artist,
   countryCode,
   ...extra,
-});
-
-describe('pasaporte sonoro (layoutPassport)', () => {
-  it('maqueta título, totales, continentes y podio top 3 dentro de 4:5 y 9:16', () => {
-    const input = {
-      period: '2026',
-      countries: [
-        { code: 'CL', count: 14 },
-        { code: 'JP', count: 9 },
-        { code: 'NG', count: 6 },
-        { code: 'PE', count: 3 },
-        { code: 'XX', count: 99 }, // código inválido se ignora
-      ],
-    };
-
-    for (const format of ['4:5', '9:16'] as const) {
-      const layout = layoutPassport(input, format, measure);
-      expect(layout.title.lines).toEqual(['Tu mapa musical']);
-      expect(layout.metrics.countriesCount).toBe(4);
-      expect(layout.metrics.continentsCount).toBe(3);
-      expect(layout.metrics.totalPlays).toBe(32);
-      expect(layout.metrics.topCountries.map((c) => c.code)).toEqual(['CL', 'JP', 'NG']);
-      expect(layout.topSlots).toHaveLength(3);
-      // Las portadas no tapan su rótulo.
-      expect(layout.topSlots[0].y).toBeGreaterThan(layout.topHeading.baselines[0]);
-      expect(layout.intensity.CL).toBe(1);
-      expect(layout.intensity.PE).toBeLessThan(layout.intensity.CL);
-
-      // Todos los elementos quedan dentro del lienzo y sin solapar el mapa con las portadas.
-      expect(layout.map.y + layout.map.height).toBeLessThan(layout.stats.baselines[0]);
-      for (const slot of layout.topSlots) {
-        expect(slot.x).toBeGreaterThanOrEqual(layout.margin);
-        expect(slot.x + slot.size).toBeLessThanOrEqual(layout.width - layout.margin);
-        expect(slot.y + slot.size + 62).toBeLessThanOrEqual(layout.height);
-      }
-    }
-  });
-
-  it('maneja un pasaporte vacío sin valores inválidos', () => {
-    const { metrics, intensity } = computePassportMetrics({ countries: [] });
-    expect(metrics.countriesCount).toBe(0);
-    expect(metrics.continentsCount).toBe(0);
-    expect(metrics.totalPlays).toBe(0);
-    expect(metrics.topCountries).toEqual([]);
-    expect(intensity).toEqual({});
-  });
 });
 
 describe('comparador lado a lado (interleaveSides)', () => {

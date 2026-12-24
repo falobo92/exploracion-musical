@@ -242,7 +242,7 @@ export function mergeLibrary(localInput: Partial<LibraryData>, remoteInput: Part
 
 /** Lo que viaja al servidor, que admite 4 MB (se deja un margen para el resto de la petición). */
 export const MAX_SYNC_CHARS = 4 * 1024 * 1024 - 4096;
-const SYNC_HISTORY = 500;
+export const SYNC_HISTORY = 500;
 const SYNC_ARTISTS = 5000;
 
 /**

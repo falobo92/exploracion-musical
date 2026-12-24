@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { nameWidth } from '@/lib/nameWidth';
-import { Download, RefreshCw, Share } from '@/components/icons';
+import { RefreshCw } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { COUNTRIES, countryByCode, type ContinentCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { askForYou, askNew } from '@/lib/askFirst';
 import { formatAgo, plural } from '@/lib/format';
-import { locateArtists } from '@/lib/enrich';
+import { confirmGuesses, locateArtists } from '@/lib/enrich';
+import { provenCountry } from '@/lib/passport';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
-import { renderPassport } from '@/lib/passport';
-import { canSharePicture, savePicture, sharePicture } from '@/lib/share';
-import { errorMessage } from '@/platform/bridge';
 import { useMusicAccounts } from '@/stores/desk';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
@@ -21,7 +19,7 @@ import { useListening } from '@/hooks/useAtlas';
 import { MobileSheet, SheetHead, SheetTitle } from '@/components/MobileSheet';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Sleeve } from '@/components/Record';
-import { Button, IconButton, Menu, Spinner } from '@/components/ui';
+import { Button, IconButton, Spinner } from '@/components/ui';
 
 /* Sorteo reproducible (para que «otros destinos» no cambie en cada render). */
 function seeded(seed: number): () => number {
@@ -273,48 +271,12 @@ export function ProfileView() {
   const mobile = useIsMobile();
   const tracks = useMemo(() => [...input.favorites, ...input.history.map((h) => h.track), ...input.saved.flatMap((s) => s.tracks)], [input]);
   const covers = useCovers(tracks);
-  const exportAnchor = useRef<HTMLSpanElement>(null);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  /** La imagen ya hecha: Safari solo abre la hoja de compartir dentro de un toque, así que se manda con otro. */
-  const [ready, setReady] = useState<{ blob: Blob; name: string } | null>(null);
-  // El pasaporte cuenta escuchas de verdad, no el peso con que se enciende el mapa.
-  const played = useMemo(() => ranked.filter((row) => row.plays > 0).sort((a, b) => b.plays - a.plays), [ranked]);
-
-  const exportPassport = async (format: '4:5' | '9:16') => {
-    setExportOpen(false);
-    if (!played.length || exporting) return;
-    setExporting(true);
-    try {
-      const blob = await renderPassport({
-        countries: played.map((row) => ({ code: row.code, count: row.plays, coverTrack: covers.get(row.code)?.[0] })),
-        period: String(new Date().getFullYear()),
-      }, format);
-      const name = `atlas-pasaporte-${format.replace(':', 'x')}.png`;
-      if (canSharePicture()) setReady({ blob, name });
-      else {
-        savePicture(blob, name);
-        useUi.getState().toast(`Pasaporte ${format} guardado`, 'success');
-      }
-    } catch (error) {
-      useUi.getState().toast(errorMessage(error), 'error');
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const sharePassport = async () => {
-    if (!ready) return;
-    const result = await sharePicture(ready.blob, ready.name, 'Mi mapa musical en Atlas Sónico');
-    if (result === 'cancelled') return;
-    if (result === 'failed') savePicture(ready.blob, ready.name);
-    setReady(null);
-  };
-
+  const sealed = useMemo(() => input.history.some((h) => provenCountry(h.track, input.artistCountry)), [input]);
   // Ubica en el globo lo que aún no tiene país (MusicBrainz, con caché y sin apuro).
   useEffect(() => {
     const pending: Track[] = [...input.favorites, ...input.history.map((h) => h.track)];
     locateArtists(pending, 40);
+    confirmGuesses(input.history.map((h) => h.track));
     return () => useUi.getState().setHoverPlace(null);
     // Solo al entrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -326,21 +288,8 @@ export function ProfileView() {
       <div className="mt-6 flex flex-wrap gap-2.5 max-md:mt-2">
         <Button variant="primary" size="lg" onClick={() => discover()} onPointerEnter={() => useExplore.getState().prepareNew()}>Un país nuevo</Button>
         <Button size="lg" onClick={askForYou}>Una mezcla para mí</Button>
-        {played.length > 0 && (ready ? (
-          <Button size="lg" icon={<Share size={15} />} onClick={() => void sharePassport()}>Compartir pasaporte</Button>
-        ) : (
-          <>
-            <span ref={exportAnchor} className="inline-flex">
-              <Button size="lg" disabled={exporting} icon={exporting ? <Spinner size={15} /> : <Download size={15} />} onClick={() => setExportOpen((o) => !o)}>
-                Exportar pasaporte
-              </Button>
-            </span>
-            <Menu anchor={exportAnchor.current} open={exportOpen} align="start" onClose={() => setExportOpen(false)} items={[
-              { label: 'Formato 4:5 (Instagram)', onSelect: () => void exportPassport('4:5') },
-              { label: 'Formato 9:16 (Historia)', onSelect: () => void exportPassport('9:16') },
-            ]} />
-          </>
-        ))}
+        {/* Solo sellan las escuchas con país confirmado: las favoritas y las listas encienden el mapa, y nada más. */}
+        {sealed && <Button size="lg" onClick={() => useUi.getState().openDialog('passport', 'Pasaporte sonoro', [])}>Mi pasaporte</Button>}
       </div>
       {ranked.length > 0 && <><Heading>De dónde más escuchas</Heading><TopCountries ranked={ranked} covers={covers} /></>}
       <Destinations codes={destinations} onReroll={() => setSeed((s) => s + 1)} />

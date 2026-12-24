@@ -20,10 +20,10 @@ const PARTS: Array<{ id: Part; label: string; hint: string; webless?: boolean; r
 
 /** Qué claves de este equipo borra cada parte. */
 const KEYS: Record<Exclude<Part, 'cache' | 'sessions'>, string[]> = {
-  settings: ['atlas.settings.v3'],
+  settings: ['atlas.settings.v3', 'atlas.pictures.v1'],
   explore: ['atlas.explore.v3', PLAYER_KEY, 'atlas.finds', 'atlas.today'],
   usage: ['atlas.aiUsage.v1'],
-  library: ['atlas.library.v2', 'atlas.external.v1'],
+  library: ['atlas.library.v2', 'atlas.external.v1', 'atlas.firstHeard.v1'],
 };
 const CACHE_KEYS = ['atlas.identity.v1', 'atlas.areas.v1', 'atlas.fame.v1'];
 const WARNING_MS = 6000;

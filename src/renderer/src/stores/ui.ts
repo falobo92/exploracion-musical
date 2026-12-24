@@ -18,7 +18,7 @@ export type SettingsSection = 'ai' | 'usage' | 'music' | 'access' | 'phone' | 'd
 export type SidePanel = 'now' | 'info' | null;
 
 export interface DialogState {
-  type: 'save' | 'export' | 'pass' | 'why' | 'share' | 'journey';
+  type: 'save' | 'export' | 'pass' | 'why' | 'share' | 'journey' | 'passport';
   title: string;
   tracks: Track[];
   /** Exportar una búsqueda: su consulta canónica y su nota van en el JSON. */

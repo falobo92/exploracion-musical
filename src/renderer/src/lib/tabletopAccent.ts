@@ -18,6 +18,9 @@ export const ACCENTS = [
 export type TabletopAccent = 'cover' | (typeof ACCENTS)[number]['id'];
 export const isAccent = (value: unknown): value is TabletopAccent => value === 'cover' || ACCENTS.some((a) => a.id === value);
 
+/** Tonos de reposo (mismos que `--accent` en `tokens.css`) para inicializar el LED del tocadiscos 3D. */
+export const defaultAccentHex = (light: boolean): string => (light ? '#865000' : '#ffc46b');
+
 /** Sin color propio (el del disco), nada: vale el que ya tiene la app. */
 export function tabletopColor(id: TabletopAccent, light: boolean): SoundColor | null {
   const accent = ACCENTS.find((a) => a.id === id);

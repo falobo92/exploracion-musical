@@ -48,7 +48,7 @@ export function originPatch(origin: Origin): Partial<Track> {
     countryCode: origin.countryCode,
     countryUnchecked: undefined,
     countrySource: origin.source,
-    ...(origin.city ? { city: origin.city } : {}),
+    ...(origin.city ? { city: origin.city, cityUnchecked: undefined } : {}),
     ...(origin.about && origin.source && origin.source !== 'youtube' ? { about: origin.about, aboutSource: origin.source, aboutUrl: origin.aboutUrl } : {}),
     ...(origin.source ? {} : { aboutSource: 'ai' as const }),
   };
@@ -56,6 +56,9 @@ export function originPatch(origin: Origin): Partial<Track> {
 
 /** El país lo dijo la IA y ningún catálogo lo ha confirmado: si uno lo sabe, manda. */
 export const countryByAi = (t: Pick<Track, 'countryCode' | 'countrySource' | 'aboutSource'>): boolean => Boolean(t.countryCode && !t.countrySource && t.aboutSource === 'ai');
+
+/** Lo mismo, contando las canciones que propuso la IA, que traen su país sin decir de dónde salió. */
+export const countryGuessed = (t: Pick<Track, 'countryCode' | 'countrySource' | 'aboutSource' | 'origin'>): boolean => Boolean(t.countryCode && !t.countrySource && (t.aboutSource === 'ai' || t.origin === 'ai'));
 
 /** Pone el país que ya se averiguó a las canciones que no lo traen. */
 export function withOrigins(tracks: Track[]): Track[] {

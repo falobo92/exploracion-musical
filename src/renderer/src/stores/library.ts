@@ -69,6 +69,8 @@ interface LibraryState extends LibraryData {
 }
 
 const MAX_HISTORY = 1000;
+/** Llegó a su tope: lo más viejo ya se fue soltando. */
+export const historyFull = (history: HistoryEntry[]): boolean => history.length >= MAX_HISTORY;
 
 export const artistKey = (artist: string) => normalize(artist.split(',')[0] ?? artist);
 

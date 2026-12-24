@@ -21,6 +21,7 @@ import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { FromHere } from '../FromHere';
 import { HeartButton } from '../HeartButton';
+import { ShareButton } from '../ShareButton';
 import { PersonalNote } from '../PersonalNote';
 import { Glow } from '../PlayerBar';
 import { Vinyl } from '../Record';
@@ -148,6 +149,7 @@ function Inside({ track, stop, order, title }: { track: Track; stop?: Stop; orde
             {playing || waiting ? 'Pausar' : 'Escuchar'}
           </button>
           <HeartButton track={track} favorite={favorite} size={19} />
+          <ShareButton track={track} size={18} />
           <IconButton label="Ficha completa" onClick={() => useUi.getState().showInfo(track)}><FileText size={18} /></IconButton>
         </div>
         <div className="gate-leaves">
