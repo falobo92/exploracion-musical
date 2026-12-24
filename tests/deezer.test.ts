@@ -20,7 +20,7 @@ afterEach(() => { vi.useRealTimers(); });
 describe('tempo según Deezer', () => {
   it('busca sin comillas sueltas y trae el tempo de la ficha', async () => {
     const fetchFn = deezer([hit(1)], { 1: 124.5 });
-    expect(await deezerTempos(fetchFn, [{ artist: 'Soda "Stereo"', title: 'De música ligera' }], 'Atlas')).toEqual([{ bpm: 124.5, seconds: 213 }]);
+    expect(await deezerTempos(fetchFn, [{ artist: 'Soda "Stereo"', title: 'De música ligera' }], 'Atlas')).toEqual([{ id: 1, url: 'https://www.deezer.com/track/1', bpm: 124.5, seconds: 213 }]);
     expect(new URL(fetchFn.mock.calls[0][0]).searchParams.get('q')).toBe('artist:"Soda Stereo" track:"De música ligera"');
     expect(fetchFn.mock.calls[0][1]?.headers).toEqual({ 'User-Agent': 'Atlas' });
   });
@@ -33,20 +33,20 @@ describe('tempo según Deezer', () => {
 
   it('en una colaboración vale el artista principal', async () => {
     const fetchFn = deezer([hit(1, 'La canción', 'Bad Bunny')], { 1: 176 });
-    expect(await deezerTempos(fetchFn, [{ artist: 'Bad Bunny & J Balvin', title: 'La canción' }])).toEqual([{ bpm: 176, seconds: 213 }]);
+    expect(await deezerTempos(fetchFn, [{ artist: 'Bad Bunny & J Balvin', title: 'La canción' }])).toEqual([{ id: 1, url: 'https://www.deezer.com/track/1', bpm: 176, seconds: 213 }]);
   });
 
   it('un tempo 0 no se entrega', async () => {
     const [found] = await deezerTempos(deezer([hit(1)]), [song]);
-    expect(found).toEqual({ seconds: 213 });
+    expect(found).toEqual({ id: 1, url: 'https://www.deezer.com/track/1', seconds: 213 });
     expect(found).not.toHaveProperty('bpm');
   });
 
   it('mira una segunda ficha, y no más', async () => {
     const second = deezer([hit(1), hit(2), hit(3)], { 2: 124 });
-    expect(await deezerTempos(second, [song])).toEqual([{ bpm: 124, seconds: 213 }]);
+    expect(await deezerTempos(second, [song])).toEqual([{ id: 2, url: 'https://www.deezer.com/track/2', bpm: 124, seconds: 213 }]);
     const third = deezer([hit(1), hit(2), hit(3)], { 3: 124 });
-    expect(await deezerTempos(third, [song])).toEqual([{ seconds: 213 }]);
+    expect(await deezerTempos(third, [song])).toEqual([{ id: 1, url: 'https://www.deezer.com/track/1', seconds: 213 }]);
     expect(third).toHaveBeenCalledTimes(3);
   });
 
@@ -58,14 +58,14 @@ describe('tempo según Deezer', () => {
     await vi.advanceTimersByTimeAsync(1_400);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(200);
-    expect(await result).toEqual([{ bpm: 124, seconds: 213 }]);
+    expect(await result).toEqual([{ id: 1, url: 'https://www.deezer.com/track/1', bpm: 124, seconds: 213 }]);
   });
 
   it('si el servicio no contesta, rechaza; si falla una sola canción, lo dice en vez de darla por desconocida', async () => {
     await expect(deezerTempos(vi.fn(async () => reply({}, 503)), [song])).rejects.toThrow('503');
     const fetchFn = deezer([hit(1)], { 1: 124 });
     const flaky = vi.fn(async (url: string) => (url.includes('Rota') ? reply({}, 500) : fetchFn(url)));
-    expect(await deezerTempos(flaky, [{ artist: 'Soda Stereo', title: 'Rota' }, song])).toEqual([{ failed: true }, { bpm: 124, seconds: 213 }]);
+    expect(await deezerTempos(flaky, [{ artist: 'Soda Stereo', title: 'Rota' }, song])).toEqual([{ failed: true }, { id: 1, url: 'https://www.deezer.com/track/1', bpm: 124, seconds: 213 }]);
   });
 
   it('por el enlace solo pasan artista y título, hasta el tope', () => {

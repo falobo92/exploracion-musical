@@ -4,7 +4,7 @@ import { useUi } from '@/stores/ui';
 
 /** Por dónde has pasado, para volver atrás y adelante como en un navegador. */
 
-const KEYS = ['view', 'pane', 'mapContinent', 'mapCountry', 'mapRegion', 'mapCity', 'resultPlace'] as const;
+const KEYS = ['view', 'pane', 'mapContinent', 'mapCountry', 'mapRegion', 'mapCity', 'resultPlace', 'lab'] as const;
 type Step = Pick<ReturnType<typeof useUi.getState>, (typeof KEYS)[number]>;
 const MAX = 60;
 
@@ -37,7 +37,8 @@ export function startTrail(): () => void {
 
 function go(step: Step) {
   here = step;
-  useUi.setState(step);
+  // Cada modo vuelve a pedirle al globo lo suyo al aparecer.
+  useUi.setState(step.lab === useUi.getState().lab ? step : { ...step, labMap: {}, labTap: null });
 }
 /** Unos resultados que ya no están no son un sitio al que volver. */
 const gone = (step: Step) => (step.pane === 'results' && !useExplore.getState().results.length && useExplore.getState().status !== 'running') || same(step, here);

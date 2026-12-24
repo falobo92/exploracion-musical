@@ -1,0 +1,98 @@
+/* La sala del museo en escritorio: el disco manda y el globo, que dibuja `Stage`, queda en la esquina de arriba. */
+
+/* El hueco del globo: su tamaño y su margen (`ROOM_GLOBE`, `ROOM_MARGIN` en lib/layouts.ts) más aire. */
+.room { --edge: 40px; --globe: 176px; --corner: calc(var(--globe) + var(--edge) + 24px); position: absolute; inset: 0; display: flex; flex-direction: column; }
+.room-head, .room-scroll, .room-shelf { pointer-events: auto; }
+
+.room-head { flex: none; margin-right: var(--corner); padding: 12px 0 0 var(--edge); }
+.room-bar { display: flex; align-items: center; gap: 12px; }
+.room-bar > button { margin-left: -8px; } /* óptico: la flecha se alinea con el borde del texto. */
+.room-bar h1 { white-space: nowrap; }
+.room-bar .room-search { max-width: 380px; min-width: 0; margin: 0 0 0 12px; }
+.room-head .suggestions, .room-head .understood { margin-top: 4px; }
+/* La cápsula de lo entendido es más alta que un tema: sin aire, la frase se le pegaba. */
+.room-head .understood + .room-about { margin-top: 10px; }
+.room-about { display: -webkit-box; max-width: 80ch; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--text-label); color: var(--ink-3); }
+
+/* El reproductor aparece al dar play y le quita 84 px a la sala. En silencio ya se le guarda ese alto: el disco y la
+   cartela no se mueven, y la estantería sube junto con la barra. */
+.room[data-quiet] .room-stage { margin-bottom: 84px; }
+.room[data-lift] .room-shelf { animation: shelf-up var(--base) var(--ease); }
+@keyframes shelf-up { from { transform: translateY(84px); } }
+
+/* El disco se mide contra este hueco: con poco alto encoge antes de que haga falta desplazar. */
+.room-stage { min-height: 0; flex: 1; margin-right: var(--corner); container-type: size; }
+.room-scroll { display: flex; height: 100%; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; padding: 12px 8px 12px var(--edge); }
+.room-scroll:focus-visible { outline-offset: -3px; }
+.room-piece { --over: 0.37; --disc: clamp(180px, min(100cqh - 32px, (100cqw - 400px) / (1 + var(--over))), 400px); display: flex; width: 100%; margin-block: auto; align-items: center; justify-content: center; gap: 48px; }
+.room-piece[data-art='label'] { --over: 0; }
+/* Mientras se mira si la foto es un disco o una portada no se enseña: cambiar de una a otra sería un salto. */
+.room-piece, .exhibit { transition: opacity var(--base) var(--ease); }
+[data-looking] { opacity: 0; }
+/* El vinilo asoma 0,37 del ancho de la funda: se le reserva. */
+/* Centrado en el hueco y no en la cartela: con una cartela larga, el disco quedaba cortado por abajo. */
+.room-disc { position: sticky; top: 0; width: var(--disc); aspect-ratio: 1; flex: none; align-self: flex-start; margin-top: max(0px, (100cqh - 24px - var(--disc)) / 2); margin-right: calc(var(--disc) * var(--over)); }
+.room-card { min-width: 0; max-width: 440px; flex: 1 1 0; }
+.room-title { font-size: var(--text-page); line-height: 1.05; overflow-wrap: anywhere; }
+.room-card .plaque { margin-top: 16px; }
+.room-card .plaque a { min-height: 36px; }
+.room-card .plaque dt, .room-card .plaque dd { align-content: center; }
+/* Con poco alto la cartela se desplaza, pero escuchar no se esconde. */
+.room-actions { position: sticky; z-index: 1; bottom: -12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding-block: 8px 12px; background: var(--paper); }
+.room-note { width: 100%; max-width: 520px; margin: auto; }
+
+@container (width < 760px) {
+  .room-piece { --disc: clamp(150px, min(100cqh - 32px, (100cqw - 320px) / (1 + var(--over))), 400px); gap: 24px; }
+  .room-title { font-size: var(--text-title); }
+}
+/* Angosto pero alto (una tableta de pie): la cartela baja debajo del disco. */
+@container (width < 620px) and (height >= 520px) {
+  .room-piece { --disc: clamp(150px, min(48cqh, (100cqw - 56px) / (1 + var(--over))), 340px); flex-direction: column; align-items: flex-start; }
+  .room-card { max-width: 100%; flex: none; align-self: stretch; }
+  .room-disc { position: relative; align-self: flex-start; margin-top: 0; }
+}
+
+
+.room-shelf { flex: none; border-top: 1px solid var(--line); background: var(--paper); }
+.room-shelf-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px var(--edge) 0; }
+.room-shelf-head .segments button { min-height: 36px; }
+.shelf { display: flex; gap: 28px; overflow-x: auto; overscroll-behavior-x: contain; padding: 8px var(--edge) 12px; scroll-padding-inline: var(--edge); scrollbar-width: none; }
+.shelf::-webkit-scrollbar { display: none; }
+.shelf-group { display: flex; flex: none; flex-direction: column; justify-content: flex-end; gap: 4px; }
+.shelf-group + .shelf-group { border-left: 1px solid var(--line-2); padding-left: 24px; }
+.shelf-mark { display: flex; align-items: center; gap: 8px; font-size: var(--text-micro); font-weight: 600; white-space: nowrap; color: var(--ink-2); }
+.shelf-group ul { display: flex; gap: 20px; }
+.shelf-item { position: relative; flex: none; }
+.shelf-pick { display: flex; align-items: center; gap: 10px; border-radius: var(--radius-sm); padding-block: 4px; text-align: left; }
+.shelf-art { display: block; width: 64px; height: 64px; flex: none; border-radius: var(--radius-sm); transition: transform var(--fast) var(--ease), box-shadow var(--fast); }
+.shelf-art > span { display: block; width: 100%; height: 100%; }
+.shelf-pick:hover .shelf-art { transform: translateY(-2px); }
+.shelf-item[data-mounted] .shelf-art { transform: translateY(-2px); box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
+.shelf-item[data-paper] .shelf-art > span { opacity: 0.55; }
+.shelf-meta { display: flex; min-width: 48px; flex-direction: column; align-items: flex-start; gap: 4px; font-size: var(--text-label); color: var(--ink-3); }
+.shelf-item[data-mounted] .shelf-meta { font-weight: 600; color: var(--ink); }
+.shelf-item[data-on] .shelf-meta { color: var(--accent-text); }
+.shelf-paper { font-size: var(--text-micro); color: var(--ink-3); }
+/* El botón de cada carátula aparece al señalarla, al enfocarla o si suena; oculto, tampoco recibe el foco. */
+.shelf-item .play-mark { position: absolute; top: 18px; left: 12px; visibility: hidden; background: var(--paper); }
+.shelf-item .play-mark:hover { background: var(--cta); }
+.shelf-item:hover .play-mark, .shelf-item:focus-within .play-mark, .shelf-item[data-on] .play-mark { visibility: visible; }
+.shelf-ghost { display: block; width: 122px; flex: none; padding-block: 4px; }
+
+@media (width < 1000px) {
+  .room { --edge: 24px; }
+  .room-bar { flex-wrap: wrap; }
+  .room-bar .room-search { flex: 1 0 100%; max-width: 100%; margin-left: 0; }
+}
+/* Con poco alto, cada franja se aprieta antes de quitarle sitio al disco. */
+@media (height < 760px) {
+  .room-head { padding-top: 6px; }
+  .room-about { -webkit-line-clamp: 1; }
+  .shelf { padding-block: 4px 8px; }
+  .shelf-art { width: 52px; height: 52px; }
+  .shelf-item .play-mark { top: 12px; left: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shelf-art { transition: none; }
+  .room[data-lift] .room-shelf { animation: none; }
+}

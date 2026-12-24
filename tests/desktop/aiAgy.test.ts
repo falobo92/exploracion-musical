@@ -7,11 +7,12 @@ import { aiRun } from '../../src/main/ai';
 
 vi.mock('electron', () => ({ shell: {} }));
 const spawn = vi.hoisted(() => vi.fn());
+const fsRm = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('node:child_process', () => ({ spawn }));
 vi.mock('node:fs', () => ({
   existsSync: () => true,
   readdirSync: () => [],
-  promises: { mkdtemp: async () => '/tmp/atlas-ficticio' },
+  promises: { mkdtemp: async () => '/tmp/atlas-ficticio', rm: fsRm },
 }));
 
 describe('Antigravity de escritorio con un proceso simulado', () => {
@@ -204,5 +205,109 @@ Claude and GPT models  Weekly Limit Remaining     100%`;
     expect(limits?.windows[0]).toMatchObject({ label: 'Sesión de 5 horas', usedPct: 63 });
     expect(limits?.windows[1]).toMatchObject({ label: 'Semana', usedPct: 39 });
     expect(limits?.windows[0].resetsAt).toBe(Date.parse('2026-12-20T19:38:00-03:00'));
+  });
+});
+
+describe('robustez de subprocesos, recorte de prompts y limpieza en main/ai', () => {
+  it('escala SIGTERM a SIGKILL tras 2 s cuando un subproceso ignora el timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: Array<NodeJS.Signals | number | undefined> = [];
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        stdin: new PassThrough(),
+        kill: vi.fn((sig?: NodeJS.Signals | number) => {
+          signals.push(sig);
+          if (sig === 'SIGKILL') child.emit('close', null);
+          return true;
+        }),
+      });
+      spawn.mockReset().mockReturnValueOnce(child);
+      const job = sanitizeJob({ task: 'info', input: { artist: 'A', title: 'B' } })!;
+      const runPromise = expect(aiRun('claude', job, { model: 'sonnet', effort: 'low' }, 'test-kill', vi.fn(), vi.fn())).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect(signals).toEqual(['SIGTERM']);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(signals).toEqual(['SIGTERM']);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+      await runPromise;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recorta a 8 canciones con catalogCompletion también en modelos lentos de otros proveedores', async () => {
+    let stdinText = '';
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      stdin: Object.assign(new PassThrough(), {
+        end(data?: string) {
+          stdinText = data ?? '';
+        },
+      }),
+      kill: vi.fn(),
+    });
+    spawn.mockReset().mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        child.stdout.write('{"type":"result","result":"{\\"picks\\":[{\\"artist\\":\\"X\\",\\"title\\":\\"Y\\"}]}"}\n');
+        child.emit('close', 0);
+      });
+      return child;
+    });
+    const job = sanitizeJob({ task: 'picks', input: { text: 'rock chileno', count: 30, catalogCompletion: true, popularity: 'any' } })!;
+    await aiRun('claude', job, { model: 'opus', effort: 'high' }, 'test-cap-claude', vi.fn(), vi.fn());
+    expect(stdinText).toContain('hasta 8 canciones');
+  });
+
+  it('fitAgyPrompt recorta primero avoidArtists y respeta el límite de 6 KB', async () => {
+    const { AGY_PROMPT_MAX_CHARS, fitAgyPrompt } = await import('../../src/main/ai');
+    const longAvoid = Array.from({ length: 120 }, (_, i) => `Artista Muy Largo Numero ${i}`).join(', ');
+    const prompt = `Petición: «post-punk»\n- No repitas a estos artistas: ${longAvoid}.\nResponde en JSON.`;
+    expect(prompt.length).toBeGreaterThan(2000);
+    const trimmed = fitAgyPrompt(prompt, 1200);
+    expect(trimmed.length).toBeLessThanOrEqual(1200);
+    expect(trimmed).toContain('Responde en JSON.');
+    expect(trimmed).toContain('Artista Muy Largo Numero 0');
+
+    const huge = 'palabra '.repeat(1200);
+    expect(fitAgyPrompt(huge).length).toBeLessThanOrEqual(AGY_PROMPT_MAX_CHARS);
+  });
+
+  it('stopAi elimina el directorio temporal workDir', async () => {
+    const { stopAi } = await import('../../src/main/ai');
+    fsRm.mockClear();
+    stopAi();
+    expect(fsRm).toHaveBeenCalledWith('/tmp/atlas-ficticio', { recursive: true, force: true });
+  });
+
+  it('agyModels cachea la sesión para evitar volver a ejecutar login --status', async () => {
+    vi.resetModules();
+    const calls: string[][] = [];
+    spawn.mockReset().mockImplementation((_bin: string, args: string[]) => {
+      calls.push(args);
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() });
+      queueMicrotask(() => {
+        if (args[0] === 'login') {
+          child.stderr.write('unknown flag: --status');
+          child.emit('close', 1);
+        } else if (args[0] === 'models') {
+          child.stdout.write('gemini-4-carbon-low\n');
+          child.emit('close', 0);
+        } else {
+          child.stdout.write('{"event":"result","result":{"status":"SUCCESS","response":"ok"}}\n');
+          child.emit('close', 0);
+        }
+      });
+      return child;
+    });
+    const freshAi = await import('../../src/main/ai');
+    const job = sanitizeJob({ task: 'info', input: { artist: 'A', title: 'B' } })!;
+    await freshAi.aiRun('gemini', job, { model: '', effort: 'low' }, 'test-cache-1', vi.fn(), vi.fn());
+    await freshAi.aiRun('gemini', job, { model: '', effort: 'low' }, 'test-cache-2', vi.fn(), vi.fn());
+    expect(calls.filter((a) => a[0] === 'login')).toHaveLength(1);
+    expect(calls.filter((a) => a[0] === 'models')).toHaveLength(1);
   });
 });

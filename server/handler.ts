@@ -22,6 +22,8 @@ import { MAX_LIBRARY_BYTES, readLibrary, writeLibrary } from './state';
 import * as yt from './youtube';
 import { ALBUM_ID } from '../src/shared/ytCore';
 import { indieReleases } from './indie';
+import { ArchiveOrgClient, cleanArchiveQuery } from '../src/shared/archiveOrg';
+import { RadioBrowserClient, cleanRadioQuery } from '../src/shared/radioBrowser';
 import { MAX_TEMPO_SONGS, deezerTempos } from '../src/shared/deezer';
 import { deskRoute, dropDesk, relayBodyLimit, relayRoute } from './relay';
 
@@ -113,6 +115,46 @@ async function body<T>(request: Request, maxBytes = 64 * 1024): Promise<T | null
   } finally {
     reader.releaseLock();
   }
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && !Object.hasOwn(v, '__proto__');
+
+/** Valida los tipos de cada campo presente de `LibraryData` antes de escribir en Redis. */
+function isValidLibraryPayload(raw: unknown): boolean {
+  if (!isPlainObject(raw)) return false;
+  const arrayKeys = ['favorites', 'history', 'saved'] as const;
+  const recordKeys = ['artistCountry', 'stamps', 'removed'] as const;
+  const known = new Set<string>([...arrayKeys, ...recordKeys, 'historyClearedAt', 'notes', 'stations']);
+  const keys = Object.keys(raw);
+  if (!keys.length || keys.some((k) => !known.has(k))) return false;
+  for (const key of arrayKeys) {
+    if (raw[key] !== undefined && !Array.isArray(raw[key])) return false;
+  }
+  for (const key of recordKeys) {
+    const rec = raw[key];
+    if (rec === undefined) continue;
+    if (!isPlainObject(rec)) return false;
+    if (key === 'artistCountry') {
+      if (Object.values(rec).some((v) => typeof v !== 'string')) return false;
+    } else if (Object.values(rec).some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
+      return false;
+    }
+  }
+  if (raw.notes !== undefined) {
+    if (!isPlainObject(raw.notes)) return false;
+    if (Object.values(raw.notes).some((n) => !isPlainObject(n) || typeof n.text !== 'string' || typeof n.updatedAt !== 'number' || !Number.isFinite(n.updatedAt))) return false;
+  }
+  if (raw.stations !== undefined) {
+    if (!isPlainObject(raw.stations)) return false;
+    const stations = Object.values(raw.stations);
+    if (stations.length > 200) return false;
+    if (stations.some((s) => !isPlainObject(s) || typeof s.id !== 'string' || typeof s.name !== 'string' || typeof s.url !== 'string' || !s.url.startsWith('https://') || typeof s.savedAt !== 'number' || !Number.isFinite(s.savedAt))) return false;
+  }
+  if (raw.historyClearedAt !== undefined && (typeof raw.historyClearedAt !== 'number' || !Number.isFinite(raw.historyClearedAt) || raw.historyClearedAt < 0)) {
+    return false;
+  }
+  return true;
 }
 
 export function requestBodyLimit(path: string): number {
@@ -398,13 +440,59 @@ export async function handle(request: Request, ctx: RequestContext): Promise<Res
       }
     }
 
+    if (path === '/api/archive/search' && method === 'GET') {
+      const archive = new ArchiveOrgClient((url, init) => fetch(url, init));
+      const collectionsRaw = url.searchParams.get('collections');
+      const query = cleanArchiveQuery({
+        query: url.searchParams.get('q') ?? undefined,
+        country: url.searchParams.get('country') ?? undefined,
+        creators: url.searchParams.get('creators')?.split('|'),
+        yearFrom: url.searchParams.get('from') ? Number(url.searchParams.get('from')) : undefined,
+        yearTo: url.searchParams.get('to') ? Number(url.searchParams.get('to')) : undefined,
+        rows: url.searchParams.get('rows') ? Number(url.searchParams.get('rows')) : undefined,
+        page: url.searchParams.get('page') ? Number(url.searchParams.get('page')) : undefined,
+        collections: collectionsRaw ? collectionsRaw.split(',') : undefined,
+      });
+      try {
+        return json(await archive.search(query, request.signal), 200, { 'Cache-Control': 'private, max-age=3600' });
+      } catch (error) {
+        return upstreamError(error);
+      }
+    }
+
+    if (path === '/api/archive/item' && method === 'GET') {
+      const id = url.searchParams.get('id') ?? '';
+      if (!id) return fail(400, 'BAD_REQUEST', 'Falta el identificador.');
+      const archive = new ArchiveOrgClient((url, init) => fetch(url, init));
+      try {
+        return json(await archive.item(id, request.signal), 200, { 'Cache-Control': 'private, max-age=3600' });
+      } catch (error) {
+        return upstreamError(error);
+      }
+    }
+
+    if (path === '/api/radio/stations' && method === 'GET') {
+      const radio = new RadioBrowserClient((url, init) => fetch(url, init));
+      const query = cleanRadioQuery({
+        countryCode: url.searchParams.get('country') ?? undefined,
+        tag: url.searchParams.get('tag') ?? undefined,
+        name: url.searchParams.get('name') ?? undefined,
+        limit: url.searchParams.get('limit') ? Number(url.searchParams.get('limit')) : undefined,
+      });
+      try {
+        return json(await radio.stations(query, request.signal), 200, { 'Cache-Control': 'private, max-age=900' });
+      } catch (error) {
+        return upstreamError(error);
+      }
+    }
+
     // ── Biblioteca sincronizada ──
     if (path === '/api/state') {
       if (!kv().persistent) return fail(501, 'UNSUPPORTED', 'Conecta Redis para sincronizar tu biblioteca entre dispositivos.');
       if (method === 'GET') return json((await readLibrary()) ?? { rev: 0, updatedAt: 0, data: null });
       if (method === 'PUT') {
         const data = await body<{ baseRev?: number; data?: unknown }>(request, requestBodyLimit(path));
-        if (!data || typeof data.baseRev !== 'number' || !Number.isSafeInteger(data.baseRev) || data.baseRev < 0 || data.baseRev >= Number.MAX_SAFE_INTEGER || !data.data) return fail(400, 'BAD_REQUEST', 'Biblioteca inválida o demasiado grande.');
+        if (!data || typeof data.baseRev !== 'number' || !Number.isSafeInteger(data.baseRev) || data.baseRev < 0 || data.baseRev >= Number.MAX_SAFE_INTEGER || !isValidLibraryPayload(data.data)) return fail(400, 'BAD_REQUEST', 'Biblioteca inválida o demasiado grande.');
         const result = await writeLibrary(data.baseRev, data.data);
         if (!result.ok) return json({ code: 'CONFLICT', error: 'La biblioteca cambió en otro dispositivo.', current: result.conflict }, 409);
         return json({ rev: result.rev });

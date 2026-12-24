@@ -2,6 +2,49 @@
 
 Una entrada por decisión con alternativas reales: qué, por qué y qué se descartó. La más nueva, arriba.
 
+## 2026-12-24 · Vuelve el inicio simple, y menos de todo
+
+- **Se retiró «La portada del día».** Se eligió sobre un dibujo y se descartó al usarla: tenía ruido, cargaba y saltaba. Volvieron «¿De dónde suena hoy?» y «Órbita», con los modos en un menú.
+- **Los discos se preparan para la próxima vez.** La red tarda varios segundos; se descartó mostrar un esqueleto o ir cambiando la lista. En la app real, con lo guardado, no hay ningún salto de diseño en los primeros 14 s. Solo la primera apertura de todas espera a tenerlos.
+- **Font Awesome en lugar de Lucide**, por encargo del usuario, que lo prefiere a los trazos dibujados. Se importan las figuras sueltas y un componente propio las pinta: el paquete de React traía estilos y configuración que no hacen falta.
+- **El avión es el de Font Awesome**, blanco de noche y de tinta sobre el mapa claro. Su filo va en el mismo componente que su figura: separados, un cambio a medias lo convertía en un cuadro.
+- **Los atajos dejaron de verse.** Siguen funcionando y se leen en Ajustes.
+- **El museo no baila.** El cuadrado que gira asomaba por sus esquinas y la barra de desplazamiento iba y venía: 6 px a cada lado, dos veces por segundo. Además las fotos del archivo traen el agujero hasta un 4 % fuera del centro. Se busca por los círculos de la foto; medir si los anillos eran parejos falló con las etiquetas cargadas de texto. Sin un centro claro, gira por la mitad de la foto.
+- **Seguir el avión se suelta moviendo el mapa.** El botón solo aparece cuando no se sigue: siempre a la vista era un mando más.
+
+## 2026-12-24 · Un inicio con portada y cuatro disposiciones
+
+- **El usuario eligió sobre dibujos.** Se dibujaron tres Sobremesas, tres inicios y una lámina de disposiciones con Antigravity. Ganaron el tocadiscos y «La portada del día». Se descartó un dial de modos: escondía siete de los ocho.
+- **La disposición la decide el modo, no un ajuste.** Un selector sería otra cosa que aprender; así, quien juega tiene el mundo entero y quien mira un disco tiene el disco.
+- **El tablero mira desde lejos.** Acercarse al país sintonizado dejaba fuera de la pantalla a todos los demás, que es lo que se viene a tocar.
+- **Un clic guarda aquí, dos llevan a YouTube Music.** Lo pidió el usuario. Sobremesa hacía las dos cosas con un toque y era la excepción.
+- **Con la radio o el museo sonando, el globo no señala la canción en pausa.** Decía «Kingston, Jamaica» con una emisora irlandesa al aire.
+
+## 2026-12-24 · Los modos encuentran sus canciones y recuerdan dónde estabas
+
+- **Primero se encuentra en YouTube Music, después se muestra.** Los modos elegían en Apple y buscaban al ir a sonar: de ahí los «No encontré…». Ahora la canción llega con su enlace.
+- **La misma grabación con el nombre escrito de otra forma.** «Кино» y «Kino», o «Mahmoud» y «Mahmud», se reconocen por título y duración, y solo si con su nombre no aparece en ninguna parte. Sin parecido entre los nombres no se acepta: «Summertime» dura lo mismo en la voz de muchas.
+- **Por años manda la fecha del disco en YouTube Music.** Apple suele fechar la reedición y admite unas 18 consultas por minuto: una lista de veinte escenas se atascaba. Sin fecha, solo entra quien dejó de tocar a los pocos años; estar activo en 1974 no prueba que la canción sea de 1974.
+- **Lo que el árbol de géneros no conoce** (zamrock, chimurenga) sale de YouTube y se queda con quien consta de ese país.
+- **Un avión de 16 px.** El anterior medía 32, con motores, sombra y puntas de color, y se dibujaba a 30 cuadros por segundo. Se compararon doce marcadores a tamaño real, entre ellos una punta de luz, un vencejo y un dardo de papel: el delta sigue diciendo «viaje» y se lee entero.
+
+## 2026-12-24 · Los modos se rehacen con un solo marco
+
+- **La radio y el archivo no funcionaban en el escritorio por el puente.** El proceso principal devolvía los datos sueltos y el preload los esperaba envueltos, así que toda respuesta buena se leía como un error. Los dos lados leen ahora `isWrappedChannel` y una prueba impide que se separen.
+- **Las salas del museo se definen por artista.** Buscar «blues» en Internet Archive traía fichas que solo nombraban la palabra. Se descartó filtrar por tema.
+- **Los modos no buscan estilos como si fueran canciones.** Seis grados pedía «Post-punk chileno» a YouTube Music. Ahora la canción sale de Apple y el país del artista lo confirma el catálogo local; solo si no conoce a nadie se pregunta fuera.
+- **Una emisora y un disco del museo usan la barra de siempre** (`stores/channel.ts`). Se descartaron los mandos flotantes sobre el globo, que lo tapaban.
+- **Todas las listas aprenden y piden orígenes por la misma vía** (`lib/knowOrigins.ts`). Una lista de YouTube Music decía «Sin origen» de artistas que el catálogo ya conocía. Por nombre solo se guarda si es inequívoco; si no, por canal.
+- **Sobremesa conserva su composición.** Se probó otra y el usuario prefirió la primera: se corrigieron las banderas, el disco sobre el texto y el color a elección.
+
+## 2026-12-24 · Cierre de Olas 1–4: arqueología sin claves, `audioFocus`, iPhone sin Redis y conservación de `file://`
+
+- **Se descartó el protocolo `atlas://` en Electron.** Cambiar el origen del renderer desde `file://` a `atlas://` habría cambiado el origen de `localStorage` e `IndexedDB`, borrando biblioteca, ajustes y hallazgos de usuarios actuales. Se conserva `file://` con validaciones estrictas de IPC y origen.
+- **Shim `memoryStore.ts` en `vite.phone.config.ts`.** Excluye `UpstashKv` y `UpstashRelay` (Redis) del bundle del iPhone para aligerarlo y no empaquetar código de servidor innecesario.
+- **Árbitro único `lib/audioFocus.ts`.** Coordina por exclusión mutua las fuentes de sonido (`player`, `pocket`, `taste`, `clip`, `radio`, `archive`) para que nunca se superpongan dos audios.
+- **Modo Arqueología y Radio en vivo sin API keys ni invención de IA.** La arqueología cruza Internet Archive / Great 78 Project (`shared/archiveOrg.ts`), los crates locales de Discogs (`main/crates.ts`) y MusicBrainz (`shared/musicbrainz.ts`); la radio en vivo consulta emisoras HTTPS de Radio Browser (`shared/radioBrowser.ts`). Ninguna afirmación de IA cuenta como hecho.
+- **Exclusiones explícitas del usuario:** no se implementaron exportación en formatos abiertos (M3U8/JSON/CSV/GPX), terminador solar («Sigue al atardecer») ni análisis acústico local (WebAudio/WASM).
+
 ## 2026-12-23 · Teléfono con una barra que se desliza, y un globo de atlas
 
 - **Decidido entre Claude y Gemini Neon, por encargo del usuario.** Coincidieron en quitar la mira, unificar las tarjetas y limitar el zoom. Gemini corrigió tres ideas de Claude: la lupa que cambiaba de sitio, un anillo de avance alrededor del botón y las acciones escondidas en pulsaciones largas y dobles toques.

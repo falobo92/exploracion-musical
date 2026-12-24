@@ -329,6 +329,7 @@ export class PlayerController {
 
   async load(videoId: string, options: { autoplay?: boolean; start?: number } = {}): Promise<void> {
     if (this.#destroyed) return;
+    if (typeof videoId !== 'string' || !/^[\w-]{6,20}$/.test(videoId)) return;
     const request = ++this.#request;
     const view = this.#ensureView();
     const autoplay = options.autoplay ?? true;
@@ -458,7 +459,15 @@ export class PlayerController {
   }
 
   setVideoRect(rect: Rect | null): void {
-    this.#videoRect = rect;
+    const valid = rect &&
+      Number.isFinite(rect.x) && Number.isFinite(rect.y) &&
+      Number.isFinite(rect.width) && Number.isFinite(rect.height) &&
+      Math.abs(rect.x) <= 20_000 && Math.abs(rect.y) <= 20_000 &&
+      rect.width >= 0 && rect.width <= 20_000 &&
+      rect.height >= 0 && rect.height <= 20_000
+      ? rect
+      : null;
+    this.#videoRect = valid;
     this.#ensureView();
     this.#layoutView();
     // El CSS se pone al cargar la página (dom-ready): mover el vídeo no lo vuelve a inyectar.
@@ -674,7 +683,7 @@ export class PlayerController {
     } catch {
       // sin URL todavía
     }
-    if (host && host !== MUSIC_HOST && !view.webContents.isLoading()) {
+    if (host && host !== MUSIC_HOST && !view.webContents.isLoading() && /^https:\/\//i.test(url)) {
       this.#stuckHandled = true;
       this.#openVerification(url);
       return;
@@ -701,13 +710,25 @@ export class PlayerController {
 
   /** Muestra la página que pide YouTube; al resolverla, la misma canción vuelve a cargar. */
   #openVerification(url: string): void {
+    const allowedVerify = (raw: string): boolean => {
+      try {
+        const parsed = new URL(raw);
+        return parsed.protocol === 'https:' && /(?:^|\.)(?:youtube\.com|google\.com|gstatic\.com)$/i.test(parsed.hostname);
+      } catch {
+        return false;
+      }
+    };
+    if (!allowedVerify(url)) {
+      this.#setState({ status: 'error', verifying: false, error: 'YouTube redirigió a una dirección inesperada.' });
+      return;
+    }
     this.#setState({ status: 'loading', verifying: true, error: undefined });
     if (this.#verifyWindow && !this.#verifyWindow.isDestroyed()) {
       this.#verifyWindow.focus();
       return;
     }
     const win = new BrowserWindow({
-      parent: this.window,
+      parent: process.platform === 'linux' ? undefined : this.window,
       width: 520,
       height: 720,
       title: 'YouTube pide una verificación',
@@ -718,14 +739,18 @@ export class PlayerController {
     this.#verifyWindow = win;
     win.webContents.setAudioMuted(true);
     win.webContents.setWindowOpenHandler(({ url: next }) => {
-      void win.loadURL(next);
+      if (allowedVerify(next)) void win.loadURL(next);
       return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (event, next) => {
+      if (!allowedVerify(next)) event.preventDefault();
     });
     let solved = false;
     const onNavigate = (_e: unknown, next: string) => {
       try {
+        const parsed = new URL(next);
         // consent.youtube.com es la propia verificación: solo cuenta volver a YouTube de verdad.
-        if (/^((www|music|m)\.)?youtube\.com$/.test(new URL(next).host) && !solved) {
+        if (parsed.protocol === 'https:' && /^((www|music|m)\.)?youtube\.com$/.test(parsed.host) && !solved) {
           solved = true;
           setTimeout(() => !win.isDestroyed() && win.close(), 600);
         }

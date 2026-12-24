@@ -1,5 +1,6 @@
+import { useHasPlayer } from '@/stores/channel';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from 'lucide-react';
+import { ChevronRight, Dices, GripVertical, ListX, Repeat, Repeat1, Save, Shuffle, SkipBack, SkipForward, Sparkles, X } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
@@ -12,6 +13,7 @@ import { trackUrl } from '@/lib/export';
 import { formatAudience, formatViews } from '@/lib/format';
 import { isLiked, toggleLike } from '@/lib/likes';
 import { flyCover } from '@/lib/motion';
+import { useOrigins } from '@/lib/knowOrigins';
 import { phaseOf, upNext, upcomingSections } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { bridge, isDesktop, isEmbedded } from '@/platform/bridge';
@@ -160,6 +162,7 @@ export function Queue() {
   const repeat = usePlayer((s) => s.repeat);
   const label = usePlayer((s) => s.label);
   useSettings((s) => s.continueWithRadio);
+  useOrigins(queue);
   const sections = useMemo(() => upcomingSections({ queue, index, mine }), [queue, index, mine]);
   const upcoming = Math.max(0, queue.length - index - 1);
   // Lo que pasará al llegar a la última.
@@ -322,7 +325,7 @@ function NowPlaying({ video }: { video: boolean }) {
               useUi.getState().openPlace(country.code);
             }}
           >
-            {country.name}{current.countryUnchecked ? '?' : ''}
+            {country.name}{current.countryUnchecked && <><span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></>}
           </button>
         )}
         {yt.connected && current.videoId && (
@@ -396,7 +399,7 @@ function useRecordTrip(open: boolean) {
 
 export function SidePanel({ floating }: { floating: boolean }) {
   const panel = useUi((s) => s.panel);
-  const hasPlayer = usePlayer((s) => s.queue.length > 0);
+  const hasPlayer = useHasPlayer();
   const current = usePlayer((s) => s.queue[s.index] ?? null);
   const aside = useRecordTrip(Boolean(panel));
   const visible = Boolean(panel);
@@ -416,6 +419,25 @@ export function SidePanel({ floating }: { floating: boolean }) {
         data-slide
         data-video={panel === 'now' && video || undefined}
         aria-label="Lo que suena y su ficha"
+        onKeyDown={(e) => {
+          if (!floating || e.key !== 'Tab' || !aside.current) return;
+          const all = [
+            ...aside.current.querySelectorAll<HTMLElement>(
+              'button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), select, textarea, [tabindex]:not([tabindex="-1"])',
+            ),
+          ].filter((el) => el.getClientRects().length > 0);
+          if (!all.length) return;
+          const first = all[0];
+          const last = all[all.length - 1];
+          const at = document.activeElement;
+          if (e.shiftKey && (at === first || !aside.current.contains(at))) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && (at === last || !aside.current.contains(at))) {
+            e.preventDefault();
+            first.focus();
+          }
+        }}
         className="absolute right-0 z-30 flex min-h-0 animate-slide-in flex-col border-l border-line bg-surface"
         style={{ width: PANEL_WIDTH, top: 64, bottom: hasPlayer ? 84 : 0 }}
       >
@@ -447,7 +469,7 @@ export function SidePanel({ floating }: { floating: boolean }) {
               </button>
             ))}
           </div>
-          <IconButton label="Cerrar (Esc)" onClick={() => useUi.getState().setPanel(null)}>
+          <IconButton label="Cerrar" onClick={() => useUi.getState().setPanel(null)}>
             <X size={18} />
           </IconButton>
         </div>

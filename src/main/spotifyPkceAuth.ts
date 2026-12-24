@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname } from 'node:path';
 import { encodeBridgeError } from '@shared/bridge';
@@ -67,7 +67,19 @@ export async function savePkceStore(filePath: string, tokens: StoredPkceTokens, 
     : JSON.stringify({ encrypted: false, data: tokens });
   signal?.throwIfAborted();
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, content, { encoding: 'utf8', mode: 0o600 });
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+    chmodSync(tmpPath, 0o600);
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // el temporal no quedó creado
+    }
+    throw error;
+  }
 }
 
 export function clearPkceStore(filePath: string): void {

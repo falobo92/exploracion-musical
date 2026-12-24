@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Earth, Eraser, Map as FlatMap, Minus, Mountain, Plus } from 'lucide-react';
+import { AudioLines, Earth, Ellipsis, Eraser, FlatMap, Minus, Mountain, Plus, type IconType } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import { regionById } from '@shared/regions';
 import type { Track } from '@shared/types';
@@ -8,6 +8,7 @@ import { REGION_SCENES, SCENES } from '@/data/scenes';
 import { cx } from '@/lib/cx';
 import { plural } from '@/lib/format';
 import { listenTo, openPlaceId } from '@/lib/go';
+import { scenesByPlace } from '@/lib/timeDial';
 import { splitTitle } from '@/lib/title';
 import { describeListening, heatLevel } from '@/lib/listening';
 import { CONTINENT_VIEWS, placeById, shapeOf, viewOf, type View } from '@/lib/worldGeometry';
@@ -23,7 +24,9 @@ import { countryOfTrack, useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useTaste } from '@/stores/taste';
 import { useSettings } from '@/stores/settings';
-import { isRoaming, useUi } from '@/stores/ui';
+import { useChannel, useHasPlayer } from '@/stores/channel';
+import { isRoaming, labMapOf, labTakesTaps, useUi } from '@/stores/ui';
+import { Menu } from './ui';
 import { Gatefold } from './globe/Gatefold';
 import { SHOWCASE_TITLE } from './atlas/Home';
 import { citiesAround, citiesOf, cityKey, findCity, musicians, type City } from './globe/cities';
@@ -32,6 +35,7 @@ import type { Spot } from './globe/paint';
 import { Jet } from './globe/Jet';
 import { widthOf, FONT } from './globe/labels';
 import { columnWidth, PANEL_WIDTH, ROOMY } from '@/lib/atlasLayout';
+import { BOARD_FOOT, BOARD_HEAD, ROOM_GLOBE, ROOM_MARGIN, useLayout } from '@/lib/layouts';
 import { isPlain, reach } from '@/lib/mix';
 import { TRAVEL } from '@/lib/roam';
 import { anyStation, stylesOf, tunedAt } from '@/lib/tuner';
@@ -43,6 +47,19 @@ interface Focus {
   place: string | null;
   /** Ciudad elegida. */
   city?: City;
+}
+
+/** Lo que se usa de tarde en tarde: a un toque, no siempre a la vista. */
+function MoreControls({ items }: { items: Array<{ label: string; icon: IconType; action: () => void }> }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button ref={anchor} type="button" title="Más opciones del mapa" aria-label="Más opciones del mapa" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="grid size-11 place-items-center text-ink-2 transition-colors hover:bg-line hover:text-ink focus-visible:bg-line focus-visible:outline-offset-[-3px]"><Ellipsis size={16} aria-hidden /></button>
+      <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} width={200} items={items.map(({ label, icon: Icon, action }) => ({ label, icon: <Icon size={15} />, onSelect: action }))} />
+    </>
+  );
 }
 
 /** Radio en radianes: con menos, un país se pierde en el mar. */
@@ -66,6 +83,27 @@ function focusOn(continent: ContinentCode | null, country: string | null, region
 /** Una ciudad se mira con lo que la rodea. */
 const focusCity = (city: City): Focus => ({ key: cityKey(city), view: { center: city.at, radius: 0.1 }, place: city.code, city });
 
+/** Varios países: se mira al centro de todos, desde lejos. */
+/** `spread`: el centro queda a la misma distancia de los extremos, para que quepa una ruta entera. */
+function focusAll(codes: string[], spread = false): Focus {
+  const places = codes.map((c) => placeById(c)).filter((p) => p !== undefined);
+  if (!places.length) return WORLD;
+  const sum = places.reduce((s, p) => [s[0] + p.at[0], s[1] + p.at[1], s[2] + p.at[2]], [0, 0, 0]);
+  const unit = (v: number[]): View['center'] | null => {
+    const m = Math.hypot(v[0], v[1], v[2]);
+    return m > 0.2 ? [v[0] / m, v[1] / m, v[2] / m] : null;
+  };
+  let center = unit(sum) ?? places[0].at;
+  if (spread) {
+    // Cada paso se acerca un poco menos al que queda más lejos: converge al centro de todos.
+    for (let i = 1; i <= 60; i++) {
+      const far = places.reduce((a, b) => (a.at[0] * center[0] + a.at[1] * center[1] + a.at[2] * center[2] < b.at[0] * center[0] + b.at[1] * center[1] + b.at[2] * center[2] ? a : b)).at;
+      center = unit(center.map((c, k) => c + (far[k] - c) / (i + 1))) ?? center;
+    }
+  }
+  return { key: codes.slice().sort().join(), view: { center, radius: 0.95 }, place: null };
+}
+
 /** Con resultados delante, el globo mira de dónde son; si no, el lugar elegido. */
 function useFocus(markers: Array<{ code: string; count: number }>, citiesReady: boolean): Focus {
   const results = useUi((s) => s.pane === 'results');
@@ -77,7 +115,11 @@ function useFocus(markers: Array<{ code: string; count: number }>, citiesReady: 
   const only = useUi((s) => s.resultPlace);
   const toured = useExplore((s) => s.note?.city);
   const mapCity = useUi((s) => s.mapCity);
+  const lab = useUi((s) => Boolean(s.lab));
+  const { look, route } = useUi(labMapOf);
   return useMemo(() => {
+    // Un modo abierto mira lo suyo: su país, su ruta o el mundo.
+    if (lab) return look ? focusOn(null, look, null) : route?.length ? focusAll(route, true) : WORLD;
     const [code, name] = results ? only?.split('|') ?? (toured ? [toured.code, toured.name] : []) : [country, mapCity];
     const city = citiesReady && code && name ? findCity(name, code) : undefined;
     if (city) return focusCity(city);
@@ -88,14 +130,8 @@ function useFocus(markers: Array<{ code: string; count: number }>, citiesReady: 
     // «Todos menos Chile» es casi el mundo: se mira donde hay canciones.
     const codes = countries?.length && countries.length <= 60 ? countries : markers.map((m) => m.code);
     if (codes.length === 1) return focusOn(null, codes[0], null);
-    const places = codes.map((c) => placeById(c)).filter((p) => p !== undefined);
-    if (!places.length) return WORLD;
-    // Varios países: se mira al centro de todos, desde lejos.
-    const sum = places.reduce((s, p) => [s[0] + p.at[0], s[1] + p.at[1], s[2] + p.at[2]], [0, 0, 0]);
-    const m = Math.hypot(sum[0], sum[1], sum[2]);
-    const center: View['center'] = m > 0.2 ? [sum[0] / m, sum[1] / m, sum[2] / m] : places[0].at;
-    return { key: `${codes.slice().sort().join()}`, view: { center, radius: 0.95 }, place: null };
-  }, [results, continent, country, region, mapCity, only, toured, countries, asked, markers, citiesReady]);
+    return focusAll(codes);
+  }, [lab, look, route, results, continent, country, region, mapCity, only, toured, countries, asked, markers, citiesReady]);
 }
 
 /** El nombre del lugar pedido, en su sitio; con varios países, el de cada uno con cuántas canciones trae. */
@@ -193,7 +229,11 @@ function useSounding(region: ReturnType<typeof regionById>, on: boolean, compact
           onClick={() => (city ? useUi.getState().openCity(city.code, city.name) : openPlaceId(id))}>
           <AudioLines size={17} aria-hidden className="shrink-0 text-accent-text" />
           <span className={cx('leading-[1.3]', compact ? 'shrink-0' : 'min-w-0')}>
-            <span className={cx('block text-label font-semibold', !compact && 'truncate')}>{short}</span>
+            <span className={cx('block text-label font-semibold', !compact && 'truncate')}>
+              {!city && !sure && short.endsWith('?') ? (
+                <>{short.slice(0, -1)}<span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></>
+              ) : short}
+            </span>
             {!compact && <span className="block truncate text-note text-ink-2">{title}</span>}
           </span>
         </button>
@@ -208,14 +248,18 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const pane = useUi((s) => s.pane);
   const panel = useUi((s) => s.panel);
   const hover = useUi((s) => s.hoverPlace);
-  const hasPlayer = usePlayer((s) => s.queue.length > 0);
+  const hasPlayer = useHasPlayer();
+  // Con una emisora o un disco del museo sonando, la canción que quedó en pausa no se señala.
+  const channel = useChannel();
+  const lab = useUi((s) => s.lab);
+  const labMap = useUi(labMapOf);
   const results = useSifted(useExplore((s) => s.results));
   const asked = regionById(useExplore((s) => s.note?.strictRegion));
   const markers = useResultMarkers(results, asked?.id);
   const passport = usePassport();
   const { stats } = useListening();
   const mobile = useIsMobile();
-  const { width } = useWindowSize();
+  const { width, height } = useWindowSize();
   const globe = useRef<GlobeHandle>(null);
   const flat = useSettings((s) => s.globeStyle === 'flat');
   const toggleFlat = () => useSettings.getState().set({ globeStyle: flat ? 'relief' : 'flat' });
@@ -226,14 +270,16 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const showing = !profile && pane === 'results';
   /** Sin lugar elegido, el globo se sintoniza: lo que queda al frente es lo que se ofrece. */
   const roaming = useUi(isRoaming);
-  const dial = useUi((s) => orbit && !roaming && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent);
+  const dial = useUi((s) => orbit && !roaming && s.view === 'explore' && s.pane === 'places' && !s.lab && !s.mapCountry && !s.mapContinent);
   const tuning = dial || roaming;
   const tuned = useUi((s) => (tuning ? s.tuned?.id ?? null : null));
   const cards = useUi((s) => !s.listing) && orbit && showing;
   // En el escritorio y en el inicio del teléfono hay discos puestos en el globo aunque no se haya buscado nada.
-  const desktopPins = !mobile && view === 'explore' && !roaming;
+  const desktopPins = !mobile && view === 'explore' && !roaming && !lab;
   // En el teléfono se piden aunque la pantalla aún no esté medida: la portada decide con cuál abre en el primer cuadro.
   const showcase = useShowcase(dial || (!hidden && desktopPins));
+  // El primero de la lista es también el destacado del globo: «Otros discos» mueve los dos.
+  const lead: Track | undefined = showcase[0];
   const record = useUi((s) => s.record);
   const order = useOrder();
   const pinSource = showing && results.length > 0 ? order : desktopPins || dial ? showcase : order;
@@ -241,9 +287,14 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const citiesReady = useCities(active && (picked || pinSource.length > 0));
   const cityOf = useCityOf(pinSource);
   const looked = useFocus(markers, citiesReady);
-  const focus = profile ? WORLD : looked;
+  const layout = useLayout();
+  // Retirado a una esquina, el mundo solo señala: se ve entero, y sus mandos y nombres taparían medio globo.
+  const retired = !mobile && layout === 'room';
+  // En un tablero hay que poder tocar cualquier otro país: se mira hacia el elegido, pero desde lejos.
+  const far = retired ? 0.95 : !mobile && layout === 'board' ? 0.62 : 0;
+  const focus = useMemo((): Focus => (profile ? WORLD : looked.view && looked.view.radius < far ? { ...looked, view: { center: looked.view.center, radius: far } } : looked), [profile, far, looked]);
   const { spots, tracks } = useSpots(focus, results, showing, cityOf, citiesReady && !profile);
-  const sounding = useSounding(asked, active && !roaming, mobile);
+  const sounding = useSounding(asked, active && !roaming && !labMap.hush && lab?.kind !== 'blindMap' && !channel, mobile);
   const pointed = useUi((s) => s.hoverTrack);
   const hoverSpot = useMemo(() => {
     const track = pointed ? results.find((t) => t.id === pointed) : undefined;
@@ -254,16 +305,24 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const sheetRoom = useUi((s) => s.sheetRoom);
   const gate = !mobile && desktopPins && Boolean(record);
   const roomy = width >= ROOMY;
-  const base = hasPlayer ? 104 : 28;
-  const inset = useMemo(() => (mobile
-    ? { left: 0, right: 0, top, bottom: Math.max(4, sheetRoom) }
-    : {
-        left: gate && !roomy ? PANEL_WIDTH + 12 : columnWidth(width) + 28,
-        right: (panel || gate) && roomy ? PANEL_WIDTH : 0,
-        top: 68,
-        bottom: base,
-      }),
-  [mobile, top, sheetRoom, width, panel, base, gate, roomy]);
+  // En 1280–1440 px el disco abierto cede algo de ancho para dar aire al globo.
+  const gateWidth = width <= 1440 ? Math.min(PANEL_WIDTH, Math.round(width * 0.29)) : PANEL_WIDTH;
+  const foot = mobile ? 0 : layout === 'board' ? BOARD_FOOT[lab!.kind] ?? 0 : 0;
+  const base = (hasPlayer ? 104 : 28) + foot;
+  // En un tablero, sobre su franja: 20 de aire abajo y 12 encima.
+  const perch = !mobile && layout === 'board' ? (hasPlayer ? 84 : 0) + 32 + sheetRoom : base;
+  const inset = useMemo(() => {
+    if (mobile) return { left: 0, right: 0, top, bottom: Math.max(4, sheetRoom) };
+    const beside = panel && roomy ? PANEL_WIDTH : 0;
+    if (layout === 'board') return { left: 0, right: beside, top: 68, bottom: base };
+    if (layout === 'room') return { left: width - beside - ROOM_MARGIN - ROOM_GLOBE, right: beside + ROOM_MARGIN, top: 84, bottom: Math.max(0, height - 84 - ROOM_GLOBE) };
+    return {
+      left: gate && !roomy ? PANEL_WIDTH + 12 : columnWidth(width) + (gate && width <= 1440 ? 12 : 28),
+      right: gate && roomy ? gateWidth : beside,
+      top: 68,
+      bottom: base,
+    };
+  }, [mobile, top, sheetRoom, width, height, panel, base, gate, roomy, gateWidth, layout]);
   const cache = useLibrary((s) => s.artistCountry);
   const pick = useCallback((code: string) => useUi.getState().setResultPlace(code), []);
   const names = usePins(focus, markers, mobile, showing && !cards && !desktopPins, pick);
@@ -278,12 +337,20 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   // Al señalar una fila, su pin se adelanta. Señalar un pin no reordena nada: se escaparía del puntero.
   const card = cards ? uiCard : record?.id ?? (desktopPins ? pointed : null);
   const { stops } = useStops(pinSource, cityOf, showing ? asked : undefined);
+  // Al explorar un país en escritorio sin resultados ni disco abierto, no tapar sus estilos con un pin del showcase.
+  const exploredPlace = !showing && !record && focus.place ? focus.place : null;
+  const exploredCountry = exploredPlace ? placeById(exploredPlace)?.country : undefined;
+  const visibleStops = useMemo(() => {
+    if (!(cards || desktopPins || dial)) return NONE;
+    if (!exploredPlace || !desktopPins) return stops;
+    return stops.filter((s) => s.place !== exploredPlace && placeById(s.place)?.country !== exploredCountry);
+  }, [cards, desktopPins, dial, stops, exploredPlace, exploredCountry]);
   const title = useExplore((s) => (showing ? s.note?.title ?? 'Exploración' : SHOWCASE_TITLE));
   const covers = useCoverPins({
-    stops: cards || desktopPins || dial ? stops : NONE,
+    stops: visibleStops,
     order: pinSource,
     front: card,
-    lead: desktopPins && !showing ? showcase[0]?.id : undefined,
+    lead: desktopPins && !showing ? lead?.id : undefined,
     playing,
     radius: scale,
     title,
@@ -299,7 +366,17 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     const [w, h] = [Math.ceil(widthOf(place.name, `600 ${size}px ${FONT}`)) + 12, Math.round(size * 1.3)];
     return [{ key: place.id, place: place.id, dx: -w / 2, dy: 12, width: w, height: h, content: <span aria-hidden className="globe-name block text-center leading-[1.3] font-semibold whitespace-nowrap" style={{ fontSize: size }}>{place.name}</span> }];
   }, [roaming, tuned, mobile]);
-  const pins = roaming ? offered : cards || desktopPins || dial ? covers : names;
+  const labPins = useMemo((): Pin[] => (labMap.route ?? []).flatMap((code, i) => {
+    const place = placeById(code);
+    if (!place) return [];
+    return [{
+      key: `parada:${i}:${code}`, place: code, dx: -13, dy: -13, width: 26, height: 26, z: 4,
+      content: <span aria-hidden className="route-mark num" title={place.name}>{labMap.marks?.[i] ?? i + 1}</span>,
+    }];
+  }), [labMap.route, labMap.marks]);
+  const route = useMemo(() => labMap.route?.flatMap((code) => { const place = placeById(code); return place ? [place.at] : []; }), [labMap.route]);
+  const scenes = useMemo(() => (labMap.year ? scenesByPlace(labMap.year) : undefined), [labMap.year]);
+  const pins = lab ? labPins : roaming ? offered : cards || desktopPins || dial ? covers : names;
   // Con las carátulas a la vista, lo que suena ya se ve en la suya.
   const marked = cards || desktopPins;
   const heardAt = useMemo(() => (sounding && marked ? { ...sounding, marked } : sounding), [sounding, marked]);
@@ -318,15 +395,16 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const mix = useSettings((s) => (roaming && !isPlain(s.mix) ? s.mix : null));
   const found = useMemo(() => new Set(mix ? reach(mix).countries : showing ? markers.map((m) => m.code) : []), [mix, showing, markers]);
   const picking = useUi((s) => s.picking);
-  const lit = useMemo(() => new Set(picking ?? (focus.place ? [focus.place] : tuned ? [tuned] : [])), [focus.place, picking, tuned]);
+  const lit = useMemo(() => new Set(picking ?? (lab ? labMap.codes ?? labMap.route : undefined) ?? (focus.place ? [focus.place] : tuned ? [tuned] : [])), [focus.place, picking, tuned, lab, labMap]);
   const named = useMemo(() => {
     const ids = new Set<string>();
     if (hover) ids.add(hover);
     if (focus.place) ids.add(focus.place);
+    for (const code of labMap.route ?? []) ids.add(code);
     if (tuned) ids.add(tuned);
     if (profile) for (const row of [...stats.values()].sort((a, b) => b.score - a.score).slice(0, 12)) ids.add(row.code);
     return ids;
-  }, [hover, focus.place, tuned, profile, stats]);
+  }, [hover, focus.place, tuned, profile, stats, labMap.route]);
 
   useEffect(() => {
     if (view !== 'explore' || pane === 'results' || roaming) setTouched(true);
@@ -337,11 +415,12 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const destination = useUi((s) => s.pane === 'results'
     ? `results:${s.resultRevision}:${s.resultPlace ?? ''}`
     : `places:${s.mapContinent}:${s.mapCountry}:${s.mapRegion}:${s.mapCity}`);
-  const intent = profile ? 'profile' : destination;
+  const intent = profile ? 'profile' : lab ? `modo:${lab.kind}:${labMap.look ?? ''}:${labMap.route?.join() ?? ''}` : destination;
   // Otra canción o una lista nueva continúan el vuelo. Elegir un lugar libera la cámara.
   const [followFrom, setFollowFrom] = useState<string | null>(null);
   const browsingResults = useUi((s) => s.pane === 'results' && !s.resultPlace);
-  const following = hasPlayer && followFrom !== null && (followFrom === intent || (browsingResults && !profile));
+  // En Seis grados la cámara enseña la ruta entera: irse con cada canción la perdería.
+  const following = hasPlayer && lab?.kind !== 'sixDegrees' && followFrom !== null && (followFrom === intent || (browsingResults && !profile));
   const locate = useUi((s) => s.locate);
   const asks = useRef(locate);
   useEffect(() => {
@@ -356,8 +435,8 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
 
   // Al abrir, el mundo cae en un lugar distinto; tocar un nombre o pedir otro lleva el mundo hasta allí.
   const tuneTurn = useUi((s) => s.tuneTurn);
-  const opening = useRef(showcase[0]);
-  opening.current = showcase[0];
+  const opening = useRef(lead);
+  opening.current = lead;
   useEffect(() => {
     if (!dial) return;
     const ui = useUi.getState();
@@ -379,11 +458,17 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
     globe.current?.visit(at, 1, TRAVEL);
   }, [roaming, tuneTurn]);
   // Los discos del día pueden llegar después. Si nadie tocó nada todavía, se pone el primero.
-  const arrived = showcase[0]?.id;
+  const arrived = lead?.id;
+  const first = useRef(arrived);
   useEffect(() => {
     const ui = useUi.getState();
-    if (!arrived || !opening.current || touched || ui.record) return;
-    if (dial && ui.tuneTurn === 0) ui.tuneRecord(opening.current);
+    if (!arrived || !opening.current) return;
+    // Ya puestos, los discos solo cambian si la persona pide otros: el mundo va, aunque ya lo hubiera girado.
+    const asksAnother = first.current !== undefined && first.current !== arrived;
+    first.current = arrived;
+    if (asksAnother) setFollowFrom(null);
+    else if (touched || ui.record) return;
+    if (dial && (asksAnother || ui.tuneTurn === 0)) ui.tuneRecord(opening.current);
     // En el escritorio, el globo abre con el destacado a la vista: la lista y el mundo hablan de lo mismo.
     else if (desktopPins && !showing && !focus.place) {
       const at = cityOf(opening.current)?.at ?? placeById(opening.current.countryCode)?.at;
@@ -443,9 +528,15 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   };
   /** En el inicio, el primer toque trae el lugar al centro; el segundo lo abre. */
   const onPlace = (id: string) => {
+    const ui = useUi.getState();
+    if (labTakesTaps(ui.lab)) {
+      const target = placeById(id)?.country;
+      if (target) ui.tapLab(target);
+      return;
+    }
     const place = placeById(id);
-    if (roaming) useUi.getState().setRoamAuto(false);
-    if (tuning && place && id !== tuned && stylesOf(place).length) useUi.getState().tune(id);
+    if (roaming) ui.setRoamAuto(false);
+    if (tuning && place && id !== tuned && stylesOf(place).length) ui.tune(id);
     else openPlaceId(id);
   };
 
@@ -480,9 +571,9 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
   const single = showing && !focus.city && focus.place && !placeById(focus.place)?.region && shapeOf(focus.place)?.main.radius;
 
   const controls = [
-    { label: 'Acercar (+)', icon: Plus, action: () => globe.current?.zoom(1.7) },
-    { label: 'Alejar (−)', icon: Minus, action: () => globe.current?.zoom(1 / 1.7) },
-    { label: 'Ver el mundo (0)', icon: Earth, action: () => globe.current?.home() },
+    { label: 'Acercar', icon: Plus, action: () => globe.current?.zoom(1.7) },
+    { label: 'Alejar', icon: Minus, action: () => globe.current?.zoom(1 / 1.7) },
+    { label: 'Ver el mundo', icon: Earth, action: () => globe.current?.home() },
     { label: 'Limpiar el mapa', icon: Eraser, action: () => useUi.getState().clearMap() },
     { label: flat ? 'Ver con relieve' : 'Ver plano', icon: flat ? Mountain : FlatMap, action: toggleFlat },
   ];
@@ -498,7 +589,8 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         compact={mobile}
         vast={dial || cards || (roaming && orbit)}
         aimed={dial ? tuned ?? '' : null}
-        bare={cards || roaming}
+        keepClear={!mobile && layout === 'board' ? BOARD_HEAD : undefined}
+        bare={cards || roaming || retired}
         near={cards ? NEAR : undefined}
         onScale={cards || desktopPins || dial ? setScale : undefined}
         onAim={tuning ? aim : undefined}
@@ -512,63 +604,66 @@ export function Stage({ top = 0, hidden, orbit = false }: { /** En el teléfono,
         found={found}
         named={named}
         hover={hover}
-        sounding={heardAt}
+        sounding={lab?.kind === 'sixDegrees' ? undefined : heardAt}
         tasting={tasting}
         pins={pins}
+        scenes={scenes}
+        route={route}
         spots={cards ? NO_SPOTS : spots}
         hoverSpot={hoverSpot}
-        plain={profile}
+        // En un tablero se juega con países: los nombres de estilos serían ruido.
+        plain={profile || layout === 'board'}
         flat={flat}
         spin={!orbit && !touched && !focus.view}
         describe={describe}
         describeSpot={describeSpot}
         onSpot={onSpot}
-        onCity={(city) => useUi.getState().openCity(city.code, city.name)}
+        onCity={(city) => (labTakesTaps(lab) ? onPlace(city.code) : useUi.getState().openCity(city.code, city.name))}
         onGrab={roaming ? () => useUi.getState().setRoamAuto(false) : undefined}
         onMoved={() => { if (roaming) useUi.getState().setRoamAuto(false); steady.current = false; setTouched(true); setFollowFrom(null); }}
         onPlace={onPlace}
-        onStyle={(id, style) => (dial ? useUi.getState().tune(id, style) : void listenTo(id, style))}
-        onSea={() => (record && !mobile ? useUi.getState().openRecord(null) : !profile && !showing && useUi.getState().mapUp())}
+        onStyle={(id, style) => (labTakesTaps(lab) ? onPlace(id) : dial ? useUi.getState().tune(id, style) : void listenTo(id, style))}
+        onSea={() => (lab ? undefined : record && !mobile ? useUi.getState().openRecord(null) : !profile && !showing && useUi.getState().mapUp())}
       />
       {/* La sombra suave de separación en escritorio cuando el carril izquierdo está abierto. */}
-      {active && !mobile && <div aria-hidden className="veil pointer-events-none absolute inset-y-0 left-0 z-[1] w-[calc(var(--column)+110px)]" />}
-      {/* En el teléfono solo aparece para volver a lo que suena. */}
-      {active && (orbit ? sounding && !following : sounding || (following && hasPlayer)) && (
+      {active && !mobile && layout === 'panel' && <div aria-hidden className="veil pointer-events-none absolute inset-y-0 left-0 z-[1] w-[calc(var(--column)+110px)]" />}
+      {/* Solo aparece para volver a lo que suena: siguiéndolo ya, no hace falta. */}
+      {active && !retired && sounding && !following && lab?.kind !== 'sixDegrees' && (
         <button
           type="button"
-          aria-label="Seguir avión"
+          aria-label="Ir a lo que suena"
           aria-keyshortcuts="G"
           data-follow-flight
-          aria-pressed={following}
-          title={following ? 'Dejar de seguir el avión' : 'Seguir el vuelo entre canciones (G)'}
-          className="follow-flight absolute z-20 grid size-11 place-items-center rounded-full border shadow-card backdrop-blur-lg transition-colors"
+          title="Ir a lo que suena"
+          className="btn btn-icon glass follow-flight absolute z-20 grid size-11 place-items-center rounded-full"
           style={mobile
             ? { right: 12, bottom: inset.bottom + (dial ? 60 : cards ? 114 : orbit ? 68 : 112) }
-            : { right: inset.right + 20, bottom: base + (roaming ? 206 : 251) }}
+            : { right: inset.right + 20, bottom: perch + 188 }}
           onClick={toggleFollow}
         >
           <Jet className="size-[21px] rotate-45" />
         </button>
       )}
-      {active && !(orbit && tuning) && (
+      {active && !(orbit && tuning) && !retired && (
         <div role="group" aria-label="Controles del globo" className="map-controls pointer-events-none absolute z-10 flex"
           style={mobile ? { right: 12, bottom: inset.bottom + (cards ? 60 : 14) }
-            : { right: inset.right + 20, bottom: base, flexDirection: 'column', gap: 10 }}>
+            : { right: inset.right + 20, bottom: perch, flexDirection: 'column', gap: 10 }}>
           {/* En el teléfono se acerca con dos dedos: los botones de más y menos sobran. */}
-          {(mobile ? [tools.slice(0, orbit ? 1 : 2)] : [controls.slice(0, 2), tools]).map((group, i) => (
-            <div key={i} className="pointer-events-auto flex flex-col overflow-hidden rounded-full border border-line-2/80 bg-surface/85 shadow-card backdrop-blur-md">
+          {[mobile ? tools.slice(0, orbit ? 1 : 2) : controls.slice(0, 3)].map((group, i) => (
+            <div key={i} className="glass pointer-events-auto flex flex-col overflow-hidden rounded-full">
               {group.map(({ label, icon: Icon, action }, n) => (
                 <button key={n} type="button" title={label} aria-label={action === toggleFlat ? 'Vista plana' : label} aria-pressed={action === toggleFlat ? flat : undefined} onClick={action}
-                  className={cx('grid size-10 place-items-center transition-colors hover:bg-sunken focus-visible:bg-sunken focus-visible:outline-offset-[-3px] md:size-11', 'text-ink-2 hover:text-ink', n > 0 && 'border-t border-line-2/60')}>
-                  <Icon size={18} aria-hidden />
+                  className={cx('grid size-10 place-items-center text-ink-2 transition-colors hover:bg-line hover:text-ink focus-visible:bg-line focus-visible:outline-offset-[-3px] md:size-11')}>
+                  <Icon size={mobile ? 18 : 16} aria-hidden />
                 </button>
               ))}
+              {!mobile && <MoreControls items={tools.slice(1)} />}
             </div>
           ))}
         </div>
       )}
       {active && gate && record && (
-        <Gatefold track={record} stops={stops} order={pinSource} title={title} style={{ width: PANEL_WIDTH, bottom: hasPlayer ? 84 : 0, ...(roomy ? { right: 0 } : { left: 0 }) }} />
+        <Gatefold track={record} stops={stops} order={pinSource} title={title} style={{ width: gateWidth, bottom: (hasPlayer ? 84 : 0) + foot, ...(roomy ? { right: 0 } : { left: 0 }) }} />
       )}
     </>
   );

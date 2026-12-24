@@ -12,6 +12,9 @@ enum Hosts {
         "generativelanguage.googleapis.com",
         // Los proveedores de COMPAT_PROVIDERS (src/shared/aiApi.ts).
         "api.groq.com", "openrouter.ai", "api.mistral.ai", "api.deepseek.com",
+        // Arqueología y radios en vivo (src/shared/archiveOrg.ts y radioBrowser.ts).
+        "archive.org", "de1.api.radio-browser.info", "de2.api.radio-browser.info", "fi1.api.radio-browser.info",
+        "at1.api.radio-browser.info", "all.api.radio-browser.info",
     ]
     private static let suffixes = [".wikipedia.org", ".bandcamp.com"]
 

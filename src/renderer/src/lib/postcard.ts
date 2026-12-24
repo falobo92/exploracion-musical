@@ -159,10 +159,17 @@ export function layoutPostcard(format: PostcardFormat, text: PostcardText, hasCo
   const coverEnd = textTop - 52;
   const size = Math.round(Math.min(story ? room : 660, coverEnd - (story ? 620 : 340)));
   const cover = { x: margin, y: coverEnd - size, size };
-  // El planeta asoma detrás, arriba a la derecha. Cuanto más grande el país, más sube: que no lo tape la carátula.
-  const r = story ? 500 : 450;
-  const clear = Math.max(80, r * Math.sin(Math.min(reach, Math.PI / 2)) + 36);
-  const center = { x: story ? 650 : 750, y: Math.round(Math.max(story ? 340 : 170, Math.min(cover.y - clear, story ? 530 : 350))) };
+  // El planeta asoma detrás, arriba a la derecha. Cuanto más grande el país, más sube; en 4:5 también se achica si no cabe.
+  let r = story ? 500 : 450;
+  const sinReach = Math.sin(Math.min(reach, Math.PI / 2));
+  const minY = story ? 340 : 170;
+  let clear = Math.max(80, r * sinReach + 36);
+  if (!story && cover.y - clear < minY && sinReach > 0) {
+    // Mantiene el borde del país sobre la carátula cuando un título de 3 líneas deja menos aire arriba.
+    r = Math.max(260, Math.floor((cover.y - minY - 36) / sinReach));
+    clear = Math.max(80, r * sinReach + 36);
+  }
+  const center = { x: story ? 650 : 750, y: Math.round(Math.max(minY, Math.min(cover.y - clear, story ? 530 : 350))) };
   return { width, height, margin, ...blocks, cover, globe: { ...center, r } };
 }
 
@@ -396,36 +403,58 @@ export function drawPostcard(ctx: CanvasRenderingContext2D, layout: PostcardLayo
 /** Bajo esto, ampliada a media postal, se ve borrosa: mejor la postal sin carátula. */
 const SHARP = 300;
 
-function loadImage(url: string): Promise<HTMLImageElement | null> {
+function loadImage(url: string, signal?: AbortSignal): Promise<HTMLImageElement | null> {
   return new Promise((done) => {
+    if (signal?.aborted) return done(null);
     const image = new Image();
+    let settled = false;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(late);
+      signal?.removeEventListener('abort', onAbort);
+      image.onload = null;
+      image.onerror = null;
+      if (!result) image.src = '';
+      done(result);
+    };
+    const onAbort = () => finish(null);
     // Sin permiso de la otra casa no carga: un canvas contaminado no se podría exportar.
     image.crossOrigin = 'anonymous';
     image.referrerPolicy = 'no-referrer';
     // Una imagen que no contesta no puede dejar la postal esperando.
-    const late = setTimeout(() => done(null), 7000);
-    image.onload = () => {
-      clearTimeout(late);
-      done(image);
-    };
-    image.onerror = () => {
-      clearTimeout(late);
-      done(null);
-    };
+    const late = setTimeout(() => finish(null), 7000);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    image.onload = () => finish(image);
+    image.onerror = () => finish(null);
     image.src = url;
   });
 }
 
 export async function loadCover(track: Track): Promise<HTMLImageElement | null> {
   const art = needsDiscArt(track.thumbnail) ? await discArt(track) : null;
-  const urls = [...(art ? coverSources(art, undefined, 1080) : []), ...coverSources(track.thumbnail, track.videoId, 1080)];
-  for (const url of urls) {
-    const image = await loadImage(url);
-    if (!image || isMissingFrame(url, image.naturalWidth)) continue;
+  const urls = [...new Set([...(art ? coverSources(art, undefined, 1080) : []), ...coverSources(track.thumbnail, track.videoId, 1080)])];
+  if (!urls.length) return null;
+  const controller = new AbortController();
+  const candidate = async (url: string): Promise<HTMLImageElement> => {
+    const image = await loadImage(url, controller.signal);
+    if (!image || isMissingFrame(url, image.naturalWidth, image.naturalHeight)) throw new Error('sin imagen');
     const side = /\/(?:hq|sd)default\./.test(url) ? (image.naturalWidth * 9) / 16 : Math.min(image.naturalWidth, image.naturalHeight);
-    if (side >= SHARP) return image;
+    if (side < SHARP) throw new Error('baja resolución');
+    return image;
+  };
+  // Se piden a la vez, pero manda el orden de la lista (de mejor a peor) y no la que llegue antes.
+  const loading = urls.map((url) => candidate(url).catch(() => null));
+  try {
+    for (const next of loading) {
+      const image = await next;
+      if (image) return image;
+    }
+    return null;
+  } finally {
+    // Cancela las candidatas pendientes limpiando `image.src`.
+    controller.abort();
   }
-  return null;
 }
 
 /** La postal como PNG. La carátula ya viene cargada: así cambiar de formato no la vuelve a pedir. */

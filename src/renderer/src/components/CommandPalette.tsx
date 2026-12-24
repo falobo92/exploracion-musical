@@ -1,17 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Dices, Earth, Eraser, Heart, History, Moon, Play, Search, Sparkles, Sun, X } from 'lucide-react';
+import { ArrowRight, Dices, Earth, Heart, History, Moon, Play, Search, Sparkles, Sun, X } from '@/components/icons';
 import { normalize } from '@shared/text';
 import { askMadness, askNew, askForYou, askPhrase, askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { findPlaces, type FoundPlace } from '@/lib/findPlaces';
-import { listenTo, openPlaceId } from '@/lib/go';
+import { listenTo, openPlaceId, playFrom } from '@/lib/go';
+import { entryOf, openEntry, type EntryKind, MODES } from '@/lib/modes';
+import { useShowcase } from '@/hooks/useShowcase';
 import { bridge } from '@/platform/bridge';
 import { useExplore } from '@/stores/explore';
+import { channelNow } from '@/stores/channel';
+import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useUi } from '@/stores/ui';
+import { SHOWCASE_TITLE } from './atlas/Home';
 import { EXAMPLES } from './Search';
+import { useOverlay } from './ui';
 
 interface CommandItem {
   id: string;
@@ -28,18 +34,28 @@ export function CommandPalette() {
   const open = useUi((s) => s.commandOpen);
   const recent = useExplore((s) => s.recent);
   const theme = useSettings((s) => s.theme);
+  const showcase = useShowcase(open);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [remote, setRemote] = useState<{ q: string; items: string[] }>({ q: '', items: [] });
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
   const close = () => useUi.getState().setCommandOpen(false);
+  useOverlay(open);
 
   useEffect(() => {
     if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
     setQuery('');
     setActive(0);
-    const id = window.setTimeout(() => inputRef.current?.focus(), 20);
-    return () => window.clearTimeout(id);
+    const id = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 20);
+    return () => {
+      window.clearTimeout(id);
+      if (previous?.isConnected && previous.getClientRects().length > 0) {
+        previous.focus({ preventScroll: true });
+      }
+    };
   }, [open]);
 
   const q = normalize(query.trim());
@@ -64,6 +80,21 @@ export function CommandPalette() {
       close();
       askPhrase(text);
     };
+
+    // Todos los modos, también los que no abren panel; la sobremesa en silencio empieza los discos del globo.
+    const startDay = () => {
+      if (showcase[0] && !usePlayer.getState().current() && !channelNow()) playFrom(showcase[0], showcase, SHOWCASE_TITLE);
+    };
+    const labCommands: Array<CommandItem & { words: string }> = [...MODES.map((m): EntryKind => m.kind), 'roam' as const, 'tabletop' as const].map((kind) => {
+      const { name, hint, icon, words } = entryOf(kind);
+      return {
+        id: `lab:${kind}`, group: 'Modos', label: name, hint: hint, icon, words,
+        run: () => {
+          close();
+          openEntry(kind, startDay);
+        },
+      };
+    });
 
     if (!q) {
       out.push(
@@ -112,14 +143,7 @@ export function CommandPalette() {
             askForYou();
           },
         },
-        {
-          id: 'act:clear',
-          group: 'Acciones rápidas',
-          label: 'Limpiar el mapa',
-          hint: 'Empieza de cero, con un lugar a la vez',
-          icon: Eraser,
-          run: () => useUi.getState().clearMap(),
-        },
+        ...labCommands,
         {
           id: 'act:theme',
           group: 'Navegación',
@@ -153,6 +177,12 @@ export function CommandPalette() {
       accent: true,
       run: () => runSearch(query.trim()),
     });
+
+    // Después de buscar: «radio» o «mapa» también son cosas que se buscan
+    labCommands
+      .filter((cmd) => normalize(cmd.label).includes(q) || cmd.words.includes(q))
+      .slice(0, 3)
+      .forEach((cmd) => out.push(cmd));
 
     // Lugares y estilos del globo
     findPlaces(query, 4).forEach((place: FoundPlace) => {
@@ -214,9 +244,14 @@ export function CommandPalette() {
       });
 
     return out.slice(0, 11);
-  }, [q, query, recent, remote, theme]);
+  }, [q, query, recent, remote, theme, showcase]);
 
   useEffect(() => setActive(0), [q, open]);
+  useEffect(() => {
+    if (open && items[active]) {
+      document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [active, open, items, listId]);
 
   useEffect(() => {
     if (!open) return;
@@ -225,6 +260,26 @@ export function CommandPalette() {
         e.preventDefault();
         e.stopPropagation();
         close();
+      } else if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = [
+          ...dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled):not([tabindex="-1"]), input:not(:disabled), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter((el) => el.getClientRects().length > 0);
+        if (!focusables.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const at = document.activeElement;
+        if (e.shiftKey && (at === first || !dialogRef.current.contains(at))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (at === last || !dialogRef.current.contains(at))) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -243,6 +298,7 @@ export function CommandPalette() {
           className="fixed inset-0 z-[70] flex items-start justify-center bg-black/55 px-4 pt-[12vh] backdrop-blur-sm"
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal
             aria-label="Paleta de comandos"
@@ -256,6 +312,11 @@ export function CommandPalette() {
               <Search size={18} className="shrink-0 text-ink-3" aria-hidden />
               <input
                 ref={inputRef}
+                role="combobox"
+                aria-expanded={true}
+                aria-controls={listId}
+                aria-autocomplete="list"
+                aria-activedescendant={items[active] ? `${listId}-${active}` : undefined}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
@@ -286,22 +347,25 @@ export function CommandPalette() {
                   <X size={15} />
                 </button>
               )}
-              <kbd className="rounded bg-sunken px-1.5 py-0.5 text-micro font-medium text-ink-3">Esc</kbd>
             </div>
 
-            <div className="max-h-[min(420px,56vh)] overflow-y-auto p-2">
+            <div id={listId} role="listbox" aria-label="Comandos y resultados" className="max-h-[min(420px,56vh)] overflow-y-auto p-2">
               {items.map((item, i) => {
                 const showGroup = i === 0 || items[i - 1].group !== item.group;
                 const Icon = item.icon;
                 return (
-                  <div key={item.id}>
+                  <div key={item.id} role="presentation">
                     {showGroup && (
-                      <div className="px-3 pt-2.5 pb-1 text-micro font-semibold text-ink-3">
+                      <div aria-hidden className="px-3 pt-2.5 pb-1 text-micro font-semibold text-ink-3">
                         {item.group}
                       </div>
                     )}
                     <button
                       type="button"
+                      id={`${listId}-${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      tabIndex={-1}
                       onMouseEnter={() => setActive(i)}
                       onClick={item.run}
                       className={cx(

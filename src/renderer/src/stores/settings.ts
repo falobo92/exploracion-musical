@@ -1,9 +1,11 @@
+import { isAccent, type TabletopAccent } from '@/lib/tabletopAccent';
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEFAULT_CHOICES } from '@shared/aiModels';
 import type { AiChoice } from '@shared/aiTasks';
 import type { AiProviderId } from '@shared/types';
 import { cleanMix, EMPTY_MIX, type Mix } from '@/lib/mix';
+import { safeStorage } from '@/lib/storageNotice';
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
@@ -30,6 +32,8 @@ interface SettingsState {
   aiBackup: boolean;
   /** El mapa limpio se recorre con diez segundos de cada parada. */
   roamSound: boolean;
+  /** El color de Sobremesa: el del disco o uno fijo. */
+  tabletopAccent: TabletopAccent;
   /** Con qué se arma el recorrido del mapa limpio. */
   mix: Mix;
   set(patch: Partial<Omit<SettingsState, 'set'>>): void;
@@ -51,6 +55,7 @@ const DEFAULTS = {
   aiTasteSummary: false,
   aiBackup: true,
   roamSound: false,
+  tabletopAccent: 'cover' as TabletopAccent,
   mix: EMPTY_MIX,
 };
 
@@ -88,6 +93,7 @@ export function migrateSettings(old: Record<string, unknown> | undefined): Parti
     aiTasteSummary: typeof s.aiTasteSummary === 'boolean' ? s.aiTasteSummary : DEFAULTS.aiTasteSummary,
     aiBackup: typeof s.aiBackup === 'boolean' ? s.aiBackup : DEFAULTS.aiBackup,
     roamSound: s.roamSound === true,
+    tabletopAccent: isAccent(s.tabletopAccent) ? s.tabletopAccent : DEFAULTS.tabletopAccent,
     mix: cleanMix(s.mix),
   };
 }
@@ -100,6 +106,7 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: SETTINGS_KEY,
+      storage: createJSONStorage(() => safeStorage),
       // 5: «Sistema» era lo que venía de fábrica; ahora es el oscuro.
       version: 5,
       migrate: (persisted) => migrateSettings(persisted as Record<string, unknown>) as SettingsState,

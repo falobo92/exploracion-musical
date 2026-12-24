@@ -3,30 +3,64 @@ import { decodeBridgeError } from '@shared/bridge';
 import { withCache } from '@/lib/cache';
 import { localCatalog } from '@/lib/catalog';
 import { inPhoneApp, servedByDesk } from './device';
-import { createLinkedBridge } from './linkedBridge';
-import { createPhoneBridge } from '@/platform/phone';
-import { createWebBridge } from './webBridge';
 
-const raw: AtlasBridge = window.atlas ?? ((inPhoneApp ? createPhoneBridge() : null) ?? (servedByDesk ? createLinkedBridge() : createWebBridge()));
+function applyBridge(raw: AtlasBridge): AtlasBridge {
+  const next: AtlasBridge = { ...withCache(raw), catalog: localCatalog };
+  // Los discos de Discogs están en el computador: sin él, es como si no existieran y la búsqueda usa lo demás.
+  if (raw.desk && raw.platform !== 'linked') {
+    const { desk, crates } = raw;
+    Object.defineProperty(next, 'crates', { enumerable: true, get: () => (desk.state().online ? crates : undefined) });
+  }
+  bridge = next;
+  isDesktop = next.platform === 'desktop';
+  hasAccounts = next.platform !== 'web';
+  isPhone = next.platform === 'phone' || next.platform === 'linked';
+  isEmbedded = next.platform === 'linked' || next.platform === 'web';
+  return next;
+}
+
+async function loadRawBridge(): Promise<AtlasBridge> {
+  if (typeof window !== 'undefined' && window.atlas) return window.atlas;
+  if (import.meta.env.ATLAS_DESKTOP) throw new Error('No se encontró el puente de escritorio.');
+  if (inPhoneApp) {
+    const { createPhoneBridge } = await import('@/platform/phone');
+    const phone = createPhoneBridge();
+    if (phone) return phone;
+  }
+  if (servedByDesk) {
+    const { createLinkedBridge } = await import('./linkedBridge');
+    return createLinkedBridge();
+  }
+  const { createWebBridge } = await import('./webBridge');
+  return createWebBridge();
+}
 
 /**
  * Punto único de acceso a la plataforma (escritorio con tus sesiones, o web en Vercel),
  * con caché local delante de todas las lecturas.
  */
-export const bridge: AtlasBridge = { ...withCache(raw), catalog: localCatalog };
-// Los discos de Discogs están en el computador: sin él, es como si no existieran y la búsqueda usa lo demás.
-if (raw.desk && raw.platform !== 'linked') {
-  const { desk, crates } = raw;
-  Object.defineProperty(bridge, 'crates', { enumerable: true, get: () => (desk.state().online ? crates : undefined) });
-}
-export const isDesktop = bridge.platform === 'desktop';
+export let bridge: AtlasBridge;
+export let isDesktop = false;
 /** Tus cuentas de música funcionan aquí: radio, «Me gusta», tus listas. En la web pública, no. */
-export const hasAccounts = bridge.platform !== 'web';
+export let hasAccounts = false;
 /** Un teléfono con la app, o con la página que sirve tu computador. */
-export const isPhone = bridge.platform === 'phone' || bridge.platform === 'linked';
-
+export let isPhone = false;
 /** Suena el reproductor incrustado de YouTube, dentro de la página. */
-export const isEmbedded = bridge.platform === 'linked' || bridge.platform === 'web';
+export let isEmbedded = false;
+
+let initializing: Promise<AtlasBridge> | null = null;
+// En Electron el preload ya dejó `window.atlas` listo antes de ejecutar la interfaz.
+if (typeof window !== 'undefined' && window.atlas) applyBridge(window.atlas);
+
+/** Carga solo el puente que corresponde a este entorno antes de montar `<App />`. */
+export function initBridge(): Promise<AtlasBridge> {
+  if (bridge) return Promise.resolve(bridge);
+  initializing ??= loadRawBridge().then(applyBridge).catch((error) => {
+    initializing = null;
+    throw error;
+  });
+  return initializing;
+}
 
 /** Mensaje entendible para mostrar al usuario. */
 export function errorMessage(error: unknown): string {

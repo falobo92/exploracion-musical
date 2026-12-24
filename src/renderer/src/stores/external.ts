@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ServiceId, Track } from '@shared/types';
 import { bridge, errorMessage } from '@/platform/bridge';
-import { locateArtists } from '@/lib/enrich';
+import { knowOrigins, learnOrigins } from '@/lib/knowOrigins';
+import { countryByAi } from '@/lib/origins';
 import { onLogout, useAccounts } from './accounts';
 
 /**
@@ -25,7 +26,8 @@ interface ExternalStore {
   forget(service: ServiceId): void;
 }
 
-const slim = (t: Track): Slim => ({ id: t.id, title: t.title, artist: t.artist, countryCode: t.countryCode, videoId: t.videoId });
+// Aquí no viaja la duda, así que un país sin confirmar no se copia.
+const slim = (t: Track): Slim => ({ id: t.id, title: t.title, artist: t.artist, countryCode: t.countryUnchecked || countryByAi(t) ? undefined : t.countryCode, videoId: t.videoId });
 
 /** De qué servicio vino (los ids de Spotify empiezan con `sp:`). */
 const serviceOf = (t: Slim): ServiceId => (t.id.startsWith('sp:') ? 'spotify' : 'youtube');
@@ -90,8 +92,8 @@ export const useExternal = create<ExternalStore>()(
             status: failed.size ? 'error' : 'idle',
             error: failed.size ? `No pude leer todo de ${[...failed].map((s) => SERVICE_NAMES[s]).join(' y ')}. Conservo lo que ya tenía.` : undefined,
           });
-          // Ubica a sus artistas en el mapa poco a poco (MusicBrainz, 1 por segundo, con caché).
-          locateArtists([...(liked ?? []), ...fromLists], 250);
+          // Ubica a sus artistas: el catálogo de la app, todos; en la red (MusicBrainz, 1 por segundo), poco a poco.
+          void knowOrigins([...(liked ?? []), ...fromLists], { max: 250 }).catch(() => undefined);
         } catch (error) {
           set({ status: 'error', error: errorMessage(error) });
         }
@@ -99,6 +101,7 @@ export const useExternal = create<ExternalStore>()(
       setLiked: (track, on) => {
         const others = get().liked.filter((t) => t.id !== track.id && (!track.videoId || t.videoId !== track.videoId));
         set({ liked: on ? [slim(track), ...others] : others });
+        learnOrigins([track]);
       },
       forget: (service) => {
         const liked = service === 'youtube' ? [] : get().liked;

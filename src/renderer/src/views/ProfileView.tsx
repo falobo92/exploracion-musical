@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { nameWidth } from '@/lib/nameWidth';
-import { RefreshCw } from 'lucide-react';
+import { Download, RefreshCw, Share } from '@/components/icons';
 import type { Track } from '@shared/types';
-import { countryByCode } from '@/data/countries';
+import { COUNTRIES, countryByCode, type ContinentCode } from '@/data/countries';
 import { SCENES } from '@/data/scenes';
 import { askForYou, askNew } from '@/lib/askFirst';
 import { formatAgo, plural } from '@/lib/format';
 import { locateArtists } from '@/lib/enrich';
 import { coverage, describeListening, nextDestinations, type CountryListening } from '@/lib/listening';
+import { renderPassport } from '@/lib/passport';
+import { canSharePicture, savePicture, sharePicture } from '@/lib/share';
+import { errorMessage } from '@/platform/bridge';
 import { useMusicAccounts } from '@/stores/desk';
 import { useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
@@ -18,7 +21,7 @@ import { useListening } from '@/hooks/useAtlas';
 import { MobileSheet, SheetHead, SheetTitle } from '@/components/MobileSheet';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { Sleeve } from '@/components/Record';
-import { Button, IconButton, Spinner } from '@/components/ui';
+import { Button, IconButton, Menu, Spinner } from '@/components/ui';
 
 /* Sorteo reproducible (para que «otros destinos» no cambie en cada render). */
 function seeded(seed: number): () => number {
@@ -108,19 +111,71 @@ function TopCountries({ ranked, covers }: { ranked: CountryListening[]; covers: 
 
 /* ─────────────── Cobertura por continente ─────────────── */
 
-function Continents({ rows }: { rows: ReturnType<typeof coverage>['byContinent'] }) {
+function Continents({ rows, stats }: { rows: ReturnType<typeof coverage>['byContinent']; stats: ReturnType<typeof useListening>['stats'] }) {
+  const exploreMissing = (code: ContinentCode) => {
+    const withScene = Object.keys(SCENES).filter((c) => countryByCode(c)?.continent === code && !stats.has(c));
+    const fallback = COUNTRIES.filter((c) => c.continent === code && !stats.has(c.code)).map((c) => c.code);
+    const pool = withScene.length ? withScene : fallback;
+    if (pool.length) {
+      discover(pool[Math.floor(Math.random() * pool.length)]);
+    } else {
+      useUi.getState().setView('explore');
+      useUi.getState().setMapContinent(code);
+    }
+  };
   return (
     <ul className="space-y-4">
-      {rows.map((c) => (
-        <li key={c.code}>
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="truncate text-lead text-ink">{c.name}</span>
-            <span className="num shrink-0 text-label text-ink-3">{c.heard} de {c.total}</span>
-          </div>
-          <Bar part={c.heard / c.total} />
-        </li>
-      ))}
+      {rows.map((c) => {
+        const missing = c.heard < c.total;
+        return (
+          <li key={c.code}>
+            <button
+              type="button"
+              onClick={() => {
+                useUi.getState().setView('explore');
+                useUi.getState().setMapContinent(c.code);
+              }}
+              className="group -mx-3 block w-[calc(100%+1.5rem)] rounded-xl px-3 py-2 text-left transition-colors hover:bg-sunken/80"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="truncate text-lead text-ink group-hover:underline">{c.name}</span>
+                <span className="num shrink-0 text-label text-ink-3">{c.heard} de {c.total}</span>
+              </div>
+              <Bar part={c.heard / c.total} />
+            </button>
+            {missing && (
+              <button
+                type="button"
+                onClick={() => exploreMissing(c.code)}
+                className="link mt-1 inline-flex min-h-6 items-center text-note text-ink-2 hover:text-ink"
+              >
+                Explorar un país que me falta en {c.name}
+              </button>
+            )}
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+/** Leyenda sutil de la escala de intensidad del calor en el globo. */
+function HeatLegend() {
+  const levels = [0.1, 0.26, 0.42, 0.65, 1];
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2 text-micro text-ink-3" aria-label="Leyenda de intensidad de escucha">
+      <span>Menos escuchado</span>
+      <span className="flex items-center gap-1" aria-hidden>
+        {levels.map((alpha) => (
+          <span
+            key={alpha}
+            className="inline-block size-3 rounded-sm border border-line bg-[var(--globe-light)]"
+            style={{ opacity: alpha }}
+          />
+        ))}
+      </span>
+      <span>Más escuchado</span>
+    </div>
   );
 }
 
@@ -218,6 +273,43 @@ export function ProfileView() {
   const mobile = useIsMobile();
   const tracks = useMemo(() => [...input.favorites, ...input.history.map((h) => h.track), ...input.saved.flatMap((s) => s.tracks)], [input]);
   const covers = useCovers(tracks);
+  const exportAnchor = useRef<HTMLSpanElement>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  /** La imagen ya hecha: Safari solo abre la hoja de compartir dentro de un toque, así que se manda con otro. */
+  const [ready, setReady] = useState<{ blob: Blob; name: string } | null>(null);
+  // El pasaporte cuenta escuchas de verdad, no el peso con que se enciende el mapa.
+  const played = useMemo(() => ranked.filter((row) => row.plays > 0).sort((a, b) => b.plays - a.plays), [ranked]);
+
+  const exportPassport = async (format: '4:5' | '9:16') => {
+    setExportOpen(false);
+    if (!played.length || exporting) return;
+    setExporting(true);
+    try {
+      const blob = await renderPassport({
+        countries: played.map((row) => ({ code: row.code, count: row.plays, coverTrack: covers.get(row.code)?.[0] })),
+        period: String(new Date().getFullYear()),
+      }, format);
+      const name = `atlas-pasaporte-${format.replace(':', 'x')}.png`;
+      if (canSharePicture()) setReady({ blob, name });
+      else {
+        savePicture(blob, name);
+        useUi.getState().toast(`Pasaporte ${format} guardado`, 'success');
+      }
+    } catch (error) {
+      useUi.getState().toast(errorMessage(error), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const sharePassport = async () => {
+    if (!ready) return;
+    const result = await sharePicture(ready.blob, ready.name, 'Mi mapa musical en Atlas Sónico');
+    if (result === 'cancelled') return;
+    if (result === 'failed') savePicture(ready.blob, ready.name);
+    setReady(null);
+  };
 
   // Ubica en el globo lo que aún no tiene país (MusicBrainz, con caché y sin apuro).
   useEffect(() => {
@@ -234,11 +326,27 @@ export function ProfileView() {
       <div className="mt-6 flex flex-wrap gap-2.5 max-md:mt-2">
         <Button variant="primary" size="lg" onClick={() => discover()} onPointerEnter={() => useExplore.getState().prepareNew()}>Un país nuevo</Button>
         <Button size="lg" onClick={askForYou}>Una mezcla para mí</Button>
+        {played.length > 0 && (ready ? (
+          <Button size="lg" icon={<Share size={15} />} onClick={() => void sharePassport()}>Compartir pasaporte</Button>
+        ) : (
+          <>
+            <span ref={exportAnchor} className="inline-flex">
+              <Button size="lg" disabled={exporting} icon={exporting ? <Spinner size={15} /> : <Download size={15} />} onClick={() => setExportOpen((o) => !o)}>
+                Exportar pasaporte
+              </Button>
+            </span>
+            <Menu anchor={exportAnchor.current} open={exportOpen} align="start" onClose={() => setExportOpen(false)} items={[
+              { label: 'Formato 4:5 (Instagram)', onSelect: () => void exportPassport('4:5') },
+              { label: 'Formato 9:16 (Historia)', onSelect: () => void exportPassport('9:16') },
+            ]} />
+          </>
+        ))}
       </div>
       {ranked.length > 0 && <><Heading>De dónde más escuchas</Heading><TopCountries ranked={ranked} covers={covers} /></>}
       <Destinations codes={destinations} onReroll={() => setSeed((s) => s + 1)} />
       <Heading>Por continente</Heading>
-      <Continents rows={cov.byContinent} />
+      <Continents rows={cov.byContinent} stats={stats} />
+      {ranked.length > 0 && <HeatLegend />}
       <Sources input={input} />
     </>
   );
@@ -250,7 +358,7 @@ export function ProfileView() {
   );
   return (
     <section aria-label="Lo que escucho" className="pointer-events-none flex h-full w-[calc(var(--column)+48px)] flex-col">
-      <div data-scroll className="fade-y pointer-events-auto min-h-0 w-full flex-1 overflow-y-auto pt-6 pr-3 pb-12 pl-9">
+      <div data-scroll tabIndex={0} className="fade-y pointer-events-auto min-h-0 w-full flex-1 overflow-y-auto pt-6 pr-3 pb-12 pl-9 focus-visible:outline-offset-[-3px]">
         <h1 style={nameWidth(heard)} className="headline text-page text-ink">{heard}</h1>
         <p className="mt-4 text-body text-ink-2">
           {cov.heard

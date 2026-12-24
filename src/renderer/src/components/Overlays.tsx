@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
-import { CircleAlert, CircleCheck, Copy, Download, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { CircleAlert, CircleCheck, Copy, Download, X } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { downloadText, EXPORT_MIME, exportFilename, exportTracks, type ExportFormat, type ExportSearch } from '@/lib/export';
+import { EMPTY_CRITERIA } from '@/lib/discovery';
 import { ensureVideoIds } from '@/lib/passTo';
 import { useCities, useCityOf } from '@/hooks/useSpots';
 import { placeById } from '@/lib/worldGeometry';
@@ -15,16 +16,22 @@ import { useMusicAccounts } from '@/stores/desk';
 import { limitedLabel, useAccounts } from '@/stores/accounts';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
+import { onStorageQuota } from '@/lib/storageNotice';
 import { useUi } from '@/stores/ui';
 import { PASS_LABEL, PassTo } from './PassTo';
 import { WhySong } from './WhySong';
 import { ShareDialog } from './ShareDialog';
-import { Button, Modal, Spinner } from './ui';
+import { Button, Modal, Spinner, useOverlay } from './ui';
 
 /* ─────────────── Avisos ─────────────── */
 
 export function Toasts({ mobile }: { mobile: boolean }) {
   const toasts = useUi((s) => s.toasts);
+  // En iOS el vídeo nativo va por encima del WebView: mientras haya aviso en móvil, se oculta.
+  useOverlay(mobile && toasts.length > 0);
+  useEffect(() => {
+    return onStorageQuota(() => useUi.getState().toast('El almacenamiento local está lleno; algunos cambios podrían no guardarse.', 'error', { duration: 9000 }));
+  }, []);
   // En el teléfono no tapa el buscador, las pestañas ni el botón de cerrar del panel.
   return (
     <div
@@ -93,7 +100,10 @@ function SaveDialog({ title, tracks }: { title: string; tracks: Track[] }) {
     const listName = name.trim() || 'Atlas Sónico';
     const description = `Creada con Atlas Sónico, ${new Date().toLocaleDateString('es-CL')}`;
     if (dest === 'local') {
-      useLibrary.getState().saveExploration(listName, useExplore.getState().criteria, tracks);
+      // Los criterios son los del buscador solo si la lista salió de él: una del Dial no se repite buscando otra cosa.
+      const found = new Set(useExplore.getState().results.map((t) => t.id));
+      const searched = tracks.some((t) => found.has(t.id));
+      useLibrary.getState().saveExploration(listName, searched ? useExplore.getState().criteria : EMPTY_CRITERIA, tracks);
       ui.toast(`«${listName}» guardada en tu biblioteca`, 'success', { action: { label: 'Ver', run: () => {
         ui.setLibraryTab('saved');
         ui.setView('library');

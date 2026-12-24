@@ -5,6 +5,8 @@ import { warmCoverTint } from '@/lib/coverTint';
 import { pauseHere } from '@/lib/keepListening';
 import { findTaste, TASTE, type Taste, type TasteOf } from '@/lib/taste';
 import { bridge } from '@/platform/bridge';
+import { claimAudio, releaseAudio } from '@/lib/audioFocus';
+import { silence } from '@/lib/silence';
 import { usePlayer } from './player';
 import { usePocket } from './pocket';
 import { useSettings } from './settings';
@@ -35,14 +37,6 @@ interface TasteStore {
 }
 
 export const tasteKey = (of: TasteOf) => `${of.id}|${of.style}`;
-
-let silent: string | undefined;
-/** Un instante de WAV mudo. Se arma aquí porque la política de la app no deja sonar direcciones `data:`. */
-function silence(): string {
-  const text = (word: string) => [...word].map((c) => c.charCodeAt(0));
-  const bytes = [...text('RIFF'), 38, 0, 0, 0, ...text('WAVEfmt '), 16, 0, 0, 0, 1, 0, 1, 0, 64, 31, 0, 0, 64, 31, 0, 0, 1, 0, 8, 0, ...text('data'), 2, 0, 0, 0, 128, 128];
-  return (silent ??= URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'audio/wav' })));
-}
 
 const fader = createFader({
   silence,
@@ -133,12 +127,19 @@ export const useTaste = create<TasteStore>((set, get) => {
       if (!on) {
         visitId++;
         void fader.stop();
+        releaseAudio('taste');
         return set({ status: 'idle', taste: null, art: undefined });
       }
       fader.unlock();
       held = false;
+      // Antes de tomar el turno, que ya detiene la canción.
+      const playing = usePlayer.getState().wants;
+      // Otra cosa que suena lo aparta, pero no apaga el ajuste: eso solo lo hace su botón.
+      claimAudio('taste', () => {
+        if (get().on) get().leave(false);
+      });
       if (usePocket.getState().active) usePocket.getState().close();
-      if (usePlayer.getState().wants) {
+      if (playing) {
         interrupted = true;
         pauseHere();
       }
@@ -182,9 +183,11 @@ export const useTaste = create<TasteStore>((set, get) => {
     },
     leave: (resume = true) => {
       visitId++;
-      here = null;
+      // Apartado por otra fuente, el lugar sigue siendo este: volver a encenderlo empieza aquí.
+      if (resume) here = null;
       held = false;
       void fader.stop();
+      releaseAudio('taste');
       set({ on: false, status: 'idle', taste: null, art: undefined });
       const player = usePlayer.getState();
       if (interrupted && resume && !player.wants && player.current()) player.toggle();

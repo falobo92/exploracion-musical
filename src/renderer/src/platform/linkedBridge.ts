@@ -29,7 +29,9 @@ export function createLinkedBridge(): AtlasBridge {
     pair: (_url, code) => enter('/link/pair', { code }),
     login: (user, password) => enter('/link/login', { user, password }),
     forget: async () => {
-      await send('/link/leave', { method: 'POST', body: '{}' }).catch(() => undefined);
+      const res = await send('/link/leave', { method: 'POST', body: '{}' }).catch(() => null);
+      // 401: el computador ya lo había quitado, así que desconectado está.
+      if (!res?.ok && res?.status !== 401) throw new Error(encodeBridgeError('NETWORK', 'No se pudo desconectar en tu computador. Revisa que esté encendido e inténtalo de nuevo.'));
     },
   });
   const parts = deskParts(desk.client);
@@ -53,6 +55,8 @@ export function createLinkedBridge(): AtlasBridge {
     wikidata: parts.wikidata,
     indie: parts.indie,
     crates: parts.crates,
+    archive: parts.archive,
+    radio: parts.radio,
     knowledge: parts.knowledge,
     ai: {
       status: async () => ({ providers: await parts.ai.providers() }),
@@ -84,7 +88,9 @@ export function createLinkedBridge(): AtlasBridge {
     system: {
       openExternal: async (url) => void window.open(url, '_blank', 'noopener'),
       version: async () => 'teléfono',
-      reset: async () => desk.bridge.forget().then(() => undefined),
+      reset: async (options) => {
+        if (options?.sessions) await desk.bridge.forget();
+      },
       updates: {
         state: async () => ({ status: 'unsupported', version: 'teléfono' }),
         check: async () => ({ status: 'unsupported', version: 'teléfono' }),

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play } from '@/components/icons';
 import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { settle, stretch, type Detent, type SheetHeights } from '@/lib/atlasLayout';

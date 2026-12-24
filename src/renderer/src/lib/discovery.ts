@@ -8,7 +8,7 @@ import { countryByCode } from '@/data/countries';
 import { SCENES, type Scene } from '@/data/scenes';
 import { interpret, namesCountry, type Interpretation } from './interpret';
 import { describeCodes, describeFilter, ofPlace, placeScope, samplePlaces, type PlaceFilter, type PlaceScope } from './placeFilter';
-import { bestRecording, leadArtist, sameArtist, songKey, spotifyTrackQuery, titleKey } from '@shared/trackMatch';
+import { bestRecording, leadArtist, sameArtist, songKey, spotifyTrackQuery, titleKey, twinRecording } from '@shared/trackMatch';
 import { inRegion, regionById } from '@shared/regions';
 import { yearLabel } from '@shared/searchIntent';
 import { plausibleTags } from '@shared/genreEra';
@@ -188,14 +188,25 @@ export async function resolveOnYouTube(
   title: string,
   exclude?: ReadonlySet<string>,
   rules: SongRules = {},
+  /** Lo que dura, si se sabe: reconoce la misma grabación con el artista escrito de otra forma. */
+  seconds?: number,
 ): Promise<Track | null> {
+  const seen: Track[] = [];
+  const look = async (query: string, kind: 'song' | 'video') => {
+    const tracks = (await bridge.ytm.search(query, { limit: 12, kinds: [kind] })).filter((t) => isSingleTrack(t, rules) && !exclude?.has(t.videoId ?? ''));
+    seen.push(...tracks);
+    return bestRecording(tracks, artist, title);
+  };
   // Primero el catálogo; los vídeos, solo si no está. Pedir siempre los dos doblaba las consultas a YouTube.
   for (const kind of ['song', 'video'] as const) {
-    const tracks = await bridge.ytm.search(`${artist} ${title}`, { limit: 12, kinds: [kind] });
-    const best = bestRecording(tracks.filter((t) => isSingleTrack(t, rules) && !exclude?.has(t.videoId ?? '')), artist, title);
+    const best = await look(`${artist} ${title}`, kind);
     if (best) return best;
   }
-  return null;
+  // Con varios artistas o un paréntesis en el título, la frase entera a veces no trae la canción: se pide con lo esencial.
+  const short = `${artist.split(/,| & | y | feat\.? /i)[0]} ${songKey(title)}`;
+  const best = normalize(short) === normalize(`${artist} ${title}`) ? null : await look(short, 'song');
+  // Al final y no antes: con su nombre no está en ninguna parte, quizá sí con el nombre escrito de otra forma.
+  return best ?? twinRecording(seen, artist, title, seconds);
 }
 
 /** Una canción del artista; si se piden desconocidas, la primera que lo sea y no su gran éxito. */
@@ -375,7 +386,7 @@ export function mergeResults(groups: Track[][], count: number, perArtist = 2): T
     for (const q of queues) {
       while (q.length) {
         const t = q.shift()!;
-        const artistKey = normalize(t.artist.split(',')[0] ?? t.artist);
+        const artistKey = artistLookupKey(t.artist) || normalize(t.artist.split(',')[0] ?? t.artist);
         const song = `${artistKey}::${songKey(t.title) || normalize(t.title)}`;
         if (seenIds.has(t.id) || seenTitles.has(song)) continue;
         if ((artistCount.get(artistKey) ?? 0) >= perArtist) continue;
@@ -959,7 +970,9 @@ export async function discover(
   const leftOut = (chosen: Track[]): LeftOut[] => {
     const ids = new Set(chosen.map((t) => t.id));
     const all = mergeResults([allGroups().flat().filter((t) => !ids.has(t.id) && isSong(t) && !isExcludedArtist(t.artist) && !avoids(t, avoid) && !looksLikeChannel(t.artist, near))], 400, perArtist);
-    const popular = new Set(applyPopularity(all, criteria.popularity, 0, artistViews(allGroups().flat(), fame)).kept.map((t) => t.id));
+    const allKnown = allGroups().flat();
+    const viewsByArtist = artistViews(allKnown, fame);
+    const popular = new Set(applyPopularity(all, criteria.popularity, 0, viewsByArtist).kept.map((t) => t.id));
     const reason = (t: Track): WhyOut => {
       const place = verdict(t);
       if (place === 'other') return 'country';
@@ -971,7 +984,11 @@ export async function discover(
       }
       if (!relevant(t)) return undated(t) ? 'year' : 'unsure';
       if (place !== 'ok') return 'unsure';
-      return criteria.popularity !== 'any' && !popular.has(t.id) ? 'popularity' : 'spare';
+      if (criteria.popularity !== 'any' && !popular.has(t.id)) {
+        // Sin reproducciones ni fama conocida del artista no hay prueba para descartarla por popularidad.
+        return t.views !== undefined || viewsByArtist.get(artistKeyOf(t.artist)) !== undefined ? 'popularity' : 'unsure';
+      }
+      return 'spare';
     };
     const rows = [...lostPicks.values(), ...all.map((t): LeftOut => ({ track: describe(t), why: reason(t) }))];
     // Primero lo que propuso tu IA para esta frase; después, lo que más cerca estuvo de entrar.
@@ -1007,32 +1024,40 @@ export async function discover(
   const waiting: Array<() => void> = [];
   const takeLane = () => (lanes > 0 ? (lanes--, Promise.resolve()) : new Promise<void>((resolve) => waiting.push(resolve)));
   const freeLane = () => { const next = waiting.shift(); if (next) next(); else lanes++; };
+  // Reservar cupo de `queued` para las propuestas de la IA y los hallazgos de la fase `2c`.
+  const BASE_IDENTITY_LIMIT = 60;
+  const AI_IDENTITY_LIMIT = 100;
+  const PHASE_2C_IDENTITY_LIMIT = 120;
+  let inPhase2c = false;
   const flushIdentities = () => {
     clearTimeout(flushTimer);
     flushTimer = undefined;
     if (!pendingNames.length || signal.aborted) return;
-    const names = pendingNames.splice(0);
-    // Los lotes van en paralelo: la cola de MusicBrainz los espacia y se solapan sus respuestas.
-    const batch = (async () => {
-      await takeLane();
-      try {
-        if (signal.aborted) return;
-        await identifyArtists(bridge, names, {
-          signal,
-          references,
-          places: strict,
-          onChunk: (found) => {
-            if (signal.aborted) return;
-            for (const [k, v] of found) if (!identities.has(k)) identities.set(k, v);
-            notifyEnough();
-            emit();
-          },
-        });
-      } finally {
-        freeLane();
-      }
-    })();
-    identifying = Promise.all([identifying, batch]);
+    // Repartir en lotes de `IDENTIFY_BATCH` para no bloquear una línea con decenas de nombres a la vez.
+    while (pendingNames.length && !signal.aborted) {
+      const names = pendingNames.splice(0, IDENTIFY_BATCH);
+      // Los lotes van en paralelo: la cola de MusicBrainz los espacia y se solapan sus respuestas.
+      const batch = (async () => {
+        await takeLane();
+        try {
+          if (signal.aborted) return;
+          await identifyArtists(bridge, names, {
+            signal,
+            references,
+            places: strict,
+            onChunk: (found) => {
+              if (signal.aborted) return;
+              for (const [k, v] of found) if (!identities.has(k)) identities.set(k, v);
+              notifyEnough();
+              emit();
+            },
+          });
+        } finally {
+          freeLane();
+        }
+      })();
+      identifying = Promise.all([identifying, batch]);
+    }
   };
   const requestIdentity = (tracks: Track[], limit = 80) => {
     // Prehidratar síncronamente desde la caché local de identidades: 0 ms para artistas conocidos.
@@ -1103,7 +1128,8 @@ export async function discover(
     checkCrates(tracks);
     if (needsIdentity) {
       const datedTracks = tracks.filter(dated);
-      if (!aiRunning || rules.focused) requestIdentity(datedTracks);
+      if (inPhase2c) requestIdentity(datedTracks, PHASE_2C_IDENTITY_LIMIT);
+      else if (!aiRunning || rules.focused) requestIdentity(datedTracks, BASE_IDENTITY_LIMIT);
       else {
         // Adelantar dos lotes plausibles, reservando el resto del cupo para la IA y las listas.
         const { kept } = applyPopularity(datedTracks, criteria.popularity, datedTracks.length);
@@ -1534,7 +1560,7 @@ export async function discover(
                   aiSlots[index] = track;
                   aiIds.add(track.id);
                   log.aiVerified++;
-                  if (needsIdentity) requestIdentity([track]);
+                  if (needsIdentity) requestIdentity([track], AI_IDENTITY_LIMIT);
                   checkCrates([track]);
                   progress(`Tu IA va eligiendo: ${log.aiVerified} canciones encontradas…`);
                   emit();
@@ -1545,7 +1571,8 @@ export async function discover(
         } catch (error) {
           errors.push(error);
         }
-        await within(Promise.all(resolving), 6000, signal);
+        // Margen suficiente para no descartar resoluciones recién llegadas al final del stream (respeta cancelación).
+        await within(Promise.all(resolving), 10_000, signal);
         aiRunning = false;
         clearTimeout(fastFallbackTimer);
         check(signal);
@@ -1638,6 +1665,7 @@ export async function discover(
     // búsqueda general. En consultas semánticas con IA ya resuelta, no se rellena con búsquedas
     // literales ni radios genéricas que traen canciones ajenas al criterio pedido.
     if (finalize(true).length < count && !signal.aborted && (!semanticWithAi || log.aiVerified === 0)) {
+      inPhase2c = true;
       progress('Faltan canciones: buscando en más fuentes…');
       for (const rest of leftovers.splice(0)) push(rest);
       if (finalize(true).length < count) {

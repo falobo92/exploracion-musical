@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useMediaQuery } from './useMediaQuery';
+import { useChannel } from '@/stores/channel';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useTaste } from '@/stores/taste';
@@ -12,7 +13,9 @@ export function useSoundColor(): void {
   const tasted = useTaste((s) => s.art);
   const queued = usePlayer((s) => s.queue[s.index]?.thumbnail);
   const queuedId = usePlayer((s) => s.queue[s.index]?.videoId);
-  const [src, videoId] = tasted ? [tasted, undefined] : [queued, queuedId];
+  // Y con un disco del museo o una emisora, lo suyo: la canción en pausa no pinta nada.
+  const channel = useChannel();
+  const [src, videoId] = tasted ? [tasted, undefined] : channel ? [channel.image, undefined] : [queued, queuedId];
   const tint = useCoverTint(src, videoId);
   const theme = useSettings((s) => s.theme);
   const systemLight = useMediaQuery('(prefers-color-scheme: light)');

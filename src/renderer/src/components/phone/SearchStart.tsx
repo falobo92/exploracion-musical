@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, Earth, Eraser, Heart, Shuffle } from 'lucide-react';
+import { ChevronRight, Earth, Eraser, Heart, Shuffle } from '@/components/icons';
 import { CONTINENTS, COUNTRIES } from '@/data/countries';
 import { askForYou, askNew, askSurprise } from '@/lib/askFirst';
+import { MODES, openMode } from '@/lib/modes';
 import { coverage } from '@/lib/listening';
 import { useListening } from '@/hooks/useAtlas';
+import { canTaste } from '@/stores/taste';
 import { useExplore } from '@/stores/explore';
 import { useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
@@ -25,7 +27,7 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
     useUi.getState().clearMap();
   };
   const starts = [
-    { icon: Shuffle, title: 'Al azar', detail: 'Una escena sorpresa', go: askSurprise },
+    { icon: Shuffle, title: 'Al azar', detail: 'Una escena sorpresa', go: () => askSurprise() },
     { icon: Earth, title: 'Un país nuevo', detail: left ? `Quedan ${left} por escuchar` : 'Ya los escuchaste todos', go: () => askNew() },
     { icon: Eraser, title: 'Limpiar el mapa', detail: 'Desde cero, un lugar a la vez', go: clear },
     { icon: Heart, title: 'Para mí', detail: known ? 'Desde tus favoritas y escuchas' : 'Guarda favoritas y aprenderá de ti', go: askForYou },
@@ -43,6 +45,17 @@ export function SearchStart({ examples, onPick, onLeave }: { examples: string[];
           <button key={title} type="button" disabled={busy} className="!gap-4" onClick={go}>
             <Icon size={21} aria-hidden className="shrink-0 text-ink-2" />
             <span className="min-w-0 flex-1"><b>{title}</b><span className="num">{detail}</span></span>
+            <ChevronRight size={17} aria-hidden className="shrink-0 text-ink-3" />
+          </button>
+        ))}
+      </div>
+      <h2>Modos</h2>
+      <div className="rows">
+        {/* Donde no puede sonar un fragmento sin nombre, adivinar a ciegas no tiene gracia. */}
+        {MODES.filter((m) => m.kind !== 'blindMap' || canTaste).map(({ kind, name, hint, icon: Icon }) => (
+          <button key={kind} type="button" className="!gap-4" onClick={visit(() => openMode(kind))}>
+            <Icon size={21} aria-hidden className="shrink-0 text-ink-2" />
+            <span className="min-w-0 flex-1"><b>{name}</b><span>{hint}</span></span>
             <ChevronRight size={17} aria-hidden className="shrink-0 text-ink-3" />
           </button>
         ))}

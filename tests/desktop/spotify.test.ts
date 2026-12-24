@@ -347,17 +347,25 @@ describe('selección de grabaciones en Spotify y YouTube Music', () => {
         const n = Math.max(0, Math.min(size, 250 - offset));
         return Response.json({ items: Array.from({ length: n }, (_, i) => item(offset + i)), next: offset + n < 250 ? 'más' : null });
       });
-      expect(await client.playlistTracks('pl', 1000)).toHaveLength(250);
-      expect(await client.playlistTracks('pl', 130)).toHaveLength(130);
+      expect(await client.playlistTracks('pl1234567890', 1000)).toHaveLength(250);
+      expect(await client.playlistTracks('pl1234567890', 130)).toHaveLength(130);
       expect(fetch).toHaveBeenCalledTimes(5);
+    });
+
+    it('rechaza identificadores de lista con caracteres de ruta o demasiado cortos', async () => {
+      const { client, fetch } = service(() => Response.json({ items: [] }));
+      for (const bad of ['../../me', 'pl/tracks?x=1', 'pl#hash', 'ab']) {
+        await expect(client.playlistTracks(bad)).rejects.toThrow('inválido');
+      }
+      expect(fetch).not.toHaveBeenCalled();
     });
 
     it('si falla una página tardía entrega lo leído, y si falla la primera, el error', async () => {
       let call = 0;
       const { client } = service(() => (++call === 1 ? Response.json({ items: Array.from({ length: 100 }, (_, i) => item(i)), next: 'más' }) : new Response(null, { status: 500 })));
-      expect(await client.playlistTracks('pl', 500)).toHaveLength(100);
+      expect(await client.playlistTracks('pl1234567890', 500)).toHaveLength(100);
       const broken = service(() => new Response(null, { status: 500 }));
-      await expect(broken.client.playlistTracks('pl')).rejects.toThrow('error');
+      await expect(broken.client.playlistTracks('pl1234567890')).rejects.toThrow('error');
     });
 
     it('usa la ruta antigua de pistas si /items no existe y la mantiene en las demás páginas', async () => {
@@ -369,7 +377,7 @@ describe('selección de grabaciones en Spotify y YouTube Music', () => {
         const n = Math.max(0, Math.min(100, 150 - offset));
         return Response.json({ items: Array.from({ length: n }, (_, i) => item(offset + i)), next: offset + n < 150 ? 'más' : null });
       });
-      expect(await client.playlistTracks('pl', 500)).toHaveLength(150);
+      expect(await client.playlistTracks('pl1234567890', 500)).toHaveLength(150);
       expect(urls.filter((u) => u.includes('/items'))).toHaveLength(1);
     });
   });

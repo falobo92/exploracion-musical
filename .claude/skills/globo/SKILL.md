@@ -12,7 +12,7 @@ Un atlas nocturno, no una foto de satélite. La foto pone el matiz; la tinta (`-
 - Un nombre blanco se lee igual sobre el desierto que sobre la selva. Si para leerlo hace falta una mancha oscura detrás, el fallo es del color del suelo.
 - La ladera al sol, cálida; la umbría, azulada, no negra. Las formas grandes y las pequeñas reciben luz a la vez.
 - El país al frente se enciende y lleva su nombre (en el mapa limpio el nombre va en el panel, y en el globo solo si es una isla que casi no se ve). Sin mira, sin punto y sin coordenadas: el usuario los rechazó.
-- Lo que suena: borde celeste fino, un resplandor suave y el avión. El color del avión y su estela es el acento.
+- Lo que suena: borde celeste fino, un resplandor suave y el avión. El acento va en la estela; el avión (`Jet.tsx`, Font Awesome) es blanco de noche y de tinta en el tema claro, de 16 px, y mientras vuela se dibuja en todos los cuadros.
 
 ## Cerca
 

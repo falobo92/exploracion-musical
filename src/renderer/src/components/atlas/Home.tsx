@@ -1,23 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { nameWidth } from '@/lib/nameWidth';
-import { ChevronDown, ChevronRight, Dices, Earth, Heart, Pause, Play, Shuffle, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, Compass, Earth, Heart, Pause, Play, RotateCw, Shuffle, Sparkles } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import type { Track } from '@shared/types';
 import { countryByCode } from '@/data/countries';
-import { askFirst, askForYou, askMadness, askNew, askSurprise } from '@/lib/askFirst';
+import { askForYou, askMadness, askNew, askSurprise } from '@/lib/askFirst';
 import { playFrom } from '@/lib/go';
 import { plural } from '@/lib/format';
+import { entryOf, MODE_GROUPS, openEntry } from '@/lib/modes';
 import { prefetchTrackDetails } from '@/lib/pinPrefetch';
 import { phaseOf } from '@/lib/playback';
 import { splitTitle } from '@/lib/title';
 import { useShowcase } from '@/hooks/useShowcase';
 import { useExplore } from '@/stores/explore';
-import { useFinds } from '@/stores/finds';
 import { usePlayer } from '@/stores/player';
+import { useAccounts, useActiveAi } from '@/stores/accounts';
+import { channelNow } from '@/stores/channel';
+import { canTaste } from '@/stores/taste';
+import { useToday } from '@/stores/today';
 import { useUi } from '@/stores/ui';
 import { SearchBox } from '@/components/Search';
 import { Artwork, IconButton, Menu, SleevePrint, Spinner } from '@/components/ui';
-import { AiLine } from './AiLine';
+import { hasAccounts } from '@/platform/bridge';
 import { PlacesMenu } from './Places';
 import './home.css';
 
@@ -36,7 +40,7 @@ function Surprise() {
   const busy = useExplore((s) => s.status === 'running');
   return (
     <span className="surprise">
-      <button type="button" disabled={busy} onClick={() => askSurprise()}><Dices size={17} aria-hidden />Sorpréndeme</button>
+      <button type="button" disabled={busy} onClick={() => askSurprise()}><Shuffle size={15} aria-hidden />Sorpréndeme</button>
       <button ref={anchor} type="button" disabled={busy} aria-label="Otras formas de sorprenderte" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><ChevronDown size={16} aria-hidden /></button>
       <Menu anchor={anchor.current} open={open} align="start" onClose={() => setOpen(false)} items={[
         { label: 'Un país que no has escuchado', icon: <Earth size={16} />, onSelect: () => askNew() },
@@ -44,6 +48,30 @@ function Surprise() {
         { label: 'Locura: lo más raro del mundo', icon: <Sparkles size={16} />, onSelect: () => askMadness() },
       ]} />
     </span>
+  );
+}
+
+/** Las otras formas de recorrer el mundo, en un solo menú: el inicio no las enseña todas a la vez. */
+function ModesMenu() {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  // La sobremesa necesita algo puesto: en silencio empiezan los discos del globo.
+  const start = () => {
+    const { tracks } = useToday.getState();
+    if (tracks[0] && !usePlayer.getState().current() && !channelNow()) playFrom(tracks[0], tracks, SHOWCASE_TITLE);
+  };
+  // Donde no puede sonar un fragmento sin nombre, adivinar a ciegas no tiene gracia.
+  const kinds = MODE_GROUPS.flatMap((g) => g.kinds).filter((k) => k !== 'blindMap' || canTaste);
+  return (
+    <>
+      <button ref={anchor} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="flex min-h-10 items-center gap-2 text-label font-medium text-ink-2 transition-colors hover:text-ink">
+        <Compass size={15} aria-hidden />Modos<ChevronDown size={12} aria-hidden />
+      </button>
+      <Menu anchor={anchor.current} open={open} align="start" onClose={() => setOpen(false)} items={kinds.map((kind) => {
+        const { name, icon: Icon } = entryOf(kind);
+        return { label: name, icon: <Icon size={16} />, onSelect: () => openEntry(kind, start) };
+      })} />
+    </>
   );
 }
 
@@ -126,17 +154,17 @@ function Row({ track, order }: { track: Track; order: Track[] }) {
   );
 }
 
-/** Lo que está puesto en el globo, en lista: tocar una fila abre su disco sobre el mapa. */
+/** Lo que está puesto en el globo, en lista: tocar una fila abre su disco sobre el mapa. Llega entera o no se dibuja. */
 function Showcase() {
   const tracks = useShowcase();
-  const loading = useFinds((s) => s.loading);
+  const loading = useToday((s) => s.loading);
   const [first, ...rest] = tracks;
-  if (!first) return loading ? <p className="mt-10 flex items-center gap-2.5 text-label text-ink-3"><Spinner size={14} />Buscando discos para el globo…</p> : null;
+  if (!first) return null;
   return (
     <section aria-label={SHOWCASE_TITLE} aria-busy={loading} className="mt-9">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-lead font-semibold tracking-[-0.02em] text-ink">{SHOWCASE_TITLE}</h2>
-        <IconButton label="Buscar otros hallazgos" disabled={loading} onClick={() => void useFinds.getState().more()}>{loading ? <Spinner size={16} /> : <Shuffle size={16} />}</IconButton>
+        <IconButton label="Otros discos" disabled={loading} onClick={() => void useToday.getState().another()}>{loading ? <Spinner size={16} /> : <RotateCw size={15} />}</IconButton>
       </div>
       <Feature track={first} order={tracks} />
       <ul className="mt-4">{rest.map((track) => <Row key={track.id} track={track} order={tracks} />)}</ul>
@@ -144,42 +172,28 @@ function Showcase() {
   );
 }
 
-function Recent() {
-  const recent = useExplore((s) => s.recent);
-  const shown = useMemo(() => [...recent].sort((a, b) => b.at - a.at).slice(0, 4), [recent]);
-  if (!shown.length) return null;
-  return (
-    <section aria-label="Búsquedas recientes" className="mt-9">
-      <h2 className="mb-1.5 text-lead font-semibold tracking-[-0.02em] text-ink">Tus búsquedas</h2>
-      {shown.map((r) => (
-        <button key={r.text} type="button" className="block min-h-9 w-full truncate text-left text-body text-ink-2 hover:text-ink" onClick={() => askFirst(r.text, r.criteria, { text: r.text })}>
-          <span className="first-letter:uppercase">{r.text}</span>
-        </button>
-      ))}
-    </section>
-  );
+/** Solo si falta: con la IA puesta, quién propone las canciones se ve en Ajustes. */
+function ConnectAi() {
+  const ai = useActiveAi();
+  const checked = useAccounts((s) => s.aiChecked);
+  if (ai || (!checked && hasAccounts)) return null;
+  return <button type="button" onClick={() => useUi.getState().showSettings('ai')} className="link mt-8 text-note text-ink-3 hover:text-ink">{hasAccounts ? 'Conectar tu IA' : 'Activar Gemini'}</button>;
 }
 
 /** El inicio del escritorio: una pregunta, un campo para contestarla y los discos que hay hoy en el globo. */
 export function Home() {
-  const busy = useExplore((s) => s.status === 'running');
-  useEffect(() => {
-    if (busy) return;
-    const timer = window.setTimeout(() => void useFinds.getState().today(), 2500);
-    return () => window.clearTimeout(timer);
-  }, [busy]);
   return (
     <div className="pb-4">
       <h1 style={nameWidth('¿De dónde suena hoy?')} className="headline mb-6 text-page text-ink">¿De dónde suena hoy?</h1>
       <SearchBox hero />
-      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+      <div className="ways mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
         <Surprise />
         <PlacesMenu />
+        <ModesMenu />
       </div>
       <LastSearch />
       <Showcase />
-      <Recent />
-      <AiLine />
+      <ConnectAi />
     </div>
   );
 }

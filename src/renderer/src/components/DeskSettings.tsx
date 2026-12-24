@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, QrCode, RefreshCw } from 'lucide-react';
+import { Check, QrCode, RefreshCw } from '@/components/icons';
 import { cleanCode } from '@shared/link';
 import { cx } from '@/lib/cx';
 import { formatAgo } from '@/lib/format';

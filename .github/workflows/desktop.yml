@@ -54,7 +54,7 @@ jobs:
           npm pkg set version="$base.${{ github.run_number }}"
           echo "Versión $base.${{ github.run_number }}"
       - if: runner.os == 'Linux'
-        run: npm run typecheck && npm test
+        run: npm run typecheck && npm test && node .claude/scripts/tokens.mjs && npm run build:web && npm run build:phone
       - name: Armar el instalador
         run: npm run ${{ matrix.script }}
         env:

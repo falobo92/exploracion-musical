@@ -511,3 +511,19 @@ export interface UpdateState {
   checkedAt?: number;
   error?: string;
 }
+
+/** Una emisora del mundo que guardaste: lo justo para volver a sonar sin preguntar de nuevo al directorio. */
+export interface SavedStation {
+  id: string;
+  name: string;
+  url: string;
+  country: string;
+  countryCode: string;
+  homepage?: string;
+  favicon?: string;
+  state?: string;
+  tags: string[];
+  codec?: string;
+  bitrate?: number;
+  savedAt: number;
+}

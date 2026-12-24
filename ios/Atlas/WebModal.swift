@@ -20,8 +20,11 @@ final class WebModal: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .paper
+        webView.isOpaque = false
+        webView.backgroundColor = .paper
         let close = UIButton(type: .system)
         close.setTitle("Cerrar", for: .normal)
+        close.setTitleColor(.ink, for: .normal)
         close.titleLabel?.font = .preferredFont(forTextStyle: .headline)
         close.addAction(UIAction { [weak self] _ in self?.onClose() }, for: .touchUpInside)
         close.translatesAutoresizingMaskIntoConstraints = false

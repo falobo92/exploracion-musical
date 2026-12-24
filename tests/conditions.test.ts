@@ -117,3 +117,21 @@ describe('estilos que no se quieren', () => {
     expect(avoids({ ...t, style: 'folk' }, ['cumbia', 'reggaeton'])).toBe(false);
   });
 });
+
+describe('D2: tempo con país o época y exclusión de ambas guitarras', () => {
+  it('permite país o época entre el estilo y rápido o lento sin confundir nombres', () => {
+    expect(interpret('rock chileno rápido').conditions?.bpm).toEqual({ min: 125 });
+    expect(interpret('techno de los 80 rápido').conditions?.bpm).toEqual({ min: 125 });
+    expect(interpret('rock de los 70 lento').conditions?.bpm).toEqual({ max: 92 });
+    expect(interpret('rock de chile rápido').conditions?.bpm).toEqual({ min: 125 });
+    expect(interpret('Julieta Venegas lento').conditions?.bpm).toBeUndefined();
+  });
+
+  it('si excluye tanto guitarra eléctrica como acústica, emite exclusión general de guitarra', () => {
+    const es = interpret('rock sin guitarra eléctrica ni acústica');
+    expect(es.conditions?.without).toEqual([{ id: 'guitar' }]);
+    expect(es.open).toEqual([]);
+    const en = interpret('rock without electric or acoustic guitar');
+    expect(en.conditions?.without).toEqual([{ id: 'guitar' }]);
+  });
+});

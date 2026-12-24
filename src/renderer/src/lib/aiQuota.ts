@@ -27,7 +27,7 @@ interface Block {
  * y lo que llega crudo del proveedor. «Supera el cupo por minuto» queda fuera: ahí lo que sobra es
  * el tamaño de esa petición, y otra más chica sí puede pasar.
  */
-const QUOTA_RE = /límite de uso de|se acabó (?:el cupo|la cuota)|usage limit|rate.?limit|hit your limit|quota|resource.?exhausted|\b429\b/i;
+const QUOTA_RE = /límite de uso de|se acabó (?:el cupo|la cuota)|usage limit|rate.?limit|hit your limit|quota|resource.?exhausted|too many requests|\b429\b/i;
 
 export function isQuotaFailure(error: unknown): boolean {
   const { code, message } = decodeBridgeError(error);
@@ -58,20 +58,41 @@ function save() {
 }
 
 const keyOf = (provider: AiProviderId, model: string) => `${provider}:${model}`;
+const globalKeyOf = (provider: AiProviderId) => `${provider}:*`;
+
+function activeBlock(provider: AiProviderId, model: string): Block | null {
+  const now = Date.now();
+  const map = all();
+  const specific = map[keyOf(provider, model)];
+  const global = map[globalKeyOf(provider)];
+  const sValid = specific && specific.until > now ? specific : null;
+  const gValid = global && global.until > now ? global : null;
+  if (!sValid) return gValid;
+  if (!gValid) return sValid;
+  return gValid.until >= sValid.until ? gValid : sValid;
+}
 
 /** Hasta cuándo no vale la pena llamar (o null). */
 export function quotaBlockedUntil(provider: AiProviderId, model: string): number | null {
-  const until = all()[keyOf(provider, model)]?.until;
-  return until && until > Date.now() ? until : null;
+  return activeBlock(provider, model)?.until ?? null;
+}
+
+/** Ventanas globales agotadas (`five_hour` o `seven_day` sin sufijo de modelo). */
+function hasGlobalExhaustedWindow(provider: AiProviderId): boolean {
+  const now = Date.now();
+  return (useAiUsage.getState().limits[provider]?.windows ?? []).some(
+    (w) => (w.status === 'rejected' || w.usedPct >= 100) && /^(?:five_hour|seven_day)$/.test(w.id) && (!w.resetsAt || w.resetsAt > now),
+  );
 }
 
 /** La hora de reinicio que informó la herramienta, solo de las ventanas que están llenas. */
-function knownReset(provider: AiProviderId, model: string): number | undefined {
+function knownReset(provider: AiProviderId, model: string, globalOnly = false): number | undefined {
   const times = (useAiUsage.getState().limits[provider]?.windows ?? [])
     .filter((w) => w.status === 'rejected' || w.usedPct >= 100)
     // La semana de Opus agotada no dice nada de Sonnet.
     .filter((w) => {
       const family = /_(opus|sonnet|fable)$/.exec(w.id)?.[1];
+      if (globalOnly) return !family;
       return !family || !model || model.includes(family);
     })
     .flatMap((w) => (w.resetsAt && w.resetsAt > Date.now() ? [w.resetsAt] : []));
@@ -79,24 +100,28 @@ function knownReset(provider: AiProviderId, model: string): number | undefined {
 }
 
 export function noteQuotaFailure(provider: AiProviderId, model: string): void {
-  const key = keyOf(provider, model);
+  const isGlobal = hasGlobalExhaustedWindow(provider);
+  const key = isGlobal ? globalKeyOf(provider) : keyOf(provider, model);
   const previous = all()[key];
   // Varias llamadas que fallan a la vez son un solo aviso: no doblan la espera.
   const wait = !previous ? FIRST_WAIT : previous.until > Date.now() ? previous.wait : Math.min(previous.wait * 2, MAX_WAIT);
-  const reset = knownReset(provider, model);
+  const reset = knownReset(provider, model, isGlobal);
   const latest = Date.now() + MAX_BLOCK;
   all()[key] = { wait, until: Math.min(reset ?? Date.now() + wait, latest), ...(reset && reset <= latest ? { known: true } : {}) };
   save();
 }
 
 export function clearQuota(provider: AiProviderId, model: string): void {
+  const map = all();
   const key = keyOf(provider, model);
-  if (!all()[key]) return;
-  delete all()[key];
+  const globalKey = globalKeyOf(provider);
+  if (!map[key] && !map[globalKey]) return;
+  delete map[key];
+  delete map[globalKey];
   save();
 }
 
-export const quotaResetKnown = (provider: AiProviderId, model: string): boolean => Boolean(all()[keyOf(provider, model)]?.known);
+export const quotaResetKnown = (provider: AiProviderId, model: string): boolean => Boolean(activeBlock(provider, model)?.known);
 
 export function quotaMessage(label: string, until: number, known: boolean): string {
   const when = new Date(until).toLocaleString('es', { weekday: 'long', hour: '2-digit', minute: '2-digit' });

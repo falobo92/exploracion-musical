@@ -90,13 +90,25 @@ export async function findBySound(options: {
   const settled = lookup.then((found) => { known = found; });
   if (scope.strict.length) await settled;
   const years = interp.intent?.released ?? (interp.decade || criteria.decade ? { from: Number(interp.decade || criteria.decade), to: Number(interp.decade || criteria.decade) + 9 } : undefined);
+  // Con lugar obligatorio, no gastamos consultas en YouTube Music para artistas que el catálogo ya descartó.
+  const candidates = scope.strict.length
+    ? artists.filter((a) => Boolean(known.get(identityKey(a.name))?.some((id) => id.countryCode && scope.strict.includes(id.countryCode))))
+    : artists;
   const out: Track[] = [];
   // Con la lista llena se deja de preguntar: tras un centenar de consultas seguidas YouTube corta la conexión.
   const enough = criteria.count + 4;
   const silent = (): Track[] => { options.onSilence?.(); return []; };
-  await eachOf(artists, 4, async (a) => {
+  const hasArtistSongs = typeof bridge.ytm.artistSongs === 'function';
+  await eachOf(candidates, 4, async (a) => {
     const own = (list: Track[]) => list.filter((t) => t.videoId && !t.nameShared && leadArtist(a.name, t.artist) && isSingleTrack(t) && speaksOf(a.lineup, t) && !looksLikeChannel(t.artist) && !options.exclude(t));
-    const songs = own(years ? await bridge.ytm.artistSongs(a.name, 12, undefined, years).catch(silent) : await bridge.ytm.search(a.name, { limit: 12, kinds: ['song'] }).catch(silent));
+    let artistFailed = false;
+    const rawSongs = hasArtistSongs
+      ? await bridge.ytm.artistSongs(a.name, 12, undefined, years).catch(() => { artistFailed = true; options.onSilence?.(); return [] as Track[]; })
+      : await bridge.ytm.search(a.name, { limit: 12, kinds: ['song'] }).catch(silent);
+    let songs = own(rawSongs);
+    if (!songs.length && !years && hasArtistSongs && !artistFailed && !stop()) {
+      songs = own(await bridge.ytm.search(a.name, { limit: 12, kinds: ['song'] }).catch(silent));
+    }
     const titles = new Set<string>();
     for (const t of applyPopularity(songs, criteria.popularity, 0).kept) {
       if (titles.size >= 2 || titles.has(songKey(t.title))) continue;

@@ -36,9 +36,17 @@ export interface RunOptions {
   fresh?: boolean;
 }
 
-/** La IA que se usará ahora (la elegida en Ajustes si está lista; si no, la primera conectada). */
+const isCliQuotaBlocked = (provider: AiProviderStatus): boolean => {
+  if (!isCli(provider.id)) return false;
+  const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
+  return Boolean(quotaBlockedUntil(provider.id, choice.model));
+};
+
+/** La IA que se usará ahora (la elegida en Ajustes si está lista y con cupo; si no, la primera conectada). */
 export function activeAi(): AiProviderStatus | null {
-  return pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider);
+  const { providers } = useAccounts.getState().ai;
+  const available = providers.filter((p) => !isCliQuotaBlocked(p));
+  return pickAi({ providers: available }, useSettings.getState().aiProvider);
 }
 
 /** «Escrito por Sonnet con tu cuenta». */
@@ -144,9 +152,24 @@ function keyedJob(job: AiJob): AiJob {
   return job;
 }
 
+/** Modelo efectivo que usará «Automático» si la IA ya informó su catálogo. */
+function effectiveModelFor(provider: AiProviderStatus, choice: { model: string; effort: string }): string {
+  if (choice.model) return choice.model;
+  if (provider.id === 'claude') return 'sonnet';
+  if (provider.id === 'gemini' && (!choice.effort || choice.effort === 'low') && provider.models?.length) {
+    const fast =
+      provider.models.find((m) => /^gemini.*carbon.*-low$/i.test(m)) ??
+      provider.models.find((m) => /^gemini.*flash.*-low$/i.test(m)) ??
+      provider.models.find((m) => /^gemini.*flash$/i.test(m));
+    if (fast) return fast;
+  }
+  return provider.models?.[0] ?? '';
+}
+
 function cacheKeyFor(job: AiJob, provider: AiProviderStatus): string {
   const choice = resolveChoice(provider, useSettings.getState().aiChoices[provider.id]);
-  return JSON.stringify(['ai.run', AI_PROMPT_VERSION, provider.id, choice.model, choice.effort, jobKey(keyedJob(job))]);
+  const model = effectiveModelFor(provider, choice);
+  return JSON.stringify(['ai.run', AI_PROMPT_VERSION, provider.id, model, choice.effort, jobKey(keyedJob(job))]);
 }
 
 /** Lo que se guarda: la respuesta, o que no hubo canciones. */
@@ -257,16 +280,19 @@ async function runChain(first: AiProviderStatus, job: AiJob, options: RunOptions
         signal,
         onText: (text) => {
           flight.text = text;
-          flight.written ||= Boolean(flight.listeners.size && text.trim());
+          // Aunque nadie escuche `onText`, una respuesta no vacía ya gastó cuota: no repetir en el respaldo.
+          flight.written ||= Boolean(text.trim());
           for (const listener of flight.listeners) listener(text);
         },
       });
     } catch (error) {
-      // Una respuesta ilegible o en blanco pasa al respaldo una sola vez: cada intento gasta cupo.
+      // Una respuesta ilegible o en blanco pasa al respaldo una sola vez si nadie la mostró todavía.
       const kind = failureKind(error);
       if (kind === 'invalid' || kind === 'empty') unreadable++;
+      const shown = flight.listeners.size > 0 && flight.written;
+      const spentWithoutListeners = flight.listeners.size === 0 && flight.written && kind !== 'invalid' && kind !== 'empty';
       // Con texto ya en pantalla no se mezclan dos respuestas; cancelar es cancelar.
-      if (flight.written || signal.aborted || error instanceof NoSongsError || unreadable > 1 || i + 1 >= chain.length) throw error;
+      if (shown || spentWithoutListeners || signal.aborted || error instanceof NoSongsError || unreadable > 1 || i + 1 >= chain.length) throw error;
     }
   }
 }

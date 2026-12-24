@@ -9,7 +9,11 @@ const straight: Run = async (work) => {
 
 self.onmessage = async ({ data }: MessageEvent<EarthJob>) => {
   const earth = await buildEarth(data, straight);
-  const { grid, terrain, land, sea } = earth;
-  // Se entregan, no se copian: son 30 MB.
-  self.postMessage(earth, { transfer: [grid.data.buffer, terrain.buffer, land.tone.buffer, land.tint.buffer, sea.data.buffer] });
+  const { grid, terrain, land, sea, cover, coast } = earth;
+  // Se entregan, no se copian: son 30 MB. En cambio de tema `grid` y `terrain` ya viven en el hilo principal.
+  const transfers: Transferable[] = [land.tone.buffer, land.tint.buffer, sea.data.buffer];
+  if (!data.base) transfers.push(grid.data.buffer, terrain.buffer);
+  if (cover) transfers.push(cover.buffer);
+  if (coast) transfers.push(coast.data.buffer);
+  self.postMessage(earth, { transfer: transfers });
 };

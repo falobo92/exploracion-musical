@@ -16,11 +16,11 @@ describe('el recorrido del mapa limpio', () => {
   it('avanza hacia el este, ni al país vecino ni al otro lado del mundo, y no repite', () => {
     const random = dice();
     const seen: string[] = [];
-    let here = nextStop({ seen, heard: never, random });
+    let here = nextStop({ seen, heard: never, random })!;
     for (let i = 0; i < 38; i++) {
       seen.push(here.id);
       const from = placeById(here.id)!.at;
-      const next = nextStop({ from, seen, heard: never, random });
+      const next = nextStop({ from, seen, heard: never, random })!;
       const to = placeById(next.id)!.at;
       expect(seen).not.toContain(next.id);
       expect(stylesOf(placeById(next.id)!).slice(0, 3)).toContain(next.style);
@@ -38,10 +38,10 @@ describe('el recorrido del mapa limpio', () => {
     const from = placeById('CL')!.at;
     const all = new Set<string>();
     const random = dice();
-    for (let i = 0; i < 200; i++) all.add(nextStop({ from, seen: [], heard: never, random }).id);
+    for (let i = 0; i < 200; i++) all.add(nextStop({ from, seen: [], heard: never, random })!.id);
     const only = [...all][0];
-    for (let i = 0; i < 20; i++) expect(nextStop({ from, seen: [], heard: (code) => code !== only, random }).id).toBe(only);
-    expect(nextStop({ from, seen: [], heard: () => true, random }).id).toBeTruthy();
+    for (let i = 0; i < 20; i++) expect(nextStop({ from, seen: [], heard: (code) => code !== only, random })!.id).toBe(only);
+    expect(nextStop({ from, seen: [], heard: () => true, random })!.id).toBeTruthy();
   });
 });
 

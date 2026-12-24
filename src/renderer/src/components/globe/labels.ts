@@ -89,11 +89,13 @@ export interface LabelOptions {
   names?: boolean;
   /** Cuántos nombres, como mucho, con el mundo a la vista. */
   most?: number;
+  /** Solo estas escenas, por lugar: las que existían en un año. Quien no tenga ninguna no se nombra. */
+  only?: Map<string, string[]>;
   /** Sube cada punto hasta el relieve (y el país levantado) cuando está activo el 3D. */
   raise?: (at: Vec) => Vec;
 }
 
-export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height, world, forced, hidden, shown, results, names, raise, most: limit = 11 }: LabelOptions): Placed[] {
+export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height, world, forced, hidden, shown, results, names, only, raise, most: limit = 11 }: LabelOptions): Placed[] {
   const taken: Box[] = [...blocked];
   const out: Placed[] = [];
   let styled = 0;
@@ -101,9 +103,11 @@ export function placeLabels(camera: Camera, axes: Axes, { blocked, width, height
   const worldView = near < 1.35;
   const weight = (l: Label) => (forced.has(l.place.id) ? -1000 : 0) + l.rank - (shown.has(l.place.id) ? 25 : 0);
   for (const label of [...LABELS].sort((a, b) => weight(a) - weight(b))) {
-    const { place, styles } = label;
+    const { place } = label;
+    const styles = only ? only.get(place.id) ?? [] : label.styles;
     if (hidden.has(place.id)) continue;
     const must = forced.has(place.id);
+    if (only && !must && !styles.length) continue;
     if (!must && worldView && (results || out.length >= limit)) break;
     const at = project(camera, axes, raise ? raise(place.at) : place.at);
     // Se conservan un poco más los que ya están visibles, sin dejar texto semitransparente en el borde.

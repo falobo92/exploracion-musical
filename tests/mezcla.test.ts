@@ -107,7 +107,7 @@ describe('el recorrido con mezcla', () => {
     const seen: string[] = [];
     const stops: Stop[] = [];
     for (let i = 0; i < steps; i++) {
-      const stop = nextStop({ seen, heard: never, mix: m, last: stops.at(-1), random });
+      const stop = nextStop({ seen, heard: never, mix: m, last: stops.at(-1), random })!;
       seen.push(stop.id);
       stops.push(stop);
     }
@@ -138,6 +138,12 @@ describe('el recorrido con mezcla', () => {
 
   it('solo estilos libres: todas son cruces', () => {
     expect(walk(mix({ styles: ['Space disco'] }), 10).every((s) => s.cross && s.style === 'Space disco')).toBe(true);
+  });
+
+  it('si la mezcla activa no tiene tarjetas ni cruces, devuelve null en lugar de caer a estaciones globales', () => {
+    const empty = mix({ families: ['electro'], years: { from: 1920, to: 1930 } });
+    expect(cardsOf(empty)).toEqual([]);
+    expect(nextStop({ seen: [], heard: never, mix: empty, random: dice() })).toBeNull();
   });
 
   it('se puede pedir por adelantado: no toca nada', () => {

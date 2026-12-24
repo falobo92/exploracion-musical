@@ -106,8 +106,8 @@ export const isSound = (played: string, ask: SoundAsk): boolean => {
 export const SOUND_IDS = Object.keys(SOUNDS) as SoundId[];
 
 /** «Guitarra eléctrica» no habla de música electrónica: el adjetivo va con el instrumento. */
-const ADJECTIVE = '(?:\\s+(?:electric[oa]s?|acustic[oa]s?|criollas?|espanolas?|distorsionad[oa]s?|limpi[oa]s?|principal(?:es)?|ritmic[oa]s?|lider(?:es)?))?';
-const ENGLISH_ADJECTIVE = '(?:(?:electric|acoustic|distorted|heavy|lead|human|real|live)\\s+)?';
+const ADJECTIVE = '(?:\\s+(?:electric[oa]s?|acustic[oa]s?|criollas?|espanolas?|distorsionad[oa]s?|limpi[oa]s?|principal(?:es)?|ritmic[oa]s?|lider(?:es)?)(?:\\s+(?:y|e|ni|o|and|or|nor)\\s+(?:electric[oa]s?|acustic[oa]s?|criollas?|espanolas?|distorsionad[oa]s?|limpi[oa]s?))?)?';
+const ENGLISH_ADJECTIVE = '(?:(?:electric|acoustic|distorted|heavy|lead|human|real|live)(?:\\s+(?:or|and|nor)\\s+(?:electric|acoustic))?\\s+)?';
 const ANY_SOUND = SOUND_IDS.map((id) => SOUNDS[id].said).join('|');
 const ONE = `${ENGLISH_ADJECTIVE}(?:${ANY_SOUND})${ADJECTIVE}`;
 const DETERMINER = '(?:(?:un|una|unos|unas|el|la|los|las|ningun|ninguna|much[oa]s?|tant[oa]s?|demasiad[oa]s?|any|a|an|the)\\s+)?';
@@ -157,11 +157,32 @@ const seconds = (n: string, unit: string): number => {
   return Math.round(value * (/^s/.test(unit) ? 1 : /^h/.test(unit) ? 3600 : 60));
 };
 
+/** Modificadores de época o procedencia entre el estilo y «rápido»/«lento» («rock chileno rápido», «techno de los 80 rápido»). */
+const TAIL_ERA = /\s+(?:(?:de|del|en|from|of|in)\s+)?(?:(?:la\s+decada\s+de\s+)?(?:los\s+|las\s+|the\s+)?(?:anos\s+)?)?(?:(?:19|20)\d{2}s?|[2-9]0s?|cincuenta|sesenta|setenta|ochenta|noventa|fifties|sixties|seventies|eighties|nineties)$/;
+const TAIL_PLACE = /\s+(?:de|del|en|from|of|in)\s+(?:(?:la|el|los|las|the)\s+)?[a-z]+(?:\s+[a-z]+)?$/;
+const TAIL_DEMONYM = /\s+(?:chilen[oa]|peruan[oa]|argentin[oa]|bolivian[oa]|colombian[oa]|mexican[oa]|venezolan[oa]|ecuatorian[oa]|uruguay[oa]|paraguay[oa]|brasilen[oa]|cuban[oa]|puertorriquen[oa]|dominican[oa]|espanol[a]?|portugues[a]?|frances[a]?|italian[oa]|aleman[a]?|ingles[a]?|escoces[a]?|irlandes[a]?|grieg[oa]|turc[oa]|rus[oa]|polac[oa]|hungar[oa]|ruman[oa]|japones[a]?|corean[oa]|chin[oa]|vietnamita|tailandes[a]?|indonesi[oa]|etiope|nigerian[oa]|senegales[a]?|maliense|marroqui|egipci[oa]|african[oa]|latinoamerican[oa]|andin[oa]|chilean|argentin(?:e|ian)|brazilian|peruvian|colombian|mexican|cuban|spanish|french|german|british|english|scottish|irish|italian|japanese|korean|chinese|african|ethiopian|nigerian|turkish|greek|russian|polish|swedish|finnish|american|canadian|australian)s?$/;
+const styleBefore = (before: string, styled: (s: string) => boolean): boolean => {
+  if (styled(before)) return true;
+  let cur = before.trim();
+  for (let i = 0; i < 2; i++) {
+    const next = cur.replace(TAIL_ERA, '').replace(TAIL_DEMONYM, '').trim();
+    const peeled = next !== cur ? next : cur.replace(TAIL_PLACE, '').trim();
+    if (!peeled || peeled === cur) break;
+    if (styled(peeled)) return true;
+    cur = peeled;
+  }
+  return false;
+};
+
+const ELECTRIC_AND_ACOUSTIC = /\b(?:electric[oa]?s?\s+(?:y|e|ni|o|and|or|nor)\s+acustic[oa]?s?|acustic[oa]?s?\s+(?:y|e|ni|o|and|or|nor)\s+electric[oa]?s?|electric\s+(?:and|or|nor)\s+acoustic|acoustic\s+(?:and|or|nor)\s+electric|guitarra?s?\s+acustic[oa]s?|acoustic\s+guitars?)\b/;
+
 const readSounds = (list: string): SoundAsk[] => {
   const out: SoundAsk[] = [];
   for (const id of SOUND_IDS) {
     const hit = new RegExp(`(?<![a-z0-9])(electric\\s+)?(?:${SOUNDS[id].said})(\\s+electric[oa]s?)?(?![a-z0-9])`).exec(list);
-    if (hit) out.push({ id, ...(id === 'guitar' && (hit[1] || hit[2]) ? { electric: true } : {}), ...(id === 'brass' && /(?<![a-z0-9])vientos/.test(list) ? { wide: true } : {}) });
+    // «Sin guitarra eléctrica ni acústica» excluye ambas variantes: vale la exclusión general de guitarra.
+    const electricOnly = id === 'guitar' && Boolean(hit?.[1] || hit?.[2]) && !ELECTRIC_AND_ACOUSTIC.test(list);
+    if (hit) out.push({ id, ...(electricOnly ? { electric: true } : {}), ...(id === 'brass' && /(?<![a-z0-9])vientos/.test(list) ? { wide: true } : {}) });
   }
   return out;
 };
@@ -210,8 +231,8 @@ export function readConditions(norm: string, styled: (before: string) => boolean
     found.notMood.push(...moods);
   });
   if (!found.bpm) {
-    each(FAST, (m) => { if (!styled(norm.slice(0, m.index))) return false; found.bpm = { min: 125 }; });
-    each(SLOW, (m) => { if (!styled(norm.slice(0, m.index))) return false; found.bpm = { max: 92 }; });
+    each(FAST, (m) => { if (!styleBefore(norm.slice(0, m.index), styled)) return false; found.bpm = { min: 125 }; });
+    each(SLOW, (m) => { if (!styleBefore(norm.slice(0, m.index), styled)) return false; found.bpm = { max: 92 }; });
   } else {
     // «Rápido a 150 bpm»: la cifra ya lo dice.
     each(FAST, () => undefined);

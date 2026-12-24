@@ -186,5 +186,7 @@ export function createPreviewFinder(deps: FinderDeps = {}) {
 
   /** Un puñado de canciones de una escena, de una sola consulta. Cuenta en la misma cuota. */
   const scene = async (query: string): Promise<SceneSong[]> => sceneSongs(await ask(query, 30), query);
-  return Object.assign(find, { scene });
+  /** ¿Queda sitio en la cuota de este minuto? Quien tiene otra fuente no espera por esta. */
+  const free = (): boolean => sent.filter((at) => now() - at < 60_000).length < PER_MINUTE - 4;
+  return Object.assign(find, { scene, free });
 }

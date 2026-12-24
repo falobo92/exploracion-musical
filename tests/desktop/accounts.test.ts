@@ -5,7 +5,30 @@ import { AccountsManager } from '../../src/main/accounts';
 import type { SpotifyEvent, SpotifyService } from '../../src/main/spotify';
 import type { YouTubeService } from '../../src/main/youtube';
 
-vi.mock('electron', () => ({ BrowserWindow: class {} }));
+type Guard = (event: { preventDefault: () => void }, url: string) => void;
+const windows: FakeContents[] = [];
+interface FakeContents {
+  handlers: Map<string, (...args: never[]) => void>;
+  [key: string]: unknown;
+}
+const fakeContents = (): FakeContents => {
+  const handlers = new Map<string, (...args: never[]) => void>();
+  return { handlers, on: (name: string, fn: (...args: never[]) => void) => handlers.set(name, fn), setAudioMuted: () => undefined, setWindowOpenHandler: () => undefined };
+};
+
+vi.mock('electron', () => ({
+  BrowserWindow: class {
+    webContents = fakeContents();
+    constructor() {
+      windows.push(this.webContents);
+    }
+    on() {}
+    async loadURL() {}
+    isDestroyed() {
+      return false;
+    }
+  },
+}));
 
 function setup(options: { ytAccount?: () => Promise<AccountStatus>; spotify?: AccountStatus } = {}) {
   const ytAccount = vi.fn(options.ytAccount ?? (async () => ({ connected: true, name: 'Ana' })));
@@ -125,5 +148,25 @@ describe('pausas y exportación de Spotify en el estado de cuentas', () => {
     ytAccount.mockClear();
     await manager.get();
     expect(ytAccount).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ventana de inicio de sesión', () => {
+  it('la principal deja enviar el formulario de un acceso externo; las emergentes siguen con la lista', () => {
+    const { manager } = setup();
+    void manager.login('youtube');
+    const main = windows.at(-1)!;
+    const blocked = (contents: FakeContents, url: string) => {
+      const preventDefault = vi.fn();
+      (contents.handlers.get('will-navigate') as unknown as Guard)({ preventDefault }, url);
+      return preventDefault.mock.calls.length > 0;
+    };
+    expect(blocked(main, 'https://empresa.okta.com/login')).toBe(false);
+    expect(blocked(main, 'http://empresa.okta.com/login')).toBe(true);
+    expect(blocked(main, 'file:///etc/passwd')).toBe(true);
+    const child = fakeContents();
+    (main.handlers.get('did-create-window') as unknown as (w: { webContents: FakeContents }) => void)({ webContents: child });
+    expect(blocked(child, 'https://empresa.okta.com/login')).toBe(true);
+    expect(blocked(child, 'https://accounts.google.com/')).toBe(false);
   });
 });

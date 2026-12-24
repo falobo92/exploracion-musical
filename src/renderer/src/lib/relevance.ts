@@ -50,6 +50,17 @@ export function activeDuring(artist: Pick<ArtistIdentity, 'type' | 'begin' | 'en
   return start <= years.to && (!end || end >= years.from);
 }
 
+/**
+ * ¿Solo pudo grabar entonces? Quien sigue en activo pudo hacerlo ayer, y quien empezó cuarenta años antes, entonces: sin
+ * fecha en la canción, estar activo en 1970 no dice que sea de 1970. Vale una carrera que cae alrededor del tramo.
+ */
+export function onlyDuring(artist: Pick<ArtistIdentity, 'type' | 'begin' | 'end'> | undefined, years: Years): boolean {
+  if (!artist || !activeDuring(artist, years)) return false;
+  const start = Number(artist.begin?.slice(0, 4)) + ((artist.type ?? '').toLowerCase() === 'person' ? 15 : 0);
+  const end = Number(artist.end?.slice(0, 4));
+  return Boolean(end) && end <= years.to + 15 && start >= years.from - 20;
+}
+
 /** Mismas condiciones para la IA, las listas y los catálogos, incluidos los resultados parciales. */
 export function relevance(text: string, decade: string, interp: Interpretation | null, scene?: ScenePlan | null) {
   const intent = interp?.intent ?? searchIntent(text);

@@ -598,6 +598,10 @@ export class SpotifyService {
   }
 
   async playlistTracks(playlistId: string, limit = 500): Promise<Track[]> {
+    if (!/^[A-Za-z0-9]{10,40}$/.test(playlistId)) {
+      throw new Error(encodeBridgeError('NOT_FOUND', 'Identificador de lista de Spotify inválido.'));
+    }
+    const safeId = encodeURIComponent(playlistId);
     type Page = { items: Array<{ track?: SpotifyTrack | null; item?: SpotifyTrack | null }>; next?: string | null };
     const wanted = Math.max(1, Math.min(limit, ITEMS_PAGE * MAX_PAGES));
     const found: Track[] = [];
@@ -607,11 +611,11 @@ export class SpotifyService {
       let data: Page;
       try {
         try {
-          data = await this.#api<Page>(`/playlists/${playlistId}/${route}?limit=${size}&offset=${offset}`);
+          data = await this.#api<Page>(`/playlists/${safeId}/${route}?limit=${size}&offset=${offset}`);
         } catch (error) {
           if (page > 0 || route !== 'items' || !legacyEndpoint(error)) throw error;
           route = 'tracks';
-          data = await this.#api<Page>(`/playlists/${playlistId}/tracks?limit=${size}&offset=${offset}`);
+          data = await this.#api<Page>(`/playlists/${safeId}/tracks?limit=${size}&offset=${offset}`);
         }
       } catch (error) {
         if (page === 0) throw error;

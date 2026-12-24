@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { KeyRound, LogOut, ShieldAlert } from 'lucide-react';
+import { KeyRound, LogOut, ShieldAlert } from '@/components/icons';
 import { ApiError } from '@/platform/api';
 import { useAuth } from '@/stores/auth';
 import { useUi } from '@/stores/ui';

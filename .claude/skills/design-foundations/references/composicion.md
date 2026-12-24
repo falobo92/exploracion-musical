@@ -62,6 +62,6 @@ Nueve tamaños (**A**), en `tokens.css`:
 
 ## Iconos
 
-- **A** `lucide-react`, trazo 1,75, de 14 a 20 px en controles.
+- **A** Font Awesome Free por `components/icons.tsx`, de 12 a 20 px en controles.
 - **U** Solo sin texto si es convención fuerte (reproducir, cerrar, buscar). Si dudas, palabra.
 - **U** El dibujo puede ser chico; la zona que responde, no.

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AtlasBridge } from '@shared/bridge';
 import type { Track } from '@shared/types';
 
-vi.mock('@/lib/ai', () => ({
-  activeAi: () => null,
+const aiMock = vi.hoisted(() => ({
+  activeAi: vi.fn(() => null as { label: string } | null),
   runAi: vi.fn(),
 }));
+vi.mock('@/lib/ai', () => aiMock);
 
 import { isSingleTrack } from '@/lib/quality';
 import { buildMadness, sequenceForMaxVariety } from '@/lib/madness';
@@ -149,5 +150,70 @@ describe('Locura: secuenciador anti-monotonía', () => {
   it('el ruido para dormir no es una canción', () => {
     expect(isSingleTrack(makeTrack('r', 'White Noise Babies', 'RU', '', ''))).toBe(false);
     expect(isSingleTrack(makeTrack('w', 'White Stripes', 'US', '', ''))).toBe(true);
+  });
+});
+
+describe('D5: presupuesto atómico, Mix pequeña y corte de IA', () => {
+  const still = { random: () => 0.42, now: () => 0, wait: async () => undefined };
+
+  it('reserva searches de forma atómica y nunca supera MAX_SEARCHES con lanes concurrentes', async () => {
+    let calls = 0;
+    const bridge = {
+      ytm: {
+        search: vi.fn(async () => {
+          calls++;
+          await Promise.resolve();
+          return [];
+        }),
+      },
+    } as unknown as AtlasBridge;
+    await buildMadness({ bridge, count: 50, ...still });
+    expect(calls).toBeLessThanOrEqual(45);
+  });
+
+  it('con una Mix pequeña no reencola infinitamente una tarjeta fallida', async () => {
+    const search = vi.fn(async () => { throw new Error('429'); });
+    const bridge = { ytm: { search } } as unknown as AtlasBridge;
+    const mix = { families: [], moods: [], countries: ['CL'], styles: ['Cueca'], years: null };
+    const res = await buildMadness({ bridge, count: 10, mix, ...still });
+    expect(res.tracks).toEqual([]);
+    expect(res.stalled).toBe(true);
+    // 1 intento inicial + 2 reintentos máximo por tarjeta.
+    expect(search).toHaveBeenCalledTimes(3);
+  });
+
+  it('corta la resolución de IA al llenar count y no desplaza canciones ya emitidas en onPartial', async () => {
+    aiMock.activeAi.mockReturnValue({ label: 'IA prueba' });
+    aiMock.runAi.mockResolvedValue({
+      text: Array.from({ length: 10 }, (_, i) => JSON.stringify({ artist: `IA ${i}`, title: `Tema ${i}`, countryCode: 'JP', genre: 'city pop', year: '1984' })).join('\n'),
+    });
+    let n = 0;
+    const search = vi.fn(async (q: string) => {
+      if (q.startsWith('IA ')) {
+        await new Promise((r) => setTimeout(r, 5));
+        const id = q.replace(/\D/g, '');
+        return [makeTrack(`ai-${id}`, `IA ${id}`, 'JP', 'city pop', '1984')];
+      }
+      return Array.from({ length: 4 }, () => {
+        n++;
+        return { ...makeTrack(`s-${n}`, `Escena ${n}`, '', '', ''), countryCode: undefined, style: undefined, year: undefined };
+      });
+    });
+    const partials: string[][] = [];
+    try {
+      const res = await buildMadness({
+        bridge: { ytm: { search } } as unknown as AtlasBridge,
+        count: 6,
+        ...still,
+        onPartial: (list) => partials.push(list.map((t) => t.id)),
+      });
+      const finalShown = partials.at(-1)!;
+      expect(finalShown).toHaveLength(6);
+      expect(new Set(res.tracks.map((t) => t.id))).toEqual(new Set(finalShown));
+      expect(search.mock.calls.filter(([q]) => String(q).startsWith('IA ')).length).toBeLessThanOrEqual(4);
+    } finally {
+      aiMock.activeAi.mockReturnValue(null);
+      aiMock.runAi.mockReset();
+    }
   });
 });

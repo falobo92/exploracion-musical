@@ -34,6 +34,7 @@ export interface PocketDeps {
   online(): boolean;
   session?: PocketSession;
   metadata?(track: Track, preview: Preview): unknown;
+  now?(): number;
   onChange(view: PocketView): void;
 }
 
@@ -56,6 +57,8 @@ export interface PocketView {
 const IDLE: PocketView = { active: false, status: 'idle', primed: 'idle', position: 0, duration: 0, skipped: 0 };
 /** Seguidas sin fragmento antes de rendirse: seguir preguntando gastaría el cupo de Apple. */
 export const MOST_MISSES = 12;
+/** Un fallo de red al cargar un fragmento caduca en 2 min para poder reintentar después. */
+export const FAIL_TTL_MS = 2 * 60_000;
 const AHEAD = 2;
 
 interface Entry { preview: Preview; src: string; loading?: boolean }
@@ -64,6 +67,7 @@ export function createPocket(deps: PocketDeps) {
   let view = IDLE;
   let audio: PocketAudio | undefined;
   const entries = new Map<string, Entry | null>();
+  const failedUntil = new Map<string, number>();
   const asking = new Map<string, Promise<void>>();
   const passed = new Set<string>();
   let history: string[] = [];
@@ -77,6 +81,21 @@ export function createPocket(deps: PocketDeps) {
   let waiting = false;
   let attempt = 0;
   let filling = false;
+  const now = () => deps.now?.() ?? Date.now();
+
+  /** Si un fallo de red ya superó el TTL, se libera para volver a intentarlo. */
+  function isExpiredFailure(id: string): boolean {
+    const until = failedUntil.get(id);
+    if (until === undefined || now() < until) return false;
+    failedUntil.delete(id);
+    if (entries.get(id) === null) entries.delete(id);
+    return true;
+  }
+
+  function entryOf(id: string): Entry | null | undefined {
+    isExpiredFailure(id);
+    return entries.get(id);
+  }
 
   function emit(patch: Partial<PocketView>): void {
     view = { ...view, ...patch };
@@ -97,11 +116,14 @@ export function createPocket(deps: PocketDeps) {
   }
 
   function prepare(track: Track): Promise<void> {
-    if (entries.has(track.id)) return Promise.resolve();
+    if (!isExpiredFailure(track.id) && entries.has(track.id)) return Promise.resolve();
     let pending = asking.get(track.id);
     if (!pending) {
       pending = deps.find(track)
-        .then((preview) => { entries.set(track.id, preview && { preview, src: preview.url }); })
+        .then((preview) => {
+          failedUntil.delete(track.id);
+          entries.set(track.id, preview && { preview, src: preview.url });
+        })
         .finally(() => asking.delete(track.id));
       asking.set(track.id, pending);
     }
@@ -134,7 +156,7 @@ export function createPocket(deps: PocketDeps) {
     const queue = deps.queue();
     let ready = 0;
     for (let i = at() + 1; i < queue.length && ready < AHEAD; i++) {
-      const entry = entries.get(queue[i].id);
+      const entry = entryOf(queue[i].id);
       if (entry === undefined) break;
       if (!entry) continue;
       ready++;
@@ -150,12 +172,13 @@ export function createPocket(deps: PocketDeps) {
     const mine = session;
     try {
       while (mine === session) {
+        keepClose();
         const queue = deps.queue();
         let next: Track | undefined;
         let ready = 0;
         let misses = 0;
         for (let i = at() + 1; i < queue.length && ready < AHEAD && misses < MOST_MISSES; i++) {
-          const entry = entries.get(queue[i].id);
+          const entry = entryOf(queue[i].id);
           if (entry === undefined) {
             next = queue[i];
             break;
@@ -200,9 +223,9 @@ export function createPocket(deps: PocketDeps) {
     );
   }
 
-  /** El fragmento no carga: primero desde Apple; si tampoco, se da por ausente. */
+  /** El fragmento no carga: primero desde Apple; si tampoco, falla temporalmente (2 min). */
   function broken(): void {
-    const entry = currentId ? entries.get(currentId) : undefined;
+    const entry = currentId ? entryOf(currentId) : undefined;
     if (!audio || !entry || !view.active) return;
     if (audio.src !== entry.preview.url) {
       release(entry);
@@ -213,6 +236,7 @@ export function createPocket(deps: PocketDeps) {
     } else {
       attempt++;
       entries.set(currentId!, null);
+      failedUntil.set(currentId!, now() + FAIL_TTL_MS);
       passed.add(currentId!);
       emit({ skipped: passed.size });
       advance();
@@ -238,7 +262,7 @@ export function createPocket(deps: PocketDeps) {
     const missing: string[] = [];
     for (let i = at() + 1; i < queue.length && missing.length < MOST_MISSES; i++) {
       const track = queue[i];
-      const entry = entries.get(track.id);
+      const entry = entryOf(track.id);
       if (entry === undefined) {
         waiting = true;
         emit({ status: 'loading', error: undefined });
@@ -264,7 +288,7 @@ export function createPocket(deps: PocketDeps) {
     if (!audio || !view.active) return;
     const id = history.at(-1);
     const track = id ? deps.queue().find((t) => t.id === id) : undefined;
-    const entry = id ? entries.get(id) : undefined;
+    const entry = id ? entryOf(id) : undefined;
     if (audio.currentTime > 3 || !track || !entry) return seek(0);
     history = history.slice(0, -1);
     show(track, entry, false);
@@ -341,7 +365,11 @@ export function createPocket(deps: PocketDeps) {
     next: () => { if (view.active) advance(); },
     toggle: () => (view.status === 'playing' || view.status === 'loading' ? pause() : resume()),
     /** La cola cambió por debajo: hay que volver a mirar qué viene. */
-    refresh: () => { if (view.active) void fill(); },
+    refresh: () => {
+      if (!view.active) return;
+      keepClose();
+      void fill();
+    },
 
     /** Busca, antes de cualquier toque, el primer fragmento desde esa canción. */
     async prime(fromId: string): Promise<void> {
@@ -354,7 +382,7 @@ export function createPocket(deps: PocketDeps) {
         for (const track of queue.slice(from, from + MOST_MISSES)) {
           await prepare(track);
           if (mine !== priming) return;
-          const entry = entries.get(track.id);
+          const entry = entryOf(track.id);
           if (!entry) continue;
           primedId = track.id;
           download(entry);
@@ -369,14 +397,17 @@ export function createPocket(deps: PocketDeps) {
     /** Debe llamarse dentro del toque: aquí se crea el elemento y empieza a sonar. */
     start(fromId: string): boolean {
       const queue = deps.queue();
-      const index = queue.findIndex((t) => t.id === primedId);
-      const entry = primedId ? entries.get(primedId) : undefined;
-      if (index < 0 || !entry) return false;
+      const from = queue.findIndex((t) => t.id === fromId);
+      const index = primedId ? queue.findIndex((t) => t.id === primedId) : -1;
+      const entry = primedId ? entryOf(primedId) : undefined;
+      if (from < 0 || index < from || index >= from + MOST_MISSES || !entry) return false;
+      // Si el tramo desde `fromId` tiene otra canción resuelta antes, `primedId` ya no coincide.
+      if (queue.slice(from, index).some((t) => entryOf(t.id))) return false;
       if (!audio) listen((audio = deps.audio()));
       session++;
       history = [];
       passed.clear();
-      for (const track of queue.slice(Math.max(0, queue.findIndex((t) => t.id === fromId)), index)) passed.add(track.id);
+      for (const track of queue.slice(from, index)) passed.add(track.id);
       currentId = undefined;
       view = { ...view, active: true };
       bind(true);

@@ -4,6 +4,30 @@ import { inYears, type Years } from './searchIntent';
 import { regionById } from './regions';
 import { normalize, overlap } from './text';
 
+export interface ArchivalRelease {
+  id: string;
+  artist: string;
+  title: string;
+  year?: number;
+  countryCode?: string;
+  label?: string;
+  catalogNumber?: string;
+  format?: string;
+  /** Número real de ediciones en el release-group de MusicBrainz (1 = edición única). */
+  editionsCount?: number;
+  url: string;
+}
+
+export interface ArchivalQuery {
+  countryCode?: string;
+  tag?: string;
+  label?: string;
+  yearFrom?: number;
+  yearTo?: number;
+  limit?: number;
+  signal?: AbortSignal;
+}
+
 /**
  * Cliente mínimo de MusicBrainz (base de datos musical abierta, sin claves).
  * Respeta su límite de 1 petición por segundo con una cola interna.
@@ -47,10 +71,27 @@ export function musicBrainzRetryAt(error: unknown): number | undefined {
   return match ? Date.parse(match[1]) : undefined;
 }
 
+const abortError = (signal?: AbortSignal): unknown =>
+  signal?.reason ?? new DOMException('Consulta cancelada.', 'AbortError');
+
+function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
 /** `now`: lo que espera una búsqueda; `later`: tareas de fondo, solo cuando no hay nada urgente. */
 type Lane = 'now' | 'later';
 interface Job {
   lane: Lane;
+  waiters: number;
   start(): Promise<void>;
   reject(error: unknown): void;
 }
@@ -323,18 +364,20 @@ export class MusicBrainzClient {
     this.#pump();
   }
 
-  async #get<T>(path: string, params: Record<string, string>, lane: Lane = 'now'): Promise<T> {
+  async #get<T>(path: string, params: Record<string, string>, lane: Lane = 'now', signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw abortError(signal);
     const url = `${BASE}/${path}?${new URLSearchParams({ ...params, fmt: 'json' }).toString()}`;
     // La misma consulta en curso se comparte; si ahora corre prisa, pasa al carril rápido.
     const running = this.#inflight.get(url);
     if (running) {
+      running.job.waiters++;
       if (lane === 'now' && running.job.lane === 'later') {
         const queued = this.#lanes.later.indexOf(running.job);
         if (queued >= 0) this.#lanes.later.splice(queued, 1);
         running.job.lane = 'now';
         if (queued >= 0) this.#lanes.now.push(running.job);
       }
-      return running.promise as Promise<T>;
+      return withAbort(running.promise as Promise<T>, signal);
     }
     if (this.#open) {
       if (Date.now() < this.#retryAt || this.#probing) {
@@ -346,18 +389,27 @@ export class MusicBrainzClient {
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (this.userAgent) headers['User-Agent'] = this.userAgent;
     let attempt = 0;
+    let started = false;
+    let callerCancelled = false;
+    let fetchController: AbortController | undefined;
+    let removeCallerAbort = () => {};
     const promise = new Promise<T>((resolve, reject) => {
       const job: Job = {
         lane,
+        waiters: 1,
         reject,
         start: async () => {
+          started = true;
           const generation = this.#generation;
           const controller = new AbortController();
+          fetchController = controller;
           let received = false;
+          let timedOutByUs = false;
           const timeoutError = new DOMException('MusicBrainz no respondió en 6 segundos.', 'TimeoutError');
           let timer: ReturnType<typeof setTimeout>;
           const timeout = new Promise<never>((_, fail) => {
             timer = setTimeout(() => {
+              timedOutByUs = true;
               fail(timeoutError);
               controller.abort(timeoutError);
             }, REQUEST_TIMEOUT_MS);
@@ -390,35 +442,58 @@ export class MusicBrainzClient {
             resolve(data as T);
           } catch (error) {
             if (generation !== this.#generation) return;
-            const timedOut = controller.signal.aborted || (error instanceof Error && error.name === 'TimeoutError');
-            this.#failed(!received || timedOut, timedOut ? 'tiempo de espera agotado' : 'error de conexión');
+            if (!callerCancelled) {
+              const timedOut = timedOutByUs || (error instanceof Error && error.name === 'TimeoutError');
+              this.#failed(!received || timedOut, timedOut ? 'tiempo de espera agotado' : 'error de conexión');
+            }
             reject(error);
           } finally {
             clearTimeout(timer!);
+            fetchController = undefined;
           }
         },
       };
+      if (signal) {
+        const onAbort = () => {
+          // Si otro llamador comparte la consulta en curso, no cancelamos la petición subyacente.
+          if (job.waiters !== 1) return;
+          callerCancelled = true;
+          if (started) {
+            fetchController?.abort(abortError(signal));
+          } else {
+            const queued = this.#lanes[job.lane].indexOf(job);
+            if (queued >= 0) this.#lanes[job.lane].splice(queued, 1);
+            this.#inflight.delete(url);
+            reject(abortError(signal));
+          }
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        removeCallerAbort = () => signal.removeEventListener('abort', onAbort);
+      }
       this.#inflight.set(url, { promise: undefined as never, job });
       this.#lanes[lane].push(job);
     });
     this.#inflight.get(url)!.promise = promise;
-    const forget = () => this.#inflight.delete(url);
+    const forget = () => {
+      removeCallerAbort();
+      this.#inflight.delete(url);
+    };
     promise.then(forget, forget);
     this.#pump();
-    return promise;
+    return signal ? withAbort(promise, signal) : promise;
   }
 
-  async artists(query: MusicBrainzQuery): Promise<MusicBrainzArtist[]> {
+  async artists(query: MusicBrainzQuery, options: { signal?: AbortSignal } = {}): Promise<MusicBrainzArtist[]> {
     const data = await this.#get<{ artists?: RawArtist[] }>('artist', {
       query: buildArtistQuery(query),
       limit: String(Math.min(query.limit ?? 50, 100)),
       offset: String(query.offset ?? 0),
-    });
+    }, 'now', options.signal);
     return (data.artists ?? []).map(toArtist);
   }
 
   /** Una consulta por selección. Se exige el primer crédito y la fecha original, no la de una reedición. */
-  async recordings(artistIds: string[], years: Years): Promise<MusicBrainzRecording[]> {
+  async recordings(artistIds: string[], years: Years, options: { signal?: AbortSignal } = {}): Promise<MusicBrainzRecording[]> {
     if (!Array.isArray(artistIds) || !Number.isInteger(years?.from) || !Number.isInteger(years?.to)) return [];
     const ids = new Set(artistIds.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 16));
     if (!ids.size) return [];
@@ -429,7 +504,7 @@ export class MusicBrainzClient {
       'first-release-date'?: string;
       'artist-credit'?: Array<{ artist?: { id?: string } }>;
     };
-    const data = await this.#get<{ recordings?: Recording[] }>('recording', { query, limit: '100' });
+    const data = await this.#get<{ recordings?: Recording[] }>('recording', { query, limit: '100' }, 'now', options.signal);
     return (data.recordings ?? []).flatMap((r) => {
       const artistId = r['artist-credit']?.[0]?.artist?.id;
       const year = r['first-release-date']?.slice(0, 4);
@@ -451,8 +526,9 @@ export class MusicBrainzClient {
    * 3. lo que siga sin aparecer se busca por alias («Splean» → «Сплин») y, si es una colaboración
    *    («Bad Bunny & J Balvin», «Rubén Blades con Seis del Solar»), por su primer artista.
    */
-  async identify(names: string[], options: { background?: boolean } = {}): Promise<Record<string, ArtistIdentity[]>> {
+  async identify(names: string[], options: { background?: boolean; signal?: AbortSignal } = {}): Promise<Record<string, ArtistIdentity[]>> {
     const lane: Lane = options.background ? 'later' : 'now';
+    const { signal } = options;
     const out: Record<string, ArtistIdentity[]> = {};
     const todo = new Map<string, Wanted>();
     for (const name of names) {
@@ -481,7 +557,7 @@ export class MusicBrainzClient {
     const crowdedOut: Wanted[] = [];
     const missing: Wanted[] = [];
     const byName = async (batch: Wanted[], retry: boolean) => {
-      const { found, crowded } = await this.#lookup(batch.flatMap(nameClauses), lane);
+      const { found, crowded } = await this.#lookup(batch.flatMap(nameClauses), lane, signal);
       for (const w of batch) {
         const list = matchesFor(found, w);
         if (list.length) settle(w, list);
@@ -490,14 +566,16 @@ export class MusicBrainzClient {
       }
     };
     await collect(chunks([...todo.values()], IDENTIFY_BATCH).map((batch) => byName(batch, false)));
+    if (signal?.aborted) throw abortError(signal);
     // 2) Lotes repletos: los que no salieron, en grupos pequeños.
     if (crowdedOut.length) {
       await collect(chunks(crowdedOut, 3).map((batch) => byName(batch, true)));
     }
+    if (signal?.aborted) throw abortError(signal);
     // 3) Alias y primer artista de una colaboración.
     if (missing.length) {
       await collect(chunks(missing, IDENTIFY_BATCH).map(async (batch) => {
-        const { found } = await this.#lookup(batch.flatMap(aliasClauses), lane);
+        const { found } = await this.#lookup(batch.flatMap(aliasClauses), lane, signal);
         for (const w of batch) settle(w, matchesFor(found, w, true));
       }));
     }
@@ -505,8 +583,8 @@ export class MusicBrainzClient {
     return out;
   }
 
-  async #lookup(clauses: string[], lane: Lane): Promise<{ found: Found[]; crowded: boolean }> {
-    const data = await this.#get<{ artists?: RawArtist[]; count?: number }>('artist', { query: clauses.join(' OR '), limit: '100' }, lane);
+  async #lookup(clauses: string[], lane: Lane, signal?: AbortSignal): Promise<{ found: Found[]; crowded: boolean }> {
+    const data = await this.#get<{ artists?: RawArtist[]; count?: number }>('artist', { query: clauses.join(' OR '), limit: '100' }, lane, signal);
     if (!Array.isArray(data.artists)) throw new Error('MusicBrainz no devolvió la lista de artistas.');
     const artists = data.artists;
     return {
@@ -521,14 +599,18 @@ export class MusicBrainzClient {
    * País de cada ciudad o región (por id de área de MusicBrainz): sube por «parte de» hasta
    * encontrar una región o un país con código ISO. Como mucho tres saltos por área.
    */
-  async areaCountries(ids: string[]): Promise<Record<string, string | null>> {
+  async areaCountries(ids: string[], options: { lane?: Lane; signal?: AbortSignal } = {}): Promise<Record<string, string | null>> {
+    const lane: Lane = options.lane ?? 'now';
+    const { signal } = options;
     const out: Record<string, string | null> = {};
     for (const id of new Set(ids)) {
+      if (signal?.aborted) throw abortError(signal);
       if (!/^[0-9a-f-]{36}$/i.test(id)) continue;
       const walked: string[] = [];
       let current: string | undefined = id;
       let found: string | null = null;
       for (let hop = 0; current && hop < 3; hop++) {
+        if (signal?.aborted) throw abortError(signal);
         if (this.#areaCache.has(current)) {
           found = this.#areaCache.get(current) ?? null;
           break;
@@ -537,6 +619,8 @@ export class MusicBrainzClient {
         const data: RawArea & { relations?: Array<{ type?: string; direction?: string; area?: RawArea }> } = await this.#get(
           `area/${current}`,
           { inc: 'area-rels' },
+          lane,
+          signal,
         );
         const own = areaCode(data);
         if (own) {
@@ -558,7 +642,7 @@ export class MusicBrainzClient {
   }
 
   /** Busca el país de origen de un artista por nombre (con caché). */
-  async locate(artistName: string): Promise<ArtistLocation | null> {
+  async locate(artistName: string, options: { signal?: AbortSignal } = {}): Promise<ArtistLocation | null> {
     const key = normalize(artistName);
     if (!key) return null;
     if (this.#locateCache.has(key)) return this.#locateCache.get(key) ?? null;
@@ -567,7 +651,7 @@ export class MusicBrainzClient {
     const data = await this.#get<{ artists?: RawArtist[] }>('artist', {
       query: `artist:"${escapeLucene(artistName)}"`,
       limit: '5',
-    }, 'later');
+    }, 'later', options.signal);
     const candidates = (data.artists ?? []).map(toArtist);
     const best = candidates.find(
       (a) => a.score >= 90 && (normalize(a.name) === key || overlap(artistName, a.name) >= 0.99),
@@ -585,7 +669,7 @@ export class MusicBrainzClient {
    * Créditos de instrumentos verificados en MusicBrainz para una grabación concreta.
    * Corre en el carril lento ('later') para no retrasar nunca una búsqueda activa.
    */
-  async recordingCredits(artist: string, title: string): Promise<string[]> {
+  async recordingCredits(artist: string, title: string, options: { signal?: AbortSignal } = {}): Promise<string[]> {
     const cleanArtist = artistQueryName(artist);
     const cleanTitle = title.trim();
     const key = `${artistLookupKey(cleanArtist)}::${normalize(cleanTitle)}`;
@@ -595,6 +679,7 @@ export class MusicBrainzClient {
       'recording',
       { query: `recording:"${escapeLucene(cleanTitle)}" AND artist:"${escapeLucene(cleanArtist)}"`, limit: '3' },
       'later',
+      options.signal,
     );
     const best = (found.recordings ?? []).find((r) => r.id && (r.score ?? 0) >= 85);
     if (!best?.id) {
@@ -605,6 +690,7 @@ export class MusicBrainzClient {
       `recording/${best.id}`,
       { inc: 'artist-rels' },
       'later',
+      options.signal,
     );
     const instruments = [
       ...new Set(
@@ -618,5 +704,94 @@ export class MusicBrainzClient {
     ].slice(0, 12);
     this.#creditsCache.set(key, instruments);
     return instruments;
+  }
+
+  /** Lanzamientos de un sello discográfico en MusicBrainz (respaldo de C7 sin Discogs local). */
+  async labelReleases(label: string, limit = 25, options: { signal?: AbortSignal } = {}): Promise<ArchivalRelease[]> {
+    const clean = label.trim();
+    if (!clean) return [];
+    const cap = Math.min(40, Math.max(1, Math.floor(limit) || 25));
+    const data = await this.#get<{
+      releases?: Array<{
+        id?: string;
+        title?: string;
+        date?: string;
+        country?: string;
+        'artist-credit'?: Array<{ name?: string; artist?: { name?: string } }>;
+        'label-info'?: Array<{ 'catalog-number'?: string; label?: { name?: string } }>;
+        media?: Array<{ format?: string }>;
+        'release-group'?: { id?: string; 'first-release-date'?: string };
+      }>;
+    }>('release', { query: `label:"${escapeLucene(clean)}"`, limit: String(cap) }, 'later', options.signal);
+    return (data.releases ?? [])
+      .filter((r): r is NonNullable<typeof r> & { id: string; title: string } => Boolean(r.id && r.title))
+      .map((r) => {
+        const artist = r['artist-credit']?.[0]?.name || r['artist-credit']?.[0]?.artist?.name || 'Artista desconocido';
+        const yearRaw = r['release-group']?.['first-release-date'] || r.date || '';
+        const year = Number(yearRaw.match(/^\d{4}/)?.[0]) || undefined;
+        const info = r['label-info']?.[0];
+        const countryCode = r.country && /^[A-Z]{2}$/.test(r.country) ? r.country : undefined;
+        return {
+          id: r.id,
+          artist,
+          title: r.title,
+          year,
+          countryCode,
+          label: info?.label?.name || clean,
+          catalogNumber: info?.['catalog-number'] || undefined,
+          format: r.media?.[0]?.format || undefined,
+          url: `https://musicbrainz.org/release/${r.id}`,
+        };
+      });
+  }
+
+  /**
+   * Consulta arqueológica: busca release-groups de una época/país/estilo y devuelve
+   * cuántas ediciones reales constan (`editionsCount === 1` = edición única en MusicBrainz).
+   */
+  async archivalReleases(query: ArchivalQuery): Promise<ArchivalRelease[]> {
+    if (query.label) return this.labelReleases(query.label, query.limit ?? 25, { signal: query.signal });
+    const parts: string[] = [];
+    if (query.countryCode && /^[A-Za-z]{2}$/.test(query.countryCode)) parts.push(`country:${query.countryCode.toUpperCase()}`);
+    if (query.tag?.trim()) parts.push(`tag:"${escapeLucene(query.tag.trim())}"`);
+    if (query.yearFrom !== undefined || query.yearTo !== undefined) {
+      const from = Math.max(1880, query.yearFrom ?? 1900);
+      const to = Math.min(2030, query.yearTo ?? 1995);
+      parts.push(`firstreleasedate:[${Math.min(from, to)} TO ${Math.max(from, to)}]`);
+    }
+    if (!parts.length) return [];
+    const cap = Math.min(25, Math.max(1, Math.floor(query.limit ?? 15) || 15));
+    const data = await this.#get<{
+      'release-groups'?: Array<{
+        id?: string;
+        title?: string;
+        'first-release-date'?: string;
+        'artist-credit'?: Array<{ name?: string; artist?: { name?: string } }>;
+        count?: number;
+        releases?: Array<{ country?: string; 'label-info'?: Array<{ label?: { name?: string }; 'catalog-number'?: string }>; media?: Array<{ format?: string }> }>;
+      }>;
+    }>('release-group', { query: parts.join(' AND '), limit: String(cap) }, 'later', query.signal);
+    return (data['release-groups'] ?? [])
+      .filter((g): g is NonNullable<typeof g> & { id: string; title: string } => Boolean(g.id && g.title))
+      .map((g) => {
+        const artist = g['artist-credit']?.[0]?.name || g['artist-credit']?.[0]?.artist?.name || 'Artista desconocido';
+        const year = Number(g['first-release-date']?.match(/^\d{4}/)?.[0]) || undefined;
+        const first = g.releases?.[0];
+        const info = first?.['label-info']?.[0];
+        const countryCode = (first?.country && /^[A-Z]{2}$/.test(first.country) ? first.country : undefined) ?? (query.countryCode?.toUpperCase() || undefined);
+        const editionsCount = typeof g.count === 'number' && g.count >= 0 ? g.count : Array.isArray(g.releases) ? g.releases.length : undefined;
+        return {
+          id: g.id,
+          artist,
+          title: g.title,
+          year,
+          countryCode,
+          label: info?.label?.name || undefined,
+          catalogNumber: info?.['catalog-number'] || undefined,
+          format: first?.media?.[0]?.format || undefined,
+          editionsCount,
+          url: `https://musicbrainz.org/release-group/${g.id}`,
+        };
+      });
   }
 }

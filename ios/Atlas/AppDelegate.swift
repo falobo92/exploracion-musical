@@ -1,10 +1,24 @@
 import UIKit
 
 extension UIColor {
-    /// El fondo de la app: #09090a.
-    static let paper = UIColor(red: 9 / 255, green: 9 / 255, blue: 10 / 255, alpha: 1)
-    /// El acento de la app: #ff6b2c.
-    static let accent = UIColor(red: 1, green: 107 / 255, blue: 44 / 255, alpha: 1)
+    /// El fondo de la app: #0a0d10 en oscuro, #f3f5f3 en claro (tokens.css: --paper).
+    static let paper = UIColor { trait in
+        trait.userInterfaceStyle == .light
+            ? UIColor(red: 243 / 255, green: 245 / 255, blue: 243 / 255, alpha: 1)
+            : UIColor(red: 10 / 255, green: 13 / 255, blue: 16 / 255, alpha: 1)
+    }
+    /// El acento de reposo: #ffc46b en oscuro, #865000 en claro (tokens.css: --accent).
+    static let accent = UIColor { trait in
+        trait.userInterfaceStyle == .light
+            ? UIColor(red: 134 / 255, green: 80 / 255, blue: 0, alpha: 1)
+            : UIColor(red: 1, green: 196 / 255, blue: 107 / 255, alpha: 1)
+    }
+    /// Texto y controles monocromos: #f0f1ed en oscuro, #11171a en claro (tokens.css: --ink).
+    static let ink = UIColor { trait in
+        trait.userInterfaceStyle == .light
+            ? UIColor(red: 17 / 255, green: 23 / 255, blue: 26 / 255, alpha: 1)
+            : UIColor(red: 240 / 255, green: 241 / 255, blue: 237 / 255, alpha: 1)
+    }
 }
 
 @main

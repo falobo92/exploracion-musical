@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ChevronDown, Earth, History, Play, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Earth, History, Play, Search, SlidersHorizontal, X } from '@/components/icons';
 import { regionById } from '@shared/regions';
 import { inferredPopularity } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
@@ -160,7 +160,12 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   };
 
   return (
-    <div className={mobile ? 'search-column' : 'relative w-full min-w-0'}>
+    <div
+      className={mobile ? 'search-column' : 'relative w-full min-w-0'}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
       <form
         role="search"
         onSubmit={(e) => {
@@ -190,7 +195,6 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
             setOpen(true);
             if (!hero) e.target.select();
           }}
-          onBlur={() => setFocused(false)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
             if (e.key === 'ArrowDown' && items.length) {
@@ -213,7 +217,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
           }}
           placeholder={mobile ? 'Sonido, país o época' : hero ? 'Estilo, país o época…' : isDesktop ? 'Buscar…' : 'Buscar música…'}
           enterKeyHint="search"
-          title="Escríbelo como lo dirías: «punk escocés de los 70», «para dormir, sin voz» (Ctrl K)"
+          title="Escríbelo como lo dirías: «punk escocés de los 70», «para dormir, sin voz»"
           aria-keyshortcuts="Control+k Meta+k"
           aria-label="Qué quieres escuchar"
           role="combobox"
@@ -233,7 +237,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
         {!hero && <PlaceChip compact className="mr-1 max-w-[46%] !shrink max-lg:hidden" />}
         {!mobile && <FilterButton hero={hero} text={draft} />}
         {(hero || mobile) && (
-          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar (Enter)" aria-label="Buscar" className={cx('ml-1 grid size-11 shrink-0 place-items-center rounded-full transition-colors', mobile ? 'bg-ink text-paper' : 'bg-cta text-cta-ink hover:opacity-90')}>
+          <button type="submit" onMouseDown={(e) => e.preventDefault()} title="Buscar" aria-label="Buscar" className={cx('ml-1 grid size-11 shrink-0 place-items-center rounded-full transition-colors', mobile ? 'bg-ink text-paper' : 'border border-line-2 bg-sunken text-ink hover:bg-line-2')}>
             {running ? <Spinner size={16} /> : <ArrowRight size={19} aria-hidden />}
           </button>
         )}
@@ -266,7 +270,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
                   {item.detail && <span className="shrink-0 text-note text-ink-3">{item.detail}</span>}
                 </div>
                 {item.kind === 'recent' && (
-                  <IconButton size="sm" tabIndex={-1} label={`Olvidar «${item.text}» (Mayús Supr)`} onClick={() => useExplore.getState().forgetRecent(item.text)}>
+                  <IconButton size="sm" label={`Olvidar «${item.text}»`} onClick={() => useExplore.getState().forgetRecent(item.text)}>
                     <X size={14} />
                   </IconButton>
                 )}

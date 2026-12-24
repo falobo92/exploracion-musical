@@ -3,12 +3,14 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, shell, type Rectangle } from 'electron';
 import { cleanYears } from '@shared/searchIntent';
 import { cleanCrateQuery } from '@shared/crates';
-import { IPC, decodeBridgeError, encodeBridgeError, type InvokeChannel, type CatalogInvokeResult, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
+import { IPC, decodeBridgeError, encodeBridgeError, isWrappedChannel, type InvokeChannel, type CatalogInvokeResult, type MusicBrainzQuery, type YtmSearchOptions } from '@shared/bridge';
 import type { AiProviderId, ArtistLookup, PlayerCommand, PlayerState, Rect, ServiceId, Track } from '@shared/types';
 import { KEY_IDS } from '@shared/aiApi';
 import { sanitizeJob, type AiChoice } from '@shared/aiTasks';
 import { MusicBrainzClient, musicBrainzRetryAt } from '@shared/musicbrainz';
 import { BandcampClient } from '@shared/bandcamp';
+import { ArchiveOrgClient, cleanArchiveQuery } from '@shared/archiveOrg';
+import { RadioBrowserClient, cleanRadioQuery } from '@shared/radioBrowser';
 import { WikidataClient } from '@shared/wikidata';
 import { ollamaRun, ollamaStatus } from '@shared/ollama';
 import { wikipediaSummary, type WikiKind, type WikiOptions } from '@shared/wikipedia';
@@ -17,6 +19,7 @@ import { taggedSongs } from '@shared/listenbrainz';
 import { wikiPages } from '@shared/wikiPages';
 import { deezerTempos } from '@shared/deezer';
 import { Crates } from './crates';
+import { SPOTIFY_PLAYLIST_ID, YOUTUBE_VIDEO_ID } from '@shared/linkArgs';
 import { aiCancel, aiLimits, aiLogin, aiRun, aiStatus, stopAi, type OllamaRunner } from './ai';
 import { forgetKeys, keyStatus, knownKey, removeKey, saveKey } from './aiKeys';
 import { getServicesSession } from './session';
@@ -38,6 +41,39 @@ if (!app.requestSingleInstanceLock()) {
 
 /** Las IA de este equipo que se le pueden pedir desde el teléfono. */
 const AI_IDS = new Set<AiProviderId>(['claude', 'chatgpt', 'gemini', 'ollama', ...KEY_IDS]);
+const SERVICES = new Set<ServiceId>(['youtube', 'spotify']);
+const RATINGS = new Set<'like' | 'dislike' | 'none'>(['like', 'dislike', 'none']);
+const badArgs = (msg = 'Argumentos inválidos.') => new Error(encodeBridgeError('UNSUPPORTED', msg));
+const asService = (service: unknown): ServiceId => {
+  if (typeof service !== 'string' || !SERVICES.has(service as ServiceId)) throw badArgs('Servicio desconocido.');
+  return service as ServiceId;
+};
+const asProvider = (provider: unknown): AiProviderId => {
+  if (typeof provider !== 'string' || !AI_IDS.has(provider as AiProviderId)) throw badArgs('Proveedor de IA inválido.');
+  return provider as AiProviderId;
+};
+const asVideoId = (videoId: unknown): string => {
+  if (typeof videoId !== 'string' || !YOUTUBE_VIDEO_ID.test(videoId)) throw badArgs('Identificador de vídeo inválido.');
+  return videoId;
+};
+const asPlaylistId = (id: unknown): string => {
+  if (typeof id !== 'string' || !SPOTIFY_PLAYLIST_ID.test(id)) throw badArgs('Identificador de lista de Spotify inválido.');
+  return id;
+};
+const asRating = (rating: unknown): 'like' | 'dislike' | 'none' => {
+  if (typeof rating !== 'string' || !RATINGS.has(rating as 'like' | 'dislike' | 'none')) throw badArgs('Valoración inválida.');
+  return rating as 'like' | 'dislike' | 'none';
+};
+const asTrackList = (raw: unknown): Track[] =>
+  Array.isArray(raw) ? raw.filter((t): t is Track => Boolean(t && typeof t === 'object' && typeof (t as Track).id === 'string' && typeof (t as Track).title === 'string' && typeof (t as Track).artist === 'string')).slice(0, 10_000) : []; // El mismo tope que admite el enlace (shared/linkArgs.ts).
+const asRect = (rect: unknown): Rect | null => {
+  if (rect === null || rect === undefined) return null;
+  if (typeof rect !== 'object') return null;
+  const r = rect as Record<string, unknown>;
+  if (typeof r.x !== 'number' || typeof r.y !== 'number' || typeof r.width !== 'number' || typeof r.height !== 'number') return null;
+  if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.width) || !Number.isFinite(r.height)) return null;
+  return { x: r.x, y: r.y, width: r.width, height: r.height };
+};
 
 const STATE_FILE = () => join(app.getPath('userData'), 'window-state.json');
 
@@ -165,6 +201,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
   const musicbrainz = new MusicBrainzClient((url, init) => net.fetch(url, init), userAgent);
   const wikidata = new WikidataClient((url, init) => net.fetch(url, init), userAgent);
   const bandcamp = new BandcampClient((url, init) => net.fetch(url, init));
+  const archiveOrg = new ArchiveOrgClient((url, init) => net.fetch(url, init), userAgent);
+  const radioBrowser = new RadioBrowserClient((url, init) => net.fetch(url, init), userAgent);
   const crates = new Crates(() => join(app.getPath('userData'), 'discogs.sqlite'), (url, init) => net.fetch(url, init));
   const nodeFetch = (url: string, init?: Parameters<typeof net.fetch>[1]) => net.fetch(url, init);
   const ollama = () => ollamaStatus(nodeFetch);
@@ -192,8 +230,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
 
   const handlers: Record<InvokeChannel, (...args: never[]) => unknown> = {
     'accounts.get': () => accounts.get(),
-    'accounts.login': (service: ServiceId) => accounts.login(service),
-    'accounts.logout': (service: ServiceId) => accounts.logout(service),
+    'accounts.login': (service: ServiceId) => accounts.login(asService(service)),
+    'accounts.logout': (service: ServiceId) => accounts.logout(asService(service)),
     'accounts.spotifyCookie': (value: string) => accounts.spotifyCookie(typeof value === 'string' ? value.slice(0, 2000) : ''),
     'accounts.spotifyPkce': (clientId: string) => accounts.spotifyPkce(typeof clientId === 'string' ? clientId.slice(0, 80) : ''),
     'accounts.spotifyPkceStatus': () => accounts.spotifyPkceStatus(),
@@ -210,18 +248,29 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'ytm.myPlaylists': () => youtube.myPlaylists(),
     'ytm.likedSongs': (limit?: number) => youtube.likedSongs(limit),
     'ytm.createPlaylist': (title: string, description: string, ids: string[]) =>
-      youtube.createPlaylist(title, description, ids),
+      youtube.createPlaylist(
+        typeof title === 'string' ? title.slice(0, 150) : '',
+        typeof description === 'string' ? description.slice(0, 5000) : '',
+        Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && YOUTUBE_VIDEO_ID.test(id)).slice(0, 5000) : [],
+      ),
     // «Me gusta» desde la página de YouTube Music (con tu sesión); si no está lista, por la API interna.
-    'ytm.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') =>
-      player.rate(videoId, rating).catch((error: unknown) => youtube.rate(videoId, rating).catch(() => Promise.reject(error))),
+    'ytm.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => {
+      const cleanId = asVideoId(videoId);
+      const cleanRating = asRating(rating);
+      return player.rate(cleanId, cleanRating).catch((error: unknown) => youtube.rate(cleanId, cleanRating).catch(() => Promise.reject(error)));
+    },
 
     'spotify.search': (query: string, limit?: number) => spotify.search(query, limit),
     'spotify.searchPlaylists': (query: string, limit?: number) => spotify.searchPlaylists(query, limit),
     'spotify.myPlaylists': () => spotify.myPlaylists(),
-    'spotify.playlistTracks': (id: string, limit?: number) => spotify.playlistTracks(id, limit),
+    'spotify.playlistTracks': (id: string, limit?: number) => spotify.playlistTracks(asPlaylistId(id), limit),
     'spotify.createPlaylist': (name: string, description: string, tracks: Track[]) =>
-      spotify.createPlaylist(name, description, tracks),
-    'spotify.open': (target: { uri?: string; query?: string }) => spotify.open(target),
+      spotify.createPlaylist(
+        typeof name === 'string' ? name.slice(0, 100) : '',
+        typeof description === 'string' ? description.slice(0, 300) : '',
+        asTrackList(tracks),
+      ),
+    'spotify.open': (target: { uri?: string; query?: string }) => spotify.open(target && typeof target === 'object' ? { uri: typeof target.uri === 'string' ? target.uri : undefined, query: typeof target.query === 'string' ? target.query.slice(0, 300) : undefined } : {}),
 
     'musicbrainz.artists': (query: MusicBrainzQuery) => musicbrainz.artists(query),
     'musicbrainz.recordings': (ids: string[], years: Parameters<MusicBrainzClient['recordings']>[1]) => musicbrainz.recordings(ids, years),
@@ -232,6 +281,10 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'musicbrainz.status': () => musicbrainz.circuitState,
     'musicbrainz.credits': (artist: string, title: string) =>
       musicbrainz.recordingCredits(String(artist ?? '').slice(0, 120), String(title ?? '').slice(0, 160)),
+    'musicbrainz.labelReleases': (label: string, limit?: number) =>
+      musicbrainz.labelReleases(String(label ?? '').slice(0, 140), typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined),
+    'musicbrainz.archivalReleases': (query: unknown) =>
+      musicbrainz.archivalReleases(query && typeof query === 'object' ? (query as Parameters<MusicBrainzClient['archivalReleases']>[0]) : {}),
     'wikidata.artists': (query: MusicBrainzQuery) => wikidata.artists(query),
     'wikidata.identify': (artists: ArtistLookup[]) => wikidata.identify(
       Array.isArray(artists) ? artists.filter((a) => typeof a?.name === 'string').slice(0, 20).map((a) => ({
@@ -246,21 +299,27 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'crates.alive': (videoId: string) => crates.alive(String(videoId ?? '')),
     'crates.discs': (name: unknown) => crates.discs(typeof name === 'string' ? name.slice(0, 200) : ''),
     'crates.past': (names: unknown) => crates.past(Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string').slice(0, 100).map((n) => n.slice(0, 200)) : []),
+    'crates.byLabel': (label: unknown, limit?: unknown) => crates.byLabel(typeof label === 'string' ? label.slice(0, 160) : '', typeof limit === 'number' && Number.isFinite(limit) ? limit : undefined),
+    'crates.archaeology': (query: unknown) => crates.archaeology(cleanCrateQuery(query)),
+    'archive.search': (query: unknown) => archiveOrg.search(cleanArchiveQuery(query)),
+    'archive.item': (id: unknown) => archiveOrg.item(typeof id === 'string' ? id : ''),
+    'radio.stations': (query: unknown) => radioBrowser.stations(cleanRadioQuery(query)),
 
     'ai.status': () => aiStatus(ollama),
-    'ai.login': (provider: AiProviderId) => aiLogin(provider, ollama),
+    'ai.login': (provider: AiProviderId) => aiLogin(asProvider(provider), ollama),
     'ai.run': async (job: unknown, provider: AiProviderId, choice?: unknown, streamId?: string) => {
       const clean = sanitizeJob(job);
+      const validProvider = asProvider(provider);
       if (!clean) throw new Error(encodeBridgeError('UNSUPPORTED', 'Tarea de IA inválida.'));
       const id = typeof streamId === 'string' ? streamId.slice(0, 64) : undefined;
       try {
-        return await aiRun(provider, clean, choiceOf(choice), id, (text) => id && queueDelta(id, text), ollamaRunner);
+        return await aiRun(validProvider, clean, choiceOf(choice), id, (text) => id && queueDelta(id, text), ollamaRunner);
       } finally {
         if (id && pendingDeltas.has(id)) flushDeltas();
       }
     },
     'ai.cancel': (streamId: string) => aiCancel(String(streamId)),
-    'ai.limits': (provider: AiProviderId) => aiLimits(provider),
+    'ai.limits': (provider: AiProviderId) => aiLimits(asProvider(provider)),
     'ai.keyStatus': (id: unknown) => keyStatus(knownKey(id)),
     'ai.saveKey': (id: unknown, key: unknown) => saveKey(knownKey(id), String(key ?? '').slice(0, 400)),
     'ai.removeKey': (id: unknown) => removeKey(knownKey(id)),
@@ -285,16 +344,16 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     'knowledge.tagged': (query: unknown) => taggedSongs(nodeFetch, query, userAgent),
     'knowledge.tempos': (songs: unknown) => deezerTempos(nodeFetch, songs),
 
-    'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(videoId, options),
-    'player.prepare': (videoId: string) => player.prepare(videoId),
+    'player.load': (videoId: string, options?: { autoplay?: boolean; start?: number }) => player.load(asVideoId(videoId), options && typeof options === 'object' ? { autoplay: options.autoplay !== false, start: Number.isFinite(options.start) ? Number(options.start) : 0 } : undefined),
+    'player.prepare': (videoId: string) => player.prepare(asVideoId(videoId)),
     'player.play': () => player.play(),
     'player.pause': () => player.pause(),
-    'player.seek': (seconds: number) => player.seek(seconds),
-    'player.setVolume': (volume: number) => player.setVolume(volume),
-    'player.setMuted': (muted: boolean) => player.setMuted(muted),
-    'player.setVideoRect': (rect: Rect | null) => player.setVideoRect(rect),
+    'player.seek': (seconds: number) => player.seek(Number.isFinite(seconds) ? seconds : 0),
+    'player.setVolume': (volume: number) => player.setVolume(Number.isFinite(volume) ? volume : 100),
+    'player.setMuted': (muted: boolean) => player.setMuted(muted === true),
+    'player.setVideoRect': (rect: Rect | null) => player.setVideoRect(asRect(rect)),
     'player.stop': () => player.stop(),
-    'player.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => player.rate(videoId, rating),
+    'player.rate': (videoId: string, rating: 'like' | 'dislike' | 'none') => player.rate(asVideoId(videoId), asRating(rating)),
 
     'link.status': () => link.status(),
     'link.enable': () => link.enable(),
@@ -346,7 +405,8 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
       const clean = sanitizeJob(args[0]);
       const provider = args[1] as AiProviderId;
       if (!clean || !AI_IDS.has(provider)) throw new Error(encodeBridgeError('UNSUPPORTED', 'Tarea de IA inválida.'));
-      return aiRun(provider, clean, choiceOf(args[2]), String(args[3]), onDelta, ollamaRunner);
+      const streamKey = typeof args[3] === 'string' && /^link-[\w-]{24}$/.test(args[3]) ? args[3] : undefined;
+      return aiRun(provider, clean, choiceOf(args[2]), streamKey, onDelta, ollamaRunner);
     },
     (request) => send(IPC.linkRequest, request),
     (status) => send(IPC.linkChanged, status),
@@ -367,14 +427,16 @@ function registerIpc(win: BrowserWindow): { player: PlayerController; updater: U
     const isWikidata = channel.startsWith('wikidata.');
     // Una tarea de la IA cancelada (otra búsqueda, tiempo agotado) es normal: no es un error que registrar.
     const isAiRun = channel === 'ai.run';
-    if (!isWikidata && !isAiRun && !channel.startsWith('musicbrainz.') && !channel.startsWith('indie.')) return handler(...args);
+    // Dos archivos públicos que a veces no contestan: tampoco es un error que registrar.
+    const isArchive = channel.startsWith('archive.') || channel.startsWith('radio.');
+    if (!isWrappedChannel(channel)) return handler(...args);
     try {
       return { ok: true, value: await handler(...args) } satisfies CatalogInvokeResult<unknown>;
     } catch (error) {
       // El cortacircuitos es un estado esperado. Electron registra cada excepción del
       // handler, incluso cuando la interfaz ya la captura para mostrar resultados parciales.
       const cancelled = isAiRun && decodeBridgeError(error).message === 'cancelado';
-      if (isWikidata || cancelled || (!isAiRun && musicBrainzRetryAt(error) !== undefined)) {
+      if (isWikidata || isArchive || cancelled || (!isAiRun && musicBrainzRetryAt(error) !== undefined)) {
         return { ok: false, message: error instanceof Error ? error.message : String(error) } satisfies CatalogInvokeResult<unknown>;
       }
       throw error;

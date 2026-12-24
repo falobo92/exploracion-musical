@@ -30,6 +30,9 @@
     "phone:sim": "npm run build:phone && electron scripts/phone-sim/main.mjs"
   },
   "dependencies": {
+    "@fortawesome/fontawesome-common-types": "^7.3.1",
+    "@fortawesome/free-regular-svg-icons": "^7.3.1",
+    "@fortawesome/free-solid-svg-icons": "^7.3.1",
     "electron-updater": "^6.8.11",
     "motion": "^15.0.3",
     "youtubei.js": "^18.3.0"
@@ -46,7 +49,6 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "lucide-react": "^1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",

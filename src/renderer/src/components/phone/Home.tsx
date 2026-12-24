@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
-import { ChevronRight, Play } from 'lucide-react';
+import { ChevronRight, Play } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';

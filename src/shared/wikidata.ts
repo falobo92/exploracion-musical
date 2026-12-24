@@ -140,7 +140,7 @@ interface Entity {
 }
 
 /** Una entidad completa, en la misma forma que devuelve el servicio de consultas. */
-function entityFacts(entity: Entity, nameOf: (id: string) => string | undefined): Fact[] {
+function entityFacts(entity: Entity, nameOf: (id: string) => string | undefined, countryOf: (id: string) => string | undefined): Fact[] {
   const facts: Fact[] = [];
   for (const [lang, label] of Object.entries(entity.labels ?? {})) facts.push({ kind: 'label', value: label.value, lang });
   for (const [lang, list] of Object.entries(entity.aliases ?? {})) for (const alias of list) facts.push({ kind: 'alias', value: alias.value, lang });
@@ -153,7 +153,7 @@ function entityFacts(entity: Entity, nameOf: (id: string) => string | undefined)
       if (typeof value === 'string') facts.push({ kind, value });
       else if (value && typeof value === 'object') {
         const { id, time } = value as { id?: string; time?: string };
-        if (id) facts.push({ kind, value: id, label: nameOf(id) });
+        if (id) facts.push({ kind, value: id, label: nameOf(id), ...(kind === 'born' || kind === 'formed' ? { country: countryOf(id) } : {}) });
         else if (time) facts.push({ kind, value: time });
       }
     }
@@ -325,14 +325,26 @@ export class WikidataClient {
   /** El respaldo: las entidades completas de la API principal. Pesa más, pero no depende del servicio de consultas. */
   async #entityFacts(batch: string[], deadline: number): Promise<Map<string, Fact[]>> {
     const entities = (await this.#entities(batch, 'labels|aliases|claims', deadline)).filter((e) => e.id);
-    const refs = distinct(entities.flatMap((e) => ['P31', 'P19', 'P740'].flatMap((p) => (e.claims?.[p] ?? []).map((c) => (c.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id ?? '')))).filter((id) => QID.test(id) && id !== 'Q5');
+    const refIdsOf = (list: Entity[], props: string[]) => distinct(list.flatMap((e) => props.flatMap((p) => (e.claims?.[p] ?? []).filter((c) => c.rank !== 'deprecated').map((c) => (c.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id ?? '')))).filter((id) => QID.test(id) && id !== 'Q5');
+    const refs = refIdsOf(entities, ['P31', 'P19', 'P740']);
     const names = new Map<string, string>();
     // Sin los nombres de las ciudades la ficha vale igual: solo se ve menos.
     for (const e of refs.length ? await this.#entities(refs.slice(0, 50), 'labels', deadline).catch(() => []) : []) {
       const label = (e.labels?.en ?? e.labels?.mul ?? e.labels?.es)?.value;
       if (e.id && label) names.set(e.id, label);
     }
-    return new Map(entities.map((e) => [e.id!, entityFacts(e, (id) => names.get(id) ?? genreLabel(id))]));
+    // Si una entidad no trae país de origen (P495), resolvemos P17 de sus ciudades (P19/P740) para no perder countryCode.
+    const withoutOrigin = entities.filter((e) => !(e.claims?.P495 ?? []).some((c) => c.rank !== 'deprecated'));
+    const placeIds = refIdsOf(withoutOrigin, ['P19', 'P740']).filter((id) => !ITEM_COUNTRIES.has(id));
+    const countries = new Map<string, string>();
+    for (const e of placeIds.length ? await this.#entities(placeIds.slice(0, 50), 'claims', deadline).catch(() => []) : []) {
+      if (!e.id) continue;
+      const claims = (e.claims?.P17 ?? []).filter((c) => c.rank !== 'deprecated');
+      const best = claims.some((c) => c.rank === 'preferred') ? claims.filter((c) => c.rank === 'preferred') : claims;
+      const countryIds = distinct(best.map((c) => (c.mainsnak?.datavalue?.value as { id?: string } | undefined)?.id ?? '').filter((id) => QID.test(id)));
+      if (countryIds.length === 1) countries.set(e.id, countryIds[0]);
+    }
+    return new Map(entities.map((e) => [e.id!, entityFacts(e, (id) => names.get(id) ?? genreLabel(id), (id) => countries.get(id))]));
   }
 
   async #genre(tag: string, deadline: number): Promise<string | null> {

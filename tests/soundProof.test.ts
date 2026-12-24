@@ -234,3 +234,85 @@ describe('a quién se refiere el artículo', () => {
     expect(lineupOf(page('X', 'They won the Grammy for Best Rock Instrumental Performance. They toured a lot.'))?.lacks.voice).toBeUndefined();
   });
 });
+
+describe('D2: pruebas sonoras auditables, ambigüedad y búsqueda por sonido', () => {
+  it('propaga la URL de Deezer en SoundProof y en evidence.sources, incluso al doble', async () => {
+    const { catalogEvidence } = await import('@/lib/trust');
+    const c = interpret('techno a 150 bpm').conditions!;
+    const track: Track = { id: 't1', artist: 'Daft X', title: 'Pulso' };
+    const bridge = {
+      knowledge: {
+        tempos: async () => [{ id: 42, url: 'https://www.deezer.com/track/42', bpm: 75, seconds: 200 }],
+      },
+    } as never;
+    const facts = noFacts();
+    await gatherFacts(bridge, [track], c, facts);
+    const enriched = withSound(track, c, facts);
+    expect(enriched.sound).toMatchObject({
+      state: 'said',
+      source: 'deezer',
+      url: 'https://www.deezer.com/track/42',
+      says: '75 BPM, según Deezer, que contado al doble calza',
+    });
+    const ev = catalogEvidence(enriched, { conditions: c }, 'techno a 150 bpm', 0);
+    expect(ev.sources).toContainEqual(expect.objectContaining({
+      url: 'https://www.deezer.com/track/42',
+      says: '75 BPM, según Deezer, que contado al doble calza',
+    }));
+  });
+
+  it('no castiga una estimación de BPM de la IA fuera de rango por debajo de «sin dato»', () => {
+    const c = interpret('techno a 150 bpm').conditions!;
+    const aiOut = soundOf({ id: 't1', artist: 'X', title: 'Y', bpm: 90, bpmSource: 'ai' }, c, noFacts());
+    const noBpm = soundOf({ id: 't2', artist: 'X', title: 'Z' }, c, noFacts());
+    expect(aiOut?.state).toBe('said');
+    expect(noBpm?.state).toBe('said');
+    expect(fitsSound(withSound({ id: 't1', artist: 'X', title: 'Y', bpm: 90, bpmSource: 'ai' }, c, noFacts()))).toBe(true);
+  });
+
+  it('propaga ambigüedad de inglés al consultar español en lineupsOf', async () => {
+    const { lineupsOf } = await import('@/lib/lineup');
+    const enA = page('Doble', '== Members ==\n* A – vocals, drums\n* B – bass');
+    const enB = page('Doble (band)', '== Members ==\n* C – vocals, guitar\n* D – drums');
+    const esOnly = { ...page('Doble', '== Integrantes ==\n* A – voz, batería\n* B – bajo'), lang: 'es' as const, url: 'https://es.wikipedia.org/wiki/Doble' };
+    const pages = vi.fn(async (q: { lang: string }) => (q.lang === 'en' ? [enA, enB] : [esOnly]));
+    const bridge = { knowledge: { pages } } as never;
+    const result = await lineupsOf(bridge, ['Doble']);
+    expect(result.get('doble')).toBeNull();
+    expect(pages.mock.calls.map(([q]) => q.lang)).toEqual(['en']);
+  });
+
+  it('findBySound filtra por país antes de pedir a YouTube Music y prefiere artistSongs', async () => {
+    const { findBySound } = await import('@/lib/soundSearch');
+    const { EMPTY_CRITERIA } = await import('@/lib/discovery');
+    const usBand = page('US Guitarless Band', 'They are a guitarless trio.', '| background = group_or_band\n| genre = [[Rock]]');
+    const clBand = page('CL Guitarless Band', 'They are a guitarless trio.', '| background = group_or_band\n| genre = [[Rock]]');
+    const artistSongs = vi.fn(async (name: string) => [{ id: `yt:${name}`, videoId: 'vid-cl', artist: name, title: 'Sin Cuerdas', kind: 'song' as const, durationSec: 200 }]);
+    const search = vi.fn(async () => []);
+    const bridge = {
+      knowledge: { pages: async () => [usBand, clBand] },
+      musicbrainz: {
+        artists: async () => [],
+        identify: async () => ({
+          'us guitarless band': [{ name: 'US Guitarless Band', type: 'Group', countryCode: 'US', tags: ['rock'], score: 100 }],
+          'cl guitarless band': [{ name: 'CL Guitarless Band', type: 'Group', countryCode: 'CL', tags: ['rock'], score: 100 }],
+        }),
+      },
+      ytm: { artistSongs, search },
+    } as never;
+    const interp = interpret('rock chileno sin guitarras');
+    const tracks = await findBySound({
+      bridge,
+      conditions: interp.conditions!,
+      interp,
+      criteria: { ...EMPTY_CRITERIA, text: 'rock chileno sin guitarras', countryCode: 'CL', count: 5 },
+      facts: noFacts(),
+      exclude: () => false,
+      onUpdate: () => {},
+    });
+    expect(tracks.map((t) => t.artist)).toEqual(['CL Guitarless Band']);
+    expect(artistSongs).toHaveBeenCalledTimes(1);
+    expect(artistSongs).toHaveBeenCalledWith('CL Guitarless Band', 12, undefined, undefined);
+    expect(search).not.toHaveBeenCalled();
+  });
+});

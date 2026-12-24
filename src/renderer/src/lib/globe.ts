@@ -73,7 +73,7 @@ export function unproject(camera: Camera, x: number, y: number): { lat: number; 
 
 export const clampLat = (lat: number) => Math.max(-82, Math.min(82, lat));
 const wrap = (lng: number) => turn(lng, 0);
-const smooth = (t: number) => {
+export const smooth = (t: number) => {
   const k = Math.max(0, Math.min(1, t));
   return k * k * (3 - 2 * k);
 };
@@ -156,12 +156,10 @@ export function greatCircle(from: Vec, to: Vec) {
 export function musicRoute(from: Vec, to: Vec, start: number, lasts?: number) {
   const { distance, point } = greatCircle(from, to);
   if (distance < 1e-5) return null;
-  const duration = lasts ?? Math.min(4400, 1700 + 1700 * Math.sqrt(distance));
+  const duration = lasts ?? Math.min(2800, 1000 + 1100 * Math.sqrt(distance));
   const end = start + duration;
-  const progress = (now: number) => {
-    const t = Math.min(1, Math.max(0, (now - start) / duration));
-    return 0.35 * t + 0.65 * smooth(t);
-  };
+  // Sale y llega sin tirones: la cámara, cuando lo acompaña, lleva este mismo ritmo.
+  const progress = (now: number) => smooth((now - start) / duration);
   return { distance, point, start, end, progress };
 }
 

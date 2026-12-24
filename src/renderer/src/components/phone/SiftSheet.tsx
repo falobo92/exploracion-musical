@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal } from '@/components/icons';
 import { plural } from '@/lib/format';
 import { NO_SIFT, UNPLACED, options, sift, siftCount, type Option } from '@/lib/sift';
 import { useAsked, useHeard, useOrder } from '@/hooks/useShown';

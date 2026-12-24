@@ -160,3 +160,27 @@ describe('pausas cortas de Wikidata', () => {
     }
   });
 });
+
+describe('D2: respaldo de entidades sin P495', () => {
+  it('resuelve P17 de las ciudades P19/P740 cuando SPARQL falla para no perder countryCode', async () => {
+    const claim = (value: unknown, rank = 'normal') => ({ rank, mainsnak: { datavalue: { value } } });
+    const fetchFn = vi.fn(async (url: string) => {
+      const { hostname, searchParams } = new URL(url);
+      if (hostname === 'query.wikidata.org') return new Response('', { status: 503 });
+      if (searchParams.get('action') === 'query') return response({ query: { search: [{ title: 'Q20' }], searchinfo: { totalhits: 1 } } });
+      if (searchParams.get('props') === 'labels') {
+        return response({ entities: { Q23436: { id: 'Q23436', labels: { en: { value: 'Edinburgh' } } }, Q5741069: { id: 'Q5741069', labels: { en: { value: 'rock band' } } } } });
+      }
+      if (searchParams.get('props') === 'claims') {
+        return response({ entities: { Q23436: { id: 'Q23436', claims: { P17: [claim({ id: 'Q145' })] } } } });
+      }
+      return response({ entities: { Q20: {
+        id: 'Q20', labels: { en: { value: 'Only City Band' } },
+        claims: { P31: [claim({ id: 'Q5741069' })], P740: [claim({ id: 'Q23436' })] },
+      } } });
+    });
+    const client = new WikidataClient(fetchFn);
+    const found = await client.identify([{ name: 'Only City Band' }]);
+    expect(found['only city band']).toMatchObject([{ name: 'Only City Band', countryCode: 'GB', area: 'Edinburgh' }]);
+  });
+});

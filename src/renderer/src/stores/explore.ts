@@ -28,7 +28,8 @@ import { cleanMix, describeMix, freeStyles, isActive, mixChips, type Mix } from 
 import { mergeLeftOut, waiting, type LeftOut, type WhyOut } from '@/lib/leftOut';
 import { similarTo } from '@/lib/similar';
 import { askedOf, proven, withEvidence } from '@/lib/trust';
-import { SCENES } from '@/data/scenes';
+import { SCENES, type Scene } from '@/data/scenes';
+import { ERAS } from '@/data/sceneTraits';
 import { pickAi, useAccounts } from './accounts';
 import { resolveChoice } from '@shared/aiModels';
 import { useSettings } from './settings';
@@ -413,6 +414,41 @@ function background(criteria: Criteria): Promise<CachedExploration | null> {
     });
 }
 
+const SURPRISE_HISTORY_MAX = 16;
+const surpriseHistory: string[] = [];
+const surprisePairKey = (countryCode: string, scene: string) => `${countryCode}::${normalize(scene)}`;
+
+/** ¿La ventana de años de la escena en `ERAS` se solapa con la década pedida? Sin entrada, vale siempre. */
+export function sceneFitsDecade(label: string, decade: string): boolean {
+  if (!decade) return true;
+  const era = ERAS[label];
+  if (!era) return true;
+  const decStart = Number(decade);
+  if (!Number.isFinite(decStart)) return true;
+  const decEnd = decStart + 9;
+  const [from, to] = era;
+  return from <= decEnd && (to === undefined || to >= decStart);
+}
+
+function rememberSurprise(countryCode: string, scene: string): void {
+  const key = surprisePairKey(countryCode, scene);
+  const idx = surpriseHistory.indexOf(key);
+  if (idx >= 0) surpriseHistory.splice(idx, 1);
+  surpriseHistory.push(key);
+  if (surpriseHistory.length > SURPRISE_HISTORY_MAX) surpriseHistory.splice(0, surpriseHistory.length - SURPRISE_HISTORY_MAX);
+}
+
+function pickSurpriseScene(codes: string[], decade: string): { code: string; scene: Scene } | null {
+  const all = codes.flatMap((code) => (SCENES[code] ?? []).map((scene) => ({ code, scene })));
+  if (!all.length) return null;
+  const inDecade = decade ? all.filter(({ scene }) => sceneFitsDecade(scene.label, decade)) : all;
+  const pool = inDecade.length ? inDecade : all;
+  const fresh = pool.filter(({ code, scene }) => !surpriseHistory.includes(surprisePairKey(code, scene.label)));
+  const chosen = shuffle(fresh.length ? fresh : pool)[0];
+  rememberSurprise(chosen.code, chosen.scene.label);
+  return chosen;
+}
+
 /** Elige el próximo destino desconocido: país + escena. */
 function pickNewDestination(base: Criteria, fixed?: string): Criteria {
   // Evita repetir el país que acaba de sonar (aún puede no figurar en tu historial).
@@ -441,7 +477,11 @@ export const useExplore = create<ExploreStore>()(
         abortBackground(options.fresh || options.novelty ? undefined : key);
         // La búsqueda puede resolverse antes del próximo render (caché o lista guardada).
         useUi.getState().beginResults();
-        set({ criteria, status: 'running', progress: 'Preparando la exploración…', error: null, results: [], note: null, base: null, recent: rememberSearch(get().recent, criteria), searches: logSearch(get().searches, criteria) });
+        const surprisePlace = countryByCode(criteria.countryCode)?.name;
+        const startProgress = options.surprise && (criteria.scene || surprisePlace)
+          ? `Sorpresa: ${[criteria.scene, surprisePlace].filter(Boolean).join(', ')}…`
+          : 'Preparando la exploración…';
+        set({ criteria, status: 'running', progress: startProgress, error: null, results: [], note: null, base: null, recent: rememberSearch(get().recent, criteria), searches: logSearch(get().searches, criteria) });
         const counted = (found: number) => set({ searches: get().searches.map((s) => (s.key === searchId(criteria) ? { ...s, found } : s)) });
 
         // 1) Lo ya guardado (la misma consulta, o la escena con canciones comprobadas) o lo que se estaba preparando: al instante.
@@ -493,7 +533,27 @@ export const useExplore = create<ExploreStore>()(
               const note = get().note;
               set({ results: partial, note: note && { ...note, leftOut: mergeLeftOut(partial, seen.values()) } });
             },
-            onNote: (n) => live() && set({ note: { ...n, novelty: options.novelty, leftOut: n.leftOut ?? get().note?.leftOut } }),
+            onNote: (n) => {
+              if (!live()) return;
+              const prev = get().note;
+              const nextNote = { ...n, novelty: options.novelty, leftOut: n.leftOut ?? prev?.leftOut };
+              if (!options.surprise) {
+                set({ note: nextNote });
+                return;
+              }
+              // Cuando `meta` trae país/título reales, se hidratan también en `criteria` para que «Otras canciones» repita esa sorpresa.
+              const cur = get().criteria;
+              const metaCountry = n.countries.length === 1 && countryByCode(n.countries[0]) ? n.countries[0] : '';
+              const nextCountry = metaCountry || cur.countryCode;
+              const realTitle = n.title && !/^Sorpresa/.test(n.title) ? n.title : '';
+              const nextScene = !cur.text.trim() && realTitle ? realTitle : cur.scene;
+              set({
+                note: nextNote,
+                ...(nextCountry !== cur.countryCode || nextScene !== cur.scene
+                  ? { criteria: { ...cur, countryCode: nextCountry, scene: nextScene } }
+                  : {}),
+              });
+            },
           });
           if (!live()) return;
           const note = { ...found, leftOut: mergeLeftOut(tracks, seen.values(), found.leftOut) };
@@ -655,23 +715,33 @@ export const useExplore = create<ExploreStore>()(
           if (get().note?.novelty) return get().discoverNew();
           // Otra selección: sin los artistas que acaban de salir.
           const shown = [...new Set(get().results.map((t) => (t.artist.split(',')[0] ?? t.artist).trim()))].slice(0, 60);
-          await execute(get().criteria, { fresh: true, avoidArtists: shown, surprise: get().note?.surprise });
+          const wasSurprise = Boolean(get().note?.surprise);
+          const cur = get().criteria;
+          const prevNote = get().note;
+          // Tras una sorpresa, reutilizar esa misma escena/país (incluso si el estado previo vino vacío).
+          const target = wasSurprise && !cur.countryCode && !cur.scene && !cur.text.trim()
+            ? {
+                ...cur,
+                countryCode: prevNote?.countries[0] ?? '',
+                scene: prevNote?.title && !/^Sorpresa/.test(prevNote.title) ? prevNote.title : '',
+              }
+            : cur;
+          await execute(target, { fresh: true, avoidArtists: shown, surprise: wasSurprise });
         },
 
         surprise: async () => {
           const base = get().criteria;
           const c = get().popularityPinned ? base : { ...base, popularity: 'any' as const };
-          // Con IA: ella elige una escena rara de cualquier lugar (punk escocés, rap japonés…).
-          if (pickAi(useAccounts.getState().ai, useSettings.getState().aiProvider) && !c.countryCode && !c.area) {
-            set({ variant: 0 });
-            await execute({ ...c, text: '', scene: '', countryCode: '', decade: '' }, { fresh: true, surprise: true });
-            return;
-          }
           const allowed = c.area && allowedCodes(c.area);
-          const codes = Object.keys(SCENES).filter((x) => !allowed || allowed.includes(x));
-          const code = c.countryCode && SCENES[c.countryCode] ? c.countryCode : shuffle(codes)[0] ?? shuffle(allowed ?? [])[0];
-          const scene = shuffle(SCENES[code] ?? [])[0];
-          await get().run({ text: '', countryCode: code, scene: scene?.label ?? '', popularity: c.popularity });
+          const allCodes = Object.keys(SCENES).filter((x) => !allowed || allowed.includes(x));
+          const explicitCode = c.countryCode && SCENES[c.countryCode] ? c.countryCode : '';
+          // Siempre sortear antes una escena real de `SCENES`: da destino inmediato, enfoque en el globo y respaldo sin IA / si la IA falla.
+          const picked = pickSurpriseScene(explicitCode ? [explicitCode] : allCodes, c.decade);
+          const code = explicitCode || picked?.code || shuffle(allowed ?? [])[0] || '';
+          const scene = picked?.scene.label ?? '';
+          const fallback: Criteria = { ...c, text: '', countryCode: code, scene, decade: c.decade, popularity: c.popularity };
+          set({ variant: 0 });
+          await execute(fallback, { fresh: true, surprise: true });
         },
 
         discoverNew: async (countryCode) => {

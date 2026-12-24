@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react';
-import { ArrowLeft, BookMarked, Check, Compass, Earth, Equal, Eraser, Map as FlatMap, Mountain, Settings, X } from 'lucide-react';
+import { ArrowLeft, BookMarked, Check, Compass, Earth, Equal, Eraser, FlatMap, Mountain, Settings, X } from '@/components/icons';
 import { cx } from '@/lib/cx';
+import { Logo } from '../Chrome';
 import { plural } from '@/lib/format';
 import { goBack } from '@/lib/trail';
 import { useExplore } from '@/stores/explore';
 import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useSettings } from '@/stores/settings';
 import { isRoaming, useUi, type View } from '@/stores/ui';
-import { PhoneMix } from '../atlas/Mix';
-import { remix } from '../atlas/Roam';
 import { Menu, type MenuItem } from '../ui';
 
 /** Por donde se vino; sin recorrido (al abrir la app), un nivel hacia el mundo. */
@@ -69,7 +68,9 @@ export function PhoneTop() {
   const view = useUi((s) => s.view);
   const roaming = useUi(isRoaming);
   const home = useUi((s) => !roaming && s.view === 'explore' && s.pane === 'places' && !s.mapContinent && !s.mapCountry);
-  const showing = useUi((s) => s.view === 'explore' && s.pane === 'results' && !s.listing);
+  const cards = useExplore((s) => s.results.length > 0 || s.status === 'running');
+  // Sin resultados (vacío o error) el teléfono cae a MobileSheet + Results, que ya muestra su propio título.
+  const showing = useUi((s) => s.view === 'explore' && s.pane === 'results' && !s.listing) && cards;
   const title = useExplore((s) => s.note?.title || s.criteria.text);
   const count = useCount();
   const goHome = () => {
@@ -84,13 +85,13 @@ export function PhoneTop() {
     <header className="phone-top">
       {home ? (
         <span className="flex min-w-0 flex-1 items-center gap-2 pl-1.5">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden><circle cx="10" cy="10" r="8" /><ellipse cx="10" cy="10" rx="8" ry="3" transform="rotate(-28 10 10)" /></svg>
+          <Logo size={20} />
           <h1 className="text-lead font-semibold tracking-[-0.02em]">Atlas Sónico</h1>
         </span>
       ) : <>
         <button type="button" className={cx('round-button', roaming && 'roam-close')} data-awake={roaming || undefined} aria-label={roaming ? 'Cerrar el mapa limpio' : 'Volver'} onClick={back}>{roaming ? <X size={20} aria-hidden /> : <ArrowLeft size={20} aria-hidden />}</button>
         <div className="min-w-0 flex-1 pl-0.5">
-          {roaming && <><h1 className="sr-only">Mapa limpio</h1><PhoneMix onChange={remix} /></>}
+          {roaming && <h1 className="sr-only">Mapa limpio</h1>}
           {page && <h1 className="truncate text-title font-semibold tracking-[-0.025em]">{page}</h1>}
           {showing && <>
             <h1 className="truncate text-lead leading-tight font-semibold tracking-[-0.02em]">{title ? title[0].toUpperCase() + title.slice(1) : 'Exploración'}</h1>

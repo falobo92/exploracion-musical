@@ -1,4 +1,7 @@
 import type { IndieQuery, IndieRelease } from './bandcamp';
+import type { ArchiveItem, ArchiveQuery, ArchiveSummary } from './archiveOrg';
+import type { ArchivalQuery, ArchivalRelease } from './musicbrainz';
+import type { RadioQuery, RadioStation } from './radioBrowser';
 import type { CrateDisc, CrateInfo, CratePast, CrateQuery } from './crates';
 import type { KeyProviderId, KeyStatus } from './aiApi';
 import type { Years } from './searchIntent';
@@ -71,6 +74,13 @@ export interface MusicBrainzStatus {
 }
 
 /** Los fallos transitorios de los catálogos atraviesan el IPC como datos. */
+/**
+ * Los canales cuya respuesta viaja envuelta en `CatalogInvokeResult`: un servicio de fuera caído es algo previsto y no
+ * una excepción que registrar. El proceso principal y el preload leen esta misma lista.
+ */
+const WRAPPED = ['musicbrainz.', 'wikidata.', 'indie.', 'archive.', 'radio.', 'ai.run'];
+export const isWrappedChannel = (channel: string): boolean => WRAPPED.some((prefix) => channel.startsWith(prefix));
+
 export type CatalogInvokeResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
 export interface AtlasBridge {
@@ -145,6 +155,10 @@ export interface AtlasBridge {
     status?(): Promise<MusicBrainzStatus>;
     /** Créditos verificados de instrumentos de una grabación (carril de fondo). */
     credits?(artist: string, title: string): Promise<string[]>;
+    /** Lanzamientos de un sello discográfico (respaldo C7 sin Discogs local). */
+    labelReleases?(label: string, limit?: number): Promise<ArchivalRelease[]>;
+    /** Lanzamientos arqueológicos con conteo real de ediciones (editionsCount). */
+    archivalReleases?(query: ArchivalQuery): Promise<ArchivalRelease[]>;
   };
 
   /** Catálogo alternativo, consultado mediante búsqueda indexada e identificadores estructurados. */
@@ -168,6 +182,21 @@ export interface AtlasBridge {
     past(names: string[]): Promise<Record<string, CratePast[]>>;
     /** Los discos de un artista, del más antiguo al más nuevo. Con ese nombre puede haber más de uno. */
     discs(name: string): Promise<CrateDisc[]>;
+    /** Discos de un sello discográfico (C7 y Arqueología). */
+    byLabel?(label: string, limit?: number): Promise<CrateDisc[]>;
+    /** Excavación arqueológica local (1900–1995). */
+    archaeology?(query: CrateQuery): Promise<CrateDisc[]>;
+  };
+
+  /** Internet Archive / The Great 78 Project (sin claves de API). */
+  archive?: {
+    search(query: ArchiveQuery): Promise<ArchiveSummary[]>;
+    item(id: string): Promise<ArchiveItem | null>;
+  };
+
+  /** Radio Browser API (emisoras mundiales HTTPS en vivo, sin claves de API). */
+  radio?: {
+    stations(query: RadioQuery): Promise<RadioStation[]>;
   };
 
   /** El catálogo de artistas que viaja con la app: responde al instante y sin red. */
@@ -213,7 +242,7 @@ export interface AtlasBridge {
      * Tempo y duración según Deezer, en el mismo orden. `null`: no se encontró. Sin `bpm`: la tiene, pero no
      * publica su tempo.
      */
-    tempos?(songs: Array<{ artist: string; title: string }>): Promise<Array<{ bpm?: number; seconds?: number; failed?: true } | null>>;
+    tempos?(songs: Array<{ artist: string; title: string }>): Promise<Array<{ id?: number; url?: string; bpm?: number; seconds?: number; failed?: true } | null>>;
   };
 
   player: {
@@ -348,6 +377,8 @@ export type InvokeChannel =
   | 'musicbrainz.areaCountries'
   | 'musicbrainz.status'
   | 'musicbrainz.credits'
+  | 'musicbrainz.labelReleases'
+  | 'musicbrainz.archivalReleases'
   | 'wikidata.artists'
   | 'wikidata.identify'
   | 'indie.releases'
@@ -356,6 +387,11 @@ export type InvokeChannel =
   | 'crates.alive'
   | 'crates.past'
   | 'crates.discs'
+  | 'crates.byLabel'
+  | 'crates.archaeology'
+  | 'archive.search'
+  | 'archive.item'
+  | 'radio.stations'
   | 'ai.status'
   | 'ai.login'
   | 'ai.run'

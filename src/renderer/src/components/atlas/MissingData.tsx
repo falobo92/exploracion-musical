@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SearchCheck } from 'lucide-react';
+import { SearchCheck } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { plural } from '@/lib/format';
 import { findMissing, lacksCountry, type MissingResult } from '@/lib/missing';

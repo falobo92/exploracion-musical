@@ -78,7 +78,9 @@ Una sola familia, **Archivo variable**, y el ancho hace el trabajo de una segund
 
 - Base de 4 px (Tailwind). Dentro de un grupo, 4 a 12; entre grupos, 24 a 32; entre secciones, 40 o más.
 - Radios: `sm` 5 (toda carátula), `md` 7, `lg` 10, `xl` 14, `2xl` 18, `3xl` 24 y `full`. En piezas anidadas, el de dentro es el de fuera menos el espacio.
-- Tres pisos: `paper`; `surface` con línea fina; y lo que flota, con `--shadow`. El vidrio (`.glass-obsidian`) queda solo en la paleta de comandos.
+- Tres pisos: `paper`; `surface` con línea fina; y lo que flota, con `--shadow`. El vidrio queda para lo que flota sobre el mundo: los mandos del globo (`.glass`), la franja de un tablero y la paleta de comandos (`.glass-obsidian`).
+- **Botones** (`Button`, `IconButton`): suaves, sin bordes duros ni bloques grises. El principal es lleno, con un filo de luz arriba y una sombra corta; el secundario, un vidrio que deja ver lo de atrás; el fantasma solo aparece al señalarlo. Al pulsar ceden un poco. No se escriben botones con sus propios colores.
+- **Lo ocasional, a un toque.** Una pantalla enseña lo que se usa siempre; lo demás va en «más» (`Ellipsis`). El mando de una fila sale al señalarla, sobre su carátula; con el dedo está siempre.
 
 ## Rejilla y tamaños
 
@@ -92,7 +94,10 @@ Una sola familia, **Archivo variable**, y el ancho hace el trabajo de una segund
 
 ## Iconos e imágenes
 
-- `lucide-react`, trazo 1,75; 2,2 para destacar. De 13 a 18 px. Un solo juego: nada de emojis ni símbolos sueltos.
+- **Font Awesome Free**, siempre por `components/icons.tsx`: ahí tienen nombre por lo que significan y un mismo cuadro. De 12 a 20 px. Nadie dibuja iconos a mano; tampoco emojis ni símbolos sueltos. `Heart` y `ThumbsUp` van vacíos o llenos según `fill-current`.
+- **Todo vinilo dibujado tiene su agujero**, oscuro y con canto; en el plato de Sobremesa asoma el eje.
+- **Los atajos no se escriben en la interfaz**, ni en los rótulos de ayuda. Existen (`aria-keyshortcuts`) y su lista está en Ajustes, «Atajos». El usuario lo pidió así.
+- **Las carátulas van a la máxima calidad.** Se pide siempre más de lo que ocupan (`lib/cover.ts`): la fila, el doble; en grande, 1080 o 1400 px. La pequeña se muestra mientras llega la grande.
 - Las carátulas reales mandan. Si no hay, la funda generada (`SleevePrint`), no un hueco gris. Los estados vacíos y las listas sin portada llevan un `Emblem`: el símbolo rodeado de líneas paralelas, sin disco, cartón ni sombra.
 - Se piden al tamaño en que se ven (`size` en `Artwork`). En grande, si solo hay un fotograma de vídeo, se busca la portada del disco.
 
@@ -106,12 +111,12 @@ Una sola familia, **Archivo variable**, y el ancho hace el trabajo de una segund
 - **Rótulos con una búsqueda hecha.** Los de otros países se atenúan, y solo cinco muestran estilos; el resto dice su nombre, para ubicarse.
 - **De dónde es la lista.** Los países de unos resultados caben en un control, «Todos los lugares», con su cuenta. Una fila de botones por país se volvía un muro en cuanto pasaban de ocho.
 - **Reproductor.** Una barra apoyada abajo. El avance es su borde superior: una línea, sin ondas dibujadas, porque una onda inventada no dice nada de la canción.
-- **Portada del teléfono.** El globo es la pantalla y abre con un disco sobre su ciudad. Girarlo busca otro lugar. Sin pestañas: abajo, los discos del día en tarjetas y la barra; arriba, un menú.
+- **Inicio del teléfono («Órbita»).** El globo es la pantalla: se gira para buscar un lugar y las tarjetas de abajo lo acompañan. Los modos están en la pantalla de búsqueda. Sin pestañas: abajo, la barra; arriba, un menú.
 - **Barra del teléfono.** Dos piezas flotantes: la cápsula y la lupa, que nunca cambia de sitio. En silencio, «Al azar» y el buscador entero; con música, la cápsula es el reproductor: a los lados cambia de canción y hacia arriba se abre.
 - **Una sola tarjeta de canción** (`SongCard`), la misma en el inicio y en los resultados.
 - **Los menús solo traen lo que se puede hacer ahora.** Lo no disponible no sale apagado, y lo que ya hace un toque en la fila no se repite. La popularidad de una lista está en su menú.
 - **El lugar al frente.** Se enciende y lleva su nombre. No hay mira, punto ni coordenadas: el usuario los rechazó.
-- **El avión.** Va de una canción a la siguiente, dibujado en `Jet.tsx`, con sombra en el suelo. Las puntas, la deriva y la estela llevan el acento.
+- **El avión.** Va de una canción a la siguiente: una silueta sola de 16 px (`Jet.tsx`), blanca con filo oscuro, sin motores ni sombra. Crece al despegar y mengua al posarse. El acento va en la estela, una cinta corta que lo sigue y se recoge en el destino. Entre vecinos no vuela: basta el aro.
 - **Postal, viaje y mismo año.** Una canción se comparte como imagen con su lugar; una lista se ordena como un viaje, con sus kilómetros, y se lleva a Google Earth; de una canción se salta a lo que sonaba ese año en otro continente.
 - **Mapa limpio** (`atlas/Roam.tsx`): un salvapantallas de música. Una sola parada a la vez: bandera, lugar, estilo, una curiosidad con su fuente y la hora de allí. La anterior sale entera antes de que entre la siguiente. El avión va de una a otra. Sin discos, nombres ni puntos.
   - Con sonido, la carátula del fragmento pone el acento: su aro, la canción, el altavoz, la raya y la estela. El país lleva el borde celeste de lo que suena. En silencio no hay acento en el panel y el borde es claro.
@@ -181,3 +186,31 @@ Viven en `components/ui.tsx`: `Button`, `IconButton`, `Toggle`, `Kbd`, `Spinner`
 ## Excepciones
 
 Un valor fuera de los tokens lleva en su línea, o en la anterior, un comentario `óptico:`, `funcional:` o `accesible:` con el motivo. Sin él, `comprobar.mjs` falla.
+
+## Modos
+
+Los modos están en un solo menú del inicio, «Modos»; en el teléfono, en la pantalla de búsqueda; y en la paleta de comandos. `lib/modes.ts` guarda su nombre, su icono y su frase: nadie los vuelve a escribir.
+
+**Disposiciones del escritorio** (`lib/layouts.ts` decide cuál, sola, según el modo). Un modo nuevo elige una de estas; no inventa otra.
+
+| Disposición | Qué manda | Quién la usa |
+| --- | --- | --- |
+| Panel y mundo (`panel`) | Una columna para leer y el mundo al lado | Inicio, lugares, resultados, Dial de época, Lado A/B |
+| Sala (`room`) | El objeto; el mundo, a una esquina | Museo de vinilos |
+| Tablero (`board`) | El mundo entero, visto desde lejos; la partida, en una franja abajo | Radio, Seis grados, Ciego al mapa |
+| Escena | Nada más que la música, con los mandos apagados en reposo | Sobremesa, mapa limpio |
+
+En el tablero, el título deja un hueco donde el globo no escribe nombres y los mandos del mapa se apoyan en la franja. En el teléfono todo va en la hoja.
+
+- **Un mismo corazón.** Un clic guarda en Atlas; doble clic, «Me gusta» en YouTube Music (`useHeart`). Vale en la barra, las listas y Sobremesa.
+- **Nada salta al abrir.** El inicio sale con los discos que dejó listos la sesión anterior (`stores/today.ts`) y no cambia solo: lo nuevo espera a la próxima apertura o a «Otros discos». Lo que no está listo no se dibuja a medias.
+- **Volver es seguir.** Salir de un modo no lo reinicia: lo elegido y lo encontrado viven en `stores/labMemory.ts` (`useKept`), y atrás y adelante también pasan por los modos.
+- **Siempre una canción de verdad.** Un modo pone a sonar a alguien que consta que es de ese lugar (`lib/sceneSongs.ts`), nunca el nombre de un estilo. Lo que falta se dice en su fila, sin avisos encima.
+- **Museo de vinilos.** El disco es la pieza. Si la imagen es la foto de una etiqueta, gira entera; si es una portada, va cuadrada en su funda con un vinilo negro detrás (`Disc`): una portada nunca se recorta en círculo. Si el identificador no lo aclara, lo decide la foto (`lib/discCentre.ts`), que también dice dónde está el agujero: el disco gira sobre él, no sobre la mitad de la imagen. Al dar play nada cambia de sitio: el alto del reproductor ya está guardado. Al lado, el año y el nombre; debajo, la cartela. Un solo buscador para todas las salas, que enseña lo que entendió y deja quitarlo, y se ordena por relevancia, año o país.
+- **Dial de época.** El año, o el rango, manda en tamaño, y las barras son las escenas vivas de cada año. Los filtros caben en una línea. El país va siempre bajo el nombre. Las efemérides son de Wikipedia, se encienden aparte y citan su fuente una vez.
+- **Radio del mundo.** Una franja de dos líneas: el país con su aguja, y sus emisoras. `accent` solo en la que suena. «Otro país» es el único botón; las guardadas y lo demás, en «más». En el teléfono, las guardadas van primero y plegadas a cinco.
+- **Seis grados.** El globo enseña la ruta entera y no se va detrás de cada canción; si la ruta da media vuelta al mundo, mira la parada que suena. En los tableros solo se escriben países, no estilos.
+- **Ciego al mapa.** Hasta la apuesta, nada delata el país: ni la barra, ni el color, ni el globo.
+- **Sobremesa.** Un tocadiscos visto desde arriba: el plato a la izquierda, la funda en medio y el texto con los mandos a la derecha. El brazo dice por dónde va la canción y se levanta en pausa. Funda, disco y texto tienen cada uno su sitio: nunca se tocan. Los mandos se atenúan a los 5 s y Cerrar queda. El acento es un punto que se abre al pedirlo. Es la única vista donde la persona lo fija, con siete tonos de `lib/tabletopAccent.ts`, todos por encima de 4,5:1. El usuario eligió esta composición sobre tres dibujos.
+- **Pasaporte sonoro (4:5 y 9:16):** imagen oscura fija desde «Mi mapa», sin competir con el botón principal.
+- **Notas personales:** editor discreto en la ficha de la canción y la página del país.

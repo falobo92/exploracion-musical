@@ -40,10 +40,9 @@ const eastward = (from: Vec, to: Vec) => (toLatLng(to).lng - toLatLng(from).lng 
  * y prefiere lo que aún no has escuchado. Sin punto de partida, sale de cualquiera.
  * No toca nada: se puede pedir por adelantado, para preparar la siguiente mientras suena la actual.
  */
-export function nextStop(input: StopInput): Stop {
+export function nextStop(input: StopInput): Stop | null {
   const { from, seen, heard, mix, random = Math.random } = input;
-  const mixed = mix && isActive(mix) ? mixedStop(input, mix, random) : null;
-  if (mixed) return mixed;
+  if (mix && isActive(mix)) return mixedStop(input, mix, random);
   const recent = new Set(seen.slice(-MEMORY));
   const fresh = STATIONS.filter((p) => !p.region && !recent.has(p.id) && !(from && angle(from, p.at) < 0.05));
   const place = choose(from ? ahead(from, fresh) : fresh, heard, random);
@@ -106,12 +105,13 @@ function mixedStop({ from, seen, heard, last }: StopInput, mix: Mix, random: () 
   return { id: place.id, style: styles[Math.floor(random() * styles.length)].style };
 }
 
-/** Los que quedan a buena distancia hacia el este. En pleno océano no hay ninguno: se cruza a los más cercanos de ese lado. */
+/** Los que quedan a buena distancia hacia el este. En pleno océano no hay ninguno: se cruza a los más cercanos respetando la distancia mínima. */
 function ahead(from: Vec, places: Place[]): Place[] {
   const gaps = places.map((place) => ({ place, gap: angle(from, place.at) })).sort((a, b) => a.gap - b.gap);
   const east = gaps.filter((g) => g.gap >= NEAR && eastward(from, g.place.at) < 180);
   const good = east.filter((g) => g.gap <= FAR);
-  return (good.length ? good : (east.length ? east : gaps).slice(0, 5)).map((g) => g.place);
+  const far = gaps.filter((g) => g.gap >= NEAR);
+  return (good.length ? good : (east.length ? east : far.length ? far : gaps).slice(0, 5)).map((g) => g.place);
 }
 
 /** Entre los tres estilos más propios: los del final de la lista son variantes. */

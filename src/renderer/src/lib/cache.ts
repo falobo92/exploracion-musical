@@ -231,6 +231,12 @@ export function withCache(bridge: AtlasBridge): AtlasBridge {
       credits: musicbrainz.credits
         ? (artist, title) => cached(k('mb.credits', artist.trim().toLowerCase(), title.trim().toLowerCase()), 30 * DAY, () => musicbrainz.credits!(artist, title), notEmpty)
         : undefined,
+      labelReleases: musicbrainz.labelReleases
+        ? (label, limit) => cached(k('mb.label', label.trim().toLowerCase(), limit), 14 * DAY, () => musicbrainz.labelReleases!(label, limit), notEmpty)
+        : undefined,
+      archivalReleases: musicbrainz.archivalReleases
+        ? (query) => cached(k('mb.archival', query), 14 * DAY, () => musicbrainz.archivalReleases!(query), notEmpty)
+        : undefined,
     },
     wikidata: wikidata ? {
       artists: (q) => cached(k('wd.artists.v1', q), 14 * DAY, () => wikidata.artists(q), notEmpty),

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink } from '@/components/icons';
 import { COMPAT_PROVIDERS, type KeyProviderId, type KeyStatus } from '@shared/aiApi';
 import { isPaid } from '@shared/aiDevices';
 import { bridge, errorMessage, isDesktop, isPhone } from '@/platform/bridge';

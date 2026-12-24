@@ -192,13 +192,13 @@ describe('PlayerController', () => {
     });
 
     v.webContents.emit('dom-ready');
-    await controller.load('vid-a');
+    await controller.load('vid-a12345');
     await flushMicrotasks();
 
     await vi.advanceTimersByTimeAsync(1_600);
     expect(stateCalls).toBe(1);
 
-    resolveState({ ready: true, videoId: 'vid-a', state: 1, time: 10, duration: 200, ad: false });
+    resolveState({ ready: true, videoId: 'vid-a12345', state: 1, time: 10, duration: 200, ad: false });
     await flushMicrotasks();
 
     await vi.advanceTimersByTimeAsync(400);

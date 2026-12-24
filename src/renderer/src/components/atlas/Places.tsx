@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Dices, Earth, Play } from 'lucide-react';
+import { ChevronDown, Dices, Earth, Play } from '@/components/icons';
 import { REGIONS, regionById, type Region } from '@shared/regions';
 import { shuffle } from '@shared/text';
 import type { KnowledgeSummary } from '@shared/types';
 import { CONTINENTS, COUNTRIES, continentInfo, countryByCode, type ContinentCode } from '@/data/countries';
+import { bordersOfCountry } from '@/data/borders';
+import { genealogyForCountry } from '@/data/genealogy';
 import { REGION_SCENES, SCENES } from '@/data/scenes';
+import { findAntipodeCountry } from '@/lib/antipodes';
 import { askPlace } from '@/lib/askFirst';
+import { PersonalNote } from '../PersonalNote';
 import { cx } from '@/lib/cx';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { SheetHead, SheetTitle, useInSheet } from '@/components/MobileSheet';
@@ -122,8 +126,8 @@ export function PlacesMenu({ onLeave }: { /** Antes de irse al lugar elegido. */
   const [picking, setPicking] = useState(false);
   return (
     <>
-      <button type="button" ref={anchor} aria-haspopup="menu" aria-expanded={open} className="flex min-h-10 items-center gap-1.5 text-label font-medium text-ink-2 hover:text-ink" onClick={() => setOpen(!open)}>
-        <Earth size={15} aria-hidden /> Por lugar <ChevronDown size={14} aria-hidden />
+      <button type="button" ref={anchor} aria-haspopup="menu" aria-expanded={open} className="flex min-h-10 items-center gap-2 text-label font-medium text-ink-2 transition-colors hover:text-ink" onClick={() => setOpen(!open)}>
+        <Earth size={15} aria-hidden /> Por lugar<ChevronDown size={12} aria-hidden />
       </button>
       <Menu anchor={anchor.current} open={open} onClose={() => setOpen(false)} items={[
         ...CONTINENTS.filter((c) => c.code !== 'AN').map((c) => ({ label: c.label, onSelect: () => {
@@ -191,26 +195,47 @@ function Continent({ code }: { code: ContinentCode }) {
 const summaries = new Map<string, KnowledgeSummary | null>();
 
 function useSummary(name: string) {
-  const [, refresh] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (summaries.has(name)) return;
+    if (summaries.has(name)) {
+      setFailed(false);
+      return;
+    }
     let alive = true;
+    setFailed(false);
     void bridge.knowledge
       .summary(name, { kind: 'country' })
-      .then((summary) => summaries.set(name, summary))
-      // Un fallo de red no se guarda: al volver a abrirlo se intenta otra vez.
-      .catch(() => undefined)
-      .then(() => alive && refresh((n) => n + 1));
+      .then((summary) => {
+        summaries.set(name, summary);
+        if (alive) setAttempt((n) => n + 1);
+      })
+      // Un fallo de red no se guarda: se permite reintentar desde la interfaz.
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
     return () => {
       alive = false;
     };
-  }, [name]);
-  return summaries.get(name);
+  }, [name, attempt]);
+  return {
+    summary: summaries.get(name),
+    failed,
+    retry: () => setAttempt((n) => n + 1),
+  };
 }
 
 function About({ name }: { name: string }) {
-  const summary = useSummary(name);
+  const { summary, failed, retry } = useSummary(name);
   const [open, setOpen] = useState(false);
+  if (failed && !summary) {
+    return (
+      <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-note text-ink-2">
+        <span>No pude cargar el resumen de Wikipedia.</span>
+        <Button size="sm" onClick={retry}>Reintentar</Button>
+      </div>
+    );
+  }
   if (!summary) return null;
   return (
     <div className="mt-6 animate-fade">
@@ -248,6 +273,9 @@ function PlacePage({ id }: { id: string }) {
   const around = region
     ? REGIONS.filter((r) => r.id !== region.id && (r.country === region.country || (region.continent && r.continent === region.continent))).map((r) => ({ id: r.id, name: r.label }))
     : neighbors;
+  const borders = useMemo(() => (region ? [] : bordersOfCountry(code)), [region, code]);
+  const routes = useMemo(() => (region ? [] : genealogyForCountry(code).slice(0, 4)), [region, code]);
+  const antipode = useMemo(() => (region ? null : findAntipodeCountry(code)), [region, code]);
   const another = () => {
     const pool = Object.keys(SCENES).filter((c) => c !== code && countryByCode(c)?.continent === country.continent);
     const next = shuffle(pool)[0];
@@ -292,6 +320,71 @@ function PlacePage({ id }: { id: string }) {
           </p>
         </Section>
       )}
+      {!region && borders.length > 0 && (
+        <Section title="Fronteras sonoras">
+          <div className="space-y-3">
+            {borders.map((b) => (
+              <div key={b.id} className="text-label text-ink-2">
+                <p className="font-medium text-ink">{b.name}</p>
+                <p className="mt-0.5 text-note leading-relaxed text-ink-3">{b.description}</p>
+                <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-note">
+                  {b.countries.filter((c) => c !== code).map((c) => (
+                    <button key={c} type="button" className="link min-h-6 text-ink-2 hover:text-ink" onClick={() => openPlaceId(c)} {...point(c)}>
+                      {countryByCode(c)?.name ?? c}
+                    </button>
+                  ))}
+                  <button type="button" className="link min-h-6 text-ink-3 hover:text-ink" onClick={() => void bridge.system.openExternal(b.sourceUrl)}>Fuente</button>
+                </p>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+      {!region && routes.length > 0 && (
+        <Section title="Rutas de influencia">
+          <ul className="space-y-3">
+            {routes.map((r) => {
+              const target = r.from.countryCode === code ? r.to : r.from;
+              const away = target.countryCode !== code;
+              return (
+                <li key={r.id}>
+                  <p className="text-label font-medium text-ink">{r.from.label} → {r.to.label}</p>
+                  <p className="mt-0.5 text-note leading-relaxed text-ink-3">{r.reason}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-note">
+                    <span className="num text-ink-3">{r.era}</span>
+                    {away && (
+                      <button type="button" className="link min-h-6 text-ink-2 hover:text-ink" onClick={() => openPlaceId(target.countryCode)} {...point(target.countryCode)}>
+                        {countryByCode(target.countryCode)?.name ?? target.countryCode}
+                      </button>
+                    )}
+                    <button type="button" className="link min-h-6 text-ink-3 hover:text-ink" aria-label={`Fuente de ${r.from.label} a ${r.to.label}`} onClick={() => void bridge.system.openExternal(r.sourceUrl)}>Fuente</button>
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
+      {!region && (
+        <Section title="Otras puertas">
+          <p className="flex flex-wrap gap-x-5 gap-y-2 text-label">
+            <button type="button" className="link min-h-6 text-ink-2 hover:text-ink" onClick={() => useUi.getState().openLab({ kind: 'archaeology', countryCode: code })}>
+              Museo de vinilos
+            </button>
+            <button type="button" className="link min-h-6 text-ink-2 hover:text-ink" onClick={() => useUi.getState().openLab({ kind: 'radio', countryCode: code })}>
+              Radio de {name}
+            </button>
+            {antipode && (
+              <button type="button" className="link min-h-6 text-ink-2 hover:text-ink" onClick={() => openPlaceId(antipode.country.code)} {...point(antipode.country.code)}>
+                Al otro lado del mundo: {antipode.country.name}
+              </button>
+            )}
+          </p>
+        </Section>
+      )}
+      <div className="mt-8">
+        <PersonalNote noteKey={`place:${id}`} label={`Notas sobre ${name}`} />
+      </div>
     </>
   );
 }

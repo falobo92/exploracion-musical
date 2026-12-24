@@ -76,7 +76,13 @@ export const askPlace = (title: string, patch: Partial<Criteria>): void => askFi
 function loose(): Partial<Criteria> {
   return useExplore.getState().popularityPinned ? {} : { popularity: 'any' };
 }
-export const askSurprise = (): void => {
+export const askSurprise = (options?: { keepPlace?: boolean }): void => {
+  const keepPlace = options?.keepPlace ?? false;
+  const store = useExplore.getState();
+  // Llamadas globales sorprenden por el mundo; solo se conserva el lugar si el usuario lo pidió explícitamente.
+  if (!keepPlace && (store.criteria.countryCode || store.criteria.area || store.criteria.scene)) {
+    store.setCriteria({ countryCode: '', scene: '', area: undefined });
+  }
   useUi.setState({ asking: null, panel: null });
   useUi.getState().setView('explore');
   void useExplore.getState().surprise();

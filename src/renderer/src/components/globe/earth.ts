@@ -9,11 +9,20 @@ import { bakeLand, bakeSea, bakeTerrain, type Land, type Tones } from './bake';
 import { coastDistance, heightsFrom, type Grid } from './field';
 import { rasterLand } from './raster';
 
+/** Terreno y cobertura 50m independientes del tema: permiten cambiar oscuro↔claro sin recalcular el mundo. */
+export interface EarthBase {
+  grid: Grid;
+  cover: Uint8Array<ArrayBuffer>;
+  coast: Grid;
+}
+
 export interface EarthJob {
-  relief: ImageBitmap;
+  relief?: ImageBitmap;
   albedo: ImageBitmap;
   shapes: Array<{ polygons: Position[][][] }>;
   tones: Tones;
+  /** Si llega cacheado, solo se re-hornean tierra y mar. */
+  base?: EarthBase;
 }
 
 export interface Earth {
@@ -21,6 +30,9 @@ export interface Earth {
   terrain: Uint8Array<ArrayBuffer>;
   land: Land & { width: number; height: number };
   sea: { data: Uint8Array<ArrayBuffer>; width: number; height: number };
+  /** Datos cacheados para re-hornear al cambiar de tema sin repetir el cálculo 50m. */
+  cover?: Uint8Array<ArrayBuffer>;
+  coast?: Grid;
 }
 
 /** Avanza un cálculo largo; `pause` devuelve el hilo cada tanto, si hace falta. */
@@ -36,18 +48,39 @@ function pixels(image: ImageBitmap): Uint8ClampedArray {
   return data;
 }
 
-export async function buildEarth({ relief, albedo, shapes, tones }: EarthJob, run: Run): Promise<Earth> {
+export async function buildEarth({ relief, albedo, shapes, tones, base }: EarthJob, run: Run): Promise<Earth> {
   const { width, height } = albedo;
+  const data = pixels(albedo);
+  if (base) {
+    const photo = { width, height, data, cover: base.cover };
+    const land = await run(bakeLand(photo, base.grid, tones));
+    const sea = await run(bakeSea(photo, base.coast, tones));
+    return {
+      grid: base.grid,
+      terrain: new Uint8Array(0),
+      land: { ...land, width, height },
+      sea: { data: sea, width: base.coast.width, height: base.coast.height },
+      cover: base.cover,
+      coast: base.coast,
+    };
+  }
+  if (!relief) throw new Error('Falta el mapa de relieve para construir el globo.');
   const [across, down] = [relief.width, relief.height];
   const grid = heightsFrom(pixels(relief), across, down);
-  const data = pixels(albedo);
-  const cover = await run(rasterLand(shapes, width, height));
+  const cover = (await run(rasterLand(shapes, width, height))) as Uint8Array<ArrayBuffer>;
   const photo = { width, height, data, cover };
   const terrain = await run(bakeTerrain(grid));
   const land = await run(bakeLand(photo, grid, tones));
   const coast = await run(coastDistance(await run(solidOf(cover, width, height)), width / 4, height / 4));
   const sea = await run(bakeSea(photo, coast, tones));
-  return { grid, terrain, land: { ...land, width, height }, sea: { data: sea, width: coast.width, height: coast.height } };
+  return {
+    grid,
+    terrain,
+    land: { ...land, width, height },
+    sea: { data: sea, width: coast.width, height: coast.height },
+    cover,
+    coast,
+  };
 }
 
 /** Qué es tierra, a un cuarto: la distancia a la costa solo tiñe el mar, que es suave. */

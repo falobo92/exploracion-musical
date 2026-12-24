@@ -1,4 +1,4 @@
-import { ExternalLink, Headphones, Moon, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { ExternalLink, Headphones, Moon, Pause, Play, SkipBack, SkipForward } from '@/components/icons';
 import type { PocketError } from '@/lib/pocket';
 import { pauseHere, useKeepListening } from '@/lib/keepListening';
 import { listeningLinks } from '@/lib/listenOutside';

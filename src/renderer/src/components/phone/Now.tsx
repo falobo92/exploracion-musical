@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { nameWidth } from '@/lib/nameWidth';
-import { ArrowLeft, ChevronDown, Disc3, Earth, ExternalLink, Image, ListMusic, Moon, Share2, SquarePlay } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Disc3, Earth, ExternalLink, Image, ListMusic, Moon, Share2, SquarePlay } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import type { Track } from '@shared/types';
 import { formatAudience, formatViews } from '@/lib/format';

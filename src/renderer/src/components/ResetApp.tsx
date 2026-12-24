@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw } from '@/components/icons';
 import { cacheClear } from '@/lib/cache';
 import { knowledgeClear } from '@/lib/knowledge';
 import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
@@ -14,24 +14,61 @@ const PARTS: Array<{ id: Part; label: string; hint: string; webless?: boolean; r
   { id: 'cache', label: 'Caché', hint: 'búsquedas, notas, fichas de canciones, canciones comprobadas, países y popularidad guardados' },
   { id: 'explore', label: 'Exploración actual y búsquedas recientes', hint: 'el Atlas vuelve a empezar, con la cola vacía' },
   { id: 'usage', label: 'Historial de uso de la IA', hint: 'tokens, consultas y límites registrados' },
-  { id: 'library', label: 'Tu biblioteca', hint: 'favoritas, historial de escucha y listas guardadas en la app', risky: true },
+  { id: 'library', label: 'Tu biblioteca', hint: 'favoritas, emisoras, historial de escucha y listas guardadas en la app', risky: true },
   { id: 'sessions', label: 'Sesiones y claves', hint: 'cierra YouTube Music y Spotify en la app (no en tu navegador) y quita las claves de IA de este equipo', webless: true, risky: true },
 ];
 
 /** Qué claves de este equipo borra cada parte. */
 const KEYS: Record<Exclude<Part, 'cache' | 'sessions'>, string[]> = {
   settings: ['atlas.settings.v3'],
-  explore: ['atlas.explore.v3', PLAYER_KEY],
+  explore: ['atlas.explore.v3', PLAYER_KEY, 'atlas.finds', 'atlas.today'],
   usage: ['atlas.aiUsage.v1'],
   library: ['atlas.library.v2', 'atlas.external.v1'],
 };
 const CACHE_KEYS = ['atlas.identity.v1', 'atlas.areas.v1', 'atlas.fame.v1'];
+const WARNING_MS = 6000;
+
+/** Borra lo marcado y recarga. En el enlace, que el computador no conteste no impide borrar lo de aquí. */
+export async function resetParts(chosen: ReadonlySet<Part>, all: boolean, warn: (message: string) => void): Promise<void> {
+  let linkFailed = false;
+  try {
+    await bridge.system.reset({ sessions: chosen.has('sessions') });
+  } catch (error) {
+    if (bridge.platform !== 'linked') throw error;
+    linkFailed = true;
+  }
+  if (chosen.has('cache')) {
+    await cacheClear();
+    await knowledgeClear();
+    for (const key of CACHE_KEYS) localStorage.removeItem(key);
+  }
+  if (linkFailed) {
+    warn('No pude desconectar este navegador de tu computador: sigue enlazado. Lo demás que marcaste se borra ahora. Puedes quitarlo en el computador, en Ajustes › Teléfono.');
+    // La recarga se llevaría el aviso antes de que se pueda leer.
+    await new Promise((resolve) => setTimeout(resolve, WARNING_MS));
+  }
+  // Al recargar se guarda la cola: que se guarde vacía.
+  if (chosen.has('explore')) usePlayer.setState({ queue: [], index: -1, mine: [] });
+  // Al final, justo antes de recargar: así ningún cambio de estado vuelve a escribirlas.
+  for (const part of ['settings', 'explore', 'usage', 'library'] as const) {
+    if (chosen.has(part)) for (const key of KEYS[part]) localStorage.removeItem(key);
+  }
+  if (all) localStorage.removeItem('atlas.webNotice.v2');
+  // La app vuelve a arrancar limpia (nada queda en memoria).
+  window.location.reload();
+}
 
 /** Ajustes › Datos: restablecer partes de la app, o todo para volver a empezar de cero. */
 export function ResetApp() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const available = PARTS.filter((p) => !p.webless || hasAccounts);
+  const [warning, setWarning] = useState('');
+  const linked = bridge.platform === 'linked';
+  const available = PARTS.filter((p) => !p.webless || hasAccounts).map((p) =>
+    linked && p.id === 'sessions'
+      ? { ...p, label: 'Desconectar del computador', hint: 'olvida el enlace de este navegador con tu computador (no cierra tus cuentas allá)' }
+      : p,
+  );
   const [chosen, setChosen] = useState<Set<Part>>(new Set(['settings', 'cache', 'explore']));
   const all = available.every((p) => chosen.has(p.id));
   const toggle = (id: Part) => setChosen((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
@@ -39,21 +76,7 @@ export function ResetApp() {
   const reset = async () => {
     setBusy(true);
     try {
-      await bridge.system.reset({ sessions: chosen.has('sessions') });
-      if (chosen.has('cache')) {
-        await cacheClear();
-        await knowledgeClear();
-        for (const key of CACHE_KEYS) localStorage.removeItem(key);
-      }
-      // Al recargar se guarda la cola: que se guarde vacía.
-      if (chosen.has('explore')) usePlayer.setState({ queue: [], index: -1, mine: [] });
-      // Al final, justo antes de recargar: así ningún cambio de estado vuelve a escribirlas.
-      for (const part of ['settings', 'explore', 'usage', 'library'] as const) {
-        if (chosen.has(part)) for (const key of KEYS[part]) localStorage.removeItem(key);
-      }
-      if (all) localStorage.removeItem('atlas.webNotice.v2');
-      // La app vuelve a arrancar limpia (nada queda en memoria).
-      window.location.reload();
+      await resetParts(chosen, all, setWarning);
     } catch (error) {
       setBusy(false);
       useUi.getState().toast(errorMessage(error), 'error');
@@ -89,6 +112,11 @@ export function ResetApp() {
         </div>
         {!hasAccounts && chosen.has('library') && (
           <p className="mt-2 text-note text-ink-3">Si tu biblioteca se sincroniza entre dispositivos, se vuelve a bajar del servidor.</p>
+        )}
+        {warning && (
+          <p role="alert" className="mt-2 text-label text-ink">
+            {warning}
+          </p>
         )}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <button

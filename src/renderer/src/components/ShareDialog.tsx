@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Copy, Download, Share } from 'lucide-react';
+import { Copy, Download, Share } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { localData } from '@/lib/localData';
 import { loadCover, parseLights, POSTCARD_SIZE, postcardFilename, renderPostcard, type Light, type PostcardFormat } from '@/lib/postcard';
 import { canSharePicture, copyLink, musicLink, savePicture, sharePicture, type Shared } from '@/lib/share';
-import { artistKey, useLibrary } from '@/stores/library';
+import { countryOfTrack, useLibrary } from '@/stores/library';
 import { useUi } from '@/stores/ui';
 import { Button, Spinner } from './ui';
 
@@ -25,7 +25,7 @@ function tell(result: Shared): void {
  */
 export function ShareDialog({ track }: { track: Track }) {
   // Un país sin confirmar no se enciende ni se escribe.
-  const countryCode = useLibrary((s) => (track.countryUnchecked ? undefined : track.countryCode || s.artistCountry[artistKey(track.artist)]));
+  const countryCode = useLibrary((s) => (track.countryUnchecked ? undefined : countryOfTrack({ ...track, countryHint: undefined }, s.artistCountry)));
   const [format, setFormat] = useState<PostcardFormat>('4:5');
   const [attempt, setAttempt] = useState(0);
   const [assets, setAssets] = useState<{ cover: HTMLImageElement | null; lights: Light[] }>();

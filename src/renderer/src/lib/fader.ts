@@ -90,6 +90,7 @@ export function createFader({ audio, frames, silence }: FaderDeps) {
       turn++;
       cancel?.();
       only?.pause();
+      sounding = false;
     },
     async resume(): Promise<void> {
       turn++;

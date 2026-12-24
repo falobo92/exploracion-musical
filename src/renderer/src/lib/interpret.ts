@@ -286,7 +286,7 @@ const INSTRUMENTS: Instrument[] = [
   inst('violín', 'violin', 'violin|violinista|fiddle', [], { avoid: ['violin', 'violín', 'fiddle'] }),
   inst('violonchelo', 'cello', 'violonchelo|cello|chelo', [], { avoid: ['cello', 'violonchelo', 'chelo'] }),
   inst('batería', 'drums', 'bateria|drums|drum(?! ?(?:and|n|&) ?bass)|baterista|drummer', [], { avoid: ['drums', 'drum', 'batería', 'bateria'] }),
-  inst('bajo', 'bass', 'bajo electrico|contrabajo|upright bass|bass guitar', [], { avoid: ['bass', 'bajo', 'contrabajo'] }),
+  inst('bajo', 'bass', 'bajo electrico|contrabajo|upright bass|bass guitar', [], { avoid: ['bass', 'contrabajo'] }),
   inst('saxofón', 'saxophone', 'saxofon|saxo|saxophone|sax', [], { avoid: ['saxophone', 'sax', 'saxofón', 'saxo'] }),
   inst('trompeta', 'trumpet', 'trompeta|trumpet', []),
   inst('trombón', 'trombone', 'trombon|trombone', [], { avoid: ['trombone', 'trombón'] }),
@@ -806,7 +806,7 @@ interface MoodRule {
 }
 
 const MOOD_RULES: MoodRule[] = [
-  { id: 'raro', label: 'Muy raro', re: rx('(?:menos|poco|no|nada) (?:comercial|conocid[oa]|famos[oa]|popular)(?:es|s)?|rar[oa]|rarezas?|extran[oa]|poco conocid[oa]|desconocid[oa]|underground|under(?!\\s+(?:the|a|my|your|it))|obscure|rare|weird|hidden gems?|joyas? ocultas?|(?:artista|musico|disco|cosa)s? oscur[oa]'), qEs: 'obscure', qEn: 'obscure' },
+  { id: 'raro', label: 'Muy raro', re: rx('(?:menos|poco|no|nada) (?:comercial|conocid[oa]|famos[oa]|popular)(?:es|s)?|rar[oa]|rarezas?|extran[oa]|poco conocid[oa]|desconocid[oa]|underground|under(?!\\s+(?:the|an?|my|your|his|her|its|our|their|this|that|these|those|one|two|three|four|five|ten|me|you|us|him|them|pressure|control|fire|water|cover|attack|arrest|wraps|construction|lock|way|consideration|suspicion|investigation|bridge|stars|rain|sun|moon|sky|glass|snow|ice|siege|age|dog|ground|tone|current|world|\\d))|obscure|rare|weird|hidden gems?|joyas? ocultas?|(?:artista|musico|disco|cosa)s? oscur[oa]'), qEs: 'obscure', qEn: 'obscure' },
   { id: 'calma', label: 'Calma', re: rx('tranquil[oa]|relajante|relajad[oa]|relax|chill|suave|calmad[oa]|calma|calm|mellow|seren[oa]|apacible'), qEs: 'relajante', qEn: 'chill' },
   { id: 'baile', label: 'Para bailar', re: rx('bailable|para bailar|bailar|baile|danceable|groovy|movid[oa]'), qEs: 'bailable', qEn: 'dance' },
   { id: 'intenso', label: 'Intenso', re: rx('intens[oa]|energic[oa]|energia|potente|animad[oa]|upbeat|energetic|powerful|agresiv[oa]|aggressive'), qEs: 'upbeat', qEn: 'energetic' },
@@ -909,7 +909,7 @@ const AVOID_WORDS: Record<string, string[]> = {
   coro: ['choir', 'coro', 'coros'],
   percusion: ['percussion', 'percusión', 'percusion'],
   ruido: ['noise', 'ruido'],
-  bajo: ['bass', 'bajo'],
+  bajo: ['bass', 'contrabajo'],
   autotune: ['autotune', 'auto-tune'],
   remix: ['remix'],
   covers: ['cover'],
@@ -1457,7 +1457,9 @@ function read(input: string): Interpretation {
   // Los gentilicios en inglés («scottish», «japanese») van delante del estilo en la búsqueda en inglés.
   const typedHit = countryHits.find((h) => h.demonym || region);
   // Inglés: «scottish», «japanese», «peruvian»… sin tildes en lo escrito («alemán» es español).
-  const typedRaw = typedHit ? text.slice(typedHit.pos, typedHit.pos + typedHit.word.length) : '';
+  // `typedHit.pos` apunta a `norm`/`whole` (sin colapsar espacios), nunca a `text`.
+  const alignedRaw = whole.length === full.length ? full : whole;
+  const typedRaw = typedHit ? alignedRaw.slice(typedHit.pos, typedHit.pos + typedHit.word.length) : '';
   const typedEnglish = typedHit && /(?:ish|ese|an|ch)$/.test(typedHit.word) && !/[^\x00-\x7f]/.test(typedRaw) ? typedHit.word : undefined;
   const regionEnglish = region && typedHit ? regionIn(typedHit.word)?.en ?? peopleEn(typedHit.word) : undefined;
   const englishWord = typedEnglish ?? regionEnglish;

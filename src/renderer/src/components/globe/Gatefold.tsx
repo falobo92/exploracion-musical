@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, FileText, Pause, Play, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileText, Pause, Play, X } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import { songKey } from '@shared/trackMatch';
 import type { Track } from '@shared/types';
@@ -21,6 +21,7 @@ import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { FromHere } from '../FromHere';
 import { HeartButton } from '../HeartButton';
+import { PersonalNote } from '../PersonalNote';
 import { Glow } from '../PlayerBar';
 import { Vinyl } from '../Record';
 import { useSongFacts, useWiki } from '../TrackInfo';
@@ -63,7 +64,25 @@ function Album({ track, discs, country }: { track: Track; discs: Disc[]; country
   const tracks = songs?.key === disc.key ? songs.tracks : undefined;
   return (
     <>
-      <p className="mb-1 truncate text-body font-medium text-ink">{disc.title}<span className="num font-normal text-ink-3">{[disc.year, disc.label].filter(Boolean).map((x) => `, ${x}`)}</span></p>
+      <p className="mb-1 truncate text-body font-medium text-ink">
+        {disc.title}
+        <span className="num font-normal text-ink-3">
+          {disc.year && `, ${disc.year}`}
+          {disc.label && (
+            <>
+              {', '}
+              <button
+                type="button"
+                className="link hover:text-ink"
+                title={`Explorar el sello ${disc.label} en el Museo de vinilos`}
+                onClick={() => useUi.getState().openLab({ kind: 'archaeology', label: disc.label })}
+              >
+                {disc.label}
+              </button>
+            </>
+          )}
+        </span>
+      </p>
       {!tracks ? <Waiting>Buscando sus canciones…</Waiting>
         : tracks.length ? <ol>{tracks.map((t, i) => <Line key={`${t.id}-${i}`} track={t} number={i + 1} on={t.id === playing || songKey(t.title) === songKey(track.title)} onPlay={() => usePlayer.getState().playList(tracks, i, disc.title)} />)}</ol>
           : <p className="text-label text-ink-3">No encontré sus canciones para escucharlas aquí.</p>}
@@ -98,7 +117,7 @@ function Inside({ track, stop, order, title }: { track: Track; stop?: Stop; orde
   const [name, rest] = splitTitle(track.title);
   const playing = mine && phase === 'playing';
   const waiting = mine && (phase === 'finding' || phase === 'loading');
-  const where = [cityName(track.city), country && `${country.name}${track.countryUnchecked ? '?' : ''}`].filter(Boolean).join(', ');
+  const where = [cityName(track.city), country && country.name].filter(Boolean).join(', ');
   const play = () => {
     if (!mine) flyCover(cover.current, 'bar');
     playFrom(track, order, title);
@@ -117,7 +136,7 @@ function Inside({ track, stop, order, title }: { track: Track; stop?: Stop; orde
           </div>
         </div>
         <div className="gate-head">
-          {place ? <button type="button" className="min-h-8 max-w-full truncate text-left text-label font-medium text-place hover:underline" onClick={() => openPlaceId(place.id)}>{where || place.name}</button>
+          {place ? <button type="button" className="min-h-8 max-w-full truncate text-left text-label font-medium text-place hover:underline" onClick={() => openPlaceId(place.id)}>{where || place.name}{country && track.countryUnchecked && <><span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></>}</button>
             : <span className="text-label text-ink-3">Lugar por confirmar</span>}
           <h2 style={nameWidth(name)} className={cx('headline line-clamp-3 text-ink', name.length > 26 ? 'text-display' : 'text-hero')} title={track.title}>{name}</h2>
           <p className="text-lead text-ink-2">{track.artist}</p>
@@ -154,6 +173,7 @@ function Inside({ track, stop, order, title }: { track: Track; stop?: Stop; orde
             </section>
           )}
           <FromHere place={place?.id} title={LEAF} />
+          <PersonalNote noteKey={`track:${track.id}`} />
         </div>
       </div>
     </>
@@ -170,11 +190,17 @@ export function Gatefold({ track, stops, order, title, style }: { track: Track; 
   const stop = useMemo(() => stops.find((s) => s.tracks.some((t) => t.id === track.id)), [stops, track.id]);
   const go = (step: number) => order.length > 1 && useUi.getState().openRecord(order[(Math.max(0, at) + step + order.length) % order.length]);
   const close = () => useUi.getState().openRecord(null);
-  // Al abrir, el foco entra; al cerrar, vuelve a la fila o al pin de donde se vino.
+  // Al abrir, el foco entra; al cerrar, vuelve a la fila o al pin si sigue visible, o a un control visible.
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     box.current?.focus({ preventScroll: true });
-    return () => previous?.isConnected ? previous.focus({ preventScroll: true }) : undefined;
+    return () => {
+      if (previous?.isConnected && previous.getClientRects().length > 0 && getComputedStyle(previous).visibility !== 'hidden') {
+        previous.focus({ preventScroll: true });
+      } else {
+        document.querySelector<HTMLElement>('[data-back-results], #search-input, [aria-label="Buscar y explorar"], main')?.focus({ preventScroll: true });
+      }
+    };
   }, []);
   return (
     <section
@@ -183,7 +209,12 @@ export function Gatefold({ track, stops, order, title, style }: { track: Track; 
         if (e.key === 'Escape') {
           e.stopPropagation();
           close();
-        } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target === e.currentTarget && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        } else if (
+          (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+          !e.ctrlKey && !e.metaKey && !e.altKey &&
+          !(e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable="true"]')) &&
+          (e.target === e.currentTarget || (e.target instanceof HTMLElement && Boolean(e.target.closest('.gate-page'))))
+        ) {
           e.preventDefault();
           e.stopPropagation();
           go(e.key === 'ArrowLeft' ? -1 : 1);
@@ -196,7 +227,7 @@ export function Gatefold({ track, stops, order, title, style }: { track: Track; 
           <IconButton size="sm" label="Disco anterior (←)" onClick={() => go(-1)}><ArrowLeft size={17} /></IconButton>
           <IconButton size="sm" label="Disco siguiente (→)" onClick={() => go(1)}><ArrowRight size={17} /></IconButton>
         </>}
-        <IconButton size="sm" label="Cerrar (Esc)" onClick={close}><X size={17} /></IconButton>
+        <IconButton size="sm" label="Cerrar" onClick={close}><X size={17} /></IconButton>
       </div>
       <Inside key={track.id} track={track} stop={stop} order={at < 0 ? [track, ...order] : order} title={title} />
     </section>

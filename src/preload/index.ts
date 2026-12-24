@@ -63,6 +63,8 @@ const bridge: AtlasBridge = {
     areaCountries: (ids) => invokeCatalog('musicbrainz.areaCountries', ids),
     status: () => invokeCatalog('musicbrainz.status'),
     credits: (artist, title) => invokeCatalog('musicbrainz.credits', artist, title),
+    labelReleases: (label, limit) => invokeCatalog('musicbrainz.labelReleases', label, limit),
+    archivalReleases: (query) => invokeCatalog('musicbrainz.archivalReleases', query),
   },
   wikidata: {
     artists: (query) => invokeCatalog('wikidata.artists', query),
@@ -77,6 +79,15 @@ const bridge: AtlasBridge = {
     alive: (videoId) => invoke('crates.alive', videoId),
     past: (names) => invoke('crates.past', names),
     discs: (name) => invoke('crates.discs', name),
+    byLabel: (label, limit) => invoke('crates.byLabel', label, limit),
+    archaeology: (query) => invoke('crates.archaeology', query),
+  },
+  archive: {
+    search: (query) => invokeCatalog('archive.search', query),
+    item: (id) => invokeCatalog('archive.item', id),
+  },
+  radio: {
+    stations: (query) => invokeCatalog('radio.stations', query),
   },
   ai: {
     status: () => invoke('ai.status'),

@@ -912,6 +912,44 @@ function toMeta(o: Record<string, unknown>): PicksMeta {
   };
 }
 
+function escapeRawNewlines(raw: string): string {
+  let out = '';
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (inString) {
+      if (escape) {
+        out += c;
+        escape = false;
+        continue;
+      }
+      if (c === '\\') {
+        out += c;
+        escape = true;
+        continue;
+      }
+      if (c === '"') {
+        inString = false;
+        out += c;
+        continue;
+      }
+      if (c === '\n') {
+        out += '\\n';
+        continue;
+      }
+      if (c === '\r') {
+        out += '\\r';
+        continue;
+      }
+    } else if (c === '"') {
+      inString = true;
+    }
+    out += c;
+  }
+  return out;
+}
+
 /**
  * Lee la respuesta de la tarea «picks» mientras llega:
  * - En el formato nuevo (un único objeto JSON fijo), emite `onMeta` apenas se abre `"picks":[`
@@ -969,7 +1007,12 @@ export class PicksReader {
     try {
       return JSON.parse(raw);
     } catch {
-      return undefined;
+      try {
+        // Rescata objetos donde el modelo dejó saltos de línea literales dentro de un string.
+        return JSON.parse(escapeRawNewlines(raw));
+      } catch {
+        return undefined;
+      }
     }
   }
 
@@ -985,10 +1028,6 @@ export class PicksReader {
         }
       }
       if (this.#inString) {
-        if (c === '\n' && !this.#inPicksArray && this.#depth <= 1) {
-          this.#resetRoot();
-          continue;
-        }
         if (this.#escape) {
           this.#escape = false;
           continue;
@@ -1130,8 +1169,31 @@ export class PicksReader {
   }
 
   #setMeta(o: Record<string, unknown>): void {
-    if (this.meta) return;
-    this.meta = toMeta(o);
+    const incoming = toMeta(o);
+    if (!this.meta) {
+      this.meta = incoming;
+      this.onMeta?.(this.meta);
+      return;
+    }
+    const prev = this.meta;
+    // Si "picks" llegó antes que los metadatos, se completan al cerrarse el objeto raíz.
+    const merged: PicksMeta = {
+      title: prev.title || incoming.title,
+      interpretation: prev.interpretation || incoming.interpretation,
+      queries: prev.queries.length ? prev.queries : incoming.queries.length ? incoming.queries : prev.queries,
+      countries: prev.countries.length ? prev.countries : incoming.countries.length ? incoming.countries : prev.countries,
+      regions: prev.regions?.length ? prev.regions : incoming.regions?.length ? incoming.regions : prev.regions,
+      avoid: prev.avoid.length ? prev.avoid : incoming.avoid.length ? incoming.avoid : prev.avoid,
+    };
+    const changed =
+      merged.title !== prev.title ||
+      merged.interpretation !== prev.interpretation ||
+      merged.queries !== prev.queries ||
+      merged.countries !== prev.countries ||
+      merged.regions !== prev.regions ||
+      merged.avoid !== prev.avoid;
+    if (!changed) return;
+    this.meta = merged;
     this.onMeta?.(this.meta);
   }
 

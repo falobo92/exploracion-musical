@@ -35,11 +35,11 @@ describe('carátulas nítidas', () => {
   const frame = (name: string) => `https://i.ytimg.com/vi/${id}/${name}.jpg`;
 
   it('pide los píxeles de la pantalla en escalones, con la densidad acotada a 3', () => {
-    expect(coverPx('row', 2)).toBe(120);
-    expect(coverPx('row', 3)).toBe(226);
-    expect(coverPx('card', 2)).toBe(544);
-    expect(coverPx('full', 1)).toBe(544);
-    expect(coverPx('full', 2)).toBe(1080);
+    expect(coverPx('row', 1)).toBe(226);
+    expect(coverPx('row', 2)).toBe(544);
+    expect(coverPx('card', 1)).toBe(1080);
+    expect(coverPx('card', 2)).toBe(1400);
+    expect(coverPx('full', 1)).toBe(1400);
     expect(coverPx('row', 8)).toBe(coverPx('row', 3));
   });
 
@@ -65,6 +65,9 @@ describe('carátulas nítidas', () => {
   it('reconoce el gris de 120 px con que YouTube dice que un tamaño no existe', () => {
     expect(isMissingFrame(frame('maxresdefault'), 120)).toBe(true);
     expect(isMissingFrame(frame('maxresdefault'), 1280)).toBe(false);
+    // La onda que el archivo dibuja cuando no hay foto.
+    expect(isMissingFrame('https://archive.org/services/img/mary1926', 180, 45)).toBe(true);
+    expect(isMissingFrame('https://archive.org/services/img/mary1926', 180, 157)).toBe(false);
     expect(isMissingFrame('https://lh3.googleusercontent.com/abc=w120-h120', 120)).toBe(false);
   });
 

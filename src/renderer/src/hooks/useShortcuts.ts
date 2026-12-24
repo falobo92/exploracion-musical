@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { goAhead, goBack, startTrail } from '@/lib/trail';
 import { openSearch } from '@/lib/openSearch';
 import { arrowVolume } from '@/lib/volume';
+import { channelNow, toggleChannel } from '@/stores/channel';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { useLibrary } from '@/stores/library';
@@ -52,7 +53,9 @@ export function useShortcuts() {
       switch (e.key) {
         case ' ':
           e.preventDefault();
-          player.toggle();
+          // La radio o un disco del museo, si es lo que suena.
+          if (channelNow()) toggleChannel();
+          else player.toggle();
           break;
         case 'ArrowRight':
           e.preventDefault();
@@ -75,7 +78,9 @@ export function useShortcuts() {
           break;
         }
         case 'Escape':
-          if (ui.panel) ui.setPanel(null);
+          if (ui.tabletop) ui.setTabletop(false);
+          else if (ui.lab) ui.closeLab();
+          else if (ui.panel) ui.setPanel(null);
           else if (ui.record) ui.openRecord(null);
           else if (isRoaming(ui)) ui.leaveRoam();
           else if (ui.view === 'explore' && ui.pane === 'places') ui.mapUp();
@@ -103,6 +108,7 @@ export function useShortcuts() {
           }
           else if (key === 'r') player.cycleRepeat();
           else if (key === 'q' || key === 'v') ui.togglePanel('now');
+          else if (key === 'f' && current) ui.setTabletop(!ui.tabletop);
           else if (key === 'i') (ui.panel === 'info' ? ui.setPanel(null) : ui.showInfo(null));
           else if (/^[1-4]$/.test(e.key)) ui.setView(VIEWS[Number(e.key) - 1]);
         }

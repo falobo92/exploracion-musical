@@ -78,3 +78,10 @@
 .gate-discs [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
 @keyframes gate-in { from { opacity: 0; transform: translateX(28px); } }
 @keyframes gate-disc { from { transform: none; } }
+
+/* Con 1280–1440 px el disco abierto se estrecha ligeramente para dar aire al globo. */
+@media (max-width: 1440px) {
+  .gate { --sleeve: clamp(140px, 23vh, 196px); }
+  .gate-travel { padding-inline: 22px 12px; }
+  .gate-page { padding-inline: 22px; }
+}

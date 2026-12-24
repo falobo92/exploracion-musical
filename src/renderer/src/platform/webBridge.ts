@@ -147,6 +147,8 @@ export function createWebBridge(): AtlasBridge {
       areaCountries: (ids) => mb.areaCountries(ids),
       status: async () => mb.circuitState,
       credits: (artist, title) => mb.recordingCredits(artist, title),
+      labelReleases: (label, limit) => mb.labelReleases(label, limit),
+      archivalReleases: (query) => mb.archivalReleases(query),
     },
     wikidata: {
       artists: (query) => wikidata.artists(query),
@@ -161,6 +163,15 @@ export function createWebBridge(): AtlasBridge {
       alive: (...a) => ifDesk(() => parts.crates.alive(...a), false),
       past: (...a) => ifDesk(() => parts.crates.past(...a), {}),
       discs: (...a) => ifDesk(() => parts.crates.discs(...a), []),
+      byLabel: (...a) => ifDesk(() => parts.crates.byLabel(...a), []),
+      archaeology: (...a) => ifDesk(() => parts.crates.archaeology(...a), []),
+    },
+    archive: {
+      search: (query) => call('archive/search', { query: { q: query.query, country: query.country, creators: query.creators?.join('|'), from: query.yearFrom, to: query.yearTo, rows: query.rows, page: query.page, collections: query.collections?.join(',') } }),
+      item: (id) => call('archive/item', { query: { id } }),
+    },
+    radio: {
+      stations: (query) => call('radio/stations', { query: { country: query.countryCode, tag: query.tag, name: query.name, limit: query.limit } }),
     },
     ai: {
       status: async () => {

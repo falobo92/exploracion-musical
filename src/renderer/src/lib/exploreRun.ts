@@ -312,9 +312,29 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
   let leads: Promise<Lead[]> = Promise.resolve([]);
   const listeners: Array<(pick: AiPick) => void> = [];
   const propose = (pick: AiPick) => { heard.push(pick); listeners.forEach((l) => l(pick)); };
+  // El contexto de Wikipedia, si tu IA no lo escribe o falla: el del tema o el de su escena principal.
+  const loadWikiStory = async () => {
+    if (!themes.length || !bridge.knowledge?.summary || note.story) return;
+    for (const topic of [themes[0].scenes[0], themes[0].label]) {
+      const found = await Promise.resolve().then(() => bridge.knowledge.summary(topic, { kind: 'music' })).catch(() => null);
+      if (found) {
+        patch({ story: found.extract, storyStatus: 'done', source: { kind: 'wikipedia', label: `${found.title}, en Wikipedia`, url: found.url } });
+        return;
+      }
+    }
+  };
+  let story: Promise<void> = !ai ? loadWikiStory().catch(() => undefined) : Promise.resolve();
+
   if (ai) {
     const failed = (error: unknown): Lead[] => {
-      if (!hooks.signal?.aborted) patch({ aiProblem: `${errorMessage(error)} Seguí con los demás caminos.` });
+      if (!hooks.signal?.aborted) {
+        const empty = error instanceof AiRunError && error.kind === 'empty';
+        patch({
+          aiProblem: `${errorMessage(error)} Seguí con los demás caminos.`,
+          ...(empty || !heard.length ? { aiEmpty: true } : {}),
+        });
+        if (!note.story) story = loadWikiStory().catch(() => undefined);
+      }
       return [];
     };
     leads = byTheme
@@ -329,9 +349,19 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
     const seen = new Set<string>();
     let consumed = '';
     const read = () => new PicksReader(
-      () => undefined,
+      (meta) => {
+        const withRegions = [...note.chips];
+        for (const reg of meta.regions ?? []) {
+          if (!withRegions.some((c) => normalize(c) === normalize(reg))) withRegions.push(reg);
+        }
+        patch({
+          interpretation: note.interpretation || meta.interpretation || '',
+          countries: note.countries.length ? note.countries : meta.countries,
+          chips: withRegions.slice(0, 5),
+        });
+      },
       (pick) => { const id = normalize(`${pick.artist}::${pick.title}`); if (!seen.has(id)) { seen.add(id); propose(pick); } },
-      (_, story) => patch({ story, storyStatus: 'done', source: { kind: 'ai', label: authorLine(ai!) } }),
+      (_, storyText) => patch({ story: storyText, storyStatus: 'done', source: { kind: 'ai', label: authorLine(ai!) } }),
     );
     let reader = read();
     const place = countryByCode([...premise.places, ...premise.artistPlaces][0]);
@@ -349,20 +379,11 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
         consumed = text;
       } });
       if (reader.story) patch({ story: reader.story, storyStatus: 'done', source: { kind: 'ai', label: authorLine(result.provider, result.model) } });
+      else if (!note.story) story = loadWikiStory().catch(() => undefined);
     } finally {
       if (note.storyStatus === 'loading') patch({ storyStatus: 'none' });
     }
   }
-
-  // El contexto de Wikipedia, si tu IA no lo escribe: el del tema o el de su escena principal.
-  const story = !ai && themes.length && bridge.knowledge?.summary
-    ? (async () => {
-        for (const topic of [themes[0].scenes[0], themes[0].label]) {
-          const found = await Promise.resolve().then(() => bridge.knowledge.summary(topic, { kind: 'music' })).catch(() => null);
-          if (found) return patch({ story: found.extract, storyStatus: 'done', source: { kind: 'wikipedia', label: `${found.title}, en Wikipedia`, url: found.url } });
-        }
-      })().catch(() => undefined)
-    : Promise.resolve();
 
   // Se cierra al cancelar, o cuando los demás caminos terminaron y las fuentes siguen sin contestar.
   const closing = new AbortController();
@@ -395,9 +416,14 @@ async function runPaths(premise: Premise, criteria: Criteria, interp: Interpreta
   });
   byEvidence.catch(() => undefined);
   const affinity = await byAffinity;
-  // Lo demostrado hasta aquí no se pierde; lo que falta no retiene la lista más de unos segundos.
-  const late = new Promise<Evidenced>((done) => setTimeout(() => done({ ...quiet, tracks: proved, method: 'Las fuentes tardaron demasiado y me quedé con lo que alcanzaron a demostrar.' }), affinity.silent ? 1500 : 12_000));
+  // Lo demostrado hasta aquí no se pierde. El tope corre desde que la afinidad termina: con una IA lenta,
+  // contarlo desde el inicio dejaba sus propuestas sin comprobar.
+  let stopLate: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Evidenced>((done) => {
+    stopLate = setTimeout(() => done({ ...quiet, tracks: proved, method: 'Las fuentes tardaron demasiado y me quedé con lo que alcanzaron a demostrar.' }), affinity.silent ? 1500 : 12_000);
+  });
   const evidence = await Promise.race([byEvidence.catch(() => quiet), late]);
+  clearTimeout(stopLate);
   closing.abort();
   hooks.signal?.throwIfAborted();
   await Promise.race([story, new Promise((r) => setTimeout(r, 800))]);
@@ -592,7 +618,39 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
   const touch = said && taken ? { host: styleOf(interpret(said.host || ' ')), of: styleOf(taken) || (normalize(said.of).split(' ').length <= 4 ? said.of.toLowerCase() : '') } : null;
   if (touch?.of && interp && taken) {
     const who = said?.host ? interpret(said.host) : null;
-    interp = { ...interp, area: interp.area ?? taken.area, places: who?.places ?? [], countries: who?.countries ?? [], genres: taken.genres, rest: [], free: false, styleFrom: undefined, summary: `Inspirada en ${touch.of} o con toques suyos` };
+    const mergedIntent = interp.intent && taken.intent
+      ? {
+          bands: interp.intent.bands || taken.intent.bands,
+          emerging: interp.intent.emerging || taken.intent.emerging,
+          formation: interp.intent.formation || taken.intent.formation,
+          released: interp.intent.released ?? taken.intent.released,
+          formed: interp.intent.formed ?? taken.intent.formed,
+        }
+      : interp.intent ?? taken.intent;
+    const mergedConditions = interp.conditions && taken.conditions
+      ? {
+          ...taken.conditions,
+          ...interp.conditions,
+          with: [...new Set([...(interp.conditions.with ?? []), ...(taken.conditions.with ?? [])])],
+          without: [...new Map([...(interp.conditions.without ?? []), ...(taken.conditions.without ?? [])].map((s) => [s.id, s])).values()],
+          notMood: [...new Set([...(interp.conditions.notMood ?? []), ...(taken.conditions.notMood ?? [])])],
+        }
+      : interp.conditions ?? taken.conditions;
+    interp = {
+      ...interp,
+      area: interp.area ?? taken.area,
+      places: who?.places ?? [],
+      countries: who?.countries ?? [],
+      genres: taken.genres,
+      decade: interp.decade ?? taken.decade,
+      intent: mergedIntent,
+      conditions: mergedConditions,
+      avoid: [...new Set([...interp.avoid, ...taken.avoid])],
+      rest: [],
+      free: false,
+      styleFrom: undefined,
+      summary: `Inspirada en ${touch.of} o con toques suyos`,
+    };
   }
   const touching = touch?.of ? touch : null;
   // Un nombre escrito no hereda el país ni la década que quedaron marcados en el mapa (ni para la IA).
@@ -628,15 +686,18 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
   // País nombrado en la frase («chile», «rock chileno»): también se le pide a la IA que lo respete.
   const scope = placeScope(criteria, interp);
   const place = !scope.several && scope.strict.length === 1 ? countryByCode(scope.strict[0]) : undefined;
-  const surprise = Boolean(hooks.surprise) && !criteria.text.trim() && !criteria.scene;
-  const scenePlan = touching ? null : sceneIntent(criteria, interp);
+  const surprise = Boolean(hooks.surprise) && !criteria.text.trim();
+  const scenePlan = touching || surprise ? null : sceneIntent(criteria, interp);
   /** El estilo cuyos ecos también sirven. Una época de formación o «emergentes» son datos: ahí no se estira nada. */
   const style = touching?.of ?? (scenePlan?.genres.length && !strictName && !scenePlan.emerging && !scenePlan.bands && !scenePlan.formation && !scenePlan.formed ? styleOf(interp) || scenePlan.genres[0] : '');
   const echoes = Boolean(style) && (Boolean(touching) || scope.origin.length > 0 || !isBroad(style));
   /** Lo que tu IA propuso como cercano y no como el estilo mismo. */
   const touched: AiPick[] = [];
   let note = baseNote(criteria, interp);
-  if (surprise) note = { ...note, title: 'Sorpresa', surprise: true };
+  if (surprise) {
+    const dest = criteria.scene || (country ? `Música de ${country.name}` : 'Sorpresa');
+    note = { ...note, title: dest, surprise: true };
+  }
   const subjective = strictName ? [] : subjectiveOf(interp);
   note = { ...note, alternatives, strictName, subjective: subjective.length ? subjective : undefined, strictCountries: scope.strict.length ? scope.strict : undefined, strictRegion: interp?.regionId, strictPeriod: interp?.intent?.released };
   if (scenePlan) {
@@ -696,7 +757,7 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
         // Unas pocas de más: alguna no estará en YouTube Music.
         count: missing < criteria.count ? Math.min(criteria.count, missing + 3) : criteria.count,
         // Las coincidencias literales de una escena no son un respaldo fiable para llenar el cupo.
-        catalogCompletion: !interp?.semantic && !surprise && !scenePlan?.genres.length,
+        catalogCompletion: !interp?.semantic && (surprise || !scenePlan?.genres.length),
         variant: hooks.variant || undefined,
         // Otra selección: un enfoque distinto cada vez, para que no se repita.
         angle: hooks.variant && !interp?.intent?.released && !interp?.intent?.emerging ? randomAngle() : undefined,
@@ -711,6 +772,8 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
     // Lo que Atlas entendió por su cuenta: vuelve si la IA no entrega canciones (su resumen no es fiable).
     const ownInterpretation = note.interpretation;
     const ownTitle = note.title;
+    const ownCountries = note.countries;
+    const ownChips = note.chips;
     source = {
       run: async ({ onMeta, onPick }) => {
         aiStarted = true;
@@ -718,15 +781,34 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
         let consumed = '';
         const newReader = () => new PicksReader(
           (meta) => {
-            const baseChips = surprise && meta.title ? [meta.title, ...note.chips] : note.chips;
+            const metaCountries = (meta.countries ?? []).filter((code) => Boolean(countryByCode(code)));
+            const nextCountries = surprise && metaCountries.length
+              ? metaCountries
+              : interp?.places.length || country || scope.several
+                ? note.countries
+                : meta.countries;
+            const nextTitle = meta.title || note.title;
+            // En sorpresa nunca se duplica `meta.title` como primer chip; si la IA cambia el país de respaldo, se sustituye.
+            const changedCountry = Boolean(surprise && metaCountries.length && country && !metaCountries.includes(country.code));
+            const baseChips = note.chips.filter((c) => {
+              if (surprise && meta.title && normalize(c) === normalize(meta.title)) return false;
+              if (changedCountry && country && normalize(c) === normalize(country.name)) return false;
+              return true;
+            });
             const withRegions = [...baseChips];
+            if (surprise && metaCountries.length) {
+              for (const code of metaCountries) {
+                const name = countryByCode(code)?.name;
+                if (name && !withRegions.some((c) => normalize(c) === normalize(name))) withRegions.push(name);
+              }
+            }
             for (const reg of meta.regions ?? []) {
-              if (!withRegions.some((c) => normalize(c) === normalize(reg))) withRegions.push(reg);
+              if (!withRegions.some((c) => normalize(c) === normalize(reg)) && (!surprise || normalize(reg) !== normalize(nextTitle))) withRegions.push(reg);
             }
             patch({
-              title: meta.title || note.title,
+              title: nextTitle,
               interpretation: focused && note.interpretation ? note.interpretation : meta.interpretation || note.interpretation,
-              countries: interp?.places.length || country || scope.several ? note.countries : meta.countries,
+              countries: nextCountries,
               chips: withRegions.slice(0, 5),
             });
             onMeta(meta);
@@ -772,7 +854,7 @@ async function explore(criteria: Criteria, hooks: ExploreHooks = {}): Promise<{ 
           if (error instanceof AiRunError && error.kind === 'empty' && consumed.trim()) patch({ aiEmpty: true });
           // Sin canciones, el modelo a veces escribe en «interpretation» por qué no propuso nada: no se muestra.
           // Tampoco su título: nombraría una selección que no hizo.
-          if (!seen.size && (note.interpretation !== ownInterpretation || note.title !== ownTitle)) patch({ interpretation: ownInterpretation, title: ownTitle });
+          if (!seen.size && (note.interpretation !== ownInterpretation || note.title !== ownTitle || note.countries !== ownCountries)) patch({ interpretation: ownInterpretation, title: ownTitle, countries: ownCountries, chips: ownChips });
           // Si el texto se cortó, se conserva la descripción que alcanzó a escribirse.
           const partial = context || reader.partialStory();
           if (partial) {

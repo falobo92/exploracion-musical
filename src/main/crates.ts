@@ -13,6 +13,12 @@ const ALIVE_MS = 4000;
 const GENRES = new Set(['electronic', 'rock', 'pop', 'folk world country', 'jazz', 'funk soul', 'classical', 'hip hop', 'latin', 'reggae', 'blues', 'stage screen', 'children s', 'brass military']);
 const MAX_GENRES = 2;
 
+/** El índice de sellos distingue mayúsculas: se prueban las formas en que se suele escribir. */
+const casesOf = (name: string) => [
+  ...new Set(
+    spellingsOf(name).flatMap((s) => [s, s.toLowerCase(), s.toUpperCase(), s.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase())]),
+  ),
+];
 /** «Congregación» figura como «Congregacion». */
 const spellingsOf = (name: string) => [...new Set([name, name.normalize('NFD').replace(/\p{M}+/gu, '').normalize('NFC')])];
 
@@ -38,6 +44,8 @@ export class Crates {
   #next!: StatementSync;
   #past!: StatementSync;
   #discs!: StatementSync;
+  #byLabelExact!: StatementSync;
+  #byLabelPrefix!: StatementSync;
   #tagIds = new Map<string, number>();
   #tagNames = new Map<number, string>();
   #alive = new Map<string, boolean>();
@@ -62,6 +70,9 @@ export class Crates {
       this.#next = db.prepare('SELECT country FROM dig WHERE tag = ? AND country > ? ORDER BY country LIMIT 1');
       this.#past = db.prepare('SELECT title, country, year, songs FROM disc WHERE artist = ? COLLATE NOCASE AND year > 0 ORDER BY year LIMIT 80');
       this.#discs = db.prepare('SELECT * FROM disc WHERE artist = ? COLLATE NOCASE ORDER BY year = 0 OR year IS NULL, year LIMIT 60');
+      // Sin COLLATE NOCASE ni LIKE: no usan el índice y recorren millones de filas con la app parada.
+      this.#byLabelExact = db.prepare('SELECT * FROM disc WHERE label = ? ORDER BY year = 0 OR year IS NULL, year LIMIT ?');
+      this.#byLabelPrefix = db.prepare('SELECT * FROM disc WHERE label >= ? AND label < ? ORDER BY year = 0 OR year IS NULL, year LIMIT ?');
       this.#db = db;
     } catch (error) {
       db?.close();
@@ -162,6 +173,34 @@ export class Crates {
     if (!name.trim() || !this.#open()) return [];
     const rows = spellingsOf(name).flatMap((s) => this.#discs.all(s) as unknown as DiscRow[]);
     return [...new Map(rows.map((r) => [r.id, r])).values()].sort((a, b) => (a.year || 9999) - (b.year || 9999)).map((r) => this.#disc(r));
+  }
+
+  /** Discos de un sello discográfico (C7 y Sellos de culto en Arqueología). */
+  byLabel(label: string, limit = 60): CrateDisc[] {
+    const clean = label.trim();
+    if (!clean || !this.#open()) return [];
+    const cap = Math.min(120, Math.max(1, Math.floor(limit) || 60));
+    const forms = casesOf(clean);
+    let rows = forms.flatMap((f) => this.#byLabelExact.all(f, cap) as unknown as DiscRow[]);
+    // Sin el sello exacto, los que empiezan así («Fania» → «Fania Records»).
+    if (!rows.length) rows = forms.flatMap((f) => this.#byLabelPrefix.all(f, `${f}\u{10FFFF}`, cap) as unknown as DiscRow[]);
+    return [...new Map(rows.map((r) => [r.id, r])).values()]
+      .sort((a, b) => (a.year || 9999) - (b.year || 9999))
+      .slice(0, cap)
+      .map((r) => this.#disc(r));
+  }
+
+  /** Excavación arqueológica local: discos antiguos (1900–1995), distinguiendo digitalizados vs físicos. */
+  archaeology(query: CrateQuery): CrateDisc[] {
+    if (!this.#open()) return [];
+    const limit = Math.min(120, Math.max(1, Math.floor(query.limit ?? 40) || 40));
+    const from = Math.max(1880, query.years?.from ?? 1900);
+    const to = Math.min(2005, query.years?.to ?? 1995);
+    const countryCode = query.countryCode?.toUpperCase();
+    if (query.tags?.length) return this.dig({ ...query, years: { from, to }, limit: limit * 2 }).slice(0, limit);
+    // Sin estilo también se saca una muestra por el índice de país: ordenar el catálogo entero por año lo recorre todo.
+    const rows = this.dig({ ...query, countryCode, years: { from, to }, limit, guesses: false });
+    return rows.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
   }
 
   #disc(r: DiscRow): CrateDisc {

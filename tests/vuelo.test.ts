@@ -61,11 +61,11 @@ describe('el vuelo entre dos canciones', () => {
     const noop = () => {};
     const ctx: Partial<CanvasRenderingContext2D> = {
       clearRect: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop,
-      save: noop, restore: noop, translate: noop, rotate: noop,
+      fill: noop, createLinearGradient: () => ({ addColorStop: noop }) as unknown as CanvasGradient,
     };
     const frame = (now: number, lng = 0) => fx.draw(ctx as CanvasRenderingContext2D, {
       camera: { ...camera(0, lng), tilt: 0 }, width: 1080, height: 780, now,
-      raise: (point) => point, color: '#f60', shade: '#000',
+      raise: (point) => point, color: '#f60',
     });
     const route = musicRoute(toVec(0, -15), toVec(0, 15), 0)!;
     fx.travel(route);
@@ -76,9 +76,20 @@ describe('el vuelo entre dos canciones', () => {
     expect(jet.opacity).toBe(1);
     expect(frame(route.end / 2, 180)).toBeNull();
     expect(frame(route.end)).toBeNull();
-    expect(fx.alive).toBe(true); // La estela aún se está desvaneciendo.
+    expect(fx.alive).toBe(true); // La estela aún se está recogiendo.
     expect(frame(route.end + 1000)).toBeNull();
     expect(fx.alive).toBe(false);
+  });
+
+  it('sale y llega sin tirones, y entre vecinos basta con el aro', () => {
+    const route = musicRoute(toVec(0, 0), toVec(0, 60), 0)!;
+    expect(route.progress(route.end * 0.02)).toBeLessThan(0.002);
+    expect(route.progress(route.end * 0.5)).toBeCloseTo(0.5);
+    expect(route.end).toBeLessThanOrEqual(2800);
+    const fx = createFx();
+    fx.travel(musicRoute(toVec(0, 0), toVec(0, 1), 0));
+    const quiet = { clearRect: () => {} } as unknown as CanvasRenderingContext2D;
+    expect(fx.draw(quiet, { camera: camera(0, 0), width: 1080, height: 780, now: 500, raise: (p) => p, color: '#f60' })).toBeNull();
   });
 
   it('al reanudar conserva el punto de la pausa y al aterrizar no repite el vuelo', () => {

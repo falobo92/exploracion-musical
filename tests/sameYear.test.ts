@@ -5,6 +5,7 @@ import { SCENES } from '@/data/scenes';
 import { interpret } from '@/lib/interpret';
 import { planTargets, scopeCriteria, EMPTY_CRITERIA } from '@/lib/discovery';
 import { askSameYear, sameYear } from '@/lib/sameYear';
+import { ERAS } from '@/data/sceneTraits';
 import { useExplore } from '@/stores/explore';
 import { useUi } from '@/stores/ui';
 
@@ -32,18 +33,24 @@ describe('el mismo año, en otro lugar', () => {
     expect(new Set(recent).size).toBe(8);
   });
 
-  it('la frase que escribe la entiende el intérprete como tres años, sin más filtros', () => {
+  it('la frase que escribe usa una escena activa ese año y el intérprete la entiende como tres años', () => {
     const found = sameYear(track, { random: () => 0 })!;
-    expect(found.title).toBe(`1975 en ${countryByCode(found.criteria.countryCode)!.name}`);
+    const country = countryByCode(found.criteria.countryCode)!;
+    expect(found.scene).toBeTruthy();
+    expect(ERAS[found.scene!]).toBeDefined();
+    expect(found.title).toBe(`1975 en ${country.name} · ${found.scene}`);
     const criteria = { ...EMPTY_CRITERIA, ...found.criteria };
     const read = interpret(criteria.text);
-    expect(read).toMatchObject({ intent: { released: { from: 1974, to: 1976 } }, places: [], open: [], rest: [], free: false });
+    expect(read).toMatchObject({ intent: { released: { from: 1974, to: 1976 } }, places: [], free: false });
     const [first] = planTargets(scopeCriteria(criteria, read), read, () => 0);
     expect(first.countryCode).toBe(found.criteria.countryCode);
   });
 
-  it('no pide años que aún no llegan', () => {
-    expect(sameYear({ ...track, year: '2026' }, { now: 2026, random: () => 0 })!.criteria.text).toBe('música de 2025 a 2026');
+  it('no pide años que aún no llegan y si no hay escena en ERAS cae a texto genérico', () => {
+    expect(sameYear({ ...track, year: '2026' }, { now: 2026, random: () => 0 })!.criteria.text).toMatch(/de 2025 a 2026$/);
+    const old = sameYear({ ...track, year: '1920' }, { now: 2026, random: () => 0 })!;
+    expect(old.scene).toBeUndefined();
+    expect(old.criteria.text).toBe('música de 1919 a 1921');
   });
 
   it('con un año solo estimado pide la década', () => {
@@ -65,7 +72,7 @@ describe('el mismo año, en otro lugar', () => {
     expect(askSameYear(track)).toBe(true);
     const asking = useUi.getState().asking!;
     expect(asking.title).toMatch(/^1975 en /);
-    expect(asking.text).toBe('música de 1974 a 1976');
+    expect(asking.text).toMatch(/de 1974 a 1976$/);
     expect(asking.fields).not.toContain('decade');
     expect(useExplore.getState().criteria.countryCode).not.toBe('');
     expect(run).not.toHaveBeenCalled();

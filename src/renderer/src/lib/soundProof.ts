@@ -18,10 +18,12 @@ export interface SoundFacts {
   albums: Map<string, Lineup | null>;
   /** Tempo según Deezer, por canción. */
   tempos: Map<string, number>;
+  /** Dirección de la ficha en Deezer para enlazar la prueba del tempo. */
+  tempoUrls?: Map<string, string>;
   /** Se pidió a alguien por su nombre: lo que toca su grupo no dice nada de cada canción. */
   named?: boolean;
 }
-export const noFacts = (): SoundFacts => ({ lineups: new Map(), albums: new Map(), tempos: new Map() });
+export const noFacts = (): SoundFacts => ({ lineups: new Map(), albums: new Map(), tempos: new Map(), tempoUrls: new Map() });
 export const tempoKey = (t: Pick<Track, 'artist' | 'title'>): string => `${lineupKey(t.artist)}|${songKey(t.title)}`;
 
 /** Estilos en los que ese sonido casi nunca aparece. Orientan; no prueban nada. */
@@ -102,13 +104,16 @@ function rightLength(t: Track, r: Range): SoundProof {
 function rightTempo(t: Track, r: Range, facts: SoundFacts): SoundProof {
   const real = facts.tempos.get(tempoKey(t)) || (t.bpmSource === 'verified' ? t.bpm : undefined);
   if (real) {
+    const url = facts.tempoUrls?.get(tempoKey(t));
+    const cite = url ? { url } : {};
     const says = `${Math.round(real)} BPM, según Deezer`;
-    if (inside(real, r)) return { state: 'ok', says, source: 'deezer' };
+    if (inside(real, r)) return { state: 'ok', says, source: 'deezer', ...cite };
     // Medir el tempo confunde a menudo el doble y la mitad: 75 y 150 pueden ser la misma canción.
-    if (inside(real * 2, r) || inside(real / 2, r)) return { state: 'said', says: `${says}, que contado al ${inside(real * 2, r) ? 'doble' : 'medio'} calza`, source: 'deezer' };
-    return { state: 'against', says, source: 'deezer' };
+    if (inside(real * 2, r) || inside(real / 2, r)) return { state: 'said', says: `${says}, que contado al ${inside(real * 2, r) ? 'doble' : 'medio'} calza`, source: 'deezer', ...cite };
+    return { state: 'against', says, source: 'deezer', ...cite };
   }
-  if (t.bpm) return inside(t.bpm, r) ? { state: 'said', says: `${t.bpm} BPM, según tu IA` } : { state: 'missing', says: `Tu IA le calcula ${t.bpm} BPM` };
+  // Una estimación de la IA nunca prueba ni descarta: queda en 'said' igual que cuando falta el dato.
+  if (t.bpm) return { state: 'said', says: inside(t.bpm, r) ? `${t.bpm} BPM, según tu IA` : `Tu IA le calcula ${t.bpm} BPM (sin confirmar)` };
   // Sin tempo conocido no se descarta: la mitad de la música no lo tiene medido en ninguna parte.
   return { state: 'said', says: t.origin === 'ai' ? 'Solo tu IA dice que va a ese tempo' : 'No consta su tempo' };
 }
@@ -157,7 +162,13 @@ export async function gatherFacts(bridge: AtlasBridge, tracks: Track[], c: Condi
       for (let i = 0; i < Math.min(songs.length, MAX_ASKED) && !signal?.aborted; i += BATCH) {
         const batch = songs.slice(i, i + BATCH);
         const rows = await ask(batch.map(([, s]) => s));
-        batch.forEach(([key], n) => { if (!rows[n]?.failed) facts.tempos.set(key, rows[n]?.bpm ?? 0); });
+        batch.forEach(([key], n) => {
+          const row = rows[n] as { bpm?: number; url?: string; failed?: true } | null | undefined;
+          if (!row?.failed) {
+            facts.tempos.set(key, row?.bpm ?? 0);
+            if (row?.bpm && row.url) (facts.tempoUrls ??= new Map()).set(key, row.url);
+          }
+        });
       }
     })());
   }

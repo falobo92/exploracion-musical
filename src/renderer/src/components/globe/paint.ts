@@ -1,5 +1,5 @@
 import { axesOf, project, type Camera } from '@/lib/globe';
-import { PLACES, type Vec } from '@/lib/worldGeometry';
+import { PLACES, angle, type Vec } from '@/lib/worldGeometry';
 import { CITY_CODES } from './cities';
 import { paintFlat } from './flat';
 import { nameFont, styleFont, type Line, type Placed } from './labels';
@@ -84,17 +84,56 @@ export interface Picture {
   overlay?: boolean;
   /** La escena trae sus luces de ciudad: solo se marcan los lugares sin ciudades. */
   lights?: boolean;
+  /** Paradas en orden, unidas por el camino más corto. */
+  route?: Vec[];
   /** Sube cada punto hasta el relieve. */
   raise?: (at: Vec) => Vec;
 }
 
+/** La ruta entre paradas: un trazo claro con su sombra, para que se lea igual sobre arena que sobre mar. */
+function paintRoute(ctx: CanvasRenderingContext2D, { camera, palette }: Picture, stops: Vec[]) {
+  const axes = axesOf(camera);
+  ctx.beginPath();
+  for (let i = 1; i < stops.length; i++) {
+    const [a, b] = [stops[i - 1], stops[i]];
+    const far = angle(a, b);
+    if (far < 1e-4) continue;
+    const steps = Math.max(8, Math.ceil(far * 40));
+    let down = false;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const [p, q] = [Math.sin((1 - t) * far) / Math.sin(far), Math.sin(t * far) / Math.sin(far)];
+      // Se levanta un poco a mitad de camino: es un vuelo, no una frontera.
+      const lift = 1 + Math.sin(Math.PI * t) * Math.min(0.07, far * 0.09);
+      const at = project(camera, axes, [0, 1, 2].map((n) => (a[n] * p + b[n] * q) * lift) as Vec);
+      const seen = at.depth > 0.06;
+      if (seen && down) ctx.lineTo(at.x, at.y);
+      else if (seen) ctx.moveTo(at.x, at.y);
+      down = seen;
+    }
+  }
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = palette.shade;
+  ctx.globalAlpha = 0.5;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = palette.ink;
+  ctx.globalAlpha = 0.92;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 export function paint(ctx: CanvasRenderingContext2D, picture: Picture) {
-  const { camera, width, height, palette, heat, lit, found, hover, playing, quiet, bare, labels, spots, hoverSpot, hoverLine, overlay, lights, raise } = picture;
+  const { camera, width, height, palette, heat, lit, found, hover, playing, quiet, bare, labels, spots, hoverSpot, hoverLine, overlay, lights, route, raise } = picture;
   const { radius } = camera;
   const axes = axesOf(camera);
   const whole = Math.PI * 2;
   ctx.clearRect(0, 0, width, height);
   if (!overlay) paintFlat(ctx, { camera, width, height, palette, heat, lit, found, hover, playing });
+
+  if (route && route.length > 1) paintRoute(ctx, picture, route);
 
   // Un punto por lugar. En el relieve las ciudades ya brillan solas: solo quedan regiones e islas sin ciudad.
   const glow = Math.min(1, 0.45 + radius / 900);

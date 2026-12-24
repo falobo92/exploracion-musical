@@ -8,7 +8,7 @@ let mockIsDesktop = true;
 const bridgeMock = {
   platform: 'desktop' as 'desktop' | 'web',
   ytm: {
-    search: vi.fn(async () => [] as Track[]),
+    search: vi.fn(async (_q = '') => [] as Track[]),
     radio: vi.fn(async () => [] as Track[]),
   },
   player: {
@@ -460,6 +460,31 @@ describe('usePlayer store', () => {
       return { get, ids: () => get().queue.map((t) => t.id).join(''), phase: () => playback.phaseOf(get()), next: (skip = false) => playback.upNext(get(), true, skip), ...playback };
     }
 
+    it('reanudar desde fuera quita el turno a lo que la había callado', async () => {
+      const p = await open('a');
+      const { claimAudio, currentAudioOwner } = await import('@/lib/audioFocus');
+      stateListener!(heard('a'));
+      const stopRadio = vi.fn();
+      claimAudio('radio', stopRadio);
+      stateListener!(heard('a', { status: 'paused' }));
+      stateListener!(heard('a'));
+      expect(p.get().wants).toBe(true);
+      expect(stopRadio).toHaveBeenCalledTimes(1);
+      expect(currentAudioOwner()).toBe('player');
+    });
+
+    it('un «playing» que venía en camino al callarla no corta lo que acaba de empezar', async () => {
+      const p = await open('a');
+      const { claimAudio, currentAudioOwner } = await import('@/lib/audioFocus');
+      stateListener!(heard('a'));
+      const stopArchive = vi.fn();
+      claimAudio('archive', stopArchive);
+      stateListener!(heard('a', { position: 6 }));
+      expect(p.get().wants).toBe(false);
+      expect(stopArchive).not.toHaveBeenCalled();
+      expect(currentAudioOwner()).toBe('archive');
+    });
+
     it('lo que el reproductor diga de la canción anterior no se le atribuye a la nueva', async () => {
       const p = await open('abc');
       stateListener!(heard('a', { position: 60 }));
@@ -774,6 +799,49 @@ describe('usePlayer store', () => {
     usePlayer.getState().playList([track('a', 'Bruma', 'Norte', 'vid-a'), track('b', 'Sal', 'Sur')], 0);
     await flush(30);
     expect(bridgeMock.player.prepare).toHaveBeenCalledWith('vid-found');
+  });
+
+  it('en escritorio pre-resuelve hasta AHEAD=3 pistas cuando suena y no antes', async () => {
+    const { usePlayer } = await import('@/stores/player');
+    const store = usePlayer.getState();
+    const close = store.init();
+    bridgeMock.ytm.search.mockImplementation(async (q: string) => [track(`yt:${q}`, q.split(' ')[1], q.split(' ')[0], `vid-${q.split(' ')[1]}`)]);
+    const list = [
+      track('a', 'Uno', 'A', 'vid-a'),
+      track('b', 'Dos', 'B'),
+      track('c', 'Tres', 'C'),
+      track('d', 'Cuatro', 'D'),
+      track('e', 'Cinco', 'E'),
+    ];
+    store.playList(list, 0);
+    await flush(20);
+    // Mientras está cargando solo prefetchNext busca N+1.
+    expect(bridgeMock.ytm.search.mock.calls.map(([q]) => q)).toEqual(['B Dos']);
+
+    // Al empezar a sonar se pre-resuelven N+2 y N+3 (no N+4).
+    stateListener!({ videoId: 'vid-a', status: 'playing', position: 1, duration: 100, volume: 80, muted: false, isAd: false });
+    await flush(40);
+    expect(usePlayer.getState().queue.slice(1, 4).every((t) => Boolean(t.videoId))).toBe(true);
+    expect(usePlayer.getState().queue[4].videoId).toBeUndefined();
+    close();
+  });
+
+  it('limpia earlyEnd con timeout de seguridad si el iframe nunca envía ended', async () => {
+    const { usePlayer } = await import('@/stores/player');
+    const store = usePlayer.getState();
+    const close = store.init();
+    store.playList([track('a', 'Uno', 'A', 'vid-a'), track('b', 'Dos', 'B', 'vid-b'), track('c', 'Tres', 'C', 'vid-c')], 0);
+    await flush();
+    stateListener!({ videoId: 'vid-a', status: 'playing', position: 5, duration: 100, volume: 80, muted: false, isAd: false });
+    store.jumpTo(1);
+    await flush();
+    commandListener!('ended');
+    expect(usePlayer.getState().index).toBe(1);
+    // Pasado el timeout de seguridad de 5 s, un ended suelto sin comando ya no avanza.
+    await vi.advanceTimersByTimeAsync(5_000);
+    stateListener!({ videoId: 'vid-b', status: 'ended', position: 0, duration: 100, volume: 80, muted: false, isAd: false });
+    expect(usePlayer.getState().index).toBe(1);
+    close();
   });
 });
 

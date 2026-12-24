@@ -96,25 +96,52 @@ export function startSync(): () => void {
         state.removed !== prev.removed || state.stamps !== prev.stamps || state.artistCountry !== prev.artistCountry ||
         state.historyClearedAt !== prev.historyClearedAt) schedule();
   });
+  const flushNow = (event?: Event) => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+    // En pagehide, Safari puede cancelar fetch normales: si cabe en keepalive (~60 KB), sale directo.
+    if (event?.type === 'pagehide' && typeof fetch === 'function') {
+      try {
+        const body = JSON.stringify({ baseRev: rev, data: trimForSync(localData()) });
+        if (new TextEncoder().encode(body).length <= 60_000) {
+          void fetch('/api/state', {
+            method: 'PUT',
+            credentials: 'same-origin',
+            keepalive: true,
+            headers: { 'Content-Type': 'application/json', 'x-atlas': '1' },
+            body,
+          }).catch(() => undefined);
+          return;
+        }
+      } catch {
+        // Si excede el límite o falla el envío rápido, cae a push() normal.
+      }
+    }
+    void run(push);
+  };
   const onVisibility = () => {
     if (document.visibilityState === 'visible') void run(pull);
-    else if (timer) {
-      clearTimeout(timer);
-      timer = null;
-      void run(push);
-    }
+    else flushNow();
   };
   const stop = () => {
     if (signal.aborted) return;
     controller.abort();
     unsubscribe();
     document.removeEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', flushNow);
+    }
     if (timer) clearTimeout(timer);
     active = null;
     useSync.setState({ status: 'off', lastAt: 0, error: undefined });
   };
   active = { stop, syncNow: () => run(pull) };
   document.addEventListener('visibilitychange', onVisibility);
+  // En Safari iOS, `pagehide` puede dispararse sin un `visibilitychange` previo al cerrar la pestaña.
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', flushNow);
+  }
   void run(pull);
   return stop;
 }

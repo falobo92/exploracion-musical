@@ -41,6 +41,9 @@ describe('parseViewCount', () => {
 });
 
 describe('splitTitle', () => {
+  it('no deja paréntesis sueltos cuando hay dos señas', () => {
+    expect(splitTitle('Senza Paura feat. Rosalia De Souza (2026 Remaster) (con Rosalia De Souza)')[1]).toBe('2026 Remaster, con Rosalia De Souza');
+  });
   it('deja entero un título corto', () => {
     expect(splitTitle('Pedro Navaja (En vivo)')).toEqual(['Pedro Navaja (En vivo)', '']);
   });

@@ -12,6 +12,8 @@ export interface SongRef {
 
 /** Sin `bpm`: Deezer tiene la canción pero no publica su tempo. */
 export interface SongTempo {
+  id?: number;
+  url?: string;
   bpm?: number;
   seconds?: number;
   /** Deezer no contestó por esta: se puede volver a preguntar. */
@@ -109,9 +111,11 @@ export async function deezerTempos(fetchFn: FetchLike, raw: unknown, userAgent?:
     for (const match of matches) {
       try {
         const card = await ask<RawTrack>(`track/${Number(match.id)}`);
+        const id = Number(card.id ?? match.id);
+        const link = Number.isFinite(id) && id > 0 ? { id, url: `https://www.deezer.com/track/${id}` } : {};
         const seconds = Number(card.duration) > 0 ? { seconds: Number(card.duration) } : {};
-        if (Number(card.bpm) > 0) return { bpm: Number(card.bpm), ...seconds };
-        best ??= seconds;
+        if (Number(card.bpm) > 0) return { bpm: Number(card.bpm), ...seconds, ...link };
+        best ??= { ...seconds, ...link };
       } catch (error) {
         broken = error;
       }

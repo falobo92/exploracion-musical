@@ -31,6 +31,10 @@ const SCENES = {
   'escritorio-claro': { ...DESKTOP, results: true, theme: 'light' },
   'tableta-inicio': { width: 1024, height: 768 },
   'movil-inicio': { ...PHONE },
+  'movil-inicio-angosto': { width: 320, height: 640, phone: true, heard: true },
+  'escritorio-inicio-seguir': { ...DESKTOP, heard: true },
+  'escritorio-inicio-bajo': { width: 1280, height: 700, heard: true, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke'] },
+  'tableta-angosta': { width: 800, height: 900 },
   'movil-resultados': { ...PHONE, results: true },
   'movil-angosto': { width: 320, height: 640, phone: true, results: true },
   'escritorio-disco': { ...DESKTOP, clicks: ['Abrir el disco de Yekermo Sew'] },
@@ -43,7 +47,22 @@ const SCENES = {
   'escritorio-locura': { ...DESKTOP, results: true, madness: true },
   'escritorio-ancho': { width: 1920, height: 1080, results: true, madness: true, clicks: ['Escuchar'] },
   'movil-locura': { ...PHONE, results: true, madness: true, clicks: ['Ver lista'] },
-  'escritorio-ajustes': { ...DESKTOP, clicks: ['Ajustes (4)'] },
+  'escritorio-ajustes': { ...DESKTOP, clicks: ['Ajustes'] },
+  'escritorio-modos': { ...DESKTOP, clicks: ['Modos'] },
+  'movil-buscar': { ...PHONE, clicks: ['Sonido, país o época'] },
+  // Los modos, con las respuestas de prueba de `respond`: sin red no hay canciones de Apple, y eso también se ve.
+  'escritorio-museo': { ...DESKTOP, clicks: ['Modos', 'Museo de vinilos'] },
+  'escritorio-dial': { ...DESKTOP, clicks: ['Modos', 'Dial de época'] },
+  'escritorio-radio': { ...DESKTOP, clicks: ['Modos', 'Radio del mundo'] },
+  'escritorio-seis': { ...DESKTOP, clicks: ['Modos', 'Seis grados musicales'] },
+  'escritorio-ciego': { ...DESKTOP, clicks: ['Modos', 'Ciego al mapa'] },
+  'escritorio-lados': { ...DESKTOP, clicks: ['Modos', 'Lado A, lado B'] },
+  'escritorio-sobremesa': { ...DESKTOP, clicks: ['Escuchar Yekermo Sew, de Mulatu Astatke', 'Modo sobremesa'] },
+  'tableta-museo': { width: 1024, height: 768, clicks: ['Modos', 'Museo de vinilos'] },
+  'movil-museo': { ...PHONE, clicks: ['Sonido, país o época', 'Museo de vinilos'] },
+  'movil-dial': { ...PHONE, clicks: ['Sonido, país o época', 'Dial de época'] },
+  'movil-radio': { ...PHONE, clicks: ['Sonido, país o época', 'Radio del mundo'] },
+  'movil-seis': { width: 320, height: 640, phone: true, clicks: ['Sonido, país o época', 'Seis grados musicales'] },
 };
 
 function options(argv) {
@@ -157,7 +176,7 @@ function cover(n) {
 }
 
 /** Corre en la página antes que la app: una búsqueda guardada y un reproductor simulado. */
-function fixture(theme, globeStyle, madness) {
+function fixture(theme, globeStyle, madness, heard) {
   // El relieve no arranca sin tarjeta gráfica, y aquí se dibuja por programa: se le quita esa exigencia solo para mirarlo.
   const getContext = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (kind, attributes) {
@@ -202,6 +221,8 @@ function fixture(theme, globeStyle, madness) {
     Object.assign(note, { title: 'Locura', countries: results.map((t) => t.countryCode), strictCountries: undefined, storyStatus: undefined, story: undefined, source: undefined, madness: 'balanced' });
   }
   localStorage.setItem('atlas.explore.v3', JSON.stringify({ version: 3, state: { results, note, criteria } }));
+  // Algo escuchado antes, para que el inicio ofrezca seguir por ahí.
+  if (heard) localStorage.setItem('atlas.library.v2', JSON.stringify({ version: 0, state: { history: [{ track: { id: 'yt:30000000000', videoId: '30000000000', kind: 'song', title: 'Khala My Friend', artist: 'Amanaz', countryCode: 'ZM', durationSec: 202, thumbnail: art(0), origin: 'ytm-search', source: 'youtube' }, playedAt: Date.now() - 3_600_000 }] } }));
   window.YT = { Player: class {
     constructor(_el, { events }) { this.events = events; setTimeout(() => events.onReady(), 1); }
     setVolume() {}
@@ -280,14 +301,24 @@ async function inElectron() {
   const axe = existsSync(axePath) ? readFileSync(axePath, 'utf8') : null;
   const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.avif': 'image/avif', '.svg': 'image/svg+xml', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8' };
 
-  const respond = (theme, madness = false) => (request) => {
+  /** Discos y emisoras de mentira, con la forma exacta de los de verdad. */
+  const discs = () => ['Mano a mano', 'La cumparsita', 'Volver', 'El choclo', 'Caminito de la noche larga junto al río'].map((title, i) => ({
+    id: `78_prueba-${i}_gbia000000${i}a`, title, artist: 'Carlos Gardel', year: 1924 + i, label: 'Victor', collection: '78rpm', imageUrl: `${origin}/caratulas/${i}.svg`, detailsUrl: 'https://archive.org/',
+    // Uno por sala: la de hoy, sea cual sea, encuentra a quien busca.
+    creators: ['Carlos Gardel', 'Jelly Roll Morton', 'Trio Matamoros', 'Paddy Killoran', 'Django Reinhardt', 'Memphis Minnie', 'Jorge Negrete', 'Vivanco', 'Golden Gate Quartet', 'Wilmoth Houdini', 'Abatzi'],
+  }));
+  const stations = (countryCode) => ['Radio del Puerto', 'Emisora de la Sierra', 'Onda Vieja'].map((name, i) => ({ id: `r${i}`, name, favicon: `${origin}/caratulas/${i + 2}.svg`, url: `https://ejemplo.test/${i}`, country: '', countryCode, state: 'Capital', tags: ['folklore', 'boleros'], codec: 'MP3', bitrate: 128, votes: 10 }));
+
+  const respond = (theme, madness = false, heard = false) => (request) => {
     const url = new URL(request.url);
     const path = decodeURIComponent(url.pathname);
-    if (path === '/datos-de-prueba.js') return new Response(`(${fixture.toString()})(${JSON.stringify(theme)}, ${JSON.stringify(job.relief ? 'relief' : 'flat')}, ${madness});`, { headers: { 'Content-Type': 'text/javascript' } });
+    if (path === '/datos-de-prueba.js') return new Response(`(${fixture.toString()})(${JSON.stringify(theme)}, ${JSON.stringify(job.relief ? 'relief' : 'flat')}, ${madness}, ${heard});`, { headers: { 'Content-Type': 'text/javascript' } });
     const art = /^\/caratulas\/(\d+)\.svg$/.exec(path);
     if (art) return new Response(cover(Number(art[1])), { headers: { 'Content-Type': 'image/svg+xml' } });
     if (path === '/api/session') return Response.json({ user: 'Prueba', initialPassword: false, storage: false, ai: { available: false, models: [] }, minPassword: 8 });
     if (path === '/api/ai/status') return Response.json({ available: false });
+    if (path === '/api/archive/search') return Response.json(discs());
+    if (path === '/api/radio/stations') return Response.json(stations(url.searchParams.get('country') ?? 'CL'));
     if (path.startsWith('/api/')) return Response.json([]);
     if (path === '/') {
       const html = readFileSync(join(job.web, 'index.html'), 'utf8').replace('<script type="module"', '<script src="/datos-de-prueba.js"></script><script type="module"');
@@ -314,7 +345,7 @@ async function inElectron() {
     const theme = job.theme ?? scene.theme ?? 'dark';
     const result = { name, width: scene.width, height: scene.height, console: [] };
     const isolated = session.fromPartition(`ver-${name}`, { cache: false });
-    isolated.protocol.handle(scheme, respond(theme, Boolean(scene.madness)));
+    isolated.protocol.handle(scheme, respond(theme, Boolean(scene.madness), Boolean(scene.heard)));
     isolated.webRequest.onBeforeRequest(({ url }, done) => done({ cancel: !/^(atlas-ver|data|blob|devtools):/.test(url) }));
     // Fuera de pantalla: una ventana oculta a veces no dibuja ningún cuadro y la captura se queda esperando.
     const window = new BrowserWindow({ show: false, width: scene.width, height: scene.height, useContentSize: true, webPreferences: { session: isolated, sandbox: true, contextIsolation: true, backgroundThrottling: false, offscreen: true } });
@@ -353,7 +384,7 @@ async function inElectron() {
         await until(`document.body.innerText.includes('Chifundo')`, 'la lista de resultados');
       }
       for (const label of [...(scene.clicks ?? []), ...job.clicks]) {
-        const target = `[...document.querySelectorAll('button, a, [role=button], [role=tab]')].find((el) => el.getClientRects().length && (el.getAttribute('aria-label') || el.textContent.trim()) === ${JSON.stringify(label)})`;
+        const target = `[...document.querySelectorAll('button, a, [role=button], [role=tab], [role=menuitem]')].find((el) => el.getClientRects().length && [el.getAttribute('aria-label') || el.textContent.trim(), el.querySelector('span > .font-medium, b')?.textContent].includes(${JSON.stringify(label)}))`;
         await until(`Boolean(${target})`, `«${label}»`, 6000);
         await evaluate(`(${target}).click()`);
         await pause(500);

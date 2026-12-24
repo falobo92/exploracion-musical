@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
-import { Check, ChevronDown, Minus, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Check, ChevronDown, Minus, Search, X } from '@/components/icons';
 import { normalize } from '@shared/text';
 import { COUNTRIES, countryByName, type ContinentCode } from '@/data/countries';
 import { cx } from '@/lib/cx';
@@ -58,9 +58,15 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
   const [codes, setCodes] = useState(() => new Set(value?.codes));
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ContinentCode | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const except = mode === 'except';
   const filter = useMemo(() => cleanFilter(filterOf(mode, codes)), [mode, codes]);
   const everything = codes.size > 0 && !filter;
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(id);
+  }, []);
 
   // El globo enciende de dónde puede ser la música mientras se elige.
   useEffect(() => useUi.getState().setPicking(filter ? allowedCodes(filter) : null), [filter]);
@@ -123,6 +129,7 @@ function Panel({ anchor, onClose, value, onDone, action = 'Listo', commitOnClose
         <div className="mx-4 mt-3 flex shrink-0 items-center gap-2.5 border-b border-line-2 px-1">
           <Search size={15} aria-hidden className="text-ink-3" />
           <input
+            ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

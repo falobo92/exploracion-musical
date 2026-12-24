@@ -1,5 +1,6 @@
-import { axesOf, project, type Camera, type MusicRoute } from '@/lib/globe';
+import { axesOf, project, smooth, type Camera, type MusicRoute } from '@/lib/globe';
 import type { Vec } from '@/lib/worldGeometry';
+import { rgbOf } from './color';
 
 /**
  * El aro con el que empieza una canción y el vuelo de una a otra, en un
@@ -24,36 +25,49 @@ export interface Scene2d {
   /** Sube un punto hasta donde está dibujado el terreno. */
   raise: (at: Vec) => Vec;
   color: string;
-  shade: string;
+  /** Hay una ruta dibujada en el suelo: el avión va por ella, no en paralelo. */
+  low?: boolean;
 }
 
-const TRAIL_MS = 680;
+/** Lo que la cola de la estela va por detrás del avión. Al aterrizar sigue su camino y se recoge en el destino. */
+const lagOf = ({ start, end }: MusicRoute) => Math.min(620, (end - start) * 0.36);
+/** Más corto que esto en pantalla, el avión sería un parpadeo: basta con el aro. */
+export const SHORTEST = 28;
+const TAIL_POINTS = 36;
 interface JetPosition {
   x: number;
   y: number;
   heading: number;
   opacity: number;
+  scale: number;
+}
+interface Spot {
+  x: number;
+  y: number;
 }
 
-/** La sombra, en el suelo: separa al avión del mapa y deja ver a qué altura va. */
-function shadow(ctx: CanvasRenderingContext2D, x: number, y: number, { heading, opacity }: JetPosition, tone: string) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(heading);
-  ctx.strokeStyle = tone;
-  // Dos pasadas, la ancha más tenue: un borde blando sin el coste de un desenfoque.
-  for (const [wide, alpha] of [[5, 0.16], [2.6, 0.3]]) {
-    ctx.lineWidth = wide;
-    ctx.globalAlpha = opacity * alpha;
-    ctx.beginPath();
-    ctx.moveTo(-9, 0);
-    ctx.lineTo(9, 0);
-    ctx.moveTo(-4, -10);
-    ctx.lineTo(1, 0);
-    ctx.lineTo(-4, 10);
-    ctx.stroke();
-  }
-  ctx.restore();
+/** La estela, de una pieza: una cinta que nace en nada y se ensancha hasta el avión. Por tramos se verían las costuras. */
+function ribbon(ctx: CanvasRenderingContext2D, spots: Array<Spot | null>, width: number) {
+  let run: Array<Spot & { half: number }> = [];
+  const close = () => {
+    if (run.length > 1) {
+      const side = (sign: number) => run.map(({ x, y, half }, i) => {
+        const a = run[Math.max(0, i - 1)];
+        const b = run[Math.min(run.length - 1, i + 1)];
+        const long = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return [x - (sign * half * (b.y - a.y)) / long, y + (sign * half * (b.x - a.x)) / long] as const;
+      });
+      ctx.beginPath();
+      [...side(1), ...side(-1).reverse()].forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.fill();
+    }
+    run = [];
+  };
+  spots.forEach((spot, i) => {
+    if (spot) run.push({ x: spot.x, y: spot.y, half: (width / 2) * (i / (spots.length - 1)) });
+    else close();
+  });
+  close();
 }
 
 const unit = ([x, y, z]: Vec): Vec => {
@@ -78,7 +92,7 @@ export function createFx() {
     },
     /** Un solo aro que se abre desde el lugar al empezar una canción. */
     wave(at: Vec, radius: number, now: number) {
-      rings = [{ at, born: now, lasts: 1100, reach: 34 / Math.max(1, radius), power: 0.5 }];
+      rings = [{ at, born: now, lasts: 950, reach: 34 / Math.max(1, radius), power: 0.5 }];
     },
     get route() { return arc; },
     travel(route: MusicRoute | null) { arc = route; },
@@ -90,10 +104,10 @@ export function createFx() {
       return position;
     },
 
-    draw(ctx: CanvasRenderingContext2D, { camera, width, height, now, raise, color, shade }: Scene2d) {
+    draw(ctx: CanvasRenderingContext2D, { camera, width, height, now, raise, color, low }: Scene2d) {
       ctx.clearRect(0, 0, width, height);
       rings = rings.filter((r) => now - r.born < r.lasts);
-      if (arc && now >= arc.end + TRAIL_MS) arc = null;
+      if (arc && now >= arc.end + lagOf(arc)) arc = null;
       const axes = axesOf(camera);
       const at = (p: Vec) => (hidden(axes.eye, p) ? null : project(camera, axes, p));
       const path = (points: Array<Vec>) => {
@@ -134,37 +148,40 @@ export function createFx() {
       }
 
       let jet: JetPosition | null = null;
-      // A tope: con puntas redondas, cada tramo de la estela se monta sobre el anterior y deja un nudo.
-      ctx.lineCap = 'butt';
-      if (arc) {
+      if (arc && arc.distance * camera.radius >= SHORTEST) {
         const route = arc;
         const head = route.progress(now);
-        const fade = Math.min(1, 1 - (now - route.end) / TRAIL_MS);
+        const tail = route.progress(now - lagOf(route));
         // La altitud se reduce al acercar el mapa. Nunca quedamos por encima de la cámara.
-        const high = Math.min(0.085, route.distance * 0.12, 70 / camera.radius);
+        const high = low ? 0 : Math.min(0.07, route.distance * 0.1, 60 / camera.radius);
         const point = (t: number): Vec => {
           const p = route.point(t);
           const lift = Math.sin(Math.PI * t);
           const r = 1 + lift * high + (1 - lift) * (Math.hypot(...raise(p)) - 1);
           return [p[0] * r, p[1] * r, p[2] * r];
         };
-        const pieces = 12;
-        for (let i = 0; i < pieces; i++) {
-          const a = head * i / pieces;
-          path(Array.from({ length: 7 }, (_, k) => point(a + head * k / (6 * pieces))));
-          // Nace fina y tenue, y llega al avión con todo su color.
-          const near = (i + 1) / pieces;
-          stroke((0.14 + 0.8 * near ** 2) * fade, 0.8 + near);
+        const spots = Array.from({ length: TAIL_POINTS }, (_, i) => at(point(tail + ((head - tail) * i) / (TAIL_POINTS - 1))));
+        const first = spots.find(Boolean);
+        const last = spots.findLast(Boolean);
+        if (first && last && head > tail) {
+          const fade = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
+          // El mismo color sin opacidad: hacia `transparent`, que es negro, la cola se agrisa sobre un mapa claro.
+          fade.addColorStop(0, `rgb(${rgbOf(color).map((c) => Math.round(c * 255)).join(' ')} / 0)`);
+          fade.addColorStop(1, color);
+          ctx.fillStyle = fade;
+          ctx.globalAlpha = 0.22;
+          ribbon(ctx, spots, 7);
+          ctx.globalAlpha = 1;
+          ribbon(ctx, spots, 2.2);
         }
         const tip = at(point(head));
         if (tip && head < 1) {
-          const before = project(camera, axes, point(Math.max(0, head - 0.002)));
-          const after = project(camera, axes, point(Math.min(1, head + 0.002)));
-          const heading = Math.atan2(after.y - before.y, after.x - before.x);
-          const opacity = Math.max(0, Math.min(1, (now - route.start) / 140, (route.end - now) / 170));
-          jet = { x: tip.x, y: tip.y, heading, opacity };
-          const ground = at(raise(route.point(head)));
-          if (ground) shadow(ctx, ground.x + 2, ground.y + 5, jet, shade);
+          const before = project(camera, axes, point(Math.max(0, head - 0.004)));
+          const after = project(camera, axes, point(Math.min(1, head + 0.004)));
+          // Crece al despegar y mengua al posarse: así se lee la altura sin dibujarle una sombra.
+          const near = smooth(Math.min((now - route.start) / 240, (route.end - now) / 280));
+          const lift = Math.sin(Math.PI * head) * Math.min(1, route.distance);
+          jet = { x: tip.x, y: tip.y, heading: Math.atan2(after.y - before.y, after.x - before.x), opacity: near, scale: 0.5 + near * 0.5 + lift * 0.15 };
         }
       }
 

@@ -28,6 +28,8 @@ export function Stack({ tracks, behind, front, playing, room, onOpen, children }
   const timer = useRef(0);
   const [open, setOpen] = useState<{ tray: Tray; tracks: Track[] } | null>(null);
   const [seen, setSeen] = useState<Track | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const focusPin = () => box.current?.querySelector<HTMLElement>('.disc-pin')?.focus({ preventScroll: true });
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const later = (ms: number, run: () => void) => {
     window.clearTimeout(timer.current);
@@ -41,12 +43,21 @@ export function Stack({ tracks, behind, front, playing, room, onOpen, children }
     if (all.length < 2) return;
     const edges = { left: globe.left + room.left + 8, top: globe.top + room.top + 4, right: globe.right - room.right - 12, bottom: globe.bottom - room.bottom - 8 };
     const others = [...document.querySelectorAll<HTMLElement>('[data-globe] [data-pin]')].filter((el) => el !== pin && el.style.visibility !== 'hidden').map((el) => el.getBoundingClientRect());
-    setSeen(all.find((t) => t.id === front) ?? all[0]);
+    const startAt = Math.max(0, all.findIndex((t) => t.id === front));
+    setActiveIndex(startAt);
+    setSeen(all[startAt]);
     setOpen({ tray: layTray(all.length, pin.getBoundingClientRect(), edges, others), tracks: all });
   };
   const hide = () => {
     window.clearTimeout(timer.current);
     setOpen(null);
+  };
+  const moveActive = (delta: number) => {
+    if (!open || !open.tracks.length) return;
+    const next = (activeIndex + delta + open.tracks.length) % open.tracks.length;
+    setActiveIndex(next);
+    setSeen(open.tracks[next]);
+    box.current?.querySelectorAll<HTMLButtonElement>('.disc-tray-cover')[next]?.focus({ preventScroll: true });
   };
   useEffect(() => {
     if (!open) return;
@@ -54,6 +65,7 @@ export function Stack({ tracks, behind, front, playing, room, onOpen, children }
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       hide();
+      focusPin();
     };
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
@@ -68,17 +80,45 @@ export function Stack({ tracks, behind, front, playing, room, onOpen, children }
       // Al arrastrar el mundo desde un disco, la bandeja estorba.
       onPointerDown={(e) => !(e.target as Element).closest('.disc-tray') && hide()}
       onFocus={(e) => e.target.matches('.disc-pin:focus-visible') && show()}
-      onBlur={hide}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hide();
+      }}
+      onKeyDown={(e) => {
+        if (!open) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          e.stopPropagation();
+          moveActive(1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          e.stopPropagation();
+          moveActive(-1);
+        } else if (e.key === 'Enter' && (e.target as HTMLElement).classList.contains('disc-tray-cover')) {
+          e.preventDefault();
+          e.stopPropagation();
+          const chosen = open.tracks[activeIndex];
+          if (chosen) {
+            hide();
+            onOpen(chosen);
+          }
+        }
+      }}
     >
       {children}
       {open && tray && (
-        <div className="disc-tray" data-side={tray.side} style={{ left: tray.left, top: tray.top, width: tray.width, height: tray.height }}>
+        <div role="listbox" aria-label="Discos en esta pila" className="disc-tray" data-side={tray.side} style={{ left: tray.left, top: tray.top, width: tray.width, height: tray.height }}>
           <div className="disc-tray-grid" style={{ gridTemplateColumns: `repeat(${tray.columns}, ${tray.cell}px)`, gap: tray.gap }}>
             {open.tracks.map((track, i) => (
-              // Con el teclado se recorren desde el pin, que pasa de una a otra: aquí serían decenas de paradas.
-              <button key={track.id} type="button" tabIndex={-1} className={cx('disc-tray-cover', track.id === playing && 'is-playing', track.id === front && 'is-front')} style={{ height: tray.cell, '--n': Math.min(i, 14) } as CSSProperties}
+              <button key={track.id} type="button" role="option" aria-selected={i === activeIndex} tabIndex={i === activeIndex ? 0 : -1} className={cx('disc-tray-cover', track.id === playing && 'is-playing', track.id === front && 'is-front')} style={{ height: tray.cell, '--n': Math.min(i, 14) } as CSSProperties}
                 aria-label={`${splitTitle(track.title)[0]}, de ${track.artist}. Abrir el disco`}
-                onPointerEnter={() => setSeen(track)}
+                onPointerEnter={() => {
+                  setActiveIndex(i);
+                  setSeen(track);
+                }}
+                onFocus={() => {
+                  setActiveIndex(i);
+                  setSeen(track);
+                }}
                 onClick={() => {
                   hide();
                   onOpen(track);

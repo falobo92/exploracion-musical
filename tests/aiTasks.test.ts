@@ -328,6 +328,43 @@ describe('IA fiable: descripción primero, topes y prompt', () => {
     expect(reader.story).toBe('Final.');
   });
 
+  it('no descarta el objeto raíz ante un salto de línea literal en title o interpretation', () => {
+    const reader = new PicksReader();
+    reader.push(
+      '{"title":"Post-punk\\nde Chile","interpretation":"Línea uno\nLínea dos","location":{"countries":["CL"],"regions":["Valparaíso"]},"queries":["post punk chile"],"avoid":[],"picks":[{"artist":"Diavol Strâin","title":"Demencia","year":"2018"}]}'.replace(
+        'Post-punk\\nde Chile',
+        'Post-punk\nde Chile',
+      ),
+    );
+    expect(reader.picks).toHaveLength(1);
+    expect(reader.picks[0].artist).toBe('Diavol Strâin');
+    expect(reader.meta?.title).toBe('Post-punk\nde Chile');
+    expect(reader.meta?.interpretation).toBe('Línea uno\nLínea dos');
+  });
+
+  it('fusiona metadatos emitidos después de "picks" al cerrar el objeto raíz', () => {
+    const metas: PicksMeta[] = [];
+    const reader = new PicksReader((m) => metas.push(m));
+    const json =
+      '{"picks":[{"artist":"Los Mirlos","title":"Sonido amazónico"}],' +
+      '"title":"Cumbia amazónica",' +
+      '"interpretation":"Guitarras psicodélicas de la selva",' +
+      '"location":{"countries":["PE"],"regions":["Loreto"]},' +
+      '"queries":["cumbia amazonica 70s"],' +
+      '"avoid":["remix"]}';
+    reader.push(json);
+    expect(reader.picks).toHaveLength(1);
+    expect(reader.meta).toEqual({
+      title: 'Cumbia amazónica',
+      interpretation: 'Guitarras psicodélicas de la selva',
+      countries: ['PE'],
+      regions: ['Loreto'],
+      queries: ['cumbia amazonica 70s'],
+      avoid: ['remix'],
+    });
+    expect(metas.at(-1)).toEqual(reader.meta);
+  });
+
   it('tope de canciones: la IA propone hasta 30, el lector admite 50 y el trabajo hasta 50', () => {
     expect(picksToAsk(20)).toBe(23);
     expect(picksToAsk(50)).toBe(30);

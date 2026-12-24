@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, OctagonAlert, RefreshCw } from 'lucide-react';
+import { AlertTriangle, OctagonAlert, RefreshCw } from '@/components/icons';
 import type { AiLimitWindow, AiProviderId } from '@shared/types';
 import { modelLabel } from '@shared/aiModels';
 import { FAILURE_LABELS } from '@shared/aiUsage';

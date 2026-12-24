@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Search, Settings } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Search, Settings } from '@/components/icons';
 import { cx } from '@/lib/cx';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { goAhead, goBack, useTrail } from '@/lib/trail';
@@ -37,12 +37,13 @@ export function Logo({ size = 24 }: { size?: number }) {
 function TrailButtons() {
   const back = useTrail((s) => s.back.length > 0);
   const ahead = useTrail((s) => s.ahead.length > 0);
-  if (!back && !ahead) return null;
-  const alt = isMac ? '⌥' : 'Alt';
+  // Un modo ya trae su propia vuelta: dos flechas de volver confunden.
+  const lab = useUi((s) => s.view === 'explore' && s.lab !== null);
+  if (lab || (!back && !ahead)) return null;
   return (
     <div className="no-drag ml-2 flex animate-fade items-center max-lg:hidden">
-      <IconButton label={`Atrás (${alt} ←)`} disabled={!back} onClick={goBack}><ArrowLeft size={17} /></IconButton>
-      <IconButton label={`Adelante (${alt} →)`} disabled={!ahead} onClick={goAhead}><ArrowRight size={17} /></IconButton>
+      <IconButton label="Atrás" disabled={!back} onClick={goBack}><ArrowLeft size={17} /></IconButton>
+      <IconButton label="Adelante" disabled={!ahead} onClick={goAhead}><ArrowRight size={17} /></IconButton>
     </div>
   );
 }
@@ -79,17 +80,17 @@ export function TitleBar() {
       <div className="min-w-2 flex-1" />
       {/* En el inicio el campo está en la columna: aquí arriba sería el segundo. */}
       {!home && (
-        <button type="button" onClick={() => useUi.getState().setCommandOpen(true)} title={`Buscar (${isMac ? '⌘' : 'Ctrl '}K)`} className="no-drag mr-3 flex h-9 items-center gap-2.5 rounded-full bg-sunken px-4 text-label text-ink-2 transition-colors hover:text-ink">
+        <button type="button" onClick={() => useUi.getState().setCommandOpen(true)} className="no-drag mr-3 flex h-9 items-center gap-2.5 rounded-full bg-sunken px-4 text-label text-ink-2 transition-colors hover:text-ink">
           <Search size={15} aria-hidden />Buscar
         </button>
       )}
       <nav className="no-drag flex items-center" aria-label="Secciones">
         {NAV.filter((n) => n.id !== 'settings').map((item) => (
-          <button key={item.id} type="button" onClick={() => useUi.getState().setView(item.id)} title={`${item.label} (${item.key})`} aria-current={view === item.id ? 'page' : undefined}
+          <button key={item.id} type="button" onClick={() => useUi.getState().setView(item.id)} aria-current={view === item.id ? 'page' : undefined}
             className="nav-link">{item.label}</button>
         ))}
       </nav>
-      <IconButton className="no-drag ml-1" label="Ajustes (4)" active={view === 'settings'} onClick={() => useUi.getState().setView('settings')}>
+      <IconButton className="no-drag ml-1" label="Ajustes" active={view === 'settings'} onClick={() => useUi.getState().setView('settings')}>
         <Settings size={18} />
       </IconButton>
     </header>

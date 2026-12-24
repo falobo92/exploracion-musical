@@ -31,20 +31,31 @@ export function createDesk(options: DeskOptions): Desk {
     return state;
   };
   const client = new LinkClient(options.send, (online) => set({ online: online && state.paired }));
+  let epoch = 0;
   let checking: Promise<DeskState> | null = null;
-  const check = () =>
-    (checking ??= (async () => {
+  const check = () => {
+    if (checking) return checking;
+    const mine = epoch;
+    const run = (async () => {
       const { paired, name, online } = await options.paired();
+      if (mine !== epoch) return state;
       if (!paired) return set({ paired: false, online: false, name: undefined });
       if (online !== undefined) return set({ paired: true, online, name });
       const hello = await client.hello();
+      if (mine !== epoch) return state;
       // Lo quitaste desde el computador: el token ya no abre nada.
       if (hello === 'rejected') {
         await options.forget().catch(() => undefined);
+        if (mine !== epoch) return state;
         return set({ paired: false, online: false, name: undefined });
       }
       return set({ paired: true, online: hello === 'ok', name });
-    })().finally(() => (checking = null)));
+    })().finally(() => {
+      if (checking === run) checking = null;
+    });
+    checking = run;
+    return run;
+  };
   return {
     client,
     state: () => state,
@@ -53,14 +64,20 @@ export function createDesk(options: DeskOptions): Desk {
       check,
       pair: async (url, code) => {
         await options.pair(url, code);
+        epoch++;
+        checking = null;
         return check();
       },
       login: options.login && (async (user, password) => {
         await options.login!(user, password);
+        epoch++;
+        checking = null;
         return check();
       }),
       scan: options.scan,
       forget: async () => {
+        epoch++;
+        checking = null;
         await options.forget();
         return set({ paired: false, online: false, name: undefined });
       },

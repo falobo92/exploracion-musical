@@ -165,10 +165,15 @@
 }
 /* Sobre los puntos, nombres y ayudas del globo, sin interceptar gestos. */
 .globe-jet {
+  /* De noche, blanco con filo oscuro; de día, tinta con filo claro. */
+  --jet-edge: rgb(8 12 18 / 0.75);
   z-index: 600;
+  color: #fff;
   pointer-events: none;
   will-change: transform;
 }
+:root[data-theme='light'] .globe-jet { --jet-edge: rgb(255 255 255 / 0.92); color: var(--ink); }
+@media (prefers-color-scheme: light) { :root:not([data-theme]) .globe-jet { --jet-edge: rgb(255 255 255 / 0.92); color: var(--ink); } }
 /* Donde suena la música: un resplandor que respira despacio. En pausa se queda quieto. */
 .sound-glow {
   position: absolute;
@@ -217,30 +222,17 @@
     0 2px 14px var(--globe-halo);
 }
 
-.follow-flight {
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  border-color: var(--line-2);
-}
-.follow-flight[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--surface) 95%, var(--accent));
-  border-color: color-mix(in srgb, var(--accent) 78%, var(--surface));
-  color: var(--accent-text);
-}
-/* Sobre el mapa, papel claro con filo oscuro: se distingue igual en el desierto que en el mar. */
-.jet-body { fill: #f6f3ec; stroke: rgb(10 15 24 / 0.6); stroke-width: 1.8; stroke-linejoin: round; paint-order: stroke; }
-.jet-shade { fill: rgb(10 15 24 / 0.16); }
-.jet-tint { fill: var(--accent); }
-/* En el botón es un icono más: una tinta, y el color solo mientras se lo sigue. */
-.follow-flight .jet-body { fill: currentColor; stroke: none; }
-.follow-flight .jet-shade { fill: none; }
-.follow-flight:not([aria-pressed='true']) .jet-tint { fill: currentColor; }
-.follow-flight:hover {
-  border-color: var(--ink-3);
-}
+.follow-flight { color: var(--ink); }
 @media (max-width: 767px) {
   .follow-flight {
     width: 38px;
     height: 38px;
   }
 }
+
+/* La bandera entera, con su proporción. óptico: sin esta línea, una blanca o negra se funde con el fondo. */
+.flag { display: inline-block; flex: none; width: auto; max-width: none; border-radius: 1px; box-shadow: 0 0 0 1px var(--line-2); vertical-align: -0.12em; }
+
+/* Una parada de la ruta, sobre el globo. */
+.route-mark { display: grid; width: 26px; height: 26px; place-items: center; border: 1.5px solid var(--paper); border-radius: 50%; background: var(--ink); font-size: var(--text-note); font-weight: 650; color: var(--paper); }
+

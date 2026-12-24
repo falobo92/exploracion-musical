@@ -11,11 +11,11 @@ export type Shared = 'shared' | 'cancelled' | 'saved' | 'copied' | 'failed';
 /** La persona cerró la hoja: no es un error. */
 const dismissed = (error: unknown) => (error as { name?: string } | null)?.name === 'AbortError';
 
-const pictureData = (blob: Blob, name: string, text: string, url: string): ShareData => ({
+const pictureData = (blob: Blob, name: string, text: string, url?: string): ShareData => ({
   files: [new File([blob], name, { type: blob.type || 'image/png' })],
   title: text,
   // La dirección va en el texto: junto a un archivo, iOS descarta a veces el uno o el otro.
-  text: `${text}\n${url}`,
+  text: url ? `${text}\n${url}` : text,
 });
 
 /** ¿La hoja del sistema admite una imagen? */
@@ -36,7 +36,7 @@ export function savePicture(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(href), 30_000);
 }
 
-export async function sharePicture(blob: Blob, name: string, text: string, url: string): Promise<Shared> {
+export async function sharePicture(blob: Blob, name: string, text: string, url?: string): Promise<Shared> {
   const data = pictureData(blob, name, text, url);
   if (!navigator.share || !navigator.canShare?.(data)) {
     savePicture(blob, name);

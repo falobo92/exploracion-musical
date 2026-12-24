@@ -47,7 +47,11 @@ export function soundColor(tint: string, light: boolean): SoundColor | null {
   const { hue, chroma } = hueOf(rgb);
   // Una portada casi gris no tiene color que prestar: se queda el de reposo.
   if (chroma < 0.03) return null;
-  const c = Math.max(0.07, Math.min(0.16, chroma));
+  return colorAt(hue, Math.max(0.07, Math.min(0.16, chroma)), light);
+}
+
+/** Ese matiz con la luz que toca en cada tema. */
+export function colorAt(hue: number, c: number, light: boolean): SoundColor {
   return light
     ? { accent: hex(fromOklch(0.46, c, hue)), strong: hex(fromOklch(0.4, c, hue)), ink: '#ffffff' }
     : { accent: hex(fromOklch(0.78, c, hue)), strong: hex(fromOklch(0.85, c * 0.8, hue)), ink: hex(fromOklch(0.2, 0.03, hue)) };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { create } from 'zustand';
-import { ArrowUp, Play, RefreshCw } from 'lucide-react';
+import { ArrowUp, Play, RefreshCw } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import { jobKey, parseTrackInfo, type AiJob, type TrackRef } from '@shared/aiTasks';
 import { songKey } from '@shared/trackMatch';
@@ -24,6 +24,7 @@ import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { useUi } from '@/stores/ui';
 import { FromHere } from './FromHere';
+import { PersonalNote } from './PersonalNote';
 import { Record } from './Record';
 import { Artwork, Button, Spinner } from './ui';
 
@@ -43,7 +44,8 @@ useUi.subscribe((next, prev) => {
 });
 
 function refOf(track: Track, wiki?: KnowledgeSummary | null, context?: SongContext | null): TrackRef {
-  const code = useLibrary.getState().artistCountry[artistKey(track.artist)] || (!track.countryUnchecked ? track.countryCode : undefined);
+  const known = useLibrary.getState().artistCountry;
+  const code = (track.artistId && known[track.artistId]) || known[artistKey(track.artist)] || (!track.countryUnchecked ? track.countryCode : undefined);
   return {
     artist: track.artist.split(',')[0].trim(),
     title: track.title,
@@ -255,6 +257,7 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
   const [busy, setBusy] = useState<string>();
   const [openKey, setOpenKey] = useState<string | null>(() => discs.find((d) => d.here)?.key ?? null);
   const [tracksByKey, setTracksByKey] = useState<Record<string, Track[]>>({});
+  const [errorByKey, setErrorByKey] = useState<Record<string, string>>({});
   const currentId = usePlayer((s) => s.queue[s.index]?.id);
 
   if (!discs.length) return null;
@@ -263,14 +266,26 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
   const shown = all ? discs : discs.slice(from, from + SHOWN);
   const openDisc = discs.find((d) => d.key === openKey) ?? null;
 
-  const inspectDisc = async (disc: Disc) => {
+  const inspectDisc = async (disc: Disc, retry = false) => {
     setOpenKey(disc.key);
-    if (tracksByKey[disc.key]?.length) return;
+    if (!retry && tracksByKey[disc.key]?.length) return;
+    setErrorByKey((prev) => {
+      if (!(disc.key in prev)) return prev;
+      const next = { ...prev };
+      delete next[disc.key];
+      return next;
+    });
     setBusy(disc.key);
-    const tracks = await discTracks(bridge, disc, leadName(track), country).catch(() => []);
+    let failed = '';
+    const tracks = await discTracks(bridge, disc, leadName(track), country).catch((e) => {
+      failed = errorMessage(e);
+      return [] as Track[];
+    });
     setBusy(undefined);
     if (!tracks.length) {
-      return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
+      const msg = failed || `No encontré las canciones de «${disc.title}».`;
+      setErrorByKey((prev) => ({ ...prev, [disc.key]: msg }));
+      return;
     }
     setTracksByKey((prev) => ({ ...prev, [disc.key]: tracks }));
   };
@@ -279,9 +294,22 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
     let tracks = tracksByKey[disc.key];
     if (!tracks?.length) {
       setBusy(disc.key);
-      tracks = await discTracks(bridge, disc, leadName(track), country).catch(() => []);
+      let failed = '';
+      tracks = await discTracks(bridge, disc, leadName(track), country).catch((e) => {
+        failed = errorMessage(e);
+        return [] as Track[];
+      });
       setBusy(undefined);
-      if (tracks.length) setTracksByKey((prev) => ({ ...prev, [disc.key]: tracks }));
+      if (tracks.length) {
+        setErrorByKey((prev) => {
+          const next = { ...prev };
+          delete next[disc.key];
+          return next;
+        });
+        setTracksByKey((prev) => ({ ...prev, [disc.key]: tracks! }));
+      } else {
+        setErrorByKey((prev) => ({ ...prev, [disc.key]: failed || `No encontré las canciones de «${disc.title}».` }));
+      }
     }
     if (!tracks.length) return void useUi.getState().toast(`No encontré las canciones de «${disc.title}».`, 'error');
     const start = startAt ?? (disc.here ? Math.max(0, tracks.findIndex((t) => songKey(t.title) === songKey(track.title))) : 0);
@@ -289,6 +317,7 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
   };
 
   const activeTracks = openDisc ? tracksByKey[openDisc.key] : undefined;
+  const activeError = openDisc ? errorByKey[openDisc.key] : undefined;
 
   return (
     <section>
@@ -310,7 +339,18 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
             <div className="min-w-0 flex-1">
               <div className="truncate text-label font-semibold text-ink">{openDisc.title}</div>
               <div className="num truncate text-note text-ink-3">
-                {[openDisc.year, openDisc.label].filter(Boolean).join(' · ') || 'Álbum'}
+                {openDisc.year && <span>{openDisc.year}</span>}
+                {openDisc.year && openDisc.label && <span> · </span>}
+                {openDisc.label ? (
+                  <button
+                    type="button"
+                    className="link hover:text-ink"
+                    title={`Explorar el sello ${openDisc.label} en el Museo de vinilos`}
+                    onClick={() => useUi.getState().openLab({ kind: 'archaeology', label: openDisc.label })}
+                  >
+                    {openDisc.label}
+                  </button>
+                ) : !openDisc.year ? 'Álbum' : null}
               </div>
             </div>
             <button
@@ -323,6 +363,12 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
               {activeTracks ? 'Escuchar' : 'Ver temas'}
             </button>
           </div>
+          {activeError && (
+            <div role="alert" className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-note text-danger">
+              <span>{activeError}</span>
+              <Button size="sm" onClick={() => void inspectDisc(openDisc, true)}>Reintentar</Button>
+            </div>
+          )}
           {activeTracks && activeTracks.length > 0 && (
             <ol className="mt-2.5 divide-y divide-line border-t border-line pt-1">
               {activeTracks.slice(0, 14).map((item, idx) => {
@@ -364,7 +410,7 @@ function Discs({ track, discs, country }: { track: Track; discs: Disc[]; country
             >
               <span className={cx('relative block aspect-square overflow-hidden rounded-lg bg-sunken', openKey === disc.key ? 'ring-2 ring-cta ring-offset-2 ring-offset-surface' : disc.here && 'ring-2 ring-accent ring-offset-2 ring-offset-surface')}>
                 <Artwork src={disc.thumbnail} videoId={disc.songs?.[0]?.videoId} size="card" className="size-full object-cover" />
-                <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === disc.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
+                <span className={cx('absolute inset-0 grid place-items-center bg-black/60 text-white transition-opacity', busy === disc.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
                   {busy === disc.key ? <Spinner size={16} /> : <Play size={18} className="translate-x-px fill-current" />}
                 </span>
               </span>
@@ -408,7 +454,7 @@ function Next({ track, known, country }: { track: Track; known: Known; country?:
           <button key={item.key} type="button" disabled={Boolean(busy)} onClick={() => void play(item)} className="group -mx-2 flex items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-sunken">
             <span className={cx('relative size-11 shrink-0 overflow-hidden bg-sunken', item.artist ? 'rounded-full' : 'rounded-md')}>
               <Artwork src={item.thumbnail} videoId={item.track?.videoId} className="size-full object-cover" />
-              <span className={cx('absolute inset-0 grid place-items-center bg-black/45 text-white transition-opacity', busy === item.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
+              <span className={cx('absolute inset-0 grid place-items-center bg-black/60 text-white transition-opacity', busy === item.key ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100')}>
                 {busy === item.key ? <Spinner size={14} /> : <Play size={14} className="translate-x-px fill-current" />}
               </span>
             </span>
@@ -530,6 +576,7 @@ function Sheet({ track, ai, country, source }: { track: Track; ai: boolean; coun
         told={told?.facts ?? []}
       />
       <FromHere place={country?.code} title="kicker mb-1.5" onLeave={() => window.innerWidth < 1100 && useUi.getState().setPanel(null)} />
+      <PersonalNote noteKey={`track:${track.id}`} />
       {known && <Next track={track} known={known} country={country?.code} />}
       {!ai && (
         <p className="text-label leading-relaxed text-ink-3">
@@ -577,7 +624,7 @@ export function TrackInfo() {
   const artist = track ? leadName(track) : '';
   const phase = usePlayer(phaseOf);
   if (!track || !selected) return <p className="text-label leading-relaxed text-ink-2">Cuando suene algo (o elijas «Historia y disco» en el menú de una pista), aquí verás su historia, sus discos y qué escuchar después.</p>;
-  const place = country && `${country.name}${track.countryUnchecked || (!track.countryCode && !cache[artistKey(track.artist)]) ? '?' : ''}`;
+  const placeDoubt = Boolean(country && (track.countryUnchecked || (!track.countryCode && !cache[artistKey(track.artist)])));
   const catalog = track.aboutSource === 'wikidata' ? 'Wikidata' : track.aboutSource === 'musicbrainz' ? 'MusicBrainz' : track.aboutSource === 'bandcamp' ? 'Bandcamp' : track.aboutSource === 'discogs' ? 'Discogs' : undefined;
   const other = infoTrack && current && current.id !== infoTrack.id;
   const [name, rest] = splitTitle(track.title);
@@ -599,7 +646,11 @@ export function TrackInfo() {
           {rest && <div className="mt-1 line-clamp-2 text-note text-ink-3">{rest}</div>}
           <div className="mt-1 truncate text-label text-ink-2">{artist}</div>
           <div className="flex min-w-0 items-center gap-1.5 text-note text-ink-3">
-            <span className="truncate">{[cityName(track.city), place, track.year, track.album !== track.artist && track.album].filter(Boolean).join(', ')}</span>
+            <span className="truncate">
+              {cityName(track.city) && `${cityName(track.city)}${country ? ', ' : ''}`}
+              {country && <>{country.name}{placeDoubt && <><span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></>}</>}
+              {[track.year, track.album !== track.artist && track.album].filter(Boolean).length > 0 && `${cityName(track.city) || country ? ', ' : ''}${[track.year, track.album !== track.artist && track.album].filter(Boolean).join(', ')}`}
+            </span>
           </div>
         </div>
         {current?.id !== track.id && (

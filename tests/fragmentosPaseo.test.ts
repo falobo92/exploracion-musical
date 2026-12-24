@@ -84,6 +84,18 @@ describe('el sonido del paseo', () => {
     t.waiting[0].fail();
     expect(await played).toBe(false);
   });
+
+  it('pause marca el audio como apagado para no esperar el fundido al pedir otra pista', async () => {
+    const t = setup();
+    void t.fader.play('a', 1);
+    await t.settle();
+    t.waiting[0].ok();
+    await t.finish();
+    t.fader.pause();
+    void t.fader.play('b', 1);
+    await t.settle();
+    expect(t.waiting[1]?.src).toBe('b');
+  });
 });
 
 const song = (artist: string, extra: Partial<SceneSong> = {}): SceneSong => ({ url: `https://audio-ssl.itunes.apple.com/${artist}`, page: 'https://music.apple.com/x', title: 'T', artist, ...extra } as SceneSong);
@@ -97,6 +109,30 @@ describe('qué fragmento representa a una escena', () => {
     const songs = [song('Damian Marley'), song('Quién sabe'), song('Amanaz')];
     expect((await pickTaste(bridge, { id: 'ZM', style: 'Zamrock' }, songs))?.song.artist).toBe('Amanaz');
     expect(await pickTaste(bridge, { id: 'ZM', style: 'Zamrock' }, songs.slice(0, 2))).toBeNull();
+  });
+
+  it('una nacionalidad sola sirve para elegir, pero no se da por origen confirmado', async () => {
+    const only = (patch: object) => ({ catalog: { identify: async () => ({ [artistLookupKey('Rhoma Irama')]: [{ name: 'Rhoma Irama', ...patch }] }) } }) as unknown as Pick<AtlasBridge, 'catalog'>;
+    const pick = async (patch: object) => (await pickTaste(only(patch), { id: 'ID', style: 'Dangdut' }, [song('Rhoma Irama')]))?.track;
+    expect(await pick({ countryCode: 'ID' })).toMatchObject({ countryCode: 'ID', countrySource: 'wikidata' });
+    const hinted = await pick({ countryHint: 'ID' });
+    expect(hinted?.countryHint).toBe('ID');
+    expect(hinted?.countryCode).toBeUndefined();
+  });
+
+  it('descarta homónimos ambiguos de distintos países', async () => {
+    const bridge = {
+      catalog: {
+        identify: async (asked: Array<{ name: string }>) => Object.fromEntries(asked.map((a) => [
+          artistLookupKey(a.name),
+          [
+            { name: a.name, countryCode: 'FR', score: 100 },
+            { name: a.name, countryCode: 'CL', score: 80 },
+          ],
+        ])),
+      },
+    } as unknown as Pick<AtlasBridge, 'catalog'>;
+    expect(await pickTaste(bridge, { id: 'CL', style: 'Cueca' }, [song('Tryo')])).toBeNull();
   });
 
   it('respeta los años y no repite lo que ya sonó', async () => {

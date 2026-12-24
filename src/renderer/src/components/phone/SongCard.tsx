@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Ellipsis, Pause, Play } from 'lucide-react';
+import { Ellipsis, Pause, Play } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { cx } from '@/lib/cx';
 import { flyCover, reducedMotion } from '@/lib/motion';

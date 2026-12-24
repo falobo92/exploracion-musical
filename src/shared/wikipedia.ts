@@ -12,6 +12,7 @@ export interface WikiOptions {
   kind?: WikiKind;
   /** Pista opcional (p. ej. nombre del país) para desempatar homónimos. */
   hint?: string;
+  signal?: AbortSignal;
 }
 
 type FetchLike = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{
@@ -49,7 +50,9 @@ async function fetchPages(
   base: string,
   extra: Record<string, string>,
   headers: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<WikiPage[]> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Consulta cancelada.', 'AbortError');
   const params = new URLSearchParams({
     action: 'query',
     prop: 'extracts|pageprops|description',
@@ -61,10 +64,21 @@ async function fetchPages(
     origin: '*',
     ...extra,
   });
-  let res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+  let res = await fetchFn(`${base}/w/api.php?${params}`, { headers, signal });
   if (res.status === 429 || res.status >= 500) {
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    res = await fetchFn(`${base}/w/api.php?${params}`, { headers });
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason ?? new DOMException('Consulta cancelada.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, 700);
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    res = await fetchFn(`${base}/w/api.php?${params}`, { headers, signal });
   }
   if (!res.ok) return [];
   const data = (await res.json()) as { query?: { pages?: WikiPage[] } };
@@ -192,36 +206,42 @@ export async function wikipediaSummary(
   const headers: Record<string, string> = userAgent ? { 'User-Agent': userAgent, 'Api-User-Agent': userAgent } : {};
   // Sin respuesta en 5 s, la nota sigue sin Wikipedia (nunca deja una petición colgada).
   const raw = fetchFn;
-  fetchFn = (url, init) => raw(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(5000) });
+  const external = opts.signal;
+  fetchFn = (url, init) => {
+    const timeout = AbortSignal.timeout(5000);
+    const sig = init?.signal ?? external;
+    const signal = sig ? (typeof AbortSignal.any === 'function' ? AbortSignal.any([sig, timeout]) : sig) : timeout;
+    return raw(url, { ...init, signal });
+  };
   const base = `https://${lang}.wikipedia.org`;
 
   if (kind === 'country') {
     const asked = q.replace(/^m[uú]sica\s+(?:de|del|en)\s+/i, '').trim();
     if (!asked) return null;
     const countryName = ARTICLE_NAMES[asked] ?? asked;
-    const direct = await fetchPages(fetchFn, base, { titles: OF.map((of) => `Música ${of} ${countryName}`).join('|') }, headers);
+    const direct = await fetchPages(fetchFn, base, { titles: OF.map((of) => `Música ${of} ${countryName}`).join('|') }, headers, external);
     const hit = pickCountry(direct, countryName);
     if (hit) return toSummary(hit, base, lang);
-    const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: `intitle:música ${countryName}`, gsrlimit: '5' }, headers);
+    const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: `intitle:música ${countryName}`, gsrlimit: '5' }, headers, external);
     const found = pickCountry(searched, countryName);
     return found ? toSummary(found, base, lang) : null;
   }
 
   if (kind === 'artist') {
     const titles = [`${q}`, `${q} (banda)`, `${q} (grupo musical)`, `${q} (cantante)`, `${q} (músico)`].join('|');
-    const direct = await fetchPages(fetchFn, base, { titles }, headers);
+    const direct = await fetchPages(fetchFn, base, { titles }, headers, external);
     const hit = pickArtist(direct, q, hint);
     if (hit) return toSummary(hit, base, lang);
-    const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: `intitle:"${q}"`, gsrlimit: '6' }, headers);
+    const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: `intitle:"${q}"`, gsrlimit: '6' }, headers, external);
     const found = pickArtist(searched, q, hint);
     return found ? toSummary(found, base, lang) : null;
   }
 
   // Primero el título tal cual (Wikipedia resuelve sinónimos y redirecciones); si no, su buscador.
   const upper = q[0].toUpperCase() + q.slice(1);
-  const direct = pickTopic(await fetchPages(fetchFn, base, { titles: upper }, headers), q, kind, hint, true);
+  const direct = pickTopic(await fetchPages(fetchFn, base, { titles: upper }, headers, external), q, kind, hint, true);
   if (direct) return toSummary(direct, base, lang);
-  const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: q, gsrlimit: '6' }, headers);
+  const searched = await fetchPages(fetchFn, base, { generator: 'search', gsrsearch: q, gsrlimit: '6' }, headers, external);
   const found = pickTopic(searched, q, kind, hint);
   return found ? toSummary(found, base, lang) : null;
 }

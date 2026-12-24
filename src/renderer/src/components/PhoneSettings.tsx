@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, Copy, RefreshCw, Smartphone } from 'lucide-react';
+import { Check, ChevronDown, Copy, RefreshCw, Smartphone } from '@/components/icons';
 import type { LinkPairing, LinkStatus, TailscaleState } from '@shared/link';
 import { qrMatrix, qrPath } from '@shared/qr';
 import { formatAgo } from '@/lib/format';

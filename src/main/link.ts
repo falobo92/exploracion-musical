@@ -158,25 +158,26 @@ export class LinkServer {
     if (++this.#failures >= MAX_FAILURES) {
       this.#failures = 0;
       this.#lockedUntil = Date.now() + LOCKOUT;
-      this.#code = null;
     }
     throw new HttpError(401, 'Este teléfono no está emparejado.');
   }
 
-  /** Solo desde la dirección propia: ni otra página abierta en el navegador ni un nombre que apunte aquí. */
+  /** Solo desde la dirección propia en HTTPS: ni HTTP plano ni otra página abierta en el navegador. */
   #checkOrigin(req: IncomingMessage): void {
     const host = String(req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const hosts = this.options.hosts().map((h) => h.toLowerCase());
     if (!hosts.includes(host)) throw new HttpError(421, 'Dirección desconocida.');
     const origin = req.headers.origin;
     if (origin === undefined) return;
-    let from = '';
+    let parsed: URL | null = null;
     try {
-      from = new URL(origin).hostname;
+      parsed = new URL(origin);
     } catch {
       // «null» y similares
     }
-    if (from !== host) throw new HttpError(403, 'Origen no permitido.');
+    if (!parsed || parsed.protocol !== 'https:' || parsed.hostname !== host) {
+      throw new HttpError(403, 'Origen no permitido.');
+    }
   }
 
   #device(req: IncomingMessage): StoredDevice {
@@ -186,8 +187,11 @@ export class LinkServer {
     if (!token) throw new HttpError(401, 'Este teléfono no está emparejado.');
     const hash = sha(token);
     const device = this.#devices.find((d) => same(d.hash, hash));
-    if (!device) this.#failed();
-    this.#failures = 0;
+    // Un teléfono ya emparejado no queda bloqueado por intentos fallidos ajenos.
+    if (!device) {
+      if (Date.now() < this.#lockedUntil) throw new HttpError(429, 'Demasiados intentos. Espera un minuto.');
+      this.#failed();
+    }
     const now = Date.now();
     if (now - device.lastSeen > 60_000) {
       device.lastSeen = now;
@@ -205,7 +209,6 @@ export class LinkServer {
       const path = new URL(req.url ?? '/', 'http://x').pathname;
       if (!path.startsWith('/link/')) return this.#file(req, res, path);
       res.setHeader('Cache-Control', 'no-store');
-      if (Date.now() < this.#lockedUntil) throw new HttpError(429, 'Demasiados intentos. Espera un minuto.');
       if (path === '/link/hello' && req.method === 'GET') {
         const device = this.#device(req);
         return json(res, 200, { ok: true, name: device.name });
@@ -213,7 +216,10 @@ export class LinkServer {
       if (req.method !== 'POST') throw new HttpError(405, 'Método no permitido.');
       // Un formulario de otra página no puede poner esta cabecera.
       if (req.headers['x-atlas'] !== '1') throw new HttpError(403, 'Petición no permitida.');
-      if (path === '/link/pair') return await this.#pairDevice(req, res);
+      if (path === '/link/pair') {
+        if (Date.now() < this.#lockedUntil) throw new HttpError(429, 'Demasiados intentos. Espera un minuto.');
+        return await this.#pairDevice(req, res);
+      }
       if (path === '/link/login') return await this.#login(req, res);
       if (path === '/link/leave') {
         this.revoke(this.#device(req).id);
@@ -291,6 +297,7 @@ export class LinkServer {
     const syncing = new URL(req.url ?? '/', 'http://x').searchParams.get('c') === 'library.sync';
     const body = (await readJson(req, syncing ? SYNC_MAX : BODY_MAX)) as Partial<LinkCall> | null;
     if (!body || !isLinkChannel(body.channel) || !Array.isArray(body.args)) throw new HttpError(400, 'Petición desconocida.');
+    if (syncing && body.channel !== 'library.sync') throw new HttpError(400, 'Petición desconocida.');
     const { channel, args } = body as LinkCall;
 
     res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' });

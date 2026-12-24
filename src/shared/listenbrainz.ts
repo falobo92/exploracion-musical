@@ -42,14 +42,23 @@ interface Meta {
   tag?: { artist?: Array<{ tag: string }>; recording?: Array<{ tag: string }>; release_group?: Array<{ tag: string }> };
 }
 
-export async function taggedSongs(fetchFn: FetchLike, raw: unknown, userAgent?: string): Promise<TaggedSong[]> {
+export async function taggedSongs(fetchFn: FetchLike, raw: unknown, userAgent?: string, signal?: AbortSignal): Promise<TaggedSong[]> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Consulta cancelada.', 'AbortError');
   const q = cleanTagQuery(raw);
   if (!q) return [];
   const headers: Record<string, string> = userAgent ? { 'User-Agent': userAgent } : {};
   const get = async (url: string): Promise<unknown> => {
-    const ask = () => fetchFn(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    // Un corte suelto es corriente; el segundo ya no se espera.
-    const res = await ask().catch(() => ask());
+    const ask = () => {
+      if (signal?.aborted) throw signal.reason ?? new DOMException('Consulta cancelada.', 'AbortError');
+      const timeout = AbortSignal.timeout(TIMEOUT_MS);
+      const combined = signal ? (typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : signal) : timeout;
+      return fetchFn(url, { headers, signal: combined });
+    };
+    // Un corte suelto es corriente; si se canceló no se reintenta.
+    const res = await ask().catch((error) => {
+      if (signal?.aborted) throw error;
+      return ask();
+    });
     if (!res.ok) throw new Error(`ListenBrainz no respondió (${res.status}).`);
     return res.json();
   };

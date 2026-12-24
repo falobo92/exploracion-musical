@@ -45,7 +45,8 @@ export class LinkCalls {
           const job = this.#jobs.get(key);
           if (job) this.#drop(key, job);
         }
-        write(await settle(this.options.call(channel, channel === 'ai.cancel' ? [ownId(key)] : args, () => undefined)));
+        const safeArgs = channel === 'ai.run' ? [args[0], args[1], args[2], undefined] : channel === 'ai.cancel' ? [ownId(key)] : args;
+        write(await settle(this.options.call(channel, safeArgs, () => undefined)));
       }
     } finally {
       clearInterval(timer);

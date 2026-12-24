@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EMPTY_LIBRARY, mergeLibrary, trimForSync } from '@/lib/librarySync';
+import { EMPTY_LIBRARY, mergeLibrary, normalizeLibrary, trimForSync } from '@/lib/librarySync';
 import type { LibraryData } from '@/stores/library';
 import type { Track } from '@shared/types';
 
@@ -220,5 +220,34 @@ describe('al ocultar el teléfono', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(syncLibrary).toHaveBeenCalledTimes(2);
     expect((syncLibrary.mock.calls[1][0] as LibraryData).favorites.map((t) => t.id)).toContain('b');
+  });
+
+  it('normaliza una copia corrupta sin romper mergeLibrary', async () => {
+    const bad = { favorites: 'no-es-array', history: null, saved: 123, artistCountry: ['CL'], stamps: null, removed: 'x', historyClearedAt: -5 } as unknown as Partial<LibraryData>;
+    const clean = normalizeLibrary(bad);
+    expect(clean.favorites).toEqual([]);
+    expect(clean.history).toEqual([]);
+    expect(clean.saved).toEqual([]);
+    expect(clean.artistCountry).toEqual({});
+    expect(clean.stamps).toEqual({});
+    expect(clean.removed).toEqual({});
+    expect(clean.historyClearedAt).toBe(0);
+    expect(mergeLibrary(bad, { favorites: [track('ok')] }).favorites.map((t) => t.id)).toEqual(['ok']);
+  });
+});
+
+describe('lo que se sube es estable', () => {
+  it('con más países de los que caben, dos vueltas seguidas suben lo mismo', () => {
+    const many = Object.fromEntries(Array.from({ length: 7000 }, (_, i) => [`artista ${(i * 7919) % 7000}`, 'CL']));
+    const local = normalizeLibrary({ artistCountry: many });
+    const up = trimForSync(local);
+    const again = trimForSync(mergeLibrary(local, up, 1));
+    expect(Object.keys(again.artistCountry)).toEqual(Object.keys(up.artistCountry));
+    expect(Object.keys(up.artistCountry)).toHaveLength(5000);
+  });
+
+  it('una nota con una clave muy larga conserva su clave', () => {
+    const key = `track:apple:${'a'.repeat(300)}`;
+    expect(normalizeLibrary({ notes: { [key]: { text: 'hola', updatedAt: 1 } } }).notes).toHaveProperty([key]);
   });
 });

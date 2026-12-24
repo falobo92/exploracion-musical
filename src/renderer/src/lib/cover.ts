@@ -1,9 +1,10 @@
 /** Para cuánto se ve la carátula: un pin, una fila, una tarjeta o en grande. */
 export type CoverSize = 'pin' | 'row' | 'card' | 'full';
 
-const CSS_PX: Record<CoverSize, number> = { pin: 40, row: 56, card: 180, full: 400 };
+// Con holgura sobre lo que miden: una carátula nunca se ve blanda, tampoco al crecer con el puntero encima.
+const CSS_PX: Record<CoverSize, number> = { pin: 64, row: 130, card: 560, full: 1100 };
 /** Pocos tamaños, para que el caché del navegador sirva de una vista a otra. */
-const STEPS = [120, 226, 544, 1080];
+const STEPS = [120, 226, 544, 1080, 1400];
 
 /** Píxeles reales que hacen falta, con la densidad acotada a 3. */
 export function coverPx(size: CoverSize, density = 1): number {
@@ -22,6 +23,9 @@ function resized(url: string, px: number): string {
     });
   }
   if (/^https:\/\/[\w-]+\.mzstatic\.com\//i.test(url)) return url.replace(/\/\d+x\d+(bb(?:-\d+)?\.(?:jpg|png|webp))$/i, `/${px}x${px}$1`);
+  // La miniatura de un disco de 78 mide 180; la foto de su etiqueta, 1680.
+  const disc = px > 226 && /^https:\/\/archive\.org\/services\/img\/(78_[\w.%-]+_gbia[\w.-]+)$/.exec(url)?.[1];
+  if (disc) return `https://archive.org/download/${disc}/${disc}_itemimage.jpg`;
   // Spotify solo tiene tamaños fijos: se sube al de 640, nunca se baja.
   if (px > 300 && /^https:\/\/i\.scdn\.co\/image\//i.test(url)) return url.replace(/\/ab67616d0000(?:1e02|4851)/i, '/ab67616d0000b273');
   return url;
@@ -51,12 +55,22 @@ export function coverSources(src?: string, videoId?: string, px?: number): strin
     if (px) for (const url of hosts) urls.add(resized(url, px));
     for (const url of hosts) urls.add(url);
   }
+  // Las portadas del archivo miden 180 en la miniatura; la imagen del ítem, mucho más, en uno de dos formatos.
+  const sleeve = px && px > 226 && src ? /^https:\/\/archive\.org\/services\/img\/((?!78_)[\w.%-]+)$/.exec(src)?.[1] : undefined;
+  if (sleeve) {
+    const full = ['jpg', 'png'].map((type) => `https://archive.org/download/${sleeve}/${sleeve}_itemimage.${type}`);
+    return [...full, ...urls];
+  }
   if (videoId && /^[\w-]{11}$/.test(videoId)) for (const url of videoFrames(videoId, px ?? 0)) urls.add(url);
   return [...urls];
 }
 
-/** Cuando un tamaño no existe, YouTube responde con un gris de 120×90 que el <img> da por bueno. */
-export const isMissingFrame = (url: string, naturalWidth: number): boolean => url.startsWith('https://i.ytimg.com/') && naturalWidth <= 120;
+/**
+ * Imágenes que el <img> da por buenas y no son una portada: el gris de 120×90 de YouTube cuando falta un tamaño, y el
+ * dibujo de la onda que el archivo pone a lo que no tiene foto.
+ */
+export const isMissingFrame = (url: string, width: number, height = width): boolean =>
+  (url.startsWith('https://i.ytimg.com/') && width <= 120) || (url.startsWith('https://archive.org/') && width > height * 3);
 
 /** Solo hay fotograma de vídeo: merece la pena buscar la carátula del disco. */
 export const needsDiscArt = (src?: string): boolean => !src || /^(?:https:)?\/\/i\.ytimg\.com\//i.test(src);

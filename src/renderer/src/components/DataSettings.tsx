@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw } from '@/components/icons';
 import { cacheClear, cacheCount } from '@/lib/cache';
 import { knowledgeClear, knowledgeStats } from '@/lib/knowledge';
 import { syncNow, useSync } from '@/lib/syncEngine';

@@ -26,6 +26,20 @@ const DOMAINS: Record<ServiceId, string[]> = {
   spotify: ['spotify.com', 'open.spotify.com', 'accounts.spotify.com'],
 };
 
+const LOGIN_HOSTS: Record<ServiceId, RegExp> = {
+  youtube: /(?:^|\.)(?:google\.com|youtube\.com|gstatic\.com)$/i,
+  spotify: /(?:^|\.)(?:spotify\.com|scdn\.co|google\.com|gstatic\.com|apple\.com|facebook\.com|fbcdn\.net)$/i,
+};
+
+const isAllowedLoginUrl = (service: ServiceId, raw: string): boolean => {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && LOGIN_HOSTS[service].test(parsed.hostname);
+  } catch {
+    return false;
+  }
+};
+
 export class AccountsManager {
   #loginWindow: BrowserWindow | null = null;
   #cache: AccountsState | null = null;
@@ -158,35 +172,50 @@ export class AccountsManager {
       });
       this.#loginWindow = win;
       win.webContents.setAudioMuted(true);
-      win.webContents.setWindowOpenHandler(({ url }) => {
-        // «Continuar con Google / Apple / Facebook» en Spotify abre una ventana aparte que debe
-        // seguir conectada a la del inicio de sesión.
-        if (service === 'spotify' && /^https:\/\//.test(url)) {
-          return {
-            action: 'allow',
-            overrideBrowserWindowOptions: {
-              parent: win,
-              width: 500,
-              height: 700,
-              autoHideMenuBar: true,
-              webPreferences: { session: this.ses, sandbox: true, contextIsolation: true },
-            },
-          };
-        }
-        void win.loadURL(url);
-        return { action: 'deny' };
-      });
+      const guardContents = (contents: Electron.WebContents, main: boolean) => {
+        contents.setAudioMuted(true);
+        contents.setWindowOpenHandler(({ url }) => {
+          // «Continuar con Google / Apple / Facebook» en Spotify abre una ventana aparte que debe
+          // seguir conectada a la del inicio de sesión, solo dentro de hosts HTTPS permitidos.
+          if (service === 'spotify' && isAllowedLoginUrl(service, url)) {
+            return {
+              action: 'allow',
+              overrideBrowserWindowOptions: {
+                parent: process.platform === 'linux' ? undefined : win,
+                width: 500,
+                height: 700,
+                autoHideMenuBar: true,
+                webPreferences: { session: this.ses, sandbox: true, contextIsolation: true },
+              },
+            };
+          }
+          if (isAllowedLoginUrl(service, url)) void contents.loadURL(url);
+          return { action: 'deny' };
+        });
+        contents.on('will-navigate', (event, url) => {
+          // La ventana principal puede ir a cualquier https: el acceso de una empresa o universidad
+          // (Okta, Microsoft…) envía su formulario a un host que no se puede listar de antemano.
+          if (main ? !/^https:\/\//i.test(url) : !isAllowedLoginUrl(service, url)) event.preventDefault();
+        });
+        contents.on('did-create-window', (child) => {
+          guardContents(child.webContents, false);
+        });
+      };
+      guardContents(win.webContents, true);
 
       let closingSoon = false;
       const checkDone = async (url: string) => {
         if (closingSoon) return;
         let host = '';
+        let protocol = '';
         try {
-          host = new URL(url).host;
+          const parsed = new URL(url);
+          host = parsed.host;
+          protocol = parsed.protocol;
         } catch {
           return;
         }
-        if (host !== DONE_HOSTS[service]) return;
+        if (protocol !== 'https:' || host !== DONE_HOSTS[service]) return;
         const ok = service === 'youtube' ? await this.youtube.isLoggedIn() : await this.spotify.isLoggedIn();
         if (ok) {
           closingSoon = true;

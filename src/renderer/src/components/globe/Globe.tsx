@@ -6,7 +6,7 @@ import { Jet } from './Jet';
 import { phoneDisc, vastDisc } from '@/lib/atlasLayout';
 import { cx } from '@/lib/cx';
 import { cityNear, loadCities, musicians, type City } from './cities';
-import { createFx } from './fx';
+import { createFx, SHORTEST } from './fx';
 import { clash, forgetWidths, lineAt, placeLabels, styleFont, widthOf, FONT, type Line, type Placed } from './labels';
 import { paint, readPalette, spotSize, type Palette, type ShownSpot, type Spot } from './paint';
 import type { GlobeScene } from './scene';
@@ -87,6 +87,8 @@ export interface GlobeProps {
   onAim?: (at: Vec, led: boolean) => void;
   /** Solo el mundo y los marcadores: sin estilos, nombres ni puntos. */
   bare?: boolean;
+  /** Un hueco donde no se escriben nombres: x0, y0, x1, y1. */
+  keepClear?: [number, number, number, number];
   /** Hasta dónde se acerca al seguir a la música (veces el tamaño del mundo entero). */
   near?: number;
   /** El acercamiento cambió de escalón (píxeles por radián): los marcadores se juntan o se separan. */
@@ -109,6 +111,10 @@ export interface GlobeProps {
   sounding?: Sounding;
   /** País del que se oye un fragmento: lleva el mismo borde celeste que el de una canción, sin su disco ni su avión. */
   tasting?: string | null;
+  /** Solo estas escenas, por lugar (el dial de época). */
+  scenes?: Map<string, string[]>;
+  /** Una ruta de paradas, unidas por una línea. */
+  route?: Vec[];
   pins: Pin[];
   /** Ciudades que se tocan, primero las que más tienen. */
   spots: Spot[];
@@ -161,7 +167,7 @@ export function Globe(props: GlobeProps) {
   useImperativeHandle(props.ref, () => ({ zoom: engine.zoom, home: engine.home, visit: engine.visit }), [engine]);
   useLayoutEffect(() => engine.start(), [engine]);
   // Todo lo que cambia lo que se ve pide un cuadro; el encuadre, un viaje.
-  useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active, props.aimed, props.bare, props.tasting]);
+  useEffect(() => engine.refresh(), [engine, heat, lit, found, named, hover, sounding, pins, spots, hoverSpot, plain, active, props.aimed, props.bare, props.tasting, props.scenes, props.route]);
   useLayoutEffect(() => engine.layout(Boolean(live.current.compact)), [engine, inset.left, inset.right, inset.top, inset.bottom, props.vast]);
   useEffect(() => engine.look(), [engine, intent, focusKey, active]);
   useEffect(() => engine.idle(Boolean(spin && active)), [engine, spin, active]);
@@ -203,7 +209,7 @@ export function Globe(props: GlobeProps) {
         </>
       )}
       <div ref={tip} role="tooltip" className="globe-tip" hidden />
-      <div ref={jet} className="globe-jet absolute top-0 left-0 size-7 md:size-8" hidden><Jet className="size-full" /></div>
+      <div ref={jet} className="globe-jet absolute top-0 left-0 size-4" hidden><Jet outlined className="size-full" /></div>
     </div>
   );
 }
@@ -357,7 +363,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       const from = current && now < current.end ? current.point(current.progress(now)) : changed ? lastPlayingAt : undefined;
       const route = from && !calm() ? musicRoute(from, sounding.at, now) : null;
       fx.travel(route);
-      if (!calm()) fx.wave(sounding.at, camera.radius, route?.end ?? now);
+      if (!calm()) fx.wave(sounding.at, camera.radius, route && route.distance * camera.radius >= SHORTEST ? route.end - 140 : now);
       if (following) follow();
       lastPlayingKey = sounding.key;
     }
@@ -471,13 +477,13 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
     palette ??= readPalette(parts.box.current!, lights());
     const raise = raiser();
     const position = fx.draw(ctx, {
-      camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, shade: palette.shade,
+      camera, width, height, now, raise: raise ?? ((at) => at), color: palette.accent, low: Boolean(live.current.route?.length),
     });
     const jet = parts.jet.current;
     if (jet && position) {
       // La imagen apunta al norte y el ángulo proyectado se mide desde el este.
-      const { x, y, heading, opacity } = position;
-      jet.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${heading + Math.PI / 2}rad)`;
+      const { x, y, heading, opacity, scale } = position;
+      jet.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) rotate(${heading + Math.PI / 2}rad) scale(${scale})`;
       jet.style.opacity = String(opacity);
       if (jet.hidden) jet.hidden = false;
     } else if (jet && !jet.hidden) {
@@ -545,7 +551,8 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       aim(now, !motion);
       scaleOf();
       drawFx(now);
-    } else if (fxDirty || (fx.alive && now - lastFx >= 32)) {
+    // En vuelo, todos los cuadros: a treinta por segundo un avión pequeño avanza a saltos.
+    } else if (fxDirty || fx.route || (fx.alive && now - lastFx >= 32)) {
       if (fx.route && lastFx < fx.route.end && now >= fx.route.end) ask();
       drawFx(now);
     }
@@ -576,6 +583,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       [width - p.inset.right, 0, width, height],
       [0, 0, width, p.inset.top],
       [0, height - p.inset.bottom, width, height],
+      ...(p.keepClear ? [p.keepClear] : []),
     ];
     if (p.compact) {
       // Los botones, en una sola columna junto a la hoja; el del avión, solo cuando hay vuelo.
@@ -674,7 +682,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
 
     labels = p.bare ? [] : placeLabels(camera, axes, {
       most: p.aimed ? 6 : undefined,
-      blocked, width, height, world: worldNow(), forced: p.named, results: p.found.size > 0, names: p.plain, raise,
+      blocked, width, height, world: worldNow(), forced: p.named, results: p.found.size > 0, names: p.plain, only: p.scenes, raise,
       hidden: new Set(p.pins.map((pin) => pin.place)),
       shown: new Set([...alphas].filter(([, v]) => v.alpha > 0.3).map(([id]) => id)),
     });
@@ -702,7 +710,7 @@ function createEngine(live: { current: GlobeProps }, parts: Parts) {
       camera, width, height, palette, heat: p.heat, lit: p.lit, found: p.found, hover: overPlace() ?? p.hover ?? null, playing: soundingCountry(),
       spots: shownSpots, hoverSpot: hit?.kind === 'spot' ? hit.id : p.hoverSpot ?? null,
       quiet: p.plain || p.aimed != null, bare: p.bare, labels: [...alphas.values()], hoverLine: hit && 'line' in hit ? hit.line ?? null : null,
-      overlay: glReady, lights: lights(), raise,
+      overlay: glReady, lights: lights(), route: p.route, raise,
     });
   }
 

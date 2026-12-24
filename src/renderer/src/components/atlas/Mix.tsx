@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { SlidersHorizontal, X } from 'lucide-react';
+import { SlidersHorizontal, X } from '@/components/icons';
+import { RELIEF_CATEGORIES, type ReliefKind } from '@/data/relief';
 import { FAMILIES } from '@/data/sceneTraits';
 import { cx } from '@/lib/cx';
 import { plural } from '@/lib/format';
@@ -65,6 +66,18 @@ export function MixPanel({ onGo, onClose }: { onGo: () => void; onClose?: () => 
       <Field label="Años" aside={mix.years ? `${mix.years.from} a ${mix.years.to}` : `${FIRST_YEAR} a hoy`} quiet={!mix.years}><YearRange mix={mix} /></Field>
       <Field label="Carácter">
         {MOODS.map(([id, label, about]) => <span key={id} title={about} className="contents"><Choice on={mix.moods.includes(id)} className="h-9 max-md:h-11" onClick={() => change((m) => ({ moods: toggle(m.moods, id) }))}>{label}</Choice></span>)}
+        <span title="Solo países donde es de noche ahora mismo (hora solar estimada)" className="contents">
+          <Choice on={Boolean(mix.nightOnly)} className="h-9 max-md:h-11" onClick={() => change((m) => ({ nightOnly: m.nightOnly ? undefined : true }))}>De noche ahora</Choice>
+        </span>
+      </Field>
+      <Field label="Relieve" aside={mix.relief ? RELIEF_CATEGORIES[mix.relief].label : 'Todos'} quiet={!mix.relief}>
+        {(Object.keys(RELIEF_CATEGORIES) as ReliefKind[]).map((kind) => (
+          <span key={kind} title={RELIEF_CATEGORIES[kind].description} className="contents">
+            <Choice on={mix.relief === kind} className="h-9 max-md:h-11" onClick={() => change((m) => ({ relief: m.relief === kind ? undefined : kind }))}>
+              {RELIEF_CATEGORIES[kind].label}
+            </Choice>
+          </span>
+        ))}
       </Field>
       <div className="mix-foot">
         <p className="num text-label text-ink-2" aria-live="polite">{styles ? `${plural(styles, 'escena', 'escenas')} en ${plural(countries.length, 'país', 'países')}` : own ? 'Ese estilo irá buscándose por el mundo' : 'Sin escenas con esta mezcla'}</p>
@@ -104,10 +117,15 @@ export function useMixChange(open: boolean, onChange: () => void) {
   }, [open]);
 }
 
-/** En el teléfono, la mezcla vive arriba y se cambia en una hoja al alcance del pulgar. */
-export function PhoneMix({ onChange }: { onChange: () => void }) {
+/** En el teléfono, la mezcla vive arriba o abajo y se cambia en una hoja al alcance del pulgar. */
+export function PhoneMix({ onChange, open: controlledOpen, onOpenChange }: { onChange: () => void; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = controlledOpen ?? innerOpen;
+  const setOpen = (next: boolean) => {
+    setInnerOpen(next);
+    onOpenChange?.(next);
+  };
   useMixChange(open, onChange);
   return (
     <>

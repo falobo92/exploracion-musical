@@ -635,8 +635,18 @@ describe('tempo de las canciones, por el servidor', () => {
     expect((await request('tempos', { cookie, body: { songs: 'malo' } })).status).toBe(400);
     const res = await request('tempos', { cookie, body: { songs } });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual([{ bpm: 124.2, seconds: 213 }]);
+    expect(await res.json()).toEqual([{ id: 7, url: 'https://www.deezer.com/track/7', bpm: 124.2, seconds: 213 }]);
     expect(seen.length).toBeGreaterThan(0);
     expect(JSON.stringify(seen)).not.toMatch(/github|atlas/i);
+  });
+});
+
+describe('esquema de la biblioteca en /api/state', () => {
+  it('rechaza cargas que no cumplen la forma de LibraryData', async () => {
+    const cookie = sessionCookie(await request('login', { body: { user: 'prueba', password: 'clave-de-prueba-1' } }));
+    const bad = await request('state', { method: 'PUT', cookie, body: { baseRev: 0, data: { favorites: 'no', history: [], saved: [], artistCountry: {}, stamps: {}, removed: {}, historyClearedAt: 0 } } });
+    expect(bad.status).toBe(400);
+    const ok = await request('state', { method: 'PUT', cookie, body: { baseRev: 0, data: { favorites: [], history: [], saved: [], artistCountry: {}, stamps: {}, removed: {}, historyClearedAt: 0 } } });
+    expect(ok.status).toBe(200);
   });
 });

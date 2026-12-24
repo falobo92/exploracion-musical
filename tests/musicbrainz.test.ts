@@ -608,3 +608,71 @@ describe('MusicBrainz: recuperación tras una saturación', () => {
     }
   });
 });
+
+describe('D2: AbortSignal y carril opcional en areaCountries, Wikipedia y ListenBrainz', () => {
+  it('areaCountries acepta lane later para no adelantar a una búsqueda urgente y propaga AbortSignal', async () => {
+    vi.useFakeTimers();
+    try {
+      const order: string[] = [];
+      const client = new MusicBrainzClient(async (url) => {
+        order.push(new URL(url).pathname);
+        if (url.includes(SANTIAGO)) return json({ name: 'Santiago', 'iso-3166-2-codes': ['CL-RM'] });
+        return json({ artists: [] });
+      });
+      const first = client.locate('Primero');
+      const area = client.areaCountries([SANTIAGO], { lane: 'later' });
+      const urgent = client.artists({ countryCode: 'CL' });
+      await vi.runAllTimersAsync();
+      expect(await area).toEqual({ [SANTIAGO]: 'CL' });
+      await Promise.all([first, urgent]);
+      // La urgente sale antes que areaCountries cuando esta va en carril 'later'.
+      expect(order).toEqual(['/ws/2/artist', '/ws/2/artist', `/ws/2/area/${SANTIAGO}`]);
+
+      const aborted = new AbortController();
+      aborted.abort(new DOMException('cancelado', 'AbortError'));
+      await expect(client.areaCountries([COMUNA], { signal: aborted.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('abortar una consulta en curso no abre el cortacircuitos de MusicBrainz', async () => {
+    vi.useFakeTimers();
+    try {
+      const ac = new AbortController();
+      let seenSignal: AbortSignal | undefined;
+      const client = new MusicBrainzClient(async (_url, init) => {
+        seenSignal = init?.signal;
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+        });
+      });
+      const job = client.artists({ countryCode: 'CL' }, { signal: ac.signal });
+      await vi.advanceTimersByTimeAsync(10);
+      ac.abort(new DOMException('abortado', 'AbortError'));
+      await expect(job).rejects.toMatchObject({ name: 'AbortError' });
+      expect(seenSignal?.aborted).toBe(true);
+      expect(client.circuitState.open).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('wikipediaSummary y taggedSongs respetan AbortSignal sin reintentar', async () => {
+    const { wikipediaSummary } = await import('@shared/wikipedia');
+    const { taggedSongs } = await import('@shared/listenbrainz');
+    const aborted = new AbortController();
+    aborted.abort(new DOMException('cancelado', 'AbortError'));
+    const wikiFetch = vi.fn(async () => new Response(JSON.stringify({ query: { pages: [] } })));
+    await expect(wikipediaSummary(wikiFetch, 'Rock', { signal: aborted.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(wikiFetch).not.toHaveBeenCalled();
+
+    const lbAc = new AbortController();
+    const lbFetch = vi.fn(async () => {
+      lbAc.abort(new DOMException('cancelado', 'AbortError'));
+      throw lbAc.signal.reason;
+    });
+    await expect(taggedSongs(lbFetch, { tags: ['punk'] }, undefined, lbAc.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lbFetch).toHaveBeenCalledTimes(1);
+  });
+});

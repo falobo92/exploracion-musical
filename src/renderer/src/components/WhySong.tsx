@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
-import { Check, CircleDashed, CircleHelp, ExternalLink } from 'lucide-react';
+import { Check, CircleDashed, CircleHelp, ExternalLink } from '@/components/icons';
 import type { Evidence, Track } from '@shared/types';
 import { trackUrl } from '@/lib/export';
 import { WHY_OUT } from '@/lib/leftOut';

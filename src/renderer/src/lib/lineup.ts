@@ -242,8 +242,10 @@ async function read(bridge: AtlasBridge, wanted: Array<{ key: string; titles: Pa
     else todo.push(w);
   }));
   const failed = new Set<string>();
+  const ambiguous = new Set<string>();
   for (const lang of ['en', 'es'] as const) {
-    const missing = todo.filter((w) => !out.get(w.key) || !useful(out.get(w.key)!));
+    // Si en inglés hubo homónimos, no aceptamos un artículo único en español como certeza.
+    const missing = todo.filter((w) => !ambiguous.has(w.key) && (!out.get(w.key) || !useful(out.get(w.key)!)));
     await Promise.all(chunks(missing, lang === 'en' ? 10 : 14).map(async (group) => {
       if (signal?.aborted) return;
       const titles = [...new Set(group.flatMap((w) => w.titles[lang] ?? []))].slice(0, 40);
@@ -252,7 +254,12 @@ async function read(bridge: AtlasBridge, wanted: Array<{ key: string; titles: Pa
       const docs = found.flatMap((page) => (page.text ? [{ page, doc: readDoc(page.title, page.text, page.description) }] : []));
       for (const w of group) {
         const mine = docs.filter(({ page, doc }) => w.fits(page, doc)).flatMap(({ page }) => lineupOf(page) ?? []);
-        // Dos artistas con el mismo nombre: no se sabe cuál es este.
+        // Dos artistas con el mismo nombre: no se sabe cuál es este, ni aunque otra lengua solo tenga uno.
+        if (mine.length > 1) {
+          ambiguous.add(w.key);
+          out.set(w.key, null);
+          continue;
+        }
         const sure = mine.length === 1 ? mine[0] : null;
         if (sure && (useful(sure) || !out.get(w.key))) out.set(w.key, sure);
       }

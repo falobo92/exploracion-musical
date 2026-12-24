@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPreviewFinder, pickPreview, type ItunesSong, type Preview } from '@shared/previews';
 import type { Track } from '@shared/types';
-import { createPocket, type PocketDeps, type PocketView } from '@/lib/pocket';
+import { createPocket, FAIL_TTL_MS, type PocketDeps, type PocketView } from '@/lib/pocket';
 import { estimateSong, passedFrom } from '@/lib/keepListening';
 
 const bridgeMock = vi.hoisted(() => ({
@@ -145,6 +145,61 @@ describe('Motor de fragmentos', () => {
     expect(rig.view()).toMatchObject({ status: 'paused', error: undefined });
     rig.engine.stop();
     expect(rig.handlers.play).toBeNull();
+  });
+
+  it('tras un fallo de red en broken() usa TTL de 2 minutos en vez de null permanente', async () => {
+    let clock = 0;
+    const queue = [track('a'), track('b')];
+    const rig = setup(queue, [], { now: () => clock });
+    await rig.engine.prime('a');
+    expect(rig.engine.start('a')).toBe(true);
+    await settle();
+    // Falla la copia local y también la URL de Apple.
+    rig.audio().emit('error');
+    await settle();
+    rig.audio().emit('error');
+    await settle();
+    expect(rig.view().skipped).toBe(1);
+    expect(rig.view().track?.id).toBe('b');
+
+    // Antes de 2 min sigue descartada: no se vuelve a pedir.
+    clock = FAIL_TTL_MS - 1;
+    rig.find.mockClear();
+    await rig.engine.prime('a');
+    expect(rig.find).not.toHaveBeenCalledWith(queue[0]);
+
+    // Al cumplirse el TTL vuelve a intentarse.
+    clock = FAIL_TTL_MS;
+    await rig.engine.prime('a');
+    expect(rig.find).toHaveBeenCalledWith(queue[0]);
+    expect(rig.view().primed).toBe('ready');
+  });
+
+  it('refresh() llama a keepClose() para descargar lo nuevo y liberar lo lejano', async () => {
+    let queue = [track('a'), track('b'), track('c'), track('d')];
+    const load = vi.fn(async (url: string) => `blob:${url.split('/').pop()}`);
+    const unload = vi.fn();
+    const rig = setup(queue, [], { queue: () => queue, load, unload });
+    await rig.engine.prime('a');
+    expect(rig.engine.start('a')).toBe(true);
+    await settle();
+    expect(load).toHaveBeenCalledWith('https://audio-ssl.itunes.apple.com/b.m4a');
+    expect(load).toHaveBeenCalledWith('https://audio-ssl.itunes.apple.com/c.m4a');
+
+    // Reordenamos la cola: ahora 'c' queda fuera del tramo de 2 siguientes y entra 'd'.
+    queue = [track('a'), track('b'), track('d'), track('c')];
+    rig.engine.refresh();
+    await settle();
+    expect(load).toHaveBeenCalledWith('https://audio-ssl.itunes.apple.com/d.m4a');
+  });
+
+  it('start(fromId) exige que primedId pertenezca al tramo desde fromId', async () => {
+    const queue = [track('a'), track('b'), track('c')];
+    const rig = setup(queue);
+    await rig.engine.prime('a');
+    expect(rig.engine.start('c')).toBe(false);
+    expect(rig.engine.start('inexistente')).toBe(false);
+    expect(rig.engine.start('a')).toBe(true);
   });
 });
 

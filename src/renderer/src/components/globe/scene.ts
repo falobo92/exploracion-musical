@@ -5,7 +5,7 @@ import { SHAPES, placeById, toLatLng, turn, type Vec } from '@/lib/worldGeometry
 import type { Tones } from './bake';
 import { rgbOf } from './color';
 import { CITIES } from './cities';
-import { buildEarth, type Earth, type EarthJob } from './earth';
+import { buildEarth, type Earth, type EarthBase, type EarthJob } from './earth';
 import { heightAt } from './field';
 import { SOUND_CASE, SOUND_LINE, worthTracing } from './flat';
 import { SCREEN, createOutlines, type Outline, type Outlines } from './outlines';
@@ -69,30 +69,86 @@ const sources = () => Promise.all([bitmap(relief), bitmap(albedoUrl)]);
 
 const SHAPE_LAND = SHAPES.map(({ polygons }) => ({ polygons }));
 
+interface CachedBase extends EarthBase {
+  terrain: Uint8Array<ArrayBuffer>;
+}
+
+/** Caché del terreno 50m para que cambiar oscuro↔claro solo re-hornee tierra y mar. */
+let cachedBase: CachedBase | undefined;
+let building: Promise<unknown> = Promise.resolve();
+
 async function inWorker(tones: Tones): Promise<Earth> {
+  const base = cachedBase;
+  if (base) {
+    // Se entrega al hilo y se recupera al volver; si falla, el respaldo recalcula desde cero.
+    cachedBase = undefined;
+    const photo = await bitmap(albedoUrl);
+    const worker = new Worker(new URL('./earth.worker.ts', import.meta.url), { type: 'module' });
+    try {
+      const result = await new Promise<Earth>((done, fail) => {
+        worker.onmessage = (e: MessageEvent<Earth>) => done(e.data);
+        worker.onerror = (e) => fail(new Error(e.message || 'El hilo del globo no arrancó.'));
+        const job: EarthJob = { albedo: photo, shapes: [], tones, base: { grid: base.grid, cover: base.cover, coast: base.coast } };
+        worker.postMessage(job, [photo, base.cover.buffer, base.coast.data.buffer as ArrayBuffer]);
+      });
+      cachedBase = {
+        grid: base.grid,
+        terrain: base.terrain,
+        cover: result.cover ?? base.cover,
+        coast: result.coast ?? base.coast,
+      };
+      return { ...result, grid: base.grid, terrain: base.terrain };
+    } finally {
+      worker.terminate();
+    }
+  }
   const [low, photo] = await sources();
   const worker = new Worker(new URL('./earth.worker.ts', import.meta.url), { type: 'module' });
   try {
-    return await new Promise<Earth>((done, fail) => {
+    const result = await new Promise<Earth>((done, fail) => {
       worker.onmessage = (e: MessageEvent<Earth>) => done(e.data);
       worker.onerror = (e) => fail(new Error(e.message || 'El hilo del globo no arrancó.'));
       const job: EarthJob = { relief: low, albedo: photo, shapes: SHAPE_LAND, tones };
       worker.postMessage(job, [low, photo]);
     });
+    if (result.cover && result.coast) {
+      cachedBase = { grid: result.grid, terrain: result.terrain, cover: result.cover, coast: result.coast };
+    }
+    return result;
   } finally {
     // La foto abierta son 33 MB: se va con su hilo.
     worker.terminate();
   }
 }
 
-async function build(tones: Tones): Promise<Earth> {
+async function buildNow(tones: Tones): Promise<Earth> {
   try {
     return await inWorker(tones);
   } catch (error) {
     console.info('El globo se calcula sin hilo aparte:', error);
+    const base = cachedBase;
+    if (base) {
+      const photo = await bitmap(albedoUrl);
+      const result = await buildEarth({ albedo: photo, shapes: [], tones, base: { grid: base.grid, cover: base.cover, coast: base.coast } }, run);
+      return { ...result, grid: base.grid, terrain: base.terrain };
+    }
     const [low, photo] = await sources();
-    return buildEarth({ relief: low, albedo: photo, shapes: SHAPE_LAND, tones }, run);
+    const result = await buildEarth({ relief: low, albedo: photo, shapes: SHAPE_LAND, tones }, run);
+    if (result.cover && result.coast) {
+      cachedBase = { grid: result.grid, terrain: result.terrain, cover: result.cover, coast: result.coast };
+    }
+    return result;
   }
+}
+
+function build(tones: Tones): Promise<Earth> {
+  // Serializa cambios rápidos de tema para aprovechar la caché del primer cálculo.
+  const task = building.then(
+    () => buildNow(tones),
+    () => buildNow(tones),
+  );
+  building = task;
+  return task;
 }
 
 /** El mapa de alturas fino. Pesa más que el resto: llega después, y el globo ya se ve mientras. */

@@ -213,9 +213,23 @@ function run(
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimers = () => {
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      child.kill('SIGTERM');
+      // Si el subproceso ignora SIGTERM, se fuerza su cierre tras 2 s.
+      killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // el proceso ya terminó
+        }
+      }, 2000);
+      killTimer.unref?.();
     }, options.timeoutMs ?? 15_000);
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (d: string) => {
@@ -224,11 +238,11 @@ function run(
     });
     child.stderr?.on('data', (d: Buffer) => (stderr += d.toString('utf8')));
     child.on('error', (error) => {
-      clearTimeout(timer);
+      clearTimers();
       reject(error);
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      clearTimers();
       if (options.key && running.get(options.key) === child) running.delete(options.key);
       if (options.key && cancelled.has(options.key)) {
         cancelled.delete(options.key);
@@ -295,7 +309,16 @@ async function agyModels(bin: string): Promise<{ models: string[]; authError: bo
   const out = await run(bin, ['models'], { timeoutMs: 20_000 }).catch(() => null);
   const text = out ? `${out.stdout}\n${out.stderr}` : '';
   const models = parseAgyModels(text);
-  agyCatalog = { at: Date.now(), models, authError: !models.length && AUTH_RE.test(text) };
+  const authError = !models.length && AUTH_RE.test(text);
+  if (models.length) {
+    // Evita volver a ejecutar `agy login --status` (~8 s) justo antes o después de listar modelos.
+    agySession = true;
+    agySeenAt = Date.now();
+  } else if (authError) {
+    agySession = false;
+    agySeenAt = 0;
+  }
+  agyCatalog = { at: Date.now(), models, authError };
   return agyCatalog;
 }
 
@@ -1013,6 +1036,35 @@ function pickFastAgyModel(catalog: string[]): string | undefined {
   );
 }
 
+export const AGY_PROMPT_MAX_CHARS = 6_000;
+const AVOID_LINE_RE = /^((?:- )?(?:No repitas a estos artistas|Sin estos artistas|Excluye estos artistas[^:]*): )(.+)\.$/m;
+
+/**
+ * Recorta el prompt que viaja en `agy -p` para no superar el límite de línea de comandos de
+ * Windows (~8 KB): primero acorta la lista de artistas a evitar y, si aún sobra, corta al final
+ * sin partir palabras.
+ */
+export function fitAgyPrompt(fullPrompt: string, maxChars = AGY_PROMPT_MAX_CHARS): string {
+  if (fullPrompt.length <= maxChars) return fullPrompt;
+  const out = fullPrompt.replace(AVOID_LINE_RE, (_line, prefix: string, list: string) => {
+    const budget = list.length - (fullPrompt.length - maxChars);
+    if (budget <= 0) return '';
+    const kept: string[] = [];
+    let used = 0;
+    for (const name of list.split(', ')) {
+      const next = used ? used + 2 + name.length : name.length;
+      if (next > budget) break;
+      kept.push(name);
+      used = next;
+    }
+    return kept.length ? `${prefix}${kept.join(', ')}.` : '';
+  });
+  if (out.length <= maxChars) return out;
+  const cut = out.slice(0, Math.max(0, maxChars - 1));
+  const boundary = Math.max(cut.lastIndexOf('\n'), cut.lastIndexOf(' '));
+  return `${(boundary > maxChars * 0.7 ? cut.slice(0, boundary) : cut).trimEnd()}…`;
+}
+
 async function runAgy(
   bin: string,
   prompt: string,
@@ -1030,11 +1082,14 @@ async function runAgy(
   const effort = !dropEffort && !slug && choice?.effort && AGY_EFFORT_CLI.has(choice.effort) ? choice.effort : undefined;
   const stream = attempt === 0;
   // El texto va en -p y la entrada se cierra enseguida: sin terminal, agy no debe esperar nada.
+  // En Windows, cmd.exe limita la línea de comandos cerca de los 8 KB: acotamos `-p` a ~6 KB.
   // No pasamos `--json-schema` en streaming porque Antigravity retiene toda la respuesta hasta el final
   // (sin emitir text_delta progresivo) y reordena las claves alfabéticamente.
+  const fullPrompt = `${ctx.systemPrompt ?? SYSTEM_PROMPT}\n\n${prompt}`;
+  const safePrompt = IS_WIN ? fitAgyPrompt(fullPrompt) : fullPrompt;
   const args = [
     '-p',
-    `${ctx.systemPrompt ?? SYSTEM_PROMPT}\n\n${prompt}`,
+    safePrompt,
     '--output-format',
     stream ? 'stream-json' : 'json',
     ...(stream ? ['--disable-slash-commands'] : []),
@@ -1191,9 +1246,10 @@ export async function aiRun(
   ollama: OllamaRunner,
 ): Promise<AiRunResult> {
   const key = streamId && /^[\w-]{4,64}$/.test(streamId) ? streamId : `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  // Con razonamiento alto, 30 fichas completas pueden agotar el plazo antes del primer texto.
+  const slowEffort = Boolean(choice?.effort && ['high', 'xhigh', 'max'].includes(choice.effort));
+  // Con razonamiento alto (o en Gemini CLI), 30 fichas completas pueden agotar el plazo antes del primer texto.
   // Pedir solo una selección inicial si los catálogos completarán el total solicitado.
-  const prompt = provider === 'gemini' && job.task === 'picks' && job.input.catalogCompletion
+  const prompt = (provider === 'gemini' || slowEffort) && job.task === 'picks' && job.input.catalogCompletion
     ? buildPicksPrompt(job.input, 8)
     : buildPrompt(job);
   const schema = schemaFor(job);
@@ -1290,4 +1346,10 @@ export function stopAi(): void {
   }
   running.clear();
   for (const controller of aborts.values()) controller.abort();
+  if (workDir) {
+    const dir = workDir;
+    workDir = null;
+    schemaCache.clear();
+    void fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }

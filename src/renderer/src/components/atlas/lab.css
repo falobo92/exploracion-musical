@@ -1,0 +1,133 @@
+/* Los modos: museo, época, radio, seis grados, ciego y lado A/B. Comparten marco; aquí va lo propio de cada uno. */
+
+.lab-ghost > * { animation: breathe 1.6s ease-in-out infinite alternate; }
+@keyframes breathe { from { opacity: 1; } to { opacity: 0.55; } }
+
+/* ── La pieza de la sala: el disco montado y su cartela ── */
+.exhibit { display: grid; grid-template-columns: 208px minmax(0, 1fr); align-items: center; gap: 0 30px; margin-top: 20px; }
+.exhibit-disc { position: relative; width: 208px; aspect-ratio: 1; }
+.exhibit .play-mark { position: absolute; right: -8px; bottom: -8px; box-shadow: 0 0 0 4px var(--paper); }
+/* Una portada va en su funda, con el vinilo asomando: se le reserva lo que sale por la derecha (0,37 de la carpeta). */
+.exhibit[data-art='cover'] .exhibit-disc { width: 196px; margin-right: 72px; } /* óptico: funda y disco ocupan juntos lo que antes la pieza y su aire. */
+.exhibit-year { font-size: var(--text-label); font-weight: 560; color: var(--ink-2); }
+.plaque { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; margin-top: 22px; border-top: 1px solid var(--line); padding-top: 14px; font-size: var(--text-label); }
+.plaque dt { color: var(--ink-3); }
+.plaque dd { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.room-search { display: flex; min-width: 170px; height: 36px; flex: 1; align-items: center; gap: 8px; border: 1px solid var(--line-2); border-radius: var(--radius-lg); padding-inline: 12px; color: var(--ink-3); }
+.room-search:focus-within { border-color: var(--ink-3); }
+.room-search input { width: 100%; min-width: 0; height: 100%; background: transparent; font-size: var(--text-label); color: var(--ink); outline: none; }
+.room-search input::placeholder { color: var(--ink-3); }
+.label-chips { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.label-chips button { min-height: 36px; font-size: var(--text-body); color: var(--ink-3); }
+.label-chips button:hover { color: var(--ink); }
+.label-chips [aria-pressed='true'] { font-weight: 600; color: var(--ink); }
+/* Una sola línea: tres filas de temas empujaban el primer disco fuera de la pantalla. */
+.suggestions { display: flex; align-items: flex-start; gap: 16px; margin-top: 8px; }
+.suggestions .label-chips { flex: 1; min-width: 0; }
+.suggestions:not([data-all]) .label-chips { max-height: 36px; overflow: hidden; }
+.suggestions-more { flex: none; min-height: 36px; font-size: var(--text-label); color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.suggestions-more:hover { color: var(--ink); }
+.understood { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.understood button { display: inline-flex; min-height: 36px; align-items: center; gap: 8px; border: 1px solid var(--line-2); border-radius: var(--radius-full); padding-inline: 14px; font-size: var(--text-label); color: var(--ink); }
+.understood button:hover { border-color: var(--ink-3); }
+.understood .understood-clear { border-color: transparent; padding-inline: 4px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.shelf-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 28px; border-top: 1px solid var(--line); padding-top: 14px; }
+.group-head { display: flex; align-items: center; gap: 8px; margin: 18px 0 4px; font-size: var(--text-label); font-weight: 600; color: var(--ink); }
+
+/* ── El dial de época ── */
+/* El rango mide el ancho de la columna: nueve cifras no pueden salirse a 320 px. */
+.era-head { container-type: inline-size; }
+.era-year[data-range] { font-size: min(clamp(76px, 7.4vw, 124px), 20cqi); } /* óptico: nueve signos en una línea. */
+.era-year { font-size: clamp(76px, 7.4vw, 124px); font-weight: 580; line-height: 0.92; letter-spacing: -0.055em; color: var(--ink); }
+.era-dial { position: relative; margin-top: 22px; touch-action: pan-y; }
+.era-bars { display: flex; height: 64px; align-items: flex-end; gap: 2px; }
+.era-bars i { flex: 1; min-height: 3px; border-radius: 1px; background: var(--line-2); transition: background-color var(--fast); }
+.era-bars i[data-past] { background: var(--ink-3); }
+.era-bars i[data-now] { background: var(--ink); }
+.era-needle { position: absolute; top: -6px; bottom: 22px; left: calc(var(--at) * 100%); width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); pointer-events: none; }
+.era-needle::before { content: ''; position: absolute; top: -5px; left: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); }
+.era-dial input { position: absolute; z-index: 1; inset: -10px 0 0; width: 100%; height: calc(100% + 10px); margin: 0; opacity: 0; cursor: ew-resize; }
+.era-dial:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 8px; border-radius: 2px; }
+.era-needle-end { left: calc(var(--end) * 100%); }
+/* Con dos agujas manda el arrastre propio; los controles quedan para el teclado y el lector de pantalla. */
+.era-dial[data-range] { cursor: ew-resize; touch-action: pan-y; }
+.era-dial[data-range] input { pointer-events: none; }
+.era-dial[data-range] input:first-of-type:focus-visible ~ .era-needle:not(.era-needle-end)::before,
+.era-dial[data-range] input:nth-of-type(2):focus-visible ~ .era-needle-end::before { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--ink); }
+.era-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.era-filters { display: flex; gap: 8px; margin-top: 12px; }
+.era-filters > button { min-width: 0; }
+.era-filters > button:not(:last-of-type) { flex: 1 1 0; }
+.era-filters > button:not(:last-of-type) > svg { margin-left: auto; }
+.era-filters > button:last-of-type { flex: none; }
+.era-almanac { display: flex; min-height: 36px; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.era-facts { margin-top: 4px; }
+.era-facts li { display: flex; gap: 10px; border-top: 1px solid var(--line); padding-block: 8px; font-size: var(--text-label); color: var(--ink-2); }
+.era-source { display: inline-flex; min-height: 36px; align-items: center; gap: 4px; font-size: var(--text-note); color: var(--ink-3); }
+.era-source:hover { color: var(--ink); text-decoration: underline; }
+.era-scale { position: relative; height: 22px; margin-top: 6px; font-size: var(--text-note); color: var(--ink-3); }
+.era-scale span { position: absolute; transform: translateX(-50%); }
+.era-scale span:first-child { transform: none; }
+.era-scale span:last-child { transform: translateX(-100%); }
+
+/* ── La radio ── */
+.tuner { position: relative; height: 74px; margin-top: 24px; border-block: 1px solid var(--line); overflow: hidden; }
+.tuner::before { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(to right, var(--line-2) 0 1px, transparent 1px 12px); mask-image: linear-gradient(to bottom, transparent 58%, #000 58%); }
+.tuner i { position: absolute; bottom: 0; left: var(--at); width: 2px; height: 46%; margin-left: -1px; background: var(--ink-3); }
+.tuner-needle { position: absolute; top: 0; bottom: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--ink); transition: left var(--travel) var(--ease); }
+.tuner[data-live] .tuner-needle { background: var(--accent); box-shadow: 0 0 18px 3px color-mix(in srgb, var(--accent) 55%, transparent); }
+.tuner input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.tuner:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
+.on-air { display: inline-flex; align-items: center; gap: 7px; }
+.on-air::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.on-air[data-live]::before { background: var(--accent); }
+
+/* ── Seis grados: de parada en parada ── */
+.phrase { font-size: var(--text-title); line-height: 1.6; letter-spacing: -0.015em; color: var(--ink-2); }
+.stops { margin-top: 22px; }
+.stop { position: relative; padding-left: 44px; }
+/* La línea va de número a número: cada parada dibuja la suya hacia abajo, y el motivo, la que lo atraviesa. */
+.stop:not(:last-child) .stop-body::before, .stop-link::before { content: ''; position: absolute; top: 0; bottom: 0; left: -32px; width: 2px; background: var(--line-2); }
+.stop-body { position: relative; }
+.stop-mark { position: absolute; top: 0; left: -44px; display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; background: var(--sunken); font-size: var(--text-note); font-weight: 600; color: var(--ink-2); }
+.stop[data-on] .stop-mark { background: var(--accent); color: var(--accent-ink); }
+.stop-link { position: relative; padding-block: 2px 18px; font-size: var(--text-label); color: var(--ink-3); }
+
+/* ── Ciego al mapa ── */
+.blind { display: flex; flex-direction: column; align-items: flex-start; }
+.blind-disc { position: relative; width: min(280px, 72%); margin-top: 24px; }
+.blind-disc .play-mark { position: absolute; right: 0; bottom: 4px; box-shadow: 0 0 0 4px var(--paper); }
+.blind-label { display: block; width: 100%; height: 100%; background: linear-gradient(145deg, #e9e2d3, #cfc6b4); } /* óptico: el signo llena la etiqueta del disco. */
+
+/* ── Lado A, lado B ── */
+.side-mark { display: grid; width: 26px; height: 26px; flex: none; place-items: center; border-radius: 50%; border: 1.5px solid var(--ink-3); font-size: var(--text-note); font-weight: 650; color: var(--ink-2); }
+.side-mark[data-side='B'] { border-color: transparent; background: var(--ink); color: var(--paper); }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; margin-top: 22px; }
+.sides > div { min-width: 0; border-top: 2px solid var(--line-2); padding-top: 12px; }
+
+@media (width < 1180px) {
+  .exhibit { grid-template-columns: 150px minmax(0, 1fr); gap: 0 22px; }
+  .exhibit-disc { width: 150px; }
+  .exhibit[data-art='cover'] .exhibit-disc { width: 136px; margin-right: 50px; } /* óptico: ver arriba. */
+}
+[data-mobile] .exhibit { grid-template-columns: 128px minmax(0, 1fr); gap: 0 18px; margin-top: 16px; }
+[data-mobile] .exhibit-disc { width: 128px; }
+[data-mobile] .exhibit[data-art='cover'] .exhibit-disc { width: 108px; margin-right: 40px; } /* óptico: ver arriba. */
+/* Después de los tamaños de arriba, que también fijan columnas: con portada manda la funda. */
+.exhibit[data-art='cover'], [data-mobile] .exhibit[data-art='cover'] { grid-template-columns: auto minmax(0, 1fr); }
+[data-mobile] .room-search { height: 46px; flex: none; }
+/* En el teléfono la línea se desliza con el dedo y no hace falta desplegarla. */
+[data-mobile] .suggestions { margin: 6px -18px 0; }
+[data-mobile] .suggestions .label-chips { flex-wrap: nowrap; max-height: none; padding-inline: 18px; overflow-x: auto; scrollbar-width: none; }
+[data-mobile] .suggestions .label-chips::-webkit-scrollbar { display: none; }
+[data-mobile] .suggestions .label-chips button { flex: none; min-width: 44px; min-height: 44px; white-space: nowrap; }
+[data-mobile] .suggestions-more { display: none; }
+[data-mobile] .understood button { min-height: 44px; }
+[data-mobile] .era-dial { margin-top: 14px; }
+[data-mobile] .era-filters > button, [data-mobile] .era-source { min-height: 44px; }
+[data-mobile] .era-almanac { min-height: 44px; }
+[data-mobile] .era-actions button, [data-mobile] section[aria-label='La lista'] h2 + button { min-height: 44px; }
+[data-mobile] .tuner { height: 48px; margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .lab-ghost > *, .tuner-needle { animation: none; transition: none; }
+}

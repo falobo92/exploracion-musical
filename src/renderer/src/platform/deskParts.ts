@@ -37,6 +37,8 @@ export function deskParts(desk: LinkClient) {
       areaCountries: (...a) => desk.call('musicbrainz.areaCountries', a),
       status: () => desk.call('musicbrainz.status', []),
       credits: (...a) => desk.call('musicbrainz.credits', a),
+      labelReleases: (...a) => desk.call('musicbrainz.labelReleases', a),
+      archivalReleases: (...a) => desk.call('musicbrainz.archivalReleases', a),
     } satisfies AtlasBridge['musicbrainz'],
     wikidata: {
       artists: (...a) => desk.call('wikidata.artists', a),
@@ -49,7 +51,16 @@ export function deskParts(desk: LinkClient) {
       alive: (...a) => desk.call('crates.alive', a),
       past: (...a) => desk.call('crates.past', a),
       discs: (...a) => desk.call('crates.discs', a),
+      byLabel: (...a) => desk.call('crates.byLabel', a),
+      archaeology: (...a) => desk.call('crates.archaeology', a),
     } satisfies NonNullable<AtlasBridge['crates']>,
+    archive: {
+      search: (...a) => desk.call('archive.search', a),
+      item: (...a) => desk.call('archive.item', a),
+    } satisfies NonNullable<AtlasBridge['archive']>,
+    radio: {
+      stations: (...a) => desk.call('radio.stations', a),
+    } satisfies NonNullable<AtlasBridge['radio']>,
     knowledge: {
       summary: (...a) => desk.call('knowledge.summary', a),
       scene: (...a) => desk.call('knowledge.scene', a),

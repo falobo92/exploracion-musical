@@ -1,43 +1,47 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Variants } from 'motion/react';
-import { ChevronRight, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
+import { ChevronRight, Heart, ListPlus, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from '@/components/icons';
 import { useListening } from '@/hooks/useAtlas';
 import { useIdle } from '@/hooks/useIdle';
 import { sceneNote } from '@/data/sceneNotes';
 import { cx } from '@/lib/cx';
 import { listenTo, openPlaceId } from '@/lib/go';
+import { isActive } from '@/lib/mix';
 import { nameWidth } from '@/lib/nameWidth';
-import { factsOf, flagOf, ownName, sceneAt } from '@/lib/placeFacts';
+import { factsOf, flagOf, sceneAt } from '@/lib/placeFacts';
 import { nextStop, STAY, type Stop } from '@/lib/roam';
 import { TASTE } from '@/lib/taste';
 import { splitTitle } from '@/lib/title';
 import { stylesOf } from '@/lib/tuner';
 import { placeById, type Place } from '@/lib/worldGeometry';
 import { useExplore } from '@/stores/explore';
+import { useLibrary } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
 import { useSettings } from '@/stores/settings';
 import { canTaste, tasteKey, useTaste } from '@/stores/taste';
 import { useUi } from '@/stores/ui';
 import { Record, Sleeve } from '../Record';
 import { Button, IconButton } from '../ui';
-import { MixButton, MixPanel, useMixChange } from './Mix';
+import { MixButton, MixPanel, PhoneMix, useMixChange } from './Mix';
 import { point } from './Places';
 
 /** La parada que viene, ya elegida: mientras suena una se prepara la otra. */
 let upcoming: Stop | null = null;
 
-function draw(heard: (code: string) => boolean): Stop {
+function draw(heard: (code: string) => boolean): Stop | null {
   const { tuned, roam } = useUi.getState();
   return nextStop({ from: placeById(tuned?.id)?.at, seen: roam?.seen ?? [], heard, mix: useSettings.getState().mix, last: tuned?.style ? { style: tuned.style } : undefined });
 }
 
 /** Pasa a la siguiente: la que ya se había visto, la preparada o una nueva. */
-export function roamOn(heard: (code: string) => boolean = () => false): void {
+export function roamOn(heard: (code: string) => boolean = () => false): boolean {
   const { roamStep, roamTo } = useUi.getState();
-  if (roamStep(1)) return;
+  if (roamStep(1)) return true;
   const stop = upcoming ?? draw(heard);
   upcoming = null;
+  if (!stop) return false;
   roamTo(stop.id, stop.style, stop.cross);
+  return true;
 }
 /** Cambió la mezcla: lo preparado ya no vale. */
 export function remix(): void {
@@ -57,11 +61,16 @@ function useRoam() {
   const turn = useUi((s) => s.tuneTurn);
   const roam = useUi((s) => s.roam);
   const years = useSettings((s) => s.mix.years);
+  const mix = useSettings((s) => s.mix);
   const sound = useTaste((s) => s.on);
   const { stats } = useListening();
   const heard = useRef(stats);
   heard.current = stats;
-  const next = useCallback(() => roamOn((code) => heard.current.has(code)), []);
+  const next = useCallback(() => { roamOn((code) => heard.current.has(code)); }, []);
+  const mixEmpty = useMemo(() => {
+    if (!isActive(mix)) return false;
+    return nextStop({ seen: [], heard: () => false, mix }) === null;
+  }, [mix]);
   const place = placeById(tuned?.id);
   const at = roam?.stops[roam.at];
   const styles = place ? stylesOf(place) : [];
@@ -69,28 +78,29 @@ function useRoam() {
   const cross = Boolean(at?.cross && at.id === place?.id && at.style === style);
 
   useEffect(() => {
-    if (!useUi.getState().tuned) next();
+    if (!useUi.getState().tuned && !mixEmpty) next();
     const settings = useSettings.getState();
     // Lo que ya suena no se corta: ahí el sonido del paseo se enciende a mano.
     if (canTaste && settings.roamSound && !usePlayer.getState().wants) useTaste.getState().turn(true);
-  }, [next]);
+  }, [next, mixEmpty]);
 
   const shown = useRef(0);
   useEffect(() => {
-    if (!place || !style) return;
+    if (!place || !style || mixEmpty) return;
     // Girando el globo con la mano pasan muchos lugares: suena donde se detiene.
     const wait = shown.current === turn ? 500 : 0;
     shown.current = turn;
     useTaste.getState().visit({ id: place.id, style, cross }, years, wait);
-  }, [place, style, cross, years, turn]);
+  }, [place, style, cross, years, turn, mixEmpty]);
 
   useEffect(() => {
-    if (!place || !sound) return;
+    if (!place || !sound || mixEmpty) return;
     let gone = false;
     // Primero la que se está viendo.
     const timer = window.setTimeout(async () => {
       for (let i = 0; i < TRIES && !gone; i++) {
         const stop = upcoming ?? draw((code) => heard.current.has(code));
+        if (!stop) return;
         upcoming = stop;
         if (await useTaste.getState().prepare(stop, years) || gone || i === TRIES - 1) return;
         upcoming = null;
@@ -100,8 +110,8 @@ function useRoam() {
       gone = true;
       window.clearTimeout(timer);
     };
-  }, [place, turn, sound, years]);
-  return { place, style, cross, next, turn, auto: Boolean(roam?.auto), first: !roam || roam.at < 1 };
+  }, [place, turn, sound, years, mixEmpty]);
+  return { place, style, cross, next, turn, auto: Boolean(roam?.auto), first: !roam || roam.at < 1, mixEmpty };
 }
 
 /**
@@ -189,7 +199,7 @@ const focusLost = () => !document.activeElement || document.activeElement === do
 
 /** El mapa limpio: el mundo va de un lugar a otro y de cada uno se ofrece un estilo. Nada más compite con eso. */
 export function Roam({ phone = false }: { phone?: boolean }) {
-  const { place, style, cross, auto, next, turn, first } = useRoam();
+  const { place, style, cross, auto, next, turn, first, mixEmpty } = useRoam();
   const hearing = useTaste();
   const { on: sound } = hearing;
   // Al girar el globo, lo que se sabe todavía puede ser de la parada anterior: no se le atribuye a esta.
@@ -197,14 +207,16 @@ export function Roam({ phone = false }: { phone?: boolean }) {
   const busy = useExplore((s) => s.status === 'running');
   const [mixing, setMixing] = useState(false);
   const [reading, setReading] = useState(false);
+  // Solo se guarda lo que se oye: una escena no es una canción y ensuciaría la biblioteca.
+  const saved = useLibrary((s) => s.favorites.some((f) => f.id === taste?.track.id));
   // Con algo abierto encima, o con el puntero leyendo la propuesta, no se la cambia.
-  const covered = useUi((s) => s.overlays > 0 || s.commandOpen || s.searching || Boolean(s.dialog) || (phone && s.panel !== null)) || mixing;
+  const covered = useUi((s) => s.overlays > 0 || s.commandOpen || s.searching || Boolean(s.dialog) || (phone && s.panel !== null)) || mixing || mixEmpty;
   const idle = useIdle(auto && !covered);
   useMixChange(mixing, remix);
   const listening = useRef(false);
   const panel = useRef<HTMLElement>(null);
   const mixButton = useRef<HTMLButtonElement>(null);
-  const shown = Boolean(place && style);
+  const shown = Boolean((place && style) || mixEmpty);
   useEffect(() => {
     // El botón que trajo hasta aquí ya no está. Sin esto, el teclado y el lector empezarían de cero.
     if (shown && focusLost()) panel.current?.focus({ preventScroll: true });
@@ -236,6 +248,33 @@ export function Roam({ phone = false }: { phone?: boolean }) {
     return () => document.documentElement.removeAttribute('data-roam-idle');
   }, [idle]);
 
+  const emptyNotice = (
+    <div role="status" className="roam-empty">
+      <p className="text-lead font-medium text-ink">Tu mezcla no tiene escenas disponibles.</p>
+      <p className="mt-1 text-label text-ink-2">Ajusta los estilos, los años o el carácter para seguir recorriendo el globo.</p>
+      <Button variant="primary" size="md" className="mt-4" onClick={() => setMixing(true)}>Ajustar mezcla</Button>
+    </div>
+  );
+
+  if (mixEmpty) {
+    if (phone) return (
+      <section ref={panel} tabIndex={-1} aria-label="Mapa limpio" className="roam-phone">
+        {emptyNotice}
+        <div className="mt-4"><PhoneMix open={mixing} onOpenChange={setMixing} onChange={remix} /></div>
+      </section>
+    );
+    return (
+      <section ref={panel} tabIndex={-1} aria-label="Mapa limpio" className="roam">
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="sr-only">Mapa limpio</h1>
+          <MixButton ref={mixButton} open={mixing} onClick={() => setMixing(!mixing)} />
+          <IconButton className="roam-close" data-awake label={mixing ? 'Cerrar la mezcla' : 'Volver a lo que tenías'} onClick={() => (mixing ? closeMix() : useUi.getState().leaveRoam())}><X size={18} /></IconButton>
+        </div>
+        {mixing ? <div className="mt-6 animate-rise"><MixPanel onGo={closeMix} /></div> : <div className="mt-auto pt-8">{emptyNotice}</div>}
+      </section>
+    );
+  }
+
   if (!place || !style) return null;
   const setAuto = (on: boolean) => {
     useUi.getState().setRoamAuto(on);
@@ -250,30 +289,60 @@ export function Roam({ phone = false }: { phone?: boolean }) {
     if (useTaste.getState().on && !useUi.getState().roam) useTaste.getState().leave();
   };
   const whole = () => taste && usePlayer.getState().playList([taste.track], 0, style);
+  const saveQuick = () => {
+    if (!taste?.track) return;
+    const added = useLibrary.getState().toggleFavorite(taste.track);
+    useUi.getState().toast(added ? 'Guardada la canción en favoritas' : 'Quitada de favoritas', 'success');
+  };
+  const queueQuick = () => {
+    if (!taste?.track) return;
+    usePlayer.getState().enqueue([taste.track], 'end');
+    useUi.getState().toast('Añadida a la cola sin cortar el paseo', 'success');
+  };
   const playing = status === 'playing';
   const lasts = sound && status !== 'none' ? TASTE : STAY + (sceneNote(place.country, style) ? TO_READ : 0);
   const ready = !sound || playing || status === 'ended' || status === 'none';
   const key = `${place.id}|${style}`;
   const wait = <Wait turn={`${turn}|${key}|${taste?.song.url ?? ''}`} lasts={lasts} on={auto && ready && !covered && (!reading || idle)} heard={playing || status === 'ended'} onEnd={next} />;
   const cover = sound && taste;
-  const speaker = sound ? <Volume2 size={phone ? 20 : 17} aria-hidden className={cx(playing && 'text-accent-text')} /> : <VolumeX size={phone ? 20 : 17} aria-hidden />;
+  const speaker = sound ? <Volume2 size={phone ? 20 : 18} aria-hidden className={cx(playing && 'text-accent-text')} /> : <VolumeX size={phone ? 20 : 18} aria-hidden />;
   const name = sceneAt(cross ? '' : style, place.name);
-  const own = place.region ? undefined : ownName(place.country);
 
   // Vive fuera de la parada, que se vuelve a montar: un aviso recién nacido no se lee. Avanzando solo, calla.
   const said = <p className="sr-only" aria-live="polite">{auto ? '' : `${style}, ${name}`}</p>;
 
-  const walk = (
+  const quickActions = (
     <>
-      {canTaste && (phone
-        ? <IconButton size="lg" label="Fragmentos de 10 segundos" aria-pressed={sound} onClick={() => useTaste.getState().turn(!sound)}>{speaker}</IconButton>
-        : <Button size="lg" aria-pressed={sound} aria-label={sound ? 'Con sonido' : 'Oír 10 segundos'} icon={speaker} onClick={() => useTaste.getState().turn(!sound)}><span className="max-[1180px]:hidden">{sound ? 'Con sonido' : 'Oír 10 segundos'}</span></Button>)}
-      <IconButton size="lg" label="Propuesta anterior" disabled={first} onClick={() => useUi.getState().roamStep(-1)}><SkipBack size={18} className="fill-current" /></IconButton>
-      <IconButton size="lg" label={auto ? 'Detener el paseo' : 'Seguir el paseo'} onClick={() => setAuto(!auto)}>{auto ? <Pause size={19} className="fill-current" /> : <Play size={19} className="fill-current" />}</IconButton>
-      <IconButton size="lg" label="Propuesta siguiente" onClick={next}><SkipForward size={18} className="fill-current" /></IconButton>
+      <IconButton
+        size={phone ? 'lg' : 'md'}
+        label={saved ? 'Quitar de favoritas' : taste?.track ? 'Guardar canción en favoritas' : 'Espera un fragmento para guardar la canción'}
+        active={saved}
+        disabled={!taste?.track}
+        onClick={saveQuick}
+      >
+        <Heart size={18} aria-hidden className={saved ? 'fill-current text-ink' : undefined} />
+      </IconButton>
+      <IconButton
+        size={phone ? 'lg' : 'md'}
+        label={taste?.track ? 'Añadir canción a la cola' : 'Espera un fragmento para añadir a la cola'}
+        disabled={!taste?.track}
+        onClick={queueQuick}
+      >
+        <ListPlus size={18} aria-hidden />
+      </IconButton>
     </>
   );
-  const listenButton = <Button variant="primary" size="lg" disabled={busy} aria-label={`Escuchar ${style}, ${place.name}`} className={phone ? 'ml-auto' : ''} onClick={() => void listen()}>Escuchar</Button>;
+
+  const step = phone ? 'lg' : 'md';
+  const walk = (
+    <>
+      {canTaste && <IconButton size={step} label="Fragmentos de 10 segundos" aria-pressed={sound} onClick={() => useTaste.getState().turn(!sound)}>{speaker}</IconButton>}
+      <IconButton size={step} label="Propuesta anterior" disabled={first} onClick={() => useUi.getState().roamStep(-1)}><SkipBack size={18} className="fill-current" /></IconButton>
+      <IconButton size={step} label={auto ? 'Detener el paseo' : 'Seguir el paseo'} onClick={() => setAuto(!auto)}>{auto ? <Pause size={19} className="fill-current" /> : <Play size={19} className="fill-current" />}</IconButton>
+      <IconButton size={step} label="Propuesta siguiente" onClick={next}><SkipForward size={18} className="fill-current" /></IconButton>
+    </>
+  );
+  const listenButton = <Button variant="primary" size="lg" disabled={busy} aria-label={`Escuchar ${style}, ${place.name}`} onClick={() => void listen()}>Escuchar</Button>;
   const title = (
     <div className="roam-title"><motion.h2 variants={TITLE} style={nameWidth(style)} className={cx('headline text-ink', phone ? (style.length > 17 ? 'text-title' : style.length > 10 ? 'text-heading' : 'text-display') : 'text-page')}>{style}</motion.h2></div>
   );
@@ -302,7 +371,9 @@ export function Roam({ phone = false }: { phone?: boolean }) {
           <Story place={place} style={style} cross={cross} />
         </motion.div>
       </AnimatePresence>
-      <div className="roam-controls -ml-2.5 flex items-center">{walk}{listenButton}</div>
+      {/* Seis mandos de 44 px caben en 320; «Escuchar» baja con la mezcla para no partirlos. */}
+      <div className="roam-controls -ml-2.5 flex items-center">{walk}{quickActions}</div>
+      <div className="roam-controls mt-2 flex items-center justify-between gap-3"><PhoneMix open={mixing} onOpenChange={setMixing} onChange={remix} />{listenButton}</div>
     </section>
   );
   return (
@@ -320,7 +391,7 @@ export function Roam({ phone = false }: { phone?: boolean }) {
       <div className="flex items-center justify-between gap-4">
         <h1 className="sr-only">Mapa limpio</h1>
         <MixButton ref={mixButton} open={mixing} onClick={() => setMixing(!mixing)} />
-        <IconButton className="roam-close" data-awake label={mixing ? 'Cerrar la mezcla' : 'Volver a lo que tenías (Esc)'} onClick={() => (mixing ? closeMix() : useUi.getState().leaveRoam())}><X size={18} /></IconButton>
+        <IconButton className="roam-close" data-awake label={mixing ? 'Cerrar la mezcla' : 'Volver a lo que tenías'} onClick={() => (mixing ? closeMix() : useUi.getState().leaveRoam())}><X size={18} /></IconButton>
       </div>
       {mixing ? <div className="mt-6 animate-rise"><MixPanel onGo={closeMix} /></div> : <>
         <AnimatePresence mode="wait" initial={false}>
@@ -333,14 +404,14 @@ export function Roam({ phone = false }: { phone?: boolean }) {
               </div>
             )}
             <motion.button variants={PART} type="button" className="roam-place" {...point(place.id)} onClick={() => openPlaceId(place.id)}>
-              <Flag code={place.country} className="h-6" /><span>{name}</span>{own && <span className="roam-own">{own}</span>}<ChevronRight size={18} aria-hidden />
+              <Flag code={place.country} className="h-6" /><span>{name}</span><ChevronRight size={18} aria-hidden />
             </motion.button>
             {title}
             <Heard on={sound} status={status} taste={taste} />
             <Story place={place} style={style} cross={cross} />
           </motion.div>
         </AnimatePresence>
-        <div className="roam-controls mt-6 flex flex-wrap items-center gap-1.5">{listenButton}{walk}</div>
+        <div className="roam-controls mt-6 flex items-center gap-0.5"><div className="mr-1">{listenButton}</div>{walk}{quickActions}</div>
       </>}
       {/* Sigue montada con la mezcla abierta: al cerrarla, la cuenta continúa por donde iba. */}
       <div hidden={mixing}>{wait}</div>

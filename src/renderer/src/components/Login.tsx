@@ -1,5 +1,5 @@
 import { lazy, Suspense, useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
+import { Eye, EyeOff } from '@/components/icons';
 import { ApiError } from '@/platform/api';
 import { isTouch } from '@/platform/device';
 import { useAuth } from '@/stores/auth';

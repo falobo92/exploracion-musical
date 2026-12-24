@@ -142,11 +142,13 @@ html[data-keyboard] .phone-dock { display: none; }
   height: 44px;
   flex: none;
   place-items: center;
-  border: 1px solid var(--line-2);
   border-radius: 50%;
-  background: color-mix(in srgb, var(--paper) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-2), inset 0 1px 0 var(--line);
   color: var(--ink);
+  transition: scale var(--base) var(--ease);
 }
+.round-button:active { scale: 0.92; }
 .phone-top {
   position: absolute;
   z-index: 30;
@@ -205,7 +207,8 @@ html[data-keyboard] .phone-dock { display: none; }
   border-radius: 50%;
   background: var(--cta);
   color: var(--cta-ink);
-  transition: transform var(--fast);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cta) 82%, white), 0 12px 28px -12px color-mix(in srgb, var(--cta) 60%, transparent);
+  transition: transform var(--base) var(--ease);
 }
 .listen-button:active { transform: scale(0.94); }
 .listen-button:disabled { opacity: 0.5; }
@@ -289,8 +292,8 @@ html[data-phone] .year-range input::-webkit-slider-thumb { width: 20px; height: 
   /* óptico: con menos interlínea, tres datos y un título de dos líneas caben en el alto de la carátula chica. */
   .song-open :is(.text-label, .song-year) { line-height: 1.3; }
   .song-year { display: none; }
-  /* óptico: dos botones de 44 px no caben en el alto de la carátula chica; toman 4 px del margen por lado. */
-  .song-side { height: 88px; margin-block: -4px; }
+  /* óptico: dos botones de 44 px con 8 px entre sí suman 96 px; toman 8 px del margen por lado. */
+  .song-side { height: 96px; margin-block: -8px; gap: 8px; }
   .song-end { gap: 0; }
   .song-end button { font-size: var(--text-label); }
 }
@@ -309,8 +312,17 @@ html[data-phone] .year-range input::-webkit-slider-thumb { width: 20px; height: 
   background: var(--sunken);
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.22), 0 6px 16px -4px rgb(0 0 0 / 0.7);
 }
+/* óptico: en claro las portadas claras necesitan un filo oscuro sutil para no fundirse con el mapa. */
+:root[data-theme='light'] .cover-face {
+  box-shadow: 0 0 0 1px rgb(17 23 26 / 0.16), 0 6px 16px -4px rgb(17 23 26 / 0.24);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .cover-face {
+    box-shadow: 0 0 0 1px rgb(17 23 26 / 0.16), 0 6px 16px -4px rgb(17 23 26 / 0.24);
+  }
+}
 .cover-face img { -webkit-user-drag: none; pointer-events: none; }
-.is-front .cover-face { box-shadow: 0 0 0 2.5px var(--color-place), 0 8px 20px -4px rgb(0 0 0 / 0.8); }
+.is-front .cover-face { box-shadow: 0 0 0 2px var(--ink), 0 8px 20px -4px rgb(0 0 0 / 0.8); }
 .is-playing .cover-face { box-shadow: 0 0 0 2.5px var(--accent), 0 8px 20px -4px rgb(0 0 0 / 0.8); }
 /* Igual que en el escritorio: cuántos más hay detrás del que se ve. */
 .cover-count::before { content: '+' attr(data-count); }
@@ -391,6 +403,9 @@ html[data-phone] .year-range input::-webkit-slider-thumb { width: 20px; height: 
 .phone-pill[data-seek=field] { min-width: 0; flex: 1; }
 .phone-pill[data-seek=lens] { width: var(--pill); color: var(--ink); }
 .pill-hint { min-width: 0; flex: 1; overflow: hidden; padding-left: 18px; text-align: left; font-size: var(--text-lead); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 360px) {
+  .pill-hint { padding-left: 14px; font-size: var(--text-label); }
+}
 /* La misma caja en los dos estados: la lupa queda clavada. */
 .pill-lens { display: grid; width: calc(var(--pill) - 2px); height: 100%; flex: none; place-items: center; }
 /* La cápsula: el gesto es suyo entero, y el texto corre dentro de su ventana.
@@ -475,6 +490,10 @@ html[data-keyboard] .search-column { padding-bottom: 8px; }
 .now-main .playback button { width: 48px; height: 48px; }
 .now-main .playback button:nth-child(3) { width: 68px; height: 68px; }
 .now-main .playback button:nth-child(3) svg { width: 25px; height: 25px; }
+@media (max-width: 360px) {
+  .now-main .playback button:nth-child(3) { width: 56px; height: 56px; }
+  .now-main .playback button:nth-child(3) svg { width: 22px; height: 22px; }
+}
 .now-main .playback .range { height: 44px; touch-action: pan-y; }
 .now-main .playback .range::-webkit-slider-thumb { opacity: 1; height: 14px; width: 14px; margin-top: -5px; }
 .now-main .song-heading button, .now-main > div:first-child > button { width: 44px; height: 44px; }

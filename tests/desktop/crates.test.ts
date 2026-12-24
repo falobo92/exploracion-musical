@@ -100,3 +100,28 @@ describe('catálogo de Discogs en el equipo', () => {
       .toEqual({ countryCode: 'JP', countries: ['CL'], tags: ['a'], years: undefined, guesses: false, limit: 200 });
   });
 });
+
+describe('consultas que no paran la app', () => {
+  it('sellos y arqueología van por índice, sin recorrer el catálogo', () => {
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE INDEX disc_label ON disc(label) WHERE label IS NOT NULL;
+      INSERT INTO disc VALUES(9,'Orquesta','Salsa','CU',1,1970,'Fania Records','1','ddddddddddd\t200\tTema');
+      INSERT INTO dig VALUES(0,'CU',3,9,1970);`);
+    db.close();
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    const { crates } = open();
+    expect(crates.byLabel('fania records').map((d) => d.id)).toEqual([9]);
+    expect(crates.byLabel('FANIA').map((d) => d.id)).toEqual([9]);
+    expect(crates.byLabel('nadie')).toEqual([]);
+    expect(crates.archaeology({ countryCode: 'cu' }).map((d) => d.id)).toEqual([9]);
+    const years = crates.archaeology({}).map((d) => d.year!);
+    expect(years.length).toBeGreaterThan(1);
+    expect(years).toEqual([...years].sort((a, b) => a - b));
+    const queries = prepare.mock.calls.map(([sql]) => sql).filter((sql) => /\bdisc\b/.test(sql) && !/artist =/.test(sql));
+    prepare.mockRestore();
+    const check = new DatabaseSync(file, { readOnly: true });
+    const scans = queries.filter((sql) => check.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().some((row) => /^SCAN (d|disc)\b/.test(String(row.detail))));
+    check.close();
+    expect(scans).toEqual([]);
+  });
+});

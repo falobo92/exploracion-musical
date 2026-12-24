@@ -1,11 +1,12 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Search, X } from '@/components/icons';
 import { normalize } from '@shared/text';
 import type { Wanted } from '@shared/previews';
 import { coverPx, coverSources, isMissingFrame, needsDiscArt, type CoverSize } from '@/lib/cover';
 import { discArt } from '@/lib/discArt';
 import { cx } from '@/lib/cx';
+import { flagOf } from '@/lib/placeFacts';
 import { nameWidth } from '@/lib/nameWidth';
 import { PHONE_QUERY, useMediaQuery } from '@/hooks/useMediaQuery';
 import { useUi } from '@/stores/ui';
@@ -15,10 +16,10 @@ import { useUi } from '@/stores/ui';
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-cta text-cta-ink hover:opacity-90 disabled:opacity-40',
-  secondary: 'bg-sunken text-ink hover:bg-line-2 disabled:opacity-40',
-  ghost: 'text-ink-2 hover:text-ink hover:bg-sunken disabled:opacity-40',
-  danger: 'border border-danger/50 text-danger hover:bg-danger/10 disabled:opacity-40',
+  primary: 'btn-primary',
+  secondary: 'btn-secondary',
+  ghost: 'btn-ghost',
+  danger: 'btn-danger',
 };
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -32,7 +33,7 @@ export function Button({ variant = 'secondary', size = 'md', icon, className, ch
     <button
       type={type}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium transition-colors duration-150',
+        'btn inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full font-medium',
         size === 'sm' && 'h-8 px-3 text-note max-md:h-10',
         size === 'md' && 'h-9 px-4 text-label max-md:h-11',
         size === 'lg' && 'h-11 px-5 text-body max-[361px]:px-2',
@@ -61,13 +62,13 @@ export function IconButton({ label, active, size = 'md', className, children, ty
       aria-label={rest['aria-label'] ?? label}
       aria-pressed={active}
       className={cx(
-        'inline-grid shrink-0 place-items-center rounded-full transition-colors duration-150 disabled:opacity-30',
+        'btn btn-icon inline-grid shrink-0 place-items-center rounded-full',
         // Los chicos se ven de 28/32 px, pero responden en 36 px, y en 44 en el teléfono (pseudo-elemento).
         size === 'xs' && "relative size-7 after:absolute after:-inset-1 max-md:after:-inset-2 after:content-['']",
         size === 'sm' && "relative size-8 after:absolute after:-inset-0.5 max-md:after:-inset-1.5 after:content-['']",
         size === 'md' && 'size-9 max-md:size-11',
         size === 'lg' && 'size-11',
-        active ? 'bg-sunken text-ink' : 'text-ink-2 enabled:hover:bg-sunken enabled:hover:text-ink',
+        active ? 'btn-active' : 'btn-ghost',
         className,
       )}
       {...rest}
@@ -85,9 +86,17 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cx('relative h-6 w-10 shrink-0 rounded-full transition-colors before:absolute before:-inset-2', checked ? 'bg-ink' : 'bg-line-2')}
+      className={cx(
+        'relative h-6 w-10 shrink-0 rounded-full border transition-colors before:absolute before:-inset-2',
+        checked ? 'border-ink bg-ink' : 'border-ink-3 bg-sunken',
+      )}
     >
-      <span className={cx('absolute top-0.5 size-5 rounded-full bg-surface shadow transition-all duration-200', checked ? 'left-[18px]' : 'left-0.5')} />
+      <span
+        className={cx(
+          'absolute top-1/2 size-4 -translate-y-1/2 rounded-full shadow transition-all duration-200',
+          checked ? 'left-[19px] bg-surface' : 'left-[3px] bg-ink-2',
+        )}
+      />
     </button>
   );
 }
@@ -109,6 +118,12 @@ export function Spinner({ size = 14, className }: { size?: number; className?: s
 }
 
 /* ─────────────── Imágenes ─────────────── */
+
+/** La bandera entera, con su proporción: recortada a una caja fija perdía las esquinas. */
+export function Flag({ code, height = 14, className }: { code?: string; height?: number; className?: string }) {
+  const src = code ? flagOf(code) : undefined;
+  return src ? <img src={src} alt="" height={height} style={{ height }} draggable={false} className={cx('flag', className)} /> : null;
+}
 
 type ArtworkProps = {
   src?: string;
@@ -149,7 +164,7 @@ function ArtworkImage({ src, videoId, className, fallback, size = 'row', song }:
       } catch {
         continue;
       }
-      if (isMissingFrame(next, image.naturalWidth)) continue;
+      if (isMissingFrame(next, image.naturalWidth, image.naturalHeight)) continue;
       if (alive()) setSharp(next);
       return;
     }
@@ -170,7 +185,7 @@ function ArtworkImage({ src, videoId, className, fallback, size = 'row', song }:
     <img key={index} src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} className={className}
       onLoad={(e) => {
         if (sharp) return;
-        if (isMissingFrame(url, e.currentTarget.naturalWidth)) setIndex(index + 1);
+        if (isMissingFrame(url, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)) setIndex(index + 1);
         else setShown(url);
       }}
       onError={() => (sharp ? setSharp(undefined) : setIndex(index + 1))} />
@@ -211,11 +226,11 @@ export function Cover({ src, videoId, alt, size = 40, className, rounded = 'roun
 
 /* ─────────────── Estados vacíos y títulos ─────────────── */
 
-export function EmptyState({ title, children, action, art, className }: { title: string; children?: ReactNode; action?: ReactNode; art?: ReactNode; className?: string }) {
+export function EmptyState({ title, children, action, art, className, as: Heading = 'h3' }: { title: string; children?: ReactNode; action?: ReactNode; art?: ReactNode; className?: string; as?: 'h2' | 'h3' }) {
   return (
     <div className={cx('empty-state group flex flex-col items-start gap-2 py-10', className)}>
       {art && <div className="mb-5">{art}</div>}
-      <h3 className="headline text-[clamp(29px,3vw,38px)] text-ink">{title}</h3>
+      <Heading className="headline text-[clamp(29px,3vw,38px)] text-ink">{title}</Heading>
       {children && <div className="max-w-md text-body leading-relaxed text-ink-2">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -379,6 +394,8 @@ export function Floating({ focusInside = false, anchor, open, onClose, children,
 
 export interface MenuItem {
   label: string;
+  /** Una línea de explicación bajo el nombre. */
+  detail?: string;
   icon?: ReactNode;
   onSelect: () => void;
   disabled?: boolean;
@@ -392,7 +409,7 @@ export interface MenuItem {
 }
 
 /** Menú contextual (botón «más» o clic derecho). */
-export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: HTMLElement | null; open: boolean; onClose: () => void; items: MenuItem[]; align?: 'start' | 'end' }) {
+export function Menu({ anchor, open, onClose, items, align = 'end', width = 240 }: { width?: number; anchor: HTMLElement | null; open: boolean; onClose: () => void; items: MenuItem[]; align?: 'start' | 'end' }) {
   const list = useRef<HTMLUListElement>(null);
   const previous = useRef<HTMLElement | null>(null);
   const enabled = () => [...(list.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
@@ -419,7 +436,7 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
     all.at(next % all.length)?.focus({ preventScroll: true });
   };
   return (
-    <Floating sheet anchor={anchor} open={open} onClose={onClose} align={align} width={240}>
+    <Floating sheet anchor={anchor} open={open} onClose={onClose} align={align} width={width}>
       <ul ref={list} role="menu" onKeyDown={onKey} className="flex flex-col">
         {items.map((item, i) => (
           <li key={`${item.label}-${i}`} role="none">
@@ -442,7 +459,9 @@ export function Menu({ anchor, open, onClose, items, align = 'end' }: { anchor: 
               )}
             >
               <span className="grid w-4 place-items-center text-ink-3">{item.icon}</span>
-              <span className="flex-1 truncate">{item.label}</span>
+              {item.detail
+                ? <span className="min-w-0 flex-1"><span className="block font-medium">{item.label}</span><span className="block text-note text-ink-2">{item.detail}</span></span>
+                : <span className="flex-1 truncate">{item.label}</span>}
               {item.hint && <span className="text-micro text-ink-3">{item.hint}</span>}
             </button>
           </li>
@@ -627,6 +646,8 @@ export function Combobox({
 
 /* ─────────────── Diálogo modal ─────────────── */
 
+let openModals = 0;
+
 export function Modal({ open, onClose, title, children, width = 480 }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: number }) {
   useOverlay(open);
   const dialog = useRef<HTMLDivElement>(null);
@@ -636,9 +657,17 @@ export function Modal({ open, onClose, title, children, width = 480 }: { open: b
   else if (!previous.current && typeof document !== 'undefined') previous.current = document.activeElement as HTMLElement | null;
   useEffect(() => {
     if (!open) return;
+    // El fondo queda inerte mientras haya un modal abierto (teclado y lector de pantalla).
+    const root = document.getElementById('root');
+    openModals++;
+    if (root) root.setAttribute('inert', '');
     const back = previous.current;
     if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
-    return () => back?.focus({ preventScroll: true });
+    return () => {
+      openModals = Math.max(0, openModals - 1);
+      if (openModals === 0 && root) root.removeAttribute('inert');
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, BookMarked, Info, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Route, Share, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
+import { ArrowLeft, BookMarked, Info, Check, ChevronDown, Ellipsis, ExternalLink, Play, RefreshCw, Route, Share, SlidersHorizontal, Sparkles, Square } from '@/components/icons';
 import { centuryMeant } from '@shared/searchIntent';
 import { DEFAULT_CHOICES, resolveChoice } from '@shared/aiModels';
 import type { MusicBrainzStatus } from '@shared/bridge';
@@ -21,7 +21,8 @@ import { trackTrust } from '@/lib/trust';
 import { bridge, isDesktop } from '@/platform/bridge';
 import { openSearch } from '@/lib/openSearch';
 import { SiftButton } from '../phone/SiftSheet';
-import { useAsked, useSifted } from '@/hooks/useShown';
+import { NO_SIFT, UNPLACED, options as siftOptions, sift, siftCount, type Option as SiftOption } from '@/lib/sift';
+import { useAsked, useHeard, useOrder, useSifted } from '@/hooks/useShown';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useActiveAi } from '@/stores/accounts';
 import { shownQuery, useExplore } from '@/stores/explore';
@@ -37,6 +38,7 @@ import { TrackList, byTrust, removeItem, type Asked } from '@/components/tracks'
 import { PASS_LABEL } from '@/components/PassTo';
 import { MADNESS_FLAVORS } from '@/lib/madness';
 import { SheetHead, SheetTitle, useInSheet } from '@/components/MobileSheet';
+import { Choice, Field } from '@/components/Search';
 import { Button, Combobox, IconButton, Menu, Modal, type MenuItem } from '@/components/ui';
 
 /** Las acciones de la lista en el teléfono: una con su nombre y las demás en redondo, para que quepan a 320 px. */
@@ -62,19 +64,20 @@ function SelectionStory({ note, mobile }: { note: ExploreNote; mobile: boolean }
   );
   if (!mobile) {
     return (
-      <div className="mt-6 max-w-[60ch]">
+      <div className="mt-6 max-w-[60ch] [@media(max-height:800px)]:mt-3">
         <div className={cx('prose-note text-label leading-relaxed text-ink-2', !open && 'line-clamp-3')}>
           {paragraphs.map((p, i) => <p key={i}>{p}</p>)}
         </div>
-        <div className="mt-1.5 flex items-center gap-4 text-note text-ink-3">
+        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-note text-ink-3">
           {(paragraphs.length > 1 || paragraphs[0].length > 180) && (
             <button type="button" className="link min-h-6 hover:text-ink" aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? 'Leer menos' : 'Leer contexto completo'}
             </button>
           )}
+          {(paragraphs.length > 1 || paragraphs[0].length > 180) && source && <span aria-hidden>·</span>}
           {source && (
             source.url
-              ? <button type="button" className="link hover:text-ink" onClick={() => void bridge.system.openExternal(source.url!)}>{source.label}</button>
+              ? <button type="button" className="link min-h-6 hover:text-ink" onClick={() => void bridge.system.openExternal(source.url!)}>{source.label}</button>
               : <span>{source.label}</span>
           )}
         </div>
@@ -262,6 +265,95 @@ function choosePopularity(id: Popularity): void {
 
 const popularityItems = (chosen: Popularity) => POPULARITY.map((p, i): MenuItem => ({ label: p.label, hint: REACH[p.id], heading: i ? undefined : 'Buscar otra vez, por popularidad', checked: p.id === chosen, icon: p.id === chosen ? <Check size={15} /> : <span />, onSelect: () => choosePopularity(p.id) }));
 
+const SIFT_MOST = 9;
+function SiftGroup({ label, items, value, onPick }: { label: string; items: SiftOption[]; value: string; onPick: (value: string) => void }) {
+  const [all, setAll] = useState(false);
+  if (items.length < 2 && !value) return null;
+  const shown = all ? items : items.filter((o, i) => i < SIFT_MOST || o.value === value);
+  return (
+    <Field label={label}>
+      {shown.map((o) => <Choice key={o.value} on={o.value === value} onClick={() => onPick(o.value === value ? '' : o.value)}>{o.label}<span className="ml-1.5 opacity-65">{o.count}</span></Choice>)}
+      {items.length > shown.length && <button type="button" className="px-2 text-label text-ink-2" onClick={() => setAll(true)}>{items.length - shown.length} más</button>}
+    </Field>
+  );
+}
+
+/** Hoja única de filtros en móvil que integra Popularidad junto con los filtros locales (sin doble hoja encadenada). */
+function ResultsSiftButton({ className, showPopularity }: { className?: string; showPopularity: boolean }) {
+  const [open, setOpen] = useState(false);
+  const on = useUi((s) => siftCount(s.sift) + (s.resultPlace ? 1 : 0));
+  const popularity = useExplore((s) => s.criteria.popularity);
+  const running = useExplore((s) => s.status === 'running');
+  const activeCount = on + (showPopularity && popularity !== 'any' ? 1 : 0);
+  if (!showPopularity) return <SiftButton bare className={className} />;
+  return (
+    <>
+      <button type="button" className={className} aria-haspopup="dialog" aria-label={activeCount ? `Filtrar lo encontrado, ${activeCount} en uso` : 'Filtrar lo encontrado'} onClick={() => setOpen(true)}>
+        <SlidersHorizontal size={16} aria-hidden className={activeCount ? 'text-place' : undefined} />{activeCount > 0 && <span className="num text-place">{activeCount}</span>}
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Filtrar lo encontrado">
+        {open && <ResultsSiftBody showPopularity={showPopularity} running={running} popularity={popularity} onDone={() => setOpen(false)} />}
+      </Modal>
+    </>
+  );
+}
+
+function ResultsSiftBody({ showPopularity, running, popularity, onDone }: { showPopularity: boolean; running: boolean; popularity: Popularity; onDone: () => void }) {
+  const results = useExplore((s) => s.results);
+  const by = useUi((s) => s.sift);
+  const place = useUi((s) => s.resultPlace);
+  const cache = useLibrary((s) => s.artistCountry);
+  const asked = useAsked();
+  const heard = useHeard();
+  const cityOf = useCityOf(results);
+  const left = useOrder().length;
+  const { styles, decades, sure, fresh, places } = useMemo(() => {
+    const context = { asked, heard };
+    const kept = sift(results, by, context);
+    const rows = placesOf(results, cityOf, cache).map((p) => ({ value: p.id, label: p.name, count: tracksIn(kept, p.id, cityOf, cache, true).length }));
+    const loose = tracksIn(kept, UNPLACED, cityOf, cache, true).length;
+    const places: SiftOption[] = [...rows, { value: UNPLACED, label: 'Sin lugar', count: loose }].filter((o) => o.count || o.value === place);
+    return { ...siftOptions(tracksIn(results, place, cityOf, cache), by, context), places };
+  }, [results, by, place, cache, asked, heard, cityOf]);
+  const set = useUi.getState().setSift;
+  const total = tracksIn(results, place, cityOf, cache).length;
+  return (
+    <div className="phone-sheet">
+      {showPopularity && (
+        <Field label="Popularidad" aside={popularityInfo(popularity).hint.toLowerCase()} quiet>
+          {POPULARITY.map((p) => (
+            <Choice
+              key={p.id}
+              on={p.id === popularity}
+              onClick={() => {
+                if (!running) {
+                  choosePopularity(p.id);
+                  onDone();
+                }
+              }}
+            >
+              {p.label}
+            </Choice>
+          ))}
+        </Field>
+      )}
+      <SiftGroup label="De dónde" items={places} value={place ?? ''} onPick={(id) => useUi.getState().setResultPlace(id || null)} />
+      <SiftGroup label="Estilo" items={styles} value={by.style} onPick={(style) => set({ style })} />
+      <SiftGroup label="Década" items={decades} value={by.decade} onPick={(decade) => set({ decade })} />
+      {(by.sure || by.fresh || (sure > 0 && sure < total) || (fresh > 0 && fresh < total)) && (
+        <Field label="Solo">
+          {(by.sure || (sure > 0 && sure < total)) && <Choice on={by.sure} onClick={() => set({ sure: !by.sure })}>Con fuente que lo confirma<span className="ml-1.5 opacity-65">{sure}</span></Choice>}
+          {(by.fresh || (fresh > 0 && fresh < total)) && <Choice on={by.fresh} onClick={() => set({ fresh: !by.fresh })}>Las que no he escuchado<span className="ml-1.5 opacity-65">{fresh}</span></Choice>}
+        </Field>
+      )}
+      <div className="phone-sheet-end">
+        {(siftCount(by) > 0 || place) && <button type="button" onClick={() => { set(NO_SIFT); useUi.getState().setResultPlace(null); }}>Quitar filtros</button>}
+        <Button variant="primary" size="lg" className="flex-1" onClick={onDone}>Ver {plural(left, 'canción', 'canciones')}</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Qué tan conocida se quiere la música. Se cambia aquí mismo y la búsqueda (o la lista parecida) se rehace. */
 function PopularityPick({ running }: { running: boolean }) {
   const popularity = useExplore((s) => s.criteria.popularity);
@@ -304,8 +396,6 @@ export function Results() {
   const title = note?.title ?? 'Exploración';
   const [sort, setSort] = useState<TrackSort>('relevance');
   const [menu, setMenu] = useState(false);
-  /** En el teléfono la popularidad se elige desde «Más opciones»: en la fila de botones no cabía. */
-  const [reach, setReach] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const leftOut = note?.leftOut ?? [];
   const [showOut, setShowOut] = useState(false);
@@ -359,15 +449,13 @@ export function Results() {
         ...(lands > 1 ? [{ label: 'Hacer un viaje', icon: <Route size={15} />, disabled: running, onSelect: () => useUi.getState().openDialog('journey', title, displayed) }] : []),
         ...(!isDesktop ? [pass] : []),
         ...(results.length > 1 ? sorts.map((o, i): MenuItem => ({ label: o.label, checked: sort === o.value, ...(i ? {} : { heading: 'Ordenar', divider: true }), icon: sort === o.value ? <Check size={15} /> : undefined, disabled: running, onSelect: () => setSort(o.value) })) : []),
-        ...(mobile && popularityPick ? [{ label: `Popularidad: ${popularityInfo(popularity).label}`, icon: <SlidersHorizontal size={15} />, divider: true, disabled: running, onSelect: () => setReach(true) }] : []),
         { label: 'Exportar la lista', icon: <Share size={15} />, divider: true, onSelect: () => useUi.getState().openDialog('export', title, displayed, { query: shownQuery(), note }) },
       ]} />
-      <Menu anchor={more.current} open={reach} align="end" onClose={() => setReach(false)} items={popularityItems(popularity)} />
     </>
   );
   return (
     <>
-      {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-label text-ink-2 hover:text-ink" onClick={returnToMap}>
+      {!mobile && <button type="button" className="mb-3 flex min-h-8 items-center gap-2 text-label text-ink-2 hover:text-ink [@media(max-height:800px)]:mb-1.5" onClick={returnToMap}>
         <ArrowLeft size={16} aria-hidden />{home ? 'Volver al atlas' : 'Volver al lugar'}
       </button>}
       {mobile && inSheet ? (
@@ -393,7 +481,7 @@ export function Results() {
           )}
         </div>
       ) : (
-        <h1 style={nameWidth(heading)} className={cx('results-title headline text-ink', title.length > 34 ? 'text-hero' : 'text-page')}>
+        <h1 style={nameWidth(heading)} className={cx('results-title headline text-ink [@media(max-height:800px)]:text-display', title.length > 34 ? 'text-hero' : 'text-page')}>
           <span>{heading}</span>
         </h1>
       )}
@@ -409,13 +497,13 @@ export function Results() {
           {running && <button type="button" className={CHIP} onClick={() => useExplore.getState().cancel()}><Square size={13} className="shrink-0 fill-current" aria-hidden /><span className="truncate">Detener</span></button>}
           {displayed.length > 0 && <>
             {another && <button type="button" className={CHIP} disabled={another.disabled} onClick={another.onSelect}><span className="shrink-0">{another.icon}</span><span className="truncate">{another.label}</span></button>}
-            {results.length > 1 && <SiftButton bare className={ROUND} />}
+            {(results.length > 1 || popularityPick) && <ResultsSiftButton className={ROUND} showPopularity={popularityPick} />}
             <button type="button" className={ROUND} aria-label="Guardar la lista" title="Guardar" onClick={save}><BookMarked size={17} aria-hidden /></button>
             {story}
           </>}
         </div>
       )}
-      <div className={mobile ? 'mt-1' : 'mt-4'}>
+      <div className={mobile ? 'mt-1' : 'mt-4 [@media(max-height:800px)]:mt-2'}>
         {results.length > 0 && <Standing rest={mobile} fallback={mobile ? MADNESS_FLAVORS.find((f) => f.id === note?.madness)?.hint : undefined} tracks={results} asked={asked} running={running} short={Boolean((note?.strictGenres?.length || note?.strictPremise || note?.madness || note?.mix) && results.length < requested)} stalled={note?.stalled} lands={lands} requested={requested} />}
         {leftOut.length > 0 && !running && results.length < requested && (
           <p className="text-label text-ink-3">
@@ -445,7 +533,7 @@ export function Results() {
       </div>
       {!mobile && displayed.length > 0 && (
         <>
-          <div className="results-actions mt-5 flex items-center gap-2">
+          <div className="results-actions mt-5 flex items-center gap-2 [@media(max-height:800px)]:mt-3">
             <Button variant="primary" size="lg" icon={<Play size={16} className="fill-current" />} onClick={listen}>Escuchar</Button>
             <Button size="lg" onClick={save}>Guardar</Button>
             {another && <IconButton size="lg" label={another.label} disabled={another.disabled} onClick={another.onSelect}><RefreshCw size={18} /></IconButton>}

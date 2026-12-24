@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Earth, Ellipsis, ExternalLink, Pause, Pencil, Play, RefreshCw, Route, Share, Shuffle, Sparkles, Trash2, X } from 'lucide-react';
-import type { PlaylistSummary, ServiceId, Track } from '@shared/types';
+import { ArrowLeft, Earth, Ellipsis, ExternalLink, Pause, Pencil, Play, RefreshCw, Route, Share, Shuffle, Sparkles, Trash2, X } from '@/components/icons';
+import type { PlaylistSummary, SavedStation, ServiceId, Track } from '@shared/types';
 import { shuffle } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { EMPTY_CRITERIA, describeCriteria, popularityInfo } from '@/lib/discovery';
 import { plural } from '@/lib/format';
 import { askAgain, askSurprise } from '@/lib/askFirst';
+import { stationsByRecency } from '@/lib/librarySync';
 import { nameWidth } from '@/lib/nameWidth';
 import { cx } from '@/lib/cx';
 import { choiceKeys } from '@/lib/choiceKeys';
@@ -15,14 +16,16 @@ import { useAccounts } from '@/stores/accounts';
 import { useExplore, type PastSearch } from '@/stores/explore';
 import { countryOfTrack, useLibrary, type HistoryEntry, type SavedExploration } from '@/stores/library';
 import { usePlayer } from '@/stores/player';
+import { useRadio } from '@/stores/radio';
 import { useUi, type LibraryTab } from '@/stores/ui';
 import { usePassport } from '@/hooks/useAtlas';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { removeItem, TrackList } from '@/components/tracks';
 import { Emblem, type EmblemName } from '@/components/Emblem';
 import { Record, Sleeve } from '@/components/Record';
+import { StationHeart } from '@/components/StationHeart';
 import { PASS_LABEL } from '@/components/PassTo';
-import { Button, EmptyState, IconButton, Menu, Spinner, type MenuItem } from '@/components/ui';
+import { Artwork, Button, EmptyState, Flag, IconButton, Menu, SleevePrint, Spinner, type MenuItem } from '@/components/ui';
 
 /** Desde un cajón vacío: buscar, o dejar que salga cualquier cosa. */
 function ExploreButtons() {
@@ -35,7 +38,7 @@ function ExploreButtons() {
       }}>
         Buscar música
       </Button>
-      <Button onClick={askSurprise}>
+      <Button onClick={() => askSurprise()}>
         Al azar
       </Button>
     </div>
@@ -112,14 +115,49 @@ function ListHeader({ title, subtitle, tracks, label, children }: { title: strin
 
 /* ─────────────── Favoritas ─────────────── */
 
+function Stations({ stations }: { stations: SavedStation[] }) {
+  const active = useRadio((s) => s.active?.id);
+  const status = useRadio((s) => s.status);
+  return (
+    <section aria-label="Emisoras" className="mt-8">
+      <h2 className="kicker mb-1.5 text-body">Emisoras</h2>
+      <ul>
+        {stations.map((station) => {
+          const mine = active === station.id;
+          const going = mine && (status === 'playing' || status === 'loading');
+          return (
+            <li key={station.id} className="flex items-center gap-2 border-b border-line">
+              <button type="button" aria-label={`${going ? 'Pausar' : 'Escuchar'} ${station.name}`} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2.5 text-left"
+                onClick={() => (mine && status !== 'error' ? useRadio.getState().toggle() : useRadio.getState().playSaved(station))}>
+                <span className="size-11 shrink-0 overflow-hidden rounded-sm bg-sunken"><Artwork size="row" src={station.favicon} className="size-full object-contain" fallback={<SleevePrint name={station.name} />} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className={cx('block truncate text-body font-medium', mine ? 'text-accent-text' : 'text-ink')}>{station.name}</span>
+                  <span className="flex items-center gap-2 text-note text-ink-3">{station.countryCode && <Flag code={station.countryCode} height={11} />}<span className="truncate">{countryByCode(station.countryCode)?.name ?? station.country}</span></span>
+                </span>
+                <span aria-hidden className="grid size-9 shrink-0 place-items-center text-ink-2">
+                  {mine && status === 'loading' ? <Spinner size={15} /> : going ? <Pause size={15} className="fill-current" /> : <Play size={15} className="fill-current" />}
+                </span>
+              </button>
+              <StationHeart station={station} />
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function Favorites() {
   const favorites = useLibrary((s) => s.favorites);
   const cache = useLibrary((s) => s.artistCountry);
   const mobile = useIsMobile();
   const places = useMemo(() => new Set(favorites.map((t) => countryOfTrack(t, cache)).filter(Boolean)).size, [favorites, cache]);
+  const record = useLibrary((s) => s.stations);
+  const stations = useMemo(() => stationsByRecency(record), [record]);
+  if (!favorites.length && stations.length) return <Stations stations={stations} />;
   if (!favorites.length)
     return (
-      <EmptyState title="Aún no hay favoritas" art={emptyArt('heart')} action={<ExploreButtons />}>
+      <EmptyState as="h2" title="Aún no hay favoritas" art={emptyArt('heart')} action={<ExploreButtons />}>
         Toca el corazón junto al título de una canción para guardarla aquí.
       </EmptyState>
     );
@@ -129,6 +167,7 @@ function Favorites() {
         ? <PhoneListHeader title={plural(favorites.length, 'canción', 'canciones')} subtitle={places ? `Música de ${plural(places, 'país', 'países')}` : undefined} tracks={favorites} label="Favoritas" />
         : <ListHeader title="Favoritas" subtitle={plural(favorites.length, 'canción', 'canciones')} tracks={favorites} label="Favoritas" />}
       <TrackList tracks={favorites} label="Favoritas" menuExtra={(t) => [removeItem('Quitar de favoritas', () => useLibrary.getState().toggleFavorite(t))]} />
+      {stations.length > 0 && <Stations stations={stations} />}
     </>
   );
 }
@@ -199,6 +238,8 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
   const cache = useLibrary((s) => s.artistCountry);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(entry.name);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const commit = () => {
     if (draft.trim()) useLibrary.getState().renameExploration(entry.id, draft.trim());
     setEditing(false);
@@ -209,6 +250,10 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
     .map((c) => countryByCode(c)?.name)
     .filter(Boolean);
   const open = () => openSaved(entry);
+  const menuItems: MenuItem[] = [
+    ...(entry.tracks.length > 1 ? [{ label: 'Hacer un viaje', icon: <Route size={15} />, onSelect: () => useUi.getState().openDialog('journey', entry.name, entry.tracks) }] : []),
+    { label: PASS_LABEL, icon: <ExternalLink size={15} />, onSelect: () => useUi.getState().openDialog('pass', entry.name, entry.tracks) },
+  ];
   return (
     <div className="group flex flex-wrap items-center gap-2 border-b border-line py-3 sm:gap-4 max-md:[&>div:last-child>button]:size-11">
       <button type="button" onClick={open} className="fan mr-3 size-11 sm:mr-10 sm:size-14" aria-label={`Abrir ${entry.name}`}>
@@ -262,6 +307,10 @@ function SavedRow({ entry }: { entry: SavedExploration }) {
         >
           <Trash2 size={14} />
         </IconButton>
+        <IconButton ref={moreRef} size="sm" label={`Más opciones de ${entry.name}`} active={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+          <Ellipsis size={15} />
+        </IconButton>
+        <Menu anchor={moreRef.current} open={menuOpen} onClose={() => setMenuOpen(false)} items={menuItems} />
         <IconButton size="sm" label="Reproducir" onClick={() => usePlayer.getState().playList(entry.tracks, 0, entry.name)}>
           <Play size={14} className="fill-current" />
         </IconButton>
@@ -275,7 +324,7 @@ function Saved() {
   const mobile = useIsMobile();
   if (!saved.length)
     return (
-      <EmptyState title="Nada guardado todavía" art={emptyArt('bookmark')} action={<ExploreButtons />}>
+      <EmptyState as="h2" title="Nada guardado todavía" art={emptyArt('bookmark')} action={<ExploreButtons />}>
         Elige «Guardar» y luego «En Atlas Sónico» para volver a una exploración con su nota y sus filtros.
       </EmptyState>
     );
@@ -338,7 +387,7 @@ function Searches() {
   const [confirmClear, setConfirmClear] = useState(false);
   if (!searches.length)
     return (
-      <EmptyState title="Sin búsquedas" art={emptyArt('search')} action={<ExploreButtons />}>
+      <EmptyState as="h2" title="Sin búsquedas" art={emptyArt('search')} action={<ExploreButtons />}>
         Lo que busques, con palabras o desde el mapa, queda aquí para volver a ello.
       </EmptyState>
     );
@@ -356,7 +405,10 @@ function Searches() {
       <div className="flex items-center justify-between gap-3">
         <h2 className="headline text-heading text-ink max-md:text-title">{mobile ? plural(searches.length, 'búsqueda', 'búsquedas') : 'Búsquedas'}</h2>
         {confirmClear ? (
-          <Button size="sm" variant="danger" onBlur={() => setConfirmClear(false)} onClick={() => useExplore.getState().clearSearches()}>¿Borrar todas?</Button>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="danger" onClick={() => { useExplore.getState().clearSearches(); setConfirmClear(false); }}>Borrar todas</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>Cancelar</Button>
+          </div>
         ) : (
           <IconButton size="sm" label="Borrar las búsquedas" onClick={() => setConfirmClear(true)}><Trash2 size={15} /></IconButton>
         )}
@@ -407,7 +459,7 @@ function Heard() {
 
   if (!history.length)
     return (
-      <EmptyState title="Sin historial" art={emptyArt('clock')} action={<ExploreButtons />}>
+      <EmptyState as="h2" title="Sin historial" art={emptyArt('clock')} action={<ExploreButtons />}>
         Lo que escuches más de 30 segundos queda aquí, y su país se marca en el mapa.
       </EmptyState>
     );
@@ -434,14 +486,10 @@ function Heard() {
         label="Historial"
       >
         {confirmClear ? (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={wipe}
-            onBlur={() => setConfirmClear(false)}
-          >
-            ¿Borrar todo?
-          </Button>
+          <>
+            <Button size="sm" variant="danger" onClick={wipe}>Borrar todo</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>Cancelar</Button>
+          </>
         ) : (
           <IconButton size="sm" label="Borrar historial" onClick={() => setConfirmClear(true)}>
             <Trash2 size={15} />
@@ -475,6 +523,7 @@ function Heard() {
 
 interface OpenList {
   title: string;
+  load: () => Promise<Track[]>;
   tracks: Track[] | null;
   error?: string;
 }
@@ -507,10 +556,10 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   const request = useRef(0);
   const openList = (title: string, load: () => Promise<Track[]>) => {
     const id = ++request.current;
-    setOpen({ title, tracks: null });
+    setOpen({ title, load, tracks: null });
     load()
-      .then((tracks) => id === request.current && setOpen({ title, tracks }))
-      .catch((e) => id === request.current && setOpen({ title, tracks: [], error: errorMessage(e) }));
+      .then((tracks) => id === request.current && setOpen({ title, load, tracks }))
+      .catch((e) => id === request.current && setOpen({ title, load, tracks: null, error: errorMessage(e) }));
   };
   const closeList = () => {
     request.current++;
@@ -518,10 +567,11 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
   };
 
   if (!linked)
-    return <EmptyState title={`${name} está en tu computador`} art={emptyArt('disc')}>Tus listas se ven aquí cuando el computador está encendido, con Atlas abierto y unido a la web.</EmptyState>;
+    return <EmptyState as="h2" title={`${name} está en tu computador`} art={emptyArt('disc')}>Tus listas se ven aquí cuando el computador está encendido, con Atlas abierto y unido a la web.</EmptyState>;
   if (!account.connected)
     return (
       <EmptyState
+        as="h2"
         title={`Conecta ${name}`}
         art={emptyArt('disc')}
         action={
@@ -585,8 +635,12 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
             </Button>
           )}
         </ListHeader>}
-        {open.error && <p className="text-label text-danger">{open.error}</p>}
-        {open.tracks ? (
+        {open.error ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4 text-label text-danger">
+            <span>{open.error}</span>
+            <Button size="sm" onClick={() => openList(open.title, open.load)}>Reintentar</Button>
+          </div>
+        ) : open.tracks ? (
           <TrackList tracks={open.tracks} label={open.title} />
         ) : (
           <div className="flex items-center gap-2 py-8 text-label text-ink-3">
@@ -619,7 +673,12 @@ function ServiceLibrary({ service }: { service: ServiceId }) {
           <RefreshCw size={15} />
         </IconButton>
       </div>
-      {error && <p className="text-label text-danger">{error}</p>}
+      {error && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface p-4 text-label text-danger">
+          <span>{error}</span>
+          <Button size="sm" onClick={() => setReload((r) => r + 1)}>Reintentar</Button>
+        </div>
+      )}
       {!lists && !error && (
         <div className="flex items-center gap-2 py-6 text-label text-ink-3">
           <Spinner /> Leyendo tu biblioteca…
@@ -656,7 +715,7 @@ export function LibraryView() {
     { id: 'spotify', label: 'Spotify' },
   ];
   return (
-    <div data-scroll className="lamp h-full min-h-0 overflow-y-auto overscroll-y-contain [container:library/size]">
+    <div data-scroll tabIndex={0} className="lamp h-full min-h-0 overflow-y-auto overscroll-y-contain md:[scrollbar-gutter:stable] focus-visible:outline-offset-[-3px] [container:library/size]">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-10 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
         {!mobile && <header className="pb-6">
           <h1 style={nameWidth('Biblioteca')} className="headline text-page text-ink">Biblioteca</h1>

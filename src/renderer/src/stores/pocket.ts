@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { findPreview } from '@/lib/discArt';
+import { claimAudio, releaseAudio } from '@/lib/audioFocus';
 import { forgetLeft, pauseHere } from '@/lib/keepListening';
 import { createPocket, type PocketView } from '@/lib/pocket';
 import { bridge, isDesktop } from '@/platform/bridge';
@@ -54,12 +55,14 @@ export const usePocket = create<PocketStore>((set, get) => ({
     if (!track) return;
     // Primero el audio, que necesita el toque; después se calla YouTube. Nunca suenan los dos.
     if (!engine.start(track.id)) return void engine.prime(track.id);
+    claimAudio('pocket', () => usePocket.getState().close());
     pauseHere();
     forgetLeft();
     set({ choosing: false });
   },
   close: () => {
     set({ choosing: false });
+    releaseAudio('pocket');
     const heard = engine.stop();
     // La cola queda en la que se oía, lista para tocarla entera.
     if (heard) usePlayer.getState().cueAt(usePlayer.getState().queue.findIndex((t) => t.id === heard));

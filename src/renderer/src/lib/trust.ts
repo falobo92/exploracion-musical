@@ -173,7 +173,7 @@ export function catalogEvidence(t: Track, asked: Asked, request: string, now = D
   if (t.countryCode && !t.countryUnchecked) cite(t.countrySource, `Es de ${[cityName(t.city), countryByCode(t.countryCode)?.name].filter(Boolean).join(', ')}`);
   if (asked.strictGenres?.length) cite(t.genreSource, `Hace ${asked.strictGenres[0]}`);
   if ((wanted.Año || wanted.Popularidad) && t.videoId) sources.push({ label: 'La grabación, en YouTube Music', url: `https://music.youtube.com/watch?v=${t.videoId}`, says: [wanted.Año && t.year && !t.estimatedYear && `Año ${t.year}`, wanted.Popularidad && t.views !== undefined && `${formatViews(t.views)} reproducciones`].filter(Boolean).join('; ') || 'Es la grabación encontrada' });
-  if (wanted.Sonido && t.sound?.url) sources.push({ label: t.sound.source === 'wikipedia' ? `${artist}, en Wikipedia` : `${artist}, en ${t.sound.source === 'deezer' ? 'Deezer' : 'MusicBrainz'}`, url: t.sound.url, says: t.sound.says, ...(t.sound.quote ? { quote: t.sound.quote } : {}) });
+  if (wanted.Sonido && t.sound?.url) sources.push({ label: t.sound.source === 'wikipedia' ? `${artist}, en Wikipedia` : t.sound.source === 'deezer' ? `«${t.title}», en Deezer` : `${artist}, en MusicBrainz`, url: t.sound.url, says: t.sound.says, ...(t.sound.quote ? { quote: t.sound.quote } : {}) });
   const names: Partial<Record<TrustCheck['what'], string>> = { Sonido: 'cómo suena', Nombre: 'el nombre buscado', Origen: 'el origen', Género: 'el estilo', Año: 'el año', Popularidad: 'la popularidad' };
   const how = t.note && !t.note.startsWith('Búsqueda') ? t.note : undefined;
   return {

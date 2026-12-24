@@ -4,6 +4,8 @@ import type { AgentSync, AgentMethod, LinkReply } from '@shared/native';
 import { isKeyId } from '@shared/aiApi';
 import { isCli } from '@shared/aiDevices';
 import { BandcampClient } from '@shared/bandcamp';
+import { ArchiveOrgClient } from '@shared/archiveOrg';
+import { RadioBrowserClient } from '@shared/radioBrowser';
 import { MusicBrainzClient } from '@shared/musicbrainz';
 import { WikidataClient } from '@shared/wikidata';
 import { taggedSongs } from '@shared/listenbrainz';
@@ -64,6 +66,8 @@ export function createPhoneBridge(): AtlasBridge {
   const mb = new MusicBrainzClient(web, AGENT);
   const wikidata = new WikidataClient(web, AGENT);
   const bandcamp = new BandcampClient(web);
+  const archiveOrg = new ArchiveOrgClient(web, AGENT);
+  const radioBrowser = new RadioBrowserClient(web, AGENT);
 
   const accountListeners = new Set<(state: AccountsState) => void>();
   let profile: AccountStatus | null = null;
@@ -159,6 +163,8 @@ export function createPhoneBridge(): AtlasBridge {
       areaCountries: (ids) => mb.areaCountries(ids),
       status: async () => mb.circuitState,
       credits: (artist, title) => mb.recordingCredits(artist, title),
+      labelReleases: (label, limit) => mb.labelReleases(label, limit),
+      archivalReleases: (query) => mb.archivalReleases(query),
     },
     wikidata: {
       artists: (query) => wikidata.artists(query),
@@ -171,6 +177,15 @@ export function createPhoneBridge(): AtlasBridge {
       alive: (...a) => ifDesk(() => parts.crates.alive(...a), false),
       past: (...a) => ifDesk(() => parts.crates.past(...a), {}),
       discs: (...a) => ifDesk(() => parts.crates.discs(...a), []),
+      byLabel: (...a) => ifDesk(() => parts.crates.byLabel(...a), []),
+      archaeology: (...a) => ifDesk(() => parts.crates.archaeology(...a), []),
+    },
+    archive: {
+      search: (query) => archiveOrg.search(query),
+      item: (id) => archiveOrg.item(id),
+    },
+    radio: {
+      stations: (query) => radioBrowser.stations(query),
     },
     knowledge: {
       summary: (topic, options) => wikipediaSummary(web, topic, options, AGENT).catch(() => null),

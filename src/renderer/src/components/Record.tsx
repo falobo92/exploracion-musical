@@ -1,6 +1,7 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import type { CoverSize } from '@/lib/cover';
 import { cx } from '@/lib/cx';
+import { onSpindle, useDiscCentre } from '@/lib/discCentre';
 import { reducedMotion } from '@/lib/motion';
 import { Artwork, SleevePrint } from './ui';
 
@@ -10,7 +11,7 @@ const TURN_MS = 1800;
 const motors = new WeakMap<Element, { animation: Animation; rate: number }>();
 
 /** Gira mientras `on`, y arranca y frena con inercia, como un plato. */
-function useSpin(on: boolean) {
+function useSpin(on: boolean, turn = TURN_MS) {
   const ref = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   useEffect(() => {
@@ -21,7 +22,7 @@ function useSpin(on: boolean) {
     let motor = motors.get(el);
     if (!motor) {
       if (!on) return;
-      const animation = el.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: TURN_MS, iterations: Infinity });
+      const animation = el.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: turn, iterations: Infinity });
       // Si aparece ya sonando, va a su velocidad.
       motor = { animation, rate: appearing ? 1 : 0 };
       animation.playbackRate = motor.rate;
@@ -43,7 +44,7 @@ function useSpin(on: boolean) {
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [on]);
+  }, [on, turn]);
   return ref;
 }
 
@@ -64,7 +65,7 @@ export function Vinyl({ src, videoId, spinning = false, label, className, childr
   return (
     <div aria-hidden className={cx('vinyl', className)}>
       <div ref={spin} className="vinyl-spin">
-        <div className="vinyl-label">{label ?? <Artwork src={src} videoId={videoId} className="size-full object-cover" />}</div>
+        <div className="vinyl-label">{label ?? <Artwork src={src} videoId={videoId} size="card" className="size-full object-cover" />}</div>
       </div>
       <div className="vinyl-sheen" />
       {children}
@@ -72,6 +73,37 @@ export function Vinyl({ src, videoId, spinning = false, label, className, childr
     </div>
   );
 }
+
+/** La foto de un disco con su agujero en el eje: rara vez viene centrada, y girando por la mitad de la foto se bambolea. */
+export function DiscPhoto({ src, size, fallback }: { src?: string; size: CoverSize; fallback?: ReactNode }) {
+  const centre = useDiscCentre(src);
+  // óptico: la foto trae un borde de mesa; un poco más grande, el canto del disco llega al del círculo.
+  return <div className="disc-photo" style={onSpindle(centre, 1.06)}><Artwork src={src} size={size} className="size-full object-cover" fallback={fallback} /></div>;
+}
+
+/** Un disco de 78 vueltas: la foto del archivo es el disco de verdad, así que gira ella. */
+export function Shellac({ src, name, spinning }: { src?: string; name: string; spinning: boolean }) {
+  // 60 000 ms entre 78 vueltas.
+  const spin = useSpin(spinning, 769);
+  return (
+    <div aria-hidden className="shellac">
+      <div ref={spin} className="size-full"><DiscPhoto src={src} size="full" fallback={<SleevePrint name={name} />} /></div>
+      <span className="shellac-shine" />
+    </div>
+  );
+}
+
+/**
+ * El disco de un ítem del archivo, ocupando el hueco que le den. Con foto de etiqueta gira ella; una portada va entera
+ * en su funda con un vinilo detrás, que asoma por la derecha `out` veces su ancho: quien lo usa le reserva ese sitio.
+ */
+export function Disc({ art, src, videoId, name, spinning, out = DISC_OUT }: { art: 'label' | 'cover'; src?: string; videoId?: string; name: string; spinning: boolean; out?: number }) {
+  if (art === 'label') return <Shellac src={src} name={name} spinning={spinning} />;
+  return <div className="disc-cover"><Record src={src} videoId={videoId} alt={name} out={out} spinning={spinning} /></div>;
+}
+
+/** Lo que hace falta para que la etiqueta del vinilo llegue a verse fuera de la funda: sin ella no se nota que gira. */
+export const DISC_OUT = 0.42;
 
 /** La carpeta: la portada entera, con el canto y la boca por donde sale el disco. */
 export function Sleeve({ src, videoId, alt, size = 'card', className, children }: { src?: string; videoId?: string; alt: string; size?: CoverSize; className?: string; children?: ReactNode }) {
@@ -109,7 +141,7 @@ export function Record({ src, videoId, alt, size, blank, out = 0, spinning, flig
         {blank ? (
           <div aria-hidden className="sleeve">{blank}</div>
         ) : (
-          <Sleeve src={src} videoId={videoId} alt={alt} size={size && size <= 96 ? 'row' : 'card'}>{children}</Sleeve>
+          <Sleeve src={src} videoId={videoId} alt={alt} size={size && size <= 96 ? 'row' : 'full'}>{children}</Sleeve>
         )}
       </div>
     </div>

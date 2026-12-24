@@ -26,7 +26,27 @@ export function tintOf(pixels: ArrayLike<number>): string | null {
   return `rgb(${rgb.map((v) => Math.round(v * gain)).join(' ')})`;
 }
 
+const MAX_CACHE = 400;
 const cache = new Map<string, string | null>();
+
+function cacheGet(url: string): string | null | undefined {
+  if (!cache.has(url)) return undefined;
+  const value = cache.get(url)!;
+  // Mueve la entrada al final para comportarse como caché LRU simple.
+  cache.delete(url);
+  cache.set(url, value);
+  return value;
+}
+
+function cacheSet(url: string, value: string | null): void {
+  if (cache.has(url)) cache.delete(url);
+  cache.set(url, value);
+  while (cache.size > MAX_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 function read(url: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -52,7 +72,7 @@ function read(url: string): Promise<string | null> {
 /** Lee antes el color de una carátula que está por venir: al cambiar, el acento pasa de una a otra sin quedarse sin color. */
 export async function warmCoverTint(src: string): Promise<void> {
   const url = coverSources(src, undefined, 120)[0];
-  if (url && !cache.has(url)) cache.set(url, await read(url));
+  if (url && !cache.has(url)) cacheSet(url, await read(url));
 }
 
 /** La luz de una portada; `undefined` mientras se lee o si no se puede. */
@@ -63,12 +83,12 @@ export function useCoverTint(src?: string, videoId?: string): string | undefined
     if (!url || cache.has(url)) return;
     let alive = true;
     void read(url).then((tint) => {
-      cache.set(url, tint);
+      cacheSet(url, tint);
       if (alive) done((n) => n + 1);
     });
     return () => {
       alive = false;
     };
   }, [url]);
-  return (url && cache.get(url)) || undefined;
+  return (url && cacheGet(url)) || undefined;
 }

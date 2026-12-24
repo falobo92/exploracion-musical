@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Globe } from 'lucide-react';
+import { Globe, WifiOff } from '@/components/icons';
 import { hasAccounts } from '@/platform/bridge';
 import { startSync } from '@/lib/syncEngine';
 import { locateArtists } from '@/lib/enrich';
@@ -8,6 +8,7 @@ import { markScrolling } from '@/lib/motion';
 import { useExplore } from '@/stores/explore';
 import { useAccounts } from '@/stores/accounts';
 import { useAuth } from '@/stores/auth';
+import { useHasPlayer } from '@/stores/channel';
 import { answerPhone, startDesk } from '@/stores/desk';
 import { usePlayer } from '@/stores/player';
 import { useUpdates } from '@/stores/updates';
@@ -52,6 +53,7 @@ const loadSettings = () => import('@/views/SettingsView');
 const LibraryView = lazy(() => loadLibrary().then((m) => ({ default: m.LibraryView })));
 const ProfileView = lazy(() => loadProfile().then((m) => ({ default: m.ProfileView })));
 const SettingsView = lazy(() => loadSettings().then((m) => ({ default: m.SettingsView })));
+const TabletopView = lazy(() => import('@/components/TabletopView').then((m) => ({ default: m.TabletopView })));
 
 let accountsStarted = false;
 
@@ -65,12 +67,25 @@ function ViewLoading() {
 
 export default function Shell() {
   const view = useUi((s) => s.view);
+  const tabletop = useUi((s) => s.tabletop);
   // Las secciones van en el orden del menú: hacia la derecha se avanza, hacia la izquierda se vuelve.
   const enter = useEnter(NAV.findIndex((n) => n.id === view));
   const mobile = useIsMobile();
   const roomForPanel = useMediaQuery('(min-width: 1100px)');
   const panel = useUi((s) => s.panel);
-  const hasPlayer = usePlayer((s) => s.queue.length > 0);
+  const desktopFloat = !mobile && !roomForPanel && Boolean(panel);
+  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, []);
+  const hasPlayer = useHasPlayer();
   const searching = useUi((s) => s.searching) && mobile;
   const area = useStageSize(mobile);
   const phoneTop = area.safeTop + PHONE_HEADER;
@@ -131,37 +146,51 @@ export default function Shell() {
       data-mobile={mobile || undefined}
       data-split={mobile && phone.split || undefined}
     >
-      <div ref={area.ref} inert={mobile && (Boolean(panel) || searching)} className="stage-area relative min-h-0 flex-1 overflow-hidden">
-        {/* En el teléfono el mundo llega a los bordes de la pantalla, también bajo la barra de estado. */}
-        <div className={mobile ? 'absolute bottom-0 left-0 z-0' : 'contents'}
-          style={mobile ? { top: phone.split ? phoneTop : 0, width: phone.mapWidth, visibility: showMap ? 'visible' : 'hidden' } : undefined}
-          aria-hidden={mobile && !showMap || undefined}
+      {!online && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex min-h-9 shrink-0 items-center justify-center gap-2 border-b border-line bg-sunken px-3 py-1.5 text-center text-note text-ink-2"
         >
-          <Suspense fallback={null}><Stage top={mobile ? (phone.split ? 0 : phoneTop) : undefined} hidden={mobile && !showMap} orbit={mobile && phone.floats} /></Suspense>
+          <WifiOff size={14} aria-hidden className="shrink-0 text-warn" />
+          <span>Sin conexión a internet. Algunas funciones y búsquedas no estarán disponibles.</span>
         </div>
-        <main
-          className={cx('absolute inset-x-0 top-16', page ? 'z-10' : 'pointer-events-none z-10')}
-          // Las páginas terminan sobre el reproductor; la columna del globo, también.
-          style={mobile ? {
-            top: phoneTop, bottom: 0, left: !page && phone.split ? phone.mapWidth : 0,
-          } : { bottom: hasPlayer ? 84 : 0, right: page && panel && roomForPanel ? PANEL_WIDTH : 0 }}
-        >
-          <PhoneArea value={room}>
-            <div key={view} className={cx('h-full', enter)}>
-              <ErrorBoundary key={view} label={view}>
-                <Suspense fallback={<ViewLoading />}>
-                  {view === 'explore' && <AtlasView />}
-                  {view === 'profile' && <ProfileView />}
-                  {view === 'library' && <LibraryView />}
-                  {view === 'settings' && <SettingsView />}
-                </Suspense>
-              </ErrorBoundary>
-            </div>
-          </PhoneArea>
-        </main>
-        {mobile ? <PhoneTop /> : <TitleBar />}
-        {!mobile && <SidePanel floating={!roomForPanel} />}
+      )}
+      <div ref={area.ref} inert={tabletop || (mobile && (Boolean(panel) || searching))} className="stage-area relative min-h-0 flex-1 overflow-hidden">
+        <div inert={desktopFloat || undefined} className="absolute inset-0">
+          {/* En el teléfono el mundo llega a los bordes de la pantalla, también bajo la barra de estado. */}
+          <div
+            className={mobile ? 'absolute bottom-0 left-0 z-0' : 'contents'}
+            style={mobile ? { top: phone.split ? phoneTop : 0, width: phone.mapWidth, visibility: showMap ? 'visible' : 'hidden' } : undefined}
+            aria-hidden={mobile && !showMap || undefined}
+          >
+            <Suspense fallback={null}><Stage top={mobile ? (phone.split ? 0 : phoneTop) : undefined} hidden={mobile && !showMap} orbit={mobile && phone.floats} /></Suspense>
+          </div>
+          <main
+            className={cx('absolute inset-x-0 top-16', page ? 'z-10' : 'pointer-events-none z-10')}
+            // Las páginas terminan sobre el reproductor; la columna del globo, también.
+            style={mobile ? {
+              top: phoneTop, bottom: 0, left: !page && phone.split ? phone.mapWidth : 0,
+            } : { bottom: hasPlayer ? 84 : 0, right: page && panel && roomForPanel ? PANEL_WIDTH : 0 }}
+          >
+            <PhoneArea value={room}>
+              <div key={view} className={cx('h-full', enter)}>
+                <ErrorBoundary key={view} label={view}>
+                  <Suspense fallback={<ViewLoading />}>
+                    {view === 'explore' && <AtlasView />}
+                    {view === 'profile' && <ProfileView />}
+                    {view === 'library' && <LibraryView />}
+                    {view === 'settings' && <SettingsView />}
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+            </PhoneArea>
+          </main>
+          {mobile ? <PhoneTop /> : <TitleBar />}
+        </div>
+        {/* Fuera de lo que se apaga: con el panel encima, lo que suena se sigue pudiendo parar. */}
         {!mobile && <PlayerBar />}
+        {!mobile && <SidePanel floating={!roomForPanel} />}
       </div>
       {mobile && (
         <>
@@ -174,6 +203,11 @@ export default function Shell() {
       <Toasts mobile={mobile} />
       <DialogHost />
       {!mobile && <CommandPalette />}
+      {tabletop && (
+        <Suspense fallback={null}>
+          <TabletopView open={tabletop} onClose={() => useUi.getState().setTabletop(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

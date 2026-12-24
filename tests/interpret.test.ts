@@ -265,4 +265,31 @@ describe('períodos y bandas emergentes', () => {
     expect(interpret('Mauricio Redolés').semantic).toBeUndefined();
     expect(interpret('rock chileno de los 80').semantic).toBeUndefined();
   });
+
+  it('no desfasa typedHit.pos cuando hay condiciones/exclusiones antes del gentilicio', () => {
+    const es = interpret('sin guitarras rock japonés');
+    expect(es.countries).toEqual(['JP']);
+    // «japonés» lleva tilde: no debe confundirse con gentilicio inglés.
+    expect(es.queries[0]).not.toMatch(/\bjapones rock\b/);
+
+    const de = interpret('sin guitarras rock alemán');
+    expect(de.countries).toEqual(['DE']);
+    expect(de.queries[0]).not.toMatch(/\baleman rock\b/);
+
+    const en = interpret('without guitars japanese rock');
+    expect(en.countries).toEqual(['JP']);
+  });
+
+  it('no activa mood raro con «under pressure» ni «songs under 3 minutes»', () => {
+    expect(interpret('songs under 3 minutes').mood).toBeUndefined();
+    expect(interpret('under pressure').mood).toBeUndefined();
+    expect(interpret('under the bridge').mood).toBeUndefined();
+    expect(interpret('rock under').mood).toBe('raro');
+  });
+
+  it('no mete «bajo» en avoid cuando se niega el instrumento', () => {
+    const r = interpret('funk sin batería ni bajo');
+    expect(r.avoid).toContain('bass');
+    expect(r.avoid).not.toContain('bajo');
+  });
 });

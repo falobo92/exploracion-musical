@@ -46,10 +46,12 @@ export function startDesk(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let syncing: Promise<void> | null = null;
 
+  let pausedBySize = false;
   const sync = (): Promise<void> =>
     (syncing ??= (async () => {
       try {
         const sent = trimForSync(libraryData(), onWeb ? RELAY_ASK_MAX - 1000 : undefined);
+        pausedBySize = false;
         const theirs = normalizeLibrary(await desk.syncLibrary<LibraryData>(sent));
         // Mientras viajaba pudiste marcar algo: se mezcla con lo de ahora, no con lo enviado.
         const mine = libraryData();
@@ -62,7 +64,10 @@ export function startDesk(): () => void {
         useDesk.setState({ syncedAt: Date.now(), syncError: undefined });
       } catch (error) {
         applying = false;
-        useDesk.setState({ syncError: errorMessage(error) });
+        const message = errorMessage(error);
+        // Si supera el tope del relay web, no reintentar cada 5 min hasta que el usuario borre algo.
+        if (onWeb && /superan los .* que admite la sincronización/.test(message)) pausedBySize = true;
+        useDesk.setState({ syncError: message });
       }
       // Fuera del cuerpo: si fallara antes de esperar nada, se soltaría antes de haberse guardado.
     })().finally(() => (syncing = null)));
@@ -92,7 +97,10 @@ export function startDesk(): () => void {
   const offState = desk.onChange(apply);
   const offLibrary = useLibrary.subscribe((state, before) => {
     if (applying || !online) return;
-    if (state.favorites === before.favorites && state.history === before.history && state.saved === before.saved && state.removed === before.removed && state.historyClearedAt === before.historyClearedAt) return;
+    if (state.favorites === before.favorites && state.history === before.history && state.saved === before.saved &&
+        state.removed === before.removed && state.stamps === before.stamps && state.artistCountry === before.artistCountry &&
+        state.historyClearedAt === before.historyClearedAt) return;
+    pausedBySize = false;
     clearTimeout(timer);
     timer = setTimeout(flush, SYNC_AFTER);
   });
@@ -100,7 +108,7 @@ export function startDesk(): () => void {
     if (document.visibilityState !== 'visible') return flush();
     look();
     // Desbloquear el teléfono cada minuto no manda la biblioteca cada vez.
-    if (online && (!onWeb || Date.now() - useDesk.getState().syncedAt > SYNC_AFTER)) void sync();
+    if (online && !pausedBySize && (!onWeb || Date.now() - useDesk.getState().syncedAt > SYNC_AFTER)) void sync();
   };
   document.addEventListener('visibilitychange', onVisible);
   window.addEventListener('pagehide', flush);

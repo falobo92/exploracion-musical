@@ -8,6 +8,7 @@ import type { Asking } from '@/lib/askFirst';
 import { reducedMotion } from '@/lib/motion';
 import type { Stop } from '@/lib/roam';
 import { NO_SIFT, type Sift } from '@/lib/sift';
+import { forgetLab } from './labMemory';
 
 /** «explore» es el globo con lo que flota encima: el inicio, un lugar o los resultados. */
 export type View = 'explore' | 'library' | 'profile' | 'settings';
@@ -34,7 +35,49 @@ export interface Toast {
 /** Dónde se estaba antes de limpiar el mapa: al salir se vuelve tal cual. */
 type Before = Pick<UiState, 'pane' | 'mapContinent' | 'mapCountry' | 'mapRegion' | 'mapCity' | 'resultPlace' | 'record' | 'tuned' | 'listing' | 'panel'>;
 
+/** Modo de exploración avanzada que vive dentro de la columna del atlas. */
+export type AtlasLab =
+  | { kind: 'archaeology'; label?: string; countryCode?: string }
+  | { kind: 'era'; year?: number }
+  | { kind: 'sideBySide' }
+  | { kind: 'sixDegrees'; from?: string; to?: string }
+  | { kind: 'blindMap' }
+  | { kind: 'radio'; countryCode?: string; tag?: string };
+
+/** Lo que el modo abierto le pide al globo. Vive lo que vive el modo. */
+export interface LabMap {
+  /** Países encendidos. */
+  codes?: string[];
+  /** País al que se mira. */
+  look?: string;
+  /** Paradas en orden: se unen con una línea. `marks`: lo que lleva escrito cada una; sin eso, su número. */
+  route?: string[];
+  marks?: string[];
+  /** El globo solo escribe las escenas de ese año. */
+  year?: number;
+  /** Nada de lo que suena se cuenta: ni en el globo ni en la barra. */
+  hush?: boolean;
+}
+
+/** En estos modos, tocar el globo contesta al modo en vez de abrir el lugar. */
+const TAPPED = new Set<AtlasLab['kind']>(['archaeology', 'era', 'radio', 'sixDegrees', 'blindMap']);
+export const labTakesTaps = (lab: AtlasLab | null) => Boolean(lab && TAPPED.has(lab.kind));
+const NO_LAB_MAP: LabMap = {};
+export const labMapOf = (s: Pick<UiState, 'lab' | 'labMap'>): LabMap => (s.lab ? s.labMap : NO_LAB_MAP);
+
 interface UiState {
+  /** Modo abierto en la columna del atlas: `lib/modes.ts` dice cuáles hay. */
+  lab: AtlasLab | null;
+  openLab(lab: AtlasLab): void;
+  closeLab(): void;
+  labMap: LabMap;
+  setLabMap(patch: LabMap): void;
+  /** Último país tocado en el globo con un modo abierto. `turn` cambia aunque sea el mismo. */
+  labTap: { code: string; turn: number } | null;
+  tapLab(code: string): void;
+  /** Vista «Sobremesa / Vinilo a pantalla completa». */
+  tabletop: boolean;
+  setTabletop(open: boolean): void;
   /** El mapa está limpio y propone un lugar a la vez, que es el sintonizado. `auto`: pasa solo al siguiente. */
   roam: { auto: boolean; seen: string[]; /** Lo recorrido, para poder volver; `at` es la parada actual. */ stops: Stop[]; at: number; before: Before } | null;
   clearMap(): void;
@@ -149,15 +192,31 @@ interface UiState {
 let nextToast = 1;
 
 /** El mapa limpio se ve solo en el inicio: con una búsqueda o un lugar abiertos espera detrás, para poder volver a él. */
-export const isRoaming = (s: UiState) => Boolean(s.roam) && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent;
+export const isRoaming = (s: UiState) => Boolean(s.roam) && !s.lab && s.view === 'explore' && s.pane === 'places' && !s.mapCountry && !s.mapContinent;
 
 export const useUi = create<UiState>((set, get) => ({
+  lab: null,
+  labMap: NO_LAB_MAP,
+  setLabMap: (patch) => set({ labMap: { ...get().labMap, ...patch } }),
+  openLab: (lab) => {
+    // Pedir algo concreto («otro país», un sello) empieza de nuevo; abrir el modo a secas vuelve a donde estabas.
+    if (Object.entries(lab).some(([key, value]) => key !== 'kind' && value !== undefined)) forgetLab(lab.kind);
+    set({ lab, labMap: NO_LAB_MAP, labTap: null, view: 'explore', pane: 'places', record: null, commandOpen: false, searching: false,
+    // En el museo manda el disco; en los demás el globo es la mitad del modo.
+    sheet: lab.kind === 'archaeology' ? 'full' : 'half',
+    });
+  },
+  closeLab: () => set({ lab: null }),
+  labTap: null,
+  tapLab: (code) => set((s) => ({ labTap: { code, turn: (s.labTap?.turn ?? 0) + 1 } })),
+  tabletop: false,
+  setTabletop: (tabletop) => get().tabletop !== tabletop && set({ tabletop }),
   roam: null,
   clearMap: () => {
     const { roam, pane, mapContinent, mapCountry, mapRegion, mapCity, resultPlace, record, tuned, listing, panel } = get();
     set({
       roam: { auto: !reducedMotion(), seen: [], stops: [], at: -1, before: roam?.before ?? { pane, mapContinent, mapCountry, mapRegion, mapCity, resultPlace, record, tuned, listing, panel } },
-      view: 'explore', pane: 'places', mapContinent: null, mapCountry: null, mapRegion: null, mapCity: null, resultPlace: null,
+      lab: null, view: 'explore', pane: 'places', mapContinent: null, mapCountry: null, mapRegion: null, mapCity: null, resultPlace: null,
       record: null, tuned: null, listing: false, panel: null, searching: false, commandOpen: false, hoverPlace: null, hoverTrack: null, sheet: 'half',
     });
   },
@@ -218,7 +277,7 @@ export const useUi = create<UiState>((set, get) => ({
   pane: 'places',
   setPane: (pane) => set({ pane, record: null }),
   resultRevision: 0,
-  beginResults: () => set((s) => ({ pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false, sift: NO_SIFT, asking: null, record: null })),
+  beginResults: () => set((s) => ({ lab: null, pane: 'results', sheet: 'half', resultRevision: s.resultRevision + 1, resultPlace: null, hoverTrack: null, card: null, listing: false, searching: false, sift: NO_SIFT, asking: null, record: null })),
   mapContinent: null,
   mapCountry: null,
   mapRegion: null,
@@ -240,7 +299,7 @@ export const useUi = create<UiState>((set, get) => ({
   openPlace: (code, region = null) => {
     get().setMapCountry(code);
     // Rapa Nui y Hawái se miran con la Polinesia, no con el continente de su país.
-    set({ view: 'explore', pane: 'places', sheet: 'half', mapRegion: region, ...(regionById(region ?? undefined)?.continent ? { mapContinent: regionById(region!)!.continent! } : {}) });
+    set({ lab: null, view: 'explore', pane: 'places', sheet: 'half', mapRegion: region, ...(regionById(region ?? undefined)?.continent ? { mapContinent: regionById(region!)!.continent! } : {}) });
   },
   toasts: [],
   dialog: null,
@@ -254,7 +313,7 @@ export const useUi = create<UiState>((set, get) => ({
   setPanel: (panel) => set(panel ? { panel, record: null } : { panel }),
   togglePanel: (panel) => get().setPanel(get().panel === panel ? null : panel),
   setMapContinent: (mapContinent) => set({ sheet: 'half', record: null, mapContinent, mapCountry: null, mapRegion: null, mapCity: null }),
-  setMapCountry: (code) => set({ record: null, mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
+  setMapCountry: (code) => set({ lab: null, record: null, mapCountry: code, mapRegion: null, mapCity: null, mapContinent: countryByCode(code)?.continent ?? get().mapContinent }),
   mapUp: () => {
     const { mapCountry, mapContinent, mapRegion, mapCity } = get();
     if (!mapCountry && !mapContinent) return false;
@@ -265,6 +324,9 @@ export const useUi = create<UiState>((set, get) => ({
   openDialog: (type, title, tracks, search) => set({ dialog: { type, title, tracks, search } }),
   closeDialog: () => set({ dialog: null }),
   toast: (message, tone = 'info', options = {}) => {
+    // El mismo aviso dos veces no dice nada nuevo: el anterior sale y queda este.
+    const twin = tone === 'loading' ? undefined : get().toasts.find((t) => t.message === message && t.tone === tone);
+    if (twin) get().dismissToast(twin.id);
     const id = nextToast++;
     // Se recortan los avisos viejos, pero nunca uno «cargando»: su resultado aún tiene que llegar.
     const toasts = [...get().toasts, { id, message, tone, action: options.action }];

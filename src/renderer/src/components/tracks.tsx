@@ -1,10 +1,11 @@
 import { Fragment, memo, useCallback, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
-import { BadgeCheck, Compass, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, Share, ThumbsUp, Trash2 } from 'lucide-react';
+import { BadgeCheck, Compass, Earth, Ellipsis, ExternalLink, FileText, Heart, ListEnd, ListStart, Pause, Play, Radio, Search, Share, ThumbsUp, Trash2 } from '@/components/icons';
 import type { Track } from '@shared/types';
 import { regionById, type Region } from '@shared/regions';
 import { formatDuration } from '@shared/text';
 import { countryByCode } from '@/data/countries';
 import { countryByAi } from '@/lib/origins';
+import { useOrigins } from '@/lib/knowOrigins';
 import { askFirst } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { trackUrl } from '@/lib/export';
@@ -117,6 +118,8 @@ interface RowProps {
   country?: string;
   /** El país está comprobado (no es solo el de la búsqueda). */
   countrySure?: boolean;
+  /** Aún se está averiguando de dónde es. */
+  searching?: boolean;
   region?: Region;
   /** El lugar ya lo dice la búsqueda: no se repite en cada fila. */
   known?: boolean;
@@ -142,7 +145,7 @@ function Evidence({ track, trust }: { track: Track; trust: Trust }) {
   );
 }
 
-const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting, next, position, favorite, country, countrySure = true, region, known, trust, gap, reason, onPlay, menuExtra, meta }: RowProps) {
+const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting, next, position, favorite, country, countrySure = true, searching, region, known, trust, gap, reason, onPlay, menuExtra, meta }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -204,7 +207,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
           <span className="tilt block">
             <Record src={track.thumbnail} videoId={track.videoId} alt={`${track.artist} ${track.title}`} size={56} out={playing ? 0.34 : waiting || active ? 0.2 : next ? 0.14 : 0} spinning={playing}>
               <span className="glare" />
-              <span className={cx('absolute inset-0 grid place-items-center text-white transition-opacity', waiting || (active && !playing) ? 'bg-black/50 opacity-100' : 'bg-black/35 opacity-0 group-hover:opacity-100')}>
+              <span className={cx('absolute inset-0 grid place-items-center text-white transition-opacity', waiting || (active && !playing) ? 'bg-black/60 opacity-100' : 'bg-black/60 opacity-0 group-hover:opacity-100')}>
                 {waiting ? <Spinner size={16} /> : playing ? <Pause size={19} className="fill-current" /> : <Play size={19} className="ml-0.5 fill-current" />}
               </span>
             </Record>
@@ -213,7 +216,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
         </button>
         <div className="crate-text min-w-0 pl-2">
           <button type="button" className="block w-full min-w-0 text-left" title={track.title} aria-current={active || undefined} onClick={play} disabled={!resolvable}>
-            <span className={cx('block truncate text-lead leading-snug font-[560] tracking-[-0.01em]', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')}>
+            <span className={cx('block truncate text-lead leading-snug font-[560] tracking-[-0.01em] @min-[640px]/list:line-clamp-2 @min-[640px]/list:whitespace-normal', active ? 'text-accent-text' : doubt ? 'text-ink-2' : 'text-ink')}>
               {name}
               {rest && <span className="font-normal text-ink-3"> {rest}</span>}
             </span>
@@ -224,7 +227,7 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
                 {track.artist}
                 {track.audience && <span className="hidden @min-[640px]/list:inline">, {formatAudience(track.audience)}</span>}
               </span>
-              {place && (!known || (!countrySure && !gap)) && <span className="flex max-w-[65%] shrink-0 whitespace-pre @min-[640px]/list:hidden"><span className="truncate">, {place}</span>{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</span>}
+              {place && (!known || (!countrySure && !gap)) && <span className="flex max-w-[65%] shrink-0 whitespace-pre @min-[640px]/list:hidden"><span className="truncate">, {place}</span>{countrySure ? '' : <b className="font-semibold text-warn"><span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></b>}</span>}
             </span>
           </button>
           {(gap || reason) && why}
@@ -233,8 +236,8 @@ const TrackRow = memo(function TrackRow({ track, index, active, playing, waiting
         </div>
         <div className="hidden min-w-0 text-label text-ink-2 @min-[640px]/list:block">
           {place && home ? (
-            <button type="button" onClick={open} title={countrySure ? `Ver ${place}` : `${place}: ningún catálogo lo confirma`} className="block max-w-full truncate hover:text-ink">{place}{countrySure ? '' : <b className="font-semibold text-warn">?</b>}</button>
-          ) : <span className="text-ink-3">Sin origen</span>}
+            <button type="button" onClick={open} title={countrySure ? `Ver ${place}` : `${place}: ningún catálogo lo confirma`} className="block max-w-full truncate hover:text-ink">{place}{countrySure ? '' : <b className="font-semibold text-warn"><span aria-hidden>?</span><span className="sr-only"> (país sin confirmar)</span></b>}</button>
+          ) : <span className="text-ink-3">{searching ? 'Buscando…' : 'Sin origen'}</span>}
         </div>
         <span className="num hidden text-right text-label text-ink-2 @min-[640px]/list:block" title={yearTitle}>{year || '–'}</span>
         <span className="num hidden text-right text-label text-ink-3 @min-[640px]/list:block" title={views}>
@@ -290,6 +293,7 @@ export function TrackList({
   });
   const favorites = useLibrary((s) => s.favorites);
   const cache = useLibrary((s) => s.artistCountry);
+  const { searching } = useOrigins(tracks);
   const favIds = useMemo(() => new Set(favorites.map((f) => f.id)), [favorites]);
   const trusts = useMemo(() => (asked ? tracks.map((t) => trackTrust(t, asked)) : null), [tracks, asked]);
   const region = regionById(asked?.strictRegion);
@@ -335,7 +339,8 @@ export function TrackList({
                   next={next === track.id}
                   favorite={favIds.has(track.id)}
                   country={countryOfTrack(track, cache)}
-                  countrySure={!track.countryUnchecked && !countryByAi(track) && Boolean(track.countryCode || cache[artistKey(track.artist)])}
+                  countrySure={!track.countryUnchecked && !countryByAi(track) && Boolean(track.countryCode || (track.artistId && cache[track.artistId]) || cache[artistKey(track.artist)])}
+                  searching={searching(track)}
                   region={region}
                   known={Boolean(region || asked?.strictCountries?.length === 1)}
                   trust={trusts?.[i]}

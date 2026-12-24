@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useLayoutEffect, useRef } from 'react';
-import { Search, Shuffle } from 'lucide-react';
+import { Search, Shuffle } from '@/components/icons';
 import { askSurprise } from '@/lib/askFirst';
 import { cx } from '@/lib/cx';
 import { useKeepListening, useSilencedNotice } from '@/lib/keepListening';
@@ -11,9 +11,13 @@ import { splitTitle } from '@/lib/title';
 import { useExplore } from '@/stores/explore';
 import { usePlayer } from '@/stores/player';
 import { pocketable } from '@/stores/pocket';
-import { useUi } from '@/stores/ui';
-import { PlayButton, usePhase, useUpNext } from '../PlayerBar';
+import { openMode } from '@/lib/modes';
+import { useChannel, type Channel } from '@/stores/channel';
+import { labMapOf, useUi } from '@/stores/ui';
+import { ChannelButton, channelWord, PlayButton, usePhase, useUpNext } from '../PlayerBar';
 import { PocketSheet } from './Pocket';
+import { StationHeart } from '../StationHeart';
+import { useRadio } from '@/stores/radio';
 import { Artwork, SleevePrint } from '../ui';
 
 // funcional: entrada de la cápsula y encogimiento del buscador, entre `--base` y `--slow`.
@@ -114,15 +118,43 @@ function Playing() {
   );
 }
 
+/** Una emisora o un disco del museo: la misma cápsula, sin nada que arrastrar. */
+function ChannelPill({ channel }: { channel: Channel }) {
+  const word = channelWord(channel);
+  const station = useRadio((s) => s.active);
+  const line = channel.status === 'error' ? word : [channel.detail, word].filter(Boolean).join(', ');
+  return (
+    <div className="phone-pill" data-now style={ROUND}>
+      <span className="pill-window">
+        <button type="button" onClick={() => openMode(channel.kind === 'radio' ? 'radio' : 'archaeology')}>
+          <span className={cx('size-10 shrink-0 overflow-hidden', channel.kind === 'archive' ? 'rounded-full' : 'rounded-sm')}><Artwork size="row" src={channel.image} className="size-full object-cover" fallback={<SleevePrint name={channel.title} />} /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body leading-tight font-semibold">{channel.title}</span>
+            <span className="block truncate text-note text-ink-2">{line}</span>
+            <span className="sr-only">Abrir {channel.kind === 'radio' ? 'la radio' : 'el museo'}</span>
+          </span>
+        </button>
+      </span>
+      {/* En pantallas angostas dejaría el nombre sin sitio; queda en la lista del modo. */}
+      {channel.kind === 'radio' && station && <StationHeart station={station} className="self-center max-[359px]:hidden" />}
+      <span className="pill-play"><ChannelButton channel={channel} size="md" /></span>
+    </div>
+  );
+}
+
 /** La barra: con silencio, «Al azar» y el buscador; con música, el reproductor y el buscador hecho lupa. */
 export function PhoneDock() {
-  const playing = usePlayer((s) => Boolean(s.queue[s.index]));
+  const channel = useChannel();
+  const hush = useUi((s) => Boolean(labMapOf(s).hush));
+  const queued = usePlayer((s) => Boolean(s.queue[s.index]));
+  const playing = !hush && (queued || Boolean(channel));
   const busy = useExplore((s) => s.status === 'running');
   return (
     <div className="phone-dock">
       <AnimatePresence initial={false}>
-        {playing && <Playing key="playing" />}
+        {playing && !channel && <Playing key="playing" />}
       </AnimatePresence>
+      {playing && channel && <ChannelPill channel={channel} />}
       {!playing && (
         <button type="button" className="phone-pill" data-round aria-label="Al azar" disabled={busy} onClick={() => askSurprise()}><Shuffle size={20} aria-hidden /></button>
       )}

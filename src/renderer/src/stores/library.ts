@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { Track } from '@shared/types';
+import type { SavedStation, Track } from '@shared/types';
+import type { RadioStation } from '@shared/radioBrowser';
 import { normalize } from '@shared/text';
 import type { Criteria } from '@/lib/discovery';
+import { capStations, cleanStation } from '@/lib/librarySync';
 
 export interface HistoryEntry {
   track: Track;
@@ -17,6 +19,11 @@ export interface SavedExploration {
   tracks: Track[];
 }
 
+export interface PersonalNote {
+  text: string;
+  updatedAt: number;
+}
+
 export interface LibraryData {
   favorites: Track[];
   history: HistoryEntry[];
@@ -29,6 +36,10 @@ export interface LibraryData {
   removed: Record<string, number>;
   /** Si vaciaste el historial: lo anterior a esto no vuelve. */
   historyClearedAt: number;
+  /** Notas personales por canción (`track:<id>`) o lugar (`place:<id>`), opcional y retrocompatible. */
+  notes?: Record<string, PersonalNote>;
+  /** Emisoras del mundo guardadas, por su id. Opcional: una copia de antes no las trae. */
+  stations?: Record<string, SavedStation>;
 }
 
 interface LibraryState extends LibraryData {
@@ -49,6 +60,12 @@ interface LibraryState extends LibraryData {
   setArtistCountries(codes: Record<string, string>): void;
   /** Actualiza datos de una pista guardada (p. ej. su videoId al resolverla). */
   patchTrack(id: string, patch: Partial<Track>): void;
+  /** Guarda o actualiza una nota personal (`track:<id>` o `place:<id>`). */
+  setNote(key: string, text: string): void;
+  /** Elimina una nota personal. */
+  removeNote(key: string): void;
+  /** Guarda la emisora, o la quita si ya estaba. Dice si quedó guardada. */
+  toggleStation(station: RadioStation | SavedStation): boolean;
 }
 
 const MAX_HISTORY = 1000;
@@ -83,6 +100,8 @@ export const useLibrary = create<LibraryState>()(
       stamps: {},
       removed: {},
       historyClearedAt: 0,
+      notes: {},
+      stations: {},
       toggleFavorite: (track) => {
         const exists = get().favorites.some((t) => t.id === track.id);
         const key = `fav:${track.id}`;
@@ -141,7 +160,8 @@ export const useLibrary = create<LibraryState>()(
           removed: withoutKey(get().removed, `saved:${entry.id}`),
           stamps: { ...get().stamps, [`saved:${entry.id}`]: after(get().stamps[`saved:${entry.id}`], get().removed[`saved:${entry.id}`]) },
         }),
-      replaceData: (data) => set(data),
+      // Sin notas o sin emisoras la copia llega sin la clave, y `set` mezcla: hay que vaciarlas a propósito.
+      replaceData: (data) => set({ ...data, notes: data.notes ?? {}, stations: data.stations ?? {} }),
       setArtistCountry: (artist, code) => set({ artistCountry: { ...get().artistCountry, [artistKey(artist)]: code } }),
       setArtistCountries: (codes) => {
         if (Object.keys(codes).length) set({ artistCountry: { ...get().artistCountry, ...codes } });
@@ -152,6 +172,48 @@ export const useLibrary = create<LibraryState>()(
           favorites: get().favorites.map(apply),
           saved: get().saved.map((s) => ({ ...s, tracks: s.tracks.map(apply) })),
         });
+      },
+      setNote: (key, rawText) => {
+        const clean = rawText.trim().slice(0, 400);
+        if (!clean) {
+          get().removeNote(key);
+          return;
+        }
+        const stampKey = `note:${key}`;
+        const updatedAt = after(get().stamps[stampKey], get().removed[stampKey]);
+        set({
+          notes: { ...(get().notes ?? {}), [key]: { text: clean, updatedAt } },
+          stamps: { ...get().stamps, [stampKey]: updatedAt },
+          removed: withoutKey(get().removed, stampKey),
+        });
+      },
+      removeNote: (key) => {
+        const stampKey = `note:${key}`;
+        const mark = after(get().stamps[stampKey], get().removed[stampKey]);
+        const next = { ...(get().notes ?? {}) };
+        delete next[key];
+        set({
+          notes: next,
+          removed: { ...get().removed, [stampKey]: mark },
+        });
+      },
+      toggleStation: (station) => {
+        const stations = get().stations ?? {};
+        const key = `station:${station.id}`;
+        const mark = after(get().stamps[key], get().removed[key]);
+        if (Object.hasOwn(stations, station.id)) {
+          const { [station.id]: _gone, ...rest } = stations;
+          set({ stations: rest, removed: { ...get().removed, [key]: mark } });
+          return false;
+        }
+        const clean = cleanStation({ ...station, savedAt: mark });
+        if (!clean) return false;
+        set({
+          stations: capStations({ ...stations, [clean.id]: clean }),
+          stamps: { ...get().stamps, [key]: mark },
+          removed: withoutKey(get().removed, key),
+        });
+        return true;
       },
     }),
     {
@@ -164,6 +226,8 @@ export const useLibrary = create<LibraryState>()(
         stamps: s.stamps,
         removed: s.removed,
         historyClearedAt: s.historyClearedAt,
+        ...(s.notes && Object.keys(s.notes).length ? { notes: s.notes } : {}),
+        ...(s.stations && Object.keys(s.stations).length ? { stations: s.stations } : {}),
       }),
     },
   ),
@@ -174,7 +238,8 @@ export const useLibrary = create<LibraryState>()(
  * o, en último caso, el del contexto donde apareció.
  */
 export function countryOfTrack(track: Track, cache: Record<string, string>): string | undefined {
-  return track.countryCode || cache[artistKey(track.artist)] || track.countryHint || undefined;
+  // La clave de un canal (`UC…`) distingue a dos artistas que se llaman igual; nunca choca con un nombre.
+  return track.countryCode || (track.artistId && cache[track.artistId]) || cache[artistKey(track.artist)] || track.countryHint || undefined;
 }
 
 /** Pasaporte: cuántas escuchas por país. */
@@ -187,8 +252,10 @@ export function passportCounts(history: HistoryEntry[], cache: Record<string, st
   return counts;
 }
 
+export const useStationSaved = (id: string | undefined): boolean => useLibrary((s) => Boolean(id && s.stations && Object.hasOwn(s.stations, id)));
+
 /** Tu biblioteca sin lo demás del estado: lo que se guarda y lo que viaja entre tus dispositivos. */
 export function libraryData(): LibraryData {
-  const { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt } = useLibrary.getState();
-  return { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt };
+  const { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt, notes, stations } = useLibrary.getState();
+  return { favorites, history, saved, artistCountry, stamps, removed, historyClearedAt, ...(notes && Object.keys(notes).length ? { notes } : {}), ...(stations && Object.keys(stations).length ? { stations } : {}) };
 }

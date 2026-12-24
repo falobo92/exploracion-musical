@@ -411,4 +411,33 @@ describe('runScenePipeline: escenarios integrados simulados', () => {
     expect(res.tracks).toHaveLength(5);
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('corta el bucle fallback de Spotify en cuanto se alcanza el cupo goal', async () => {
+    await cacheClear();
+    const plan = sceneIntent({ text: 'rock chileno', countryCode: '', scene: '', decade: '', popularity: 'any', count: 1 }, interpret('rock chileno'))!;
+    const ytQueries: string[] = [];
+    const bridge = makeBridge({
+      wiki: async () => [],
+      mbArtists: async () => [
+        { id: 'a1', name: 'Banda Uno', countryCode: 'CL', tags: ['rock'], type: 'Group', score: 100 },
+        { id: 'a2', name: 'Banda Dos', countryCode: 'CL', tags: ['rock'], type: 'Group', score: 100 },
+      ],
+      artistSongs: async (name) => name === 'Banda Uno' ? [track('t1', name, 'Tema Uno')] : [],
+      spotifySearch: async (name) => [
+        track('sp1', name, 'Uno'),
+        track('sp2', name, 'Dos'),
+        track('sp3', name, 'Tres'),
+      ],
+      ytSearch: async (q) => {
+        ytQueries.push(q);
+        return [];
+      },
+    });
+    const res = await runScenePipeline({
+      bridge, accounts: accounts(true), plan, count: 1, popularity: 'any', avoid: [], fresh: true,
+      artistQuery: { countryCode: 'CL', tags: ['rock'] },
+    });
+    expect(res.tracks).toHaveLength(1);
+    expect(ytQueries.length).toBeLessThanOrEqual(1);
+  });
 });

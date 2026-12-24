@@ -7,6 +7,7 @@ import { artistKey, useLibrary } from '@/stores/library';
 import { useExplore, type LateTrackUpdate } from '@/stores/explore';
 import { artistKeyOf, knownAudience, probeArtistFame } from './discovery';
 import { underReview } from './leftOut';
+import { distinctiveName } from './catalog';
 import { countryByAi } from './origins';
 import { artistReferences, chooseIdentity, chooseTrackIdentity, describeArtist, genresOf, identifyArtists, identityKey, identitySource, identityUrl, knownIdentities, resolveAreaCountries } from './identity';
 
@@ -23,6 +24,42 @@ const creditTries = new Map<string, number>();
 let running = false;
 let pausedUntil = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+const listeners = new Set<() => void>();
+/** Avisa cuando cambia lo que la cola está averiguando. */
+export const onArtistQueue = (listener: () => void): void => void listeners.add(listener);
+const notify = () => listeners.forEach((listener) => listener());
+/** Los artistas por los que se está preguntando. Si la cola se rindió, ninguno. */
+export const artistsInQueue = (): ReadonlySet<string> => new Set(running || retryTimer ? pending.keys() : []);
+/** Lo que pide la lista que se está mirando pasa delante de una importación. */
+let urgent = new Set<string>();
+
+export function queueArtists(lookups: ArtistLookup[]): void {
+  const added = new Set<string>();
+  for (const lookup of lookups) {
+    const key = artistKey(lookup.name);
+    if (!key || !identityKey(lookup.name)) continue;
+    added.add(key);
+    if (!pending.has(key)) pending.set(key, lookup);
+  }
+  if (!added.size) return;
+  urgent = added;
+  wake(true);
+}
+
+export function resumeArtists(): void {
+  if (pending.size) wake(false);
+}
+
+/** Con trabajo nuevo, Wikidata puede contestar aunque MusicBrainz siga en pausa. */
+function wake(fresh: boolean): void {
+  if (fresh && bridge.wikidata && retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    pausedUntil = 0;
+  }
+  void drain();
+}
 
 function artistDetails(list?: ArtistIdentity[], track?: Track): LateTrackUpdate | undefined {
   const chosen = track ? chooseTrackIdentity(list, track) : chooseIdentity(list);
@@ -54,7 +91,8 @@ export function locateArtists(tracks: Track[], max = 50): void {
     const lookup = identityKey(t.artist);
     if (!key || key === 'desconocido' || !lookup) continue;
     // Antes se guardaba '' para siempre, incluso tras una búsqueda incompleta.
-    const known = t.countryCode && !t.countryUnchecked && !countryByAi(t) ? t.countryCode : Object.hasOwn(cache, key) && cache[key];
+    const known = t.countryCode && !t.countryUnchecked && !countryByAi(t) ? t.countryCode
+      : (t.artistId && cache[t.artistId]) || (Object.hasOwn(cache, key) && cache[key]);
     if (known) {
       // Una lista guardada puede tener el país sin la ficha que llegó en segundo plano.
       if (!visible.has(t.id)) continue;
@@ -127,7 +165,8 @@ export function enrichCredits(tracks: Track[], max = 2): void {
 async function checkArtists(): Promise<void> {
   // La selección visible va antes que una importación de toda la biblioteca.
   const visible = new Set(underReview(useExplore.getState()).map((t) => artistKey(t.artist)));
-  const batch = [...pending].sort(([a], [b]) => Number(visible.has(b)) - Number(visible.has(a))).slice(0, IDENTIFY_BATCH);
+  const first = (key: string) => (visible.has(key) ? 2 : urgent.has(key) ? 1 : 0);
+  const batch = [...pending].sort(([a], [b]) => first(b) - first(a)).slice(0, IDENTIFY_BATCH);
   let failure: unknown;
   const onError = (error: unknown) => { failure = error; };
   const references = new Map(batch.map(([, lookup]) => [identityKey(lookup.name), lookup]));
@@ -159,7 +198,13 @@ function publishArtists(lists: Map<string, ArtistIdentity[]>, retry = false): vo
     const reference = pending.get(key);
     // Si el catálogo alternativo solo aportó género, conservar la comprobación del país pendiente.
     if (!retry || info?.countryCode) pending.delete(key);
-    if (info?.countryCode && !list.some((a) => a.source === 'wikidata' && (reference?.youtubeId || a.youtubeIds?.length))) codes[key] = info.countryCode;
+    if (info?.countryCode) {
+      // Por el nombre solo se recuerda si no puede ser de otro; lo que confirma el canal, además, por el canal.
+      const channelled = list.some((a) => a.source === 'wikidata' && (reference?.youtubeId || a.youtubeIds?.length));
+      if (!channelled || distinctiveName(reference?.name ?? key)) codes[key] = info.countryCode;
+      const channel = reference?.youtubeId;
+      if (channel && list.some((a) => a.countryCode === info.countryCode && a.youtubeIds?.includes(channel))) codes[channel] = info.countryCode;
+    }
     if (list.length) patches.set(key, { list, reference });
   }
   if (!patches.size) return;
@@ -206,6 +251,7 @@ async function checkCredits(): Promise<void> {
 async function drain(retries = 0): Promise<void> {
   if (running || retryTimer) return;
   running = true;
+  notify();
   try {
     while (pending.size || creditPending.size) {
       const wait = pausedUntil - Date.now();
@@ -221,6 +267,7 @@ async function drain(retries = 0): Promise<void> {
         else await checkCredits();
         retries = 0;
         pausedUntil = 0;
+        notify();
       } catch (error) {
         // Si llegó solo parte del lote, la pausa se consulta en el cliente.
         const retryAt = musicBrainzRetryAt(error) ?? (await bridge.musicbrainz.status?.().catch(() => undefined))?.retryAt;
@@ -231,5 +278,6 @@ async function drain(retries = 0): Promise<void> {
     }
   } finally {
     running = false;
+    notify();
   }
 }

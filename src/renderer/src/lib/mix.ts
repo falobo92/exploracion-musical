@@ -1,8 +1,11 @@
 import { cleanYears, type Years } from '@shared/searchIntent';
 import { normalize } from '@shared/text';
 import { countryByCode } from '@/data/countries';
+import { RELIEF_CATEGORIES, type ReliefKind } from '@/data/relief';
 import { SCENES } from '@/data/scenes';
 import { ERAS, FAMILIES, PSYCHEDELIC, RARE, type Family } from '@/data/sceneTraits';
+import { isNightNow } from './nightNow';
+import { countriesForRelief } from './reliefDrift';
 
 /**
  * La mezcla personalizada: qué familias, estilos, años y carácter entran. Es puro (sin red ni DOM):
@@ -15,6 +18,10 @@ export interface Mix {
   styles: string[];
   years: Years | null;
   moods: Mood[];
+  /** Solo países donde es de noche ahora mismo (20:00–05:00 hora solar). */
+  nightOnly?: boolean;
+  /** Solo países pertenecientes a una geografía concreta (islas, desiertos, puertos, montañas, selvas). */
+  relief?: ReliefKind;
 }
 
 export const EMPTY_MIX: Mix = { families: [], styles: [], years: null, moods: [] };
@@ -86,13 +93,21 @@ export const familiesOf = (style: string): Family[] => {
   return own.length ? own : travellerNamed(style)?.families ?? [];
 };
 
+/** El relieve y la hora son del lugar: valen igual para las escenas propias y para los cruces. */
+function placeAllowed(mix: Mix, place: string, now?: Date): boolean {
+  if (mix.relief && !countriesForRelief(mix.relief).includes(place)) return false;
+  return !mix.nightOnly || isNightNow(place, now);
+}
+
 const overlaps = (era: readonly [number, number?] | undefined, years: Years | null) => !years || !era || (era[0] <= years.to && (era[1] ?? LAST_YEAR) >= years.from);
 
-export function cardsOf(mix: Mix): Card[] {
+export function cardsOf(mix: Mix, now?: Date): Card[] {
   const chosen = mix.families.length || mix.styles.length
     ? CARDS.filter((c) => c.families.some((f) => mix.families.includes(f)) || mix.styles.some((s) => answers(c, s)))
     : CARDS;
-  const timely = chosen.filter((c) => overlaps(ERAS[c.style], mix.years));
+  let timely = chosen.filter((c) => overlaps(ERAS[c.style], mix.years));
+  // Lo pedido no se descarta en silencio: si nada lo cumple, la mezcla queda vacía y se dice.
+  timely = timely.filter((c) => placeAllowed(mix, c.place, now));
   const tests = [...(mix.moods.includes('rare') ? [RARE] : []), ...(mix.moods.includes('psych') ? [PSYCHEDELIC] : [])];
   if (!tests.length) return timely;
   const both = timely.filter((c) => tests.every((set) => set.has(c.style)));
@@ -107,7 +122,7 @@ export function reach(mix: Mix): { styles: number; countries: string[] } {
 
 /** Nada filtra. El caos cambia cómo se salta, no lo que entra. */
 export function isPlain(mix: Mix): boolean {
-  return !mix.families.length && !mix.styles.length && !mix.years && !mix.moods.some((m) => m !== 'chaos');
+  return !mix.families.length && !mix.styles.length && !mix.years && !mix.nightOnly && !mix.relief && !mix.moods.some((m) => m !== 'chaos');
 }
 /** Hay algo que cambie el recorrido de siempre. */
 export const isActive = (mix: Mix): boolean => !isPlain(mix) || mix.moods.includes('chaos');
@@ -134,15 +149,25 @@ const moodNames = (mix: Mix) => MOODS.filter(([id]) => mix.moods.includes(id)).m
 
 /** Las etiquetas sueltas de la mezcla, para la nota. */
 export const mixChips = (mix: Mix): string[] =>
-  [...mix.families.map((id) => FAMILIES.find((f) => f.id === id)!.label), ...mix.styles, ...(mix.years ? [yearsText(mix.years)] : []), ...moodNames(mix)].map(upper);
+  [
+    ...mix.families.map((id) => FAMILIES.find((f) => f.id === id)!.label),
+    ...mix.styles,
+    ...(mix.years ? [yearsText(mix.years)] : []),
+    ...(mix.relief ? [RELIEF_CATEGORIES[mix.relief].label] : []),
+    ...(mix.nightOnly ? ['De noche ahora'] : []),
+    ...moodNames(mix),
+  ].map(upper);
 
 export function describeMix(mix: Mix): string {
   const what = namesText(mix);
   const when = mix.years ? yearsText(mix.years) : '';
+  const where = [mix.relief ? RELIEF_CATEGORIES[mix.relief].label.toLowerCase() : '', mix.nightOnly ? 'de noche ahora' : ''].filter(Boolean).join(', ');
   const moods = moodNames(mix);
-  if (!what && !when) return ['Todo el mundo', ...(moods.length ? moods : ['cualquier época'])].join(', ');
-  return upper([what, when, ...moods].filter(Boolean).join(', '));
+  if (!what && !when && !where) return ['Todo el mundo', ...(moods.length ? moods : ['cualquier época'])].join(', ');
+  return upper([what, where, when, ...moods].filter(Boolean).join(', '));
 }
+
+const RELIEF_KEYS = new Set<string>(Object.keys(RELIEF_CATEGORIES));
 
 /** Lee lo guardado sin fiarse de nada. */
 export function cleanMix(raw: unknown): Mix {
@@ -156,11 +181,20 @@ export function cleanMix(raw: unknown): Mix {
   }
   const years = cleanYears(data.years);
   const real = years && years.from >= FIRST_YEAR && years.to <= LAST_YEAR && (years.from > FIRST_YEAR || years.to < LAST_YEAR);
-  return { families, styles: [...styles.values()], years: real ? years : null, moods: MOODS.map(([id]) => id).filter((id) => list(data.moods).includes(id)) };
+  const relief = typeof data.relief === 'string' && RELIEF_KEYS.has(data.relief) ? (data.relief as ReliefKind) : undefined;
+  const nightOnly = data.nightOnly === true ? true : undefined;
+  return {
+    families,
+    styles: [...styles.values()],
+    years: real ? years : null,
+    moods: MOODS.map(([id]) => id).filter((id) => list(data.moods).includes(id)),
+    ...(relief ? { relief } : {}),
+    ...(nightOnly ? { nightOnly } : {}),
+  };
 }
 
 /** Un estilo lejos de su patria: es una búsqueda, no un dato de que exista allí. */
-export function crossOf(mix: Mix, random: () => number): Card | null {
+export function crossOf(mix: Mix, random: () => number, now?: Date): Card | null {
   const pick = <T>(items: T[]): T | undefined => items[Math.floor(random() * items.length)];
   const free = freeStyles(mix);
   const filtered = mix.families.length || mix.styles.length;
@@ -177,7 +211,7 @@ export function crossOf(mix: Mix, random: () => number): Card | null {
   const own = traveller ? [traveller.label, traveller.tag] : [style];
   const hosts = Object.keys(SCENES).filter((code) => {
     const info = countryByCode(code);
-    return info && info.continent !== 'AN' && SCENES[code].length >= HOST_SCENES && !homes.includes(code)
+    return info && info.continent !== 'AN' && SCENES[code].length >= HOST_SCENES && !homes.includes(code) && placeAllowed(mix, code, now)
       && !CARDS.some((c) => c.place === code && own.some((name) => answers(c, name)));
   });
   const place = pick(hosts);

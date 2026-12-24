@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { CrateInfo } from '@shared/crates';
-import { Check, ChevronDown, Copy, Lock, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, Copy, Lock, RefreshCw } from '@/components/icons';
 import { SPOTIFY_PKCE_REDIRECT_URI, isValidSpotifyClientId } from '@shared/spotifyPkce';
 import { isCli, lockedOn } from '@shared/aiDevices';
 import type { AccountStatus, AiProviderId, AiProviderStatus, ServiceId } from '@shared/types';
@@ -668,7 +668,8 @@ export function SettingsView() {
   ];
 
   return (
-    <div data-scroll ref={scroll} className="lamp @container h-full min-h-0 overflow-y-auto overscroll-y-contain">
+    // Con el hueco de la barra siempre reservado, la página no se corre al pasar de una sección corta a una larga.
+    <div data-scroll tabIndex={0} ref={scroll} className="lamp @container h-full min-h-0 overflow-y-auto overscroll-y-contain md:[scrollbar-gutter:stable] focus-visible:outline-offset-[-3px]">
       <div className="mx-auto max-w-[1146px] px-5 pt-5 pb-16 md:px-9 max-md:px-4 max-md:pt-3 max-md:pb-6">
         <header className="flex flex-wrap items-end justify-between gap-4 pb-6 max-md:items-center max-md:gap-2 max-md:pb-1">
           {mobile ? <h2 className="text-lead text-ink-2">Apariencia</h2> : <h1 style={nameWidth('Ajustes')} className="headline text-page text-ink">Ajustes</h1>}
@@ -701,7 +702,7 @@ export function SettingsView() {
           </nav>
         )}
         <div className="grid grid-cols-1 items-start gap-4 md:mt-4 md:gap-6 @min-[800px]:grid-cols-[230px_minmax(0,780px)] @min-[800px]:gap-16 max-md:gap-2">
-          {!mobile && <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-4 @min-[800px]:bg-transparent @min-[800px]:py-0">
+          {!mobile && <nav aria-label="Secciones de ajustes" className="sticky top-0 z-10 bg-paper/95 py-2 backdrop-blur @min-[800px]:top-5 @min-[800px]:bg-transparent @min-[800px]:py-0">
             <div className="relative @min-[800px]:hidden">
               <select
                 className="h-11 w-full appearance-none rounded-xl border border-line-2 bg-surface pr-10 pl-3.5 text-lead font-medium"
@@ -713,14 +714,14 @@ export function SettingsView() {
               </select>
               <ChevronDown size={17} aria-hidden className="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-ink-2" />
             </div>
-            <div className="hidden flex-col @min-[800px]:flex">
+            <div className="hidden flex-col gap-0.5 @min-[800px]:-mx-3.5 @min-[800px]:flex">
               {SETTINGS_SECTIONS.map(({ id, title }) => (
                 <button
                   key={id}
                   type="button"
                   aria-current={section === id ? 'page' : undefined}
                   className={cx(
-                    'min-h-11 rounded-lg px-3 text-left text-lead tracking-[-0.01em] transition-colors',
+                    'flex h-11 items-center rounded-lg px-3.5 text-left text-lead tracking-[-0.01em] transition-colors',
                     section === id ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink',
                   )}
                   onClick={() => useUi.getState().showSettings(id)}

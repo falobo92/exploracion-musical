@@ -148,7 +148,7 @@ vec4 sky(vec3 ray, float b, float near) {
   float glow = b < 0.0 ? exp(-height / 0.024) * 0.64 + exp(-height / 0.1) * 0.36 : 0.0;
   float limbSun = dot(normalize(uEye - ray * b), uLight);
   float side = 0.5 + 0.5 * limbSun;
-  float halo = clamp(uGain.z * glow * (0.2 + 0.8 * smoothstep(0.0, 0.88, side)), 0.0, 1.0);
+  float halo = clamp(uGain.z * glow * (0.16 + 0.62 * smoothstep(0.0, 0.88, side)), 0.0, 0.68);
   float dusk = max(0.0, 1.0 - (limbSun + 0.08) * (limbSun + 0.08) * 5.5);
   vec3 tone = min(mix(uAtmos, uAtmosWarm, dusk * 0.62 * (1.0 - uLightMode * 0.65)) * (0.95 + 0.3 * side), 1.0);
   if (uLightMode > 0.5) {
@@ -282,6 +282,17 @@ void main() {
     float slope = clamp((ndl - sun) * 1.12 + rise.z * 1.35 * uHighOn, -0.5, 0.46) * mix(1.0, 0.72, uLightMode);
     rock *= 1.0 + slope;
     rock *= mix(vec3(1.0), slope > 0.0 ? vec3(1.05, 1.01, 0.93) : vec3(0.9, 0.99, 1.14), min(abs(slope) * 1.8, 1.0));
+    /* En oscuro, frena suavemente el brillo de desiertos (Sáhara) y nieves (Himalaya) para que los rótulos blancos se lean con nitidez. */
+    if (uLightMode < 0.5) {
+      float peak = dot(rock, LUMA);
+      float knee = 0.32;
+      float cap = 0.52;
+      if (peak > knee) {
+        float t = (peak - knee) / max(cap - knee, 1e-4);
+        float soft = knee + (cap - knee) * (t / (1.0 + t));
+        rock *= soft / max(peak, 1e-4);
+      }
+    }
     rock = mix(rock, uBorder, lines.r * uBorderAlpha * (1.0 - 0.45 * uFocus));
     tone = mix(tone, rock, land);
   }

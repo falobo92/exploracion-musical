@@ -4,6 +4,7 @@ import { shuffle as shuffleList } from '@shared/text';
 import { bridge, errorMessage, hasAccounts } from '@/platform/bridge';
 import { resolveOnYouTube } from '@/lib/discovery';
 import { trackUrl } from '@/lib/export';
+import { claimAudio, releaseAudio } from '@/lib/audioFocus';
 import { nowOf, phaseOf, upNext, type RepeatMode } from '@/lib/playback';
 import { useLibrary } from './library';
 import { useSettings } from './settings';
@@ -69,6 +70,13 @@ export const playerSelection = (): number => manualSelection;
 let settled: 'playing' | 'paused' | null = null;
 /** Llegó un «terminó» antes de que esta canción sonara: suele ser de la anterior. */
 let earlyEnd = false;
+let earlyEndTimer: ReturnType<typeof setTimeout> | undefined;
+const EARLY_END_MS = 5_000;
+const clearEarlyEnd = () => {
+  earlyEnd = false;
+  clearTimeout(earlyEndTimer);
+  earlyEndTimer = undefined;
+};
 /** Pistas para las que ya se probó otra versión (id de pista → vídeos que fallaron). */
 const failedVersions = new Map<string, Set<string>>();
 let recoveredFor: string | null = null;
@@ -93,6 +101,8 @@ let tail: Track[] = [];
 let tailFor: string | null = null;
 /** Cuántas canciones se dejan listas para que suenen sin la interfaz. */
 const AHEAD = 15;
+/** Pre-resolución ligera en escritorio y web mientras suena la actual. */
+const AHEAD_LIGHT = 3;
 
 type Saved = Pick<PlayerStore, 'queue' | 'index' | 'mine' | 'label' | 'shuffle' | 'repeat'> & { at: number; tail?: Track[]; finished?: boolean };
 
@@ -143,7 +153,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (nextTrack.videoId) return prepare(nextTrack.videoId);
     if (prefetching.has(nextTrack.id)) return;
     prefetching.add(nextTrack.id);
-    void resolveOnYouTube(bridge, nextTrack.artist, nextTrack.title)
+    void resolveOnYouTube(bridge, nextTrack.artist, nextTrack.title, undefined, {}, nextTrack.durationSec)
       .then((found) => {
         if (!found?.videoId) return;
         // Una resolución en primer plano puede haber elegido otra versión entretanto.
@@ -171,23 +181,31 @@ export const usePlayer = create<PlayerStore>((set, get) => {
   }
 
   let readying = false;
-  /** Busca el vídeo de las que vienen y la radio del final, para que nada quede pendiente al apagar la pantalla. */
+  /** Busca el vídeo de las que vienen (15 con radio en el iPhone; 3 en escritorio/web mientras suena). */
   async function readyAhead(): Promise<void> {
-    if (!agentic || readying) return;
+    if (readying) return;
+    if (!agentic && phaseOf(get()) !== 'playing') return;
+    const aheadCount = agentic ? AHEAD : AHEAD_LIGHT;
     readying = true;
     try {
       const tried = new Set<string>();
       for (;;) {
+        if (!agentic && phaseOf(get()) !== 'playing') break;
         const { queue, index } = get();
-        const pending = queue.slice(index + 1, index + 1 + AHEAD).find((t) => !t.videoId && !tried.has(t.id));
+        const pending = queue.slice(index + 1, index + 1 + aheadCount).find((t) => !t.videoId && !tried.has(t.id) && !prefetching.has(t.id));
         if (!pending) break;
         tried.add(pending.id);
-        const found = await resolveOnYouTube(bridge, pending.artist, pending.title).catch(() => null);
+        prefetching.add(pending.id);
+        const found = await resolveOnYouTube(bridge, pending.artist, pending.title, undefined, {}, pending.durationSec)
+          .catch(() => null)
+          .finally(() => prefetching.delete(pending.id));
         if (!found?.videoId) continue;
         const patch: Partial<Track> = { videoId: found.videoId, kind: found.kind, thumbnail: pending.thumbnail ?? found.thumbnail, durationSec: pending.durationSec ?? found.durationSec };
         set({ queue: get().queue.map((t) => (t.id === pending.id && !t.videoId ? { ...t, ...patch } : t)) });
         propagate(pending.id, patch);
+        if (upNext(get(), false).track?.id === pending.id) void bridge.player.prepare?.(found.videoId).catch(() => undefined);
       }
+      if (!agentic) return;
       const last = get().queue.at(-1);
       if (!last?.videoId || last.videoId === tailFor || !radioFollows()) return;
       const radio = await bridge.ytm.radio(last.videoId, 20).catch(() => []);
@@ -214,7 +232,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     if (target < 0) return false;
     ++loadToken;
     settled = null;
-    earlyEnd = false;
+    clearEarlyEnd();
     recoveredFor = null;
     recordedFor = null;
     consecutiveErrors = 0;
@@ -256,10 +274,13 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     sendQueue();
     const track = get().current();
     settled = null;
-    earlyEnd = false;
+    clearEarlyEnd();
     recoveredFor = null;
+    const autoplayNow = autoplay && !inBackground() && Boolean(track);
+    if (autoplayNow) claimPlayer();
+    else releaseAudio('player');
     // Desde ya se habla de esta canción, no de la anterior (y una búsqueda que aún no vuelve ya no cuenta).
-    set({ resolving: false, wants: autoplay && !inBackground() && Boolean(track), state: { ...get().state, videoId: track?.videoId ?? null, status: track ? 'loading' : 'idle', position: resumeAt, duration: 0, isAd: false, error: undefined, verifying: undefined, hasVideo: undefined } });
+    set({ resolving: false, wants: autoplayNow, state: { ...get().state, videoId: track?.videoId ?? null, status: track ? 'loading' : 'idle', position: resumeAt, duration: 0, isAd: false, error: undefined, verifying: undefined, hasVideo: undefined } });
     if (!track) {
       await bridge.player.stop();
       return;
@@ -276,7 +297,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       // Mientras se busca, la anterior no sigue sonando bajo el nombre de la nueva.
       void bridge.player.pause();
       try {
-        const found = await resolveOnYouTube(bridge, track.artist, track.title);
+        const found = await resolveOnYouTube(bridge, track.artist, track.title, undefined, {}, track.durationSec);
         if (token !== loadToken) return;
         if (!found?.videoId) {
           if (!hasAccounts) {
@@ -330,8 +351,22 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     void readyAhead();
   }
 
+  function pauseForFocus(): void {
+    const s = get();
+    if (!s.wants && s.state.status !== 'playing' && s.state.status !== 'buffering') return;
+    // La pausa aún no ocurrió: un «playing» que venga en camino no es una reanudación. Se confirma al llegar «paused».
+    settled = null;
+    set({ wants: false });
+    if (!s.resolving) void bridge.player.pause();
+  }
+
+  function claimPlayer(): void {
+    claimAudio('player', pauseForFocus);
+  }
+
   /** Nada de esto suena: que se vea detenido, no «cargando» para siempre. */
   function giveUp(): void {
+    releaseAudio('player');
     set({ resolving: false, wants: false, state: { ...get().state, status: 'idle' } });
     void bridge.player.stop().catch(() => undefined);
   }
@@ -378,7 +413,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
     failedVersions.set(track.id, failed);
     const why = reason ? ` (${reason.replace(/\.$/, '')})` : '';
     if (failed.size <= 2) {
-      const alternative = await resolveOnYouTube(bridge, track.artist, track.title, failed).catch(() => null);
+      const alternative = await resolveOnYouTube(bridge, track.artist, track.title, failed, {}, track.durationSec).catch(() => null);
       if (token !== loadToken || get().current()?.id !== track.id) return;
       if (inBackground() || backgrounded) {
         set({ wants: false });
@@ -494,11 +529,17 @@ export const usePlayer = create<PlayerStore>((set, get) => {
           if (state.volume !== get().state.volume || state.muted !== get().state.muted) set({ state: { ...get().state, volume: state.volume, muted: state.muted } });
           return;
         }
+        const wasPlaying = phaseOf(get()) === 'playing';
         let { wants } = get();
         if (state.status === 'playing' && !state.isAd) {
           if (embedded()) resumeAt = 0;
           consecutiveErrors = 0;
-          if (!wants && settled === 'paused') wants = true;
+          clearEarlyEnd();
+          // Reanudada desde fuera: toma el turno, o seguiría sonando lo que la había callado.
+          if (!wants && settled === 'paused') {
+            wants = true;
+            claimPlayer();
+          }
           if (wants) settled = 'playing';
         } else if (state.status === 'paused') {
           if (wants && settled === 'playing') wants = false;
@@ -514,8 +555,9 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         }
         if (embedded() && resumeAt && !state.position && (state.status === 'loading' || state.status === 'paused')) state = { ...state, position: resumeAt };
         set({ state, wants });
+        if (!agentic && !wasPlaying && phaseOf(get()) === 'playing') void readyAhead();
         if (state.status === 'ended' && earlyEnd) {
-          earlyEnd = false;
+          clearEarlyEnd();
           void advance(true);
           return;
         }
@@ -550,8 +592,18 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       }
       const offCommand = bridge.player.onCommand((command) => {
         if (command === 'ended') {
-          if (settled === null && get().state.status !== 'ended') earlyEnd = true;
-          else void advance(true);
+          if (settled === null && get().state.status !== 'ended') {
+            const token = loadToken;
+            clearEarlyEnd();
+            earlyEnd = true;
+            // Si el iframe nunca envía «ended» en su estado, evitamos dejar earlyEnd colgado para siempre.
+            earlyEndTimer = setTimeout(() => {
+              if (token === loadToken) clearEarlyEnd();
+            }, EARLY_END_MS);
+          } else {
+            clearEarlyEnd();
+            void advance(true);
+          }
         }
         if (command === 'next') void get().next();
         if (command === 'previous') get().previous();
@@ -630,6 +682,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         if (agentic) document.removeEventListener('visibilitychange', onVisible);
         offNext();
         clearTimeout(timer);
+        clearEarlyEnd();
       };
     },
 
@@ -796,7 +849,12 @@ export const usePlayer = create<PlayerStore>((set, get) => {
         return;
       }
       const wants = phase === 'paused';
-      if (wants) settled = null;
+      if (wants) {
+        settled = null;
+        claimPlayer();
+      } else {
+        releaseAudio('player');
+      }
       set({ wants });
       // Mientras se busca en YouTube Music no hay nada que pausar: se respeta al cargarla.
       if (get().resolving) return;
@@ -868,7 +926,7 @@ export const usePlayer = create<PlayerStore>((set, get) => {
       try {
         let seed = track;
         if (!seed.videoId) {
-          const found = await resolveOnYouTube(bridge, track.artist, track.title);
+          const found = await resolveOnYouTube(bridge, track.artist, track.title, undefined, {}, track.durationSec);
           if (selection !== manualSelection) return ui.dismissToast(toastId);
           if (!found?.videoId) throw new Error('No encontré la canción en YouTube Music.');
           seed = { ...track, videoId: found.videoId };

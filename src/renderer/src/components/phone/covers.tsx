@@ -79,13 +79,13 @@ export function useCoverPins({ stops, order, front, lead, playing, radius, title
   onOpen: (track: Track) => void;
 }): Pin[] {
   return useMemo(() => {
-  const gathered = gather(stops, radius, front, style === 'full' ? 70 : 50);
+  const gathered = gather(stops, radius, front ?? lead, style === 'full' ? 70 : 50);
   const behind = (key: string) => gathered.find((s) => `cover:${s.id}` === key)?.tracks ?? [];
   return gathered.map((stop, i): Pin => {
     const at = stop.tracks.findIndex((t) => t.id === front);
     const chosen = at >= 0;
     const sounding = stop.tracks.find((t) => t.id === playing);
-    const face = stop.tracks[at] ?? sounding ?? stop.tracks[0];
+    const face = stop.tracks[at] ?? sounding ?? stop.tracks.find((t) => t.id === lead) ?? stop.tracks[0];
     const next = chosen ? stop.tracks[(at + 1) % stop.tracks.length] : face;
     const many = stop.tracks.length > 1;
     const country = countryByCode(stop.place)?.name;

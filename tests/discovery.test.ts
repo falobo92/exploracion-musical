@@ -733,4 +733,60 @@ describe('búsquedas que antes fallaban', () => {
     expect(queries.some((q) => q.includes('que no sea'))).toBe(false);
     expect(tracks.map((t) => t.artist)).toEqual(['The Clash', 'Ska-P']);
   });
+
+  it('mergeResults unifica artistLookupKey como rankTracks', () => {
+    const a = [t('1', 'Los Prisioneros', 'Tren al sur'), t('2', 'Los Prisioneros, Jorge González', 'El baile de los que sobran')];
+    const out = mergeResults([a], 5, 1);
+    expect(out.map((x) => x.id)).toEqual(['1']);
+  });
+
+  it('leftOut no etiqueta pistas sin reproducciones ni fama conocida como «popularity»', async () => {
+    const bridge = fakeBridge({
+      search: () => [
+        t('0', 'Banda Pequeña', 'Intro', { videoId: '0', durationSec: 200, kind: 'song', views: 1_200 }),
+        t('1', 'Banda Famosa', 'Hit', { videoId: '1', durationSec: 200, kind: 'song', views: 50_000_000 }),
+        t('2', 'Artista Misterioso', 'Tema', { videoId: '2', durationSec: 200, kind: 'song' }),
+        t('3', 'Otra Banda', 'Tema 3', { videoId: '3', durationSec: 200, kind: 'song', views: 2_000 }),
+        t('4', 'Tercera Banda', 'Tema 4', { videoId: '4', durationSec: 200, kind: 'song', views: 3_000 }),
+        t('5', 'Cuarta Banda', 'Tema 5', { videoId: '5', durationSec: 200, kind: 'song', views: 4_000 }),
+        t('6', 'Quinta Banda', 'Tema 6', { videoId: '6', durationSec: 200, kind: 'song', views: 5_000 }),
+      ],
+      artists: {
+        'Banda Pequeña': [who('Banda Pequeña', 'CL', { tags: ['rock'] })],
+        'Banda Famosa': [who('Banda Famosa', 'CL', { tags: ['rock'] })],
+        'Artista Misterioso': [who('Artista Misterioso', 'CL', { tags: ['rock'] })],
+        'Otra Banda': [who('Otra Banda', 'CL', { tags: ['rock'] })],
+        'Tercera Banda': [who('Tercera Banda', 'CL', { tags: ['rock'] })],
+        'Cuarta Banda': [who('Cuarta Banda', 'CL', { tags: ['rock'] })],
+        'Quinta Banda': [who('Quinta Banda', 'CL', { tags: ['rock'] })],
+      },
+    });
+    const { tracks, leftOut } = await discover(
+      { ...EMPTY_CRITERIA, text: 'rock', countryCode: 'CL', popularity: 'hidden', count: 5 },
+      { bridge, accounts, interpretation: interpret('rock') },
+    );
+    expect(tracks.map((x) => x.id)).toEqual(['0', '3', '4', '5', '6']);
+    expect(leftOut?.find((r) => r.track.id === '1')?.why).toBe('popularity');
+    expect(leftOut?.find((r) => r.track.id === '2')?.why).toBe('unsure');
+  });
+
+  it('flushIdentities reparte pendingNames en lotes de IDENTIFY_BATCH', async () => {
+    const batchSizes: number[] = [];
+    const bridge = fakeBridge({
+      search: () =>
+        Array.from({ length: 25 }, (_, i) =>
+          t(`id${i}`, `Grupo Único ${i}`, `Canción ${i}`, { videoId: `id${i}`, durationSec: 200, kind: 'song' }),
+        ),
+    });
+    bridge.musicbrainz.identify = async (names) => {
+      batchSizes.push(names.length);
+      return Object.fromEntries(names.map((n) => [artistLookupKey(n), [who(n, 'CL', { tags: ['rock'] })]]));
+    };
+    await discover(
+      { ...EMPTY_CRITERIA, countryCode: 'CL', popularity: 'any', count: 25 },
+      { bridge, accounts },
+    );
+    expect(batchSizes.length).toBeGreaterThanOrEqual(2);
+    expect(batchSizes.every((size) => size <= 10)).toBe(true);
+  });
 });

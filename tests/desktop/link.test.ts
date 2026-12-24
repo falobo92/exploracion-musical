@@ -162,10 +162,19 @@ describe('enlace con el teléfono: quién entra', () => {
     expect((await ask('/link/hello', { headers: auth(token) })).status).toBe(401);
   });
 
-  it('muchos intentos seguidos cierran la puerta un minuto', async () => {
-    const { ask } = await start();
+  it('muchos intentos seguidos cierran la puerta un minuto sin echar a los teléfonos ya emparejados', async () => {
+    const { ask, pair } = await start();
+    const token = await pair();
     for (let i = 0; i < 20; i++) await ask('/link/hello', { headers: auth(`${'y'.repeat(41)}${i}`) });
     expect((await ask('/link/hello', { headers: auth('z'.repeat(43)) })).status).toBe(429);
+    // Un teléfono ya emparejado sigue funcionando durante el bloqueo.
+    expect((await ask('/link/hello', { headers: auth(token) })).status).toBe(200);
+  });
+
+  it('rechaza origen HTTP plano en /link/call', async () => {
+    const { ask, pair } = await start();
+    const token = await pair();
+    expect((await ask('/link/call', { headers: { ...auth(token), origin: `http://${HOST}` }, body: { channel: 'ytm.search', args: [] } })).status).toBe(403);
   });
 });
 

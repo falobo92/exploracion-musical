@@ -276,6 +276,8 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   };
 
   const accept = (track: Track, into: Track[], perPlace = Infinity): boolean => {
+    // Una vez lleno el cupo, no se aceptan tardías que desplacen en `chosen` a canciones ya emitidas.
+    if (missing() <= 0) return false;
     if (!isSingleTrack(track) || looksLikeChannel(track.artist)) return false;
     if (seenIds.has(track.id)) return false;
     const ak = artistKey(track);
@@ -329,11 +331,19 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   let failures = 0;
   let searches = 0;
   let dating = 0;
+  const retries = new WeakMap<SceneCard, number>();
+  const MAX_CARD_RETRIES = 2;
   // Una por búsqueda da más países, pero en listas largas son demasiadas consultas. Con pocas tarjetas, cada una da más.
   const base = count > 20 ? 2 : 1;
   const each = mix ? Math.max(base, Math.ceil(count / Math.max(1, deck.length))) : base;
   const perPlace = mix ? Math.max(2, Math.ceil(count / Math.max(1, new Set(deck.map((c) => c.code)).size))) : 2;
   const busy = () => missing() > 0 && searches < MAX_SEARCHES && now() < until && !signal?.aborted;
+  // Reserva síncrona antes de cualquier await para no rebasar MAX_SEARCHES entre lanes concurrentes.
+  const reserve = (cost = 1): boolean => {
+    if (missing() <= 0 || now() >= until || signal?.aborted || searches + cost > MAX_SEARCHES) return false;
+    searches += cost;
+    return true;
+  };
 
   const dress = (card: SceneCard, t: Track): Track => ({
     ...t,
@@ -347,7 +357,7 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
   const dig = async (card: SceneCard): Promise<number> => {
     if (!years || !bridge.crates || !card.tags.length) return 0;
     const discs = await bridge.crates.dig({ countryCode: card.code, tags: card.tags, years, limit: 20 }).catch(() => []);
-    const counted = { ...bridge, ytm: { search: (...args: Parameters<AtlasBridge['ytm']['search']>) => { searches++; return bridge.ytm.search(...args); } } } as AtlasBridge;
+    const counted = { ...bridge, ytm: { search: (...args: Parameters<AtlasBridge['ytm']['search']>) => (reserve(1) ? bridge.ytm.search(...args) : Promise.resolve([])) } } as AtlasBridge;
     let taken = 0;
     let tries = 0;
     for (const artist of shuffle(crateIdentities(discs), random)) {
@@ -369,8 +379,7 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
     let taken = 0;
     const fresh = candidates.filter((t) => !seenArtists.has(artistKey(t)) && !avoid.has(artistKey(t)));
     for (const track of fresh.slice(0, Math.max(2, wanted))) {
-      if (taken >= wanted || !busy() || searches + ARTIST_COST > MAX_SEARCHES || dating >= DATING_BUDGET) break;
-      searches += ARTIST_COST;
+      if (taken >= wanted || dating + ARTIST_COST > DATING_BUDGET || !reserve(ARTIST_COST)) break;
       dating += ARTIST_COST;
       const songs = await bridge.ytm.artistSongs(leadOf(track), 20, track.artistId, years).catch(() => []);
       const fits = shuffle(songs.filter((s) => releaseFits(s, years)), random);
@@ -388,15 +397,16 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
         empty = 0;
         continue;
       }
-      if (!busy()) return;
-      searches++;
+      if (!reserve(1)) return;
       const query = years ? `${card.query} ${decadeWords(years, random)}` : card.query;
       const found = await bridge.ytm.search(query, { limit: 20, kinds: ['song'] }).catch(() => null);
       if (signal?.aborted) return;
       if (!found) {
         failures++;
-        // La escena vuelve al mazo: el fallo no era suyo.
-        deck.push(card);
+        const tried = (retries.get(card) ?? 0) + 1;
+        retries.set(card, tried);
+        // La escena vuelve al mazo con un tope: en una mezcla pequeña no se reencola infinitamente.
+        if (tried <= MAX_CARD_RETRIES) deck.push(card);
         await wait(BREATH);
         continue;
       }
@@ -443,8 +453,9 @@ export async function buildMadness(opts: MadnessOptions): Promise<MadnessResult>
           if (!reader.picks.length) return;
           usedAi = true;
           for (const pick of shuffle(reader.picks, random).slice(0, 12)) {
-            if (signal?.aborted) break;
+            if (signal?.aborted || missing() <= 0) break;
             const resolved = await resolveOnYouTube(bridge, pick.artist, pick.title).catch(() => null);
+            if (signal?.aborted || missing() <= 0) break;
             if (!resolved) continue;
             const candidate: Track = {
               ...resolved,

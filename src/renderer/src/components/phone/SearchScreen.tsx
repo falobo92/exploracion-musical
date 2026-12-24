@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X } from '@/components/icons';
 import { searchInput } from '@/lib/openSearch';
 import { useUi } from '@/stores/ui';
 import { SearchBox } from '../Search';

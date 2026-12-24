@@ -1,13 +1,16 @@
 import { isKeyId } from './aiApi';
 import { sanitizeJob, type AiChoice } from './aiTasks';
 import type { IndieOrder, IndieQuery } from './bandcamp';
+import { ARCHIVE_COLLECTIONS, type ArchiveCollection, type ArchiveQuery } from './archiveOrg';
+import type { ArchivalQuery } from './musicbrainz';
+import type { RadioQuery } from './radioBrowser';
 import { encodeBridgeError, type MusicBrainzQuery, type YtmSearchOptions } from './bridge';
 import type { CrateQuery } from './crates';
 import { MAX_TEMPO_SONGS, type SongRef } from './deezer';
 import type { DeskPlay, LinkChannel } from './link';
 import type { TagQuery } from './listenbrainz';
 import type { Years } from './searchIntent';
-import type { AiProviderId, ArtistLookup, Audience, Evidence, EvidenceSource, SoundProof, Track } from './types';
+import type { AiProviderId, ArtistLookup, Audience, Evidence, EvidenceSource, SavedStation, SoundProof, Track } from './types';
 import type { WikiLang, WikiPageQuery } from './wikiPages';
 import type { WikiSceneOptions } from './wikiScene';
 import type { WikiKind, WikiOptions } from './wikipedia';
@@ -28,6 +31,10 @@ const optional = (check: Check): Check => (v) => (absent(v) ? undefined : check(
 const text = (max: number): Check => (v) => (typeof v === 'string' && v.length <= max ? v : BAD);
 const TEXT = text(4000);
 const ID = text(400);
+/** Identificador de lista de Spotify: solo alfanumérico, evita path traversal. */
+export const SPOTIFY_PLAYLIST_ID = /^[A-Za-z0-9]{10,40}$/;
+export const YOUTUBE_VIDEO_ID = /^[\w-]{6,20}$/;
+const spotifyPlaylistId: Check = (v) => (typeof v === 'string' && SPOTIFY_PLAYLIST_ID.test(v) ? v : BAD);
 /** Direcciones y textos citados. */
 const LONG = text(20_000);
 const num: Check = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : BAD);
@@ -188,7 +195,12 @@ const track = shape<Track>(
 );
 
 /** La forma de `LibraryData`, que vive en la interfaz: una prueba comprueba que no falte ningún campo. */
-const library = shape<Record<'favorites' | 'history' | 'saved' | 'artistCountry' | 'stamps' | 'removed' | 'historyClearedAt', unknown>>({
+const noteEntry = shape<{ text: string; updatedAt: number }>({ text: TEXT, updatedAt: num }, ['text', 'updatedAt']);
+const stationEntry = shape<SavedStation>(
+  { id: ID, name: TEXT, url: LONG, country: TEXT, countryCode: ID, homepage: LONG, favicon: LONG, state: TEXT, tags: list(TEXT, 20), codec: ID, bitrate: num, savedAt: num },
+  ['id', 'name', 'url', 'savedAt'],
+);
+const library = shape<Record<'favorites' | 'history' | 'saved' | 'artistCountry' | 'stamps' | 'removed' | 'historyClearedAt' | 'notes' | 'stations', unknown>>({
   favorites: kept(track, 50_000),
   history: kept(shape<{ track: Track; playedAt: number }>({ track, playedAt: num }, ['track', 'playedAt']), 20_000),
   saved: kept(
@@ -202,6 +214,8 @@ const library = shape<Record<'favorites' | 'history' | 'saved' | 'artistCountry'
   stamps: record(num),
   removed: record(num),
   historyClearedAt: num,
+  notes: record(noteEntry, 10_000),
+  stations: record(stationEntry, 1000),
 });
 
 const strings = (max: number): Check => list(TEXT, max);
@@ -223,7 +237,7 @@ const provider = oneOf<AiProviderId>({
   claude: true, gemini: true, chatgpt: true, ollama: true, gateway: true, geminiKey: true,
   groq: true, openrouter: true, mistral: true, deepseek: true,
 });
-const summaryOptions = shape<WikiOptions>({ lang: ID, kind: oneOf<WikiKind>({ artist: true, country: true, music: true, instrument: true }), hint: TEXT });
+const summaryOptions = shape<WikiOptions>({ lang: ID, kind: oneOf<WikiKind>({ artist: true, country: true, music: true, instrument: true }), hint: TEXT, signal: () => undefined });
 
 /* ───────────── La tabla ───────────── */
 
@@ -264,7 +278,7 @@ export const LINK_ARGS = {
   'spotify.search': searchLike,
   'spotify.searchPlaylists': searchLike,
   'spotify.myPlaylists': none,
-  'spotify.playlistTracks': listById,
+  'spotify.playlistTracks': params(need(spotifyPlaylistId), limit),
   'spotify.createPlaylist': params(query, need(LONG), need(kept(track, 10_000))),
   'musicbrainz.artists': params(need(catalogQuery)),
   'musicbrainz.recordings': params(need(list(ID, 1000)), need(years)),
@@ -273,6 +287,10 @@ export const LINK_ARGS = {
   'musicbrainz.areaCountries': params(need(list(ID, 1000))),
   'musicbrainz.status': none,
   'musicbrainz.credits': params(query, query),
+  'musicbrainz.labelReleases': params(query, limit),
+  'musicbrainz.archivalReleases': params(need(shape<Omit<ArchivalQuery, 'signal'>>({
+    countryCode: ID, tag: TEXT, label: TEXT, yearFrom: num, yearTo: num, limit: count,
+  }))),
   'wikidata.artists': params(need(catalogQuery)),
   'wikidata.identify': params(need(list(shape<ArtistLookup>({ name: TEXT, wikidataId: ID, youtubeId: ID }, ['name']), 1000))),
   'indie.releases': params(need(shape<IndieQuery>({ countryCode: ID, tag: TEXT, order: oneOf<IndieOrder>({ new: true, top: true, rand: true }) }, ['order']))),
@@ -281,6 +299,20 @@ export const LINK_ARGS = {
   'crates.alive': params(id),
   'crates.past': params(need(strings(2000))),
   'crates.discs': params(query),
+  'crates.byLabel': params(query, limit),
+  'crates.archaeology': params(need(shape<CrateQuery>({ countryCode: ID, countries: strings(1000), tags: strings(500), years, guesses: bool, limit: count }))),
+  'archive.search': params(need(shape<Omit<ArchiveQuery, 'signal'>>({
+    query: TEXT,
+    country: TEXT,
+    creators: strings(100),
+    yearFrom: num,
+    yearTo: num,
+    collections: list(oneOf<ArchiveCollection>(Object.fromEntries(ARCHIVE_COLLECTIONS.map((c) => [c, true])) as Record<ArchiveCollection, true>), 5),
+    rows: count,
+    page: count,
+  }))),
+  'archive.item': params(id),
+  'radio.stations': params(need(shape<Omit<RadioQuery, 'signal'>>({ countryCode: ID, tag: TEXT, name: TEXT, limit: count }))),
   'ai.status': none,
   'ai.run': params(
     need((v) => sanitizeJob(v) ?? BAD),

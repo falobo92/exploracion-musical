@@ -59,16 +59,28 @@ describe('«Para mí»: petición reducida', () => {
   });
 });
 
-const { bridge } = vi.hoisted(() => ({
-  bridge: { ai: { run: vi.fn(), cancel: vi.fn(async () => undefined), onDelta: vi.fn() } },
-}));
+const { bridge, captureEmit, emitDelta } = vi.hoisted(() => {
+  let listener: ((event: { id: string; text: string }) => void) | undefined;
+  return {
+    bridge: {
+      ai: {
+        run: vi.fn(),
+        cancel: vi.fn(async () => undefined),
+        onDelta: vi.fn((l: (event: { id: string; text: string }) => void) => { listener = l; return () => undefined; }),
+      },
+    },
+    captureEmit: (l: (event: { id: string; text: string }) => void) => { listener = l; },
+    emitDelta: (event: { id: string; text: string }) => listener?.(event),
+  };
+});
 vi.mock('@/platform/device', () => ({ device: 'desktop' }));
 vi.mock('@/platform/bridge', () => ({ bridge, errorMessage: String, isDesktop: true, hasAccounts: true, isLoginError: () => false }));
 
-const { runAi } = await import('@/lib/ai');
+const { activeAi, runAi } = await import('@/lib/ai');
 const { useAccounts } = await import('@/stores/accounts');
 const { useSettings } = await import('@/stores/settings');
 const { useAiUsage } = await import('@/stores/aiUsage');
+const { clearQuota, isQuotaFailure, noteQuotaFailure, quotaBlockedUntil } = await import('@/lib/aiQuota');
 
 describe('cupo: no se paga dos veces lo mismo', () => {
   // Modelos nuevos en cada prueba: el cupo agotado se recuerda por modelo.
@@ -100,6 +112,8 @@ describe('cupo: no se paga dos veces lo mismo', () => {
     bridge.ai.cancel.mockClear();
     useAccounts.setState({ ai: { providers: [provider('groq'), provider('geminiKey'), provider('openrouter')] } });
     useAiUsage.getState().clear();
+    // Limpia bloqueos globales (`provider:*`) de pruebas previas con reloj simulado.
+    for (const id of ['groq', 'geminiKey', 'openrouter'] as const) clearQuota(id, `modelo-${n}`);
     only(`modelo-${n}`);
   });
   afterEach(() => vi.useRealTimers());
@@ -158,14 +172,13 @@ describe('cupo: no se paga dos veces lo mismo', () => {
   });
 
   it('dos pedidos a la vez llaman una sola vez y el que llega tarde recibe lo ya escrito', async () => {
-    let emit!: (event: { id: string; text: string }) => void;
-    bridge.ai.onDelta.mockImplementation((listener) => { emit = listener; });
+    bridge.ai.onDelta.mockImplementation((listener: (event: { id: string; text: string }) => void) => { captureEmit(listener); return () => undefined; });
     const finish = pending();
     const [one, two] = [vi.fn(), vi.fn()];
     const first = runAi(picks({ avoidArtists: ['A'] }), { onText: one });
     await started();
     // El oyente de fragmentos se registra una sola vez por módulo, en la primera llamada.
-    emit?.({ id: bridge.ai.run.mock.calls[0][3], text: '{"picks":[' });
+    emitDelta({ id: bridge.ai.run.mock.calls[0][3], text: '{"picks":[' });
     const second = runAi(picks({ avoidArtists: ['B'] }), { onText: two });
     finish();
     expect((await first).text).toBe((await second).text);
@@ -284,5 +297,82 @@ describe('cupo: no se paga dos veces lo mismo', () => {
     bridge.ai.run.mockResolvedValueOnce({ text: ' ', ms: 1 }).mockResolvedValueOnce({ text: 'ilegible', ms: 1 });
     await expect(runAi(picks())).rejects.toThrow(/formato/);
     expect(tried()).toEqual(['geminiKey', 'groq']);
+  });
+
+  it('sin onText, si el primer intento ya emitió texto y se corta por red o espera, no cae al respaldo', async () => {
+    backup();
+    bridge.ai.run.mockImplementationOnce(async (_job, _provider, _choice, streamId) => {
+      emitDelta({ id: streamId, text: 'texto parcial emitido' });
+      throw new Error('Tiempo agotado.');
+    }).mockResolvedValueOnce(songs);
+    await expect(runAi(picks())).rejects.toThrow(/Tiempo agotado/);
+    expect(tried()).toEqual(['geminiKey']);
+  });
+
+  it('en Automático (model vacío) separa la caché cuando cambia el modelo por defecto del proveedor', async () => {
+    useAccounts.setState({ ai: { providers: [{ id: 'groq', label: 'groq', installed: true, signedIn: true, models: [`auto-a-${n}`] }] } });
+    useSettings.setState({ aiProvider: 'groq', aiBackup: false, aiChoices: { groq: { model: '' } } });
+    const first = { text: '{"picks":[{"artist":"Los Mirlos","title":"A"}]}', ms: 5 };
+    const second = { text: '{"picks":[{"artist":"Juaneco","title":"B"}]}', ms: 5 };
+    bridge.ai.run.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+
+    expect((await runAi(picks())).text).toBe(first.text);
+    useAccounts.setState({ ai: { providers: [{ id: 'groq', label: 'groq', installed: true, signedIn: true, models: [`auto-b-${n}`] }] } });
+    expect((await runAi(picks())).text).toBe(second.text);
+    expect(calls()).toBe(2);
+  });
+
+  it('activeAi no devuelve una CLI bloqueada por cuota', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    const claude: AiProviderStatus = { id: 'claude', label: 'Claude', installed: true, signedIn: true };
+    const chatgpt: AiProviderStatus = { id: 'chatgpt', label: 'ChatGPT', installed: true, signedIn: true, models: ['gpt-5'] };
+    useAccounts.setState({ ai: { providers: [claude, chatgpt] } });
+    useSettings.setState({ aiProvider: 'claude', aiChoices: { claude: { model: 'sonnet', effort: 'low' } } });
+    try {
+      clearQuota('claude', 'sonnet');
+      expect(activeAi()?.id).toBe('claude');
+      noteQuotaFailure('claude', 'sonnet');
+      expect(activeAi()?.id).toBe('chatgpt');
+
+      // Si no queda otra IA conectada, devuelve null.
+      useAccounts.setState({ ai: { providers: [claude] } });
+      expect(activeAi()).toBeNull();
+    } finally {
+      clearQuota('claude', 'sonnet');
+    }
+  });
+
+  it('reconoce "Too Many Requests" y bloquea provider:* cuando se agota una ventana global', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000_000);
+    expect(isQuotaFailure(new Error('[UPSTREAM] HTTP 500: Too Many Requests'))).toBe(true);
+
+    try {
+      clearQuota('claude', 'sonnet');
+      // Ventana global `five_hour` agotada → bloquea todos los modelos del proveedor.
+      useAiUsage.getState().setLimits({
+        provider: 'claude',
+        at: 1_000_000,
+        windows: [{ id: 'five_hour', label: 'Sesión', usedPct: 100, resetsAt: 1_000_000 + 3600_000 }],
+      });
+      noteQuotaFailure('claude', 'sonnet');
+      expect(quotaBlockedUntil('claude', 'haiku')).toBe(1_000_000 + 3600_000);
+      expect(quotaBlockedUntil('claude', 'opus')).toBe(1_000_000 + 3600_000);
+
+      // Si solo se agota una ventana específica de modelo, no bloquea otros modelos.
+      clearQuota('claude', 'opus');
+      useAiUsage.getState().setLimits({
+        provider: 'claude',
+        at: 1_000_000,
+        windows: [{ id: 'seven_day_opus', label: 'Opus', usedPct: 100, resetsAt: 1_000_000 + 7200_000 }],
+      });
+      noteQuotaFailure('claude', 'opus');
+      expect(quotaBlockedUntil('claude', 'opus')).toBe(1_000_000 + 7200_000);
+      expect(quotaBlockedUntil('claude', 'sonnet')).toBeNull();
+    } finally {
+      clearQuota('claude', 'opus');
+      clearQuota('claude', 'sonnet');
+    }
   });
 });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { layoutPostcard, postcardFilename, postcardText, wrapLines, type Measure, type PostcardText } from '@/lib/postcard';
+import { describe, expect, it, vi } from 'vitest';
+import { layoutPostcard, loadCover, postcardFilename, postcardText, wrapLines, type Measure, type PostcardText } from '@/lib/postcard';
 
 /** Una letra mide la mitad del cuerpo: basta para saber si algo cabe. */
 const measure: Measure = (text, style) => [...text].length * style.size * 0.5;
@@ -50,6 +50,52 @@ describe('postal de una canción', () => {
     const small = layoutPostcard('4:5', short, true, measure, 0.05).globe;
     const large = layoutPostcard('4:5', short, true, measure, 0.6).globe;
     expect(large.y).toBeLessThan(small.y);
+  });
+
+  it('en 4:5 con título de 3 líneas y país grande reduce el radio del globo para mantener el margen', () => {
+    const unscaled = layoutPostcard('4:5', long, true, measure, 0.05).globe;
+    const scaled = layoutPostcard('4:5', long, true, measure, 0.6).globe;
+    expect(scaled.r).toBeLessThan(unscaled.r);
+    expect(scaled.r).toBeGreaterThanOrEqual(260);
+    expect(scaled.y).toBe(170);
+  });
+
+  it('carga las candidatas en paralelo, elige por calidad y cancela las que sobran', async () => {
+    const created: Array<{ src: string; onload: (() => void) | null; onerror: (() => void) | null; naturalWidth: number; naturalHeight: number }> = [];
+    const origImage = globalThis.Image;
+    class FakeImage {
+      src = '';
+      crossOrigin = '';
+      referrerPolicy = '';
+      naturalWidth = 1080;
+      naturalHeight = 1080;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        created.push(this);
+      }
+    }
+    globalThis.Image = FakeImage as unknown as typeof Image;
+    try {
+      const pending = loadCover({
+        id: 'test-1',
+        title: 'Test',
+        artist: 'Artist',
+        thumbnail: 'https://lh3.googleusercontent.com/abc=w226-h226-l90-rj',
+        videoId: 'dQw4w9WgXcQ',
+      });
+      await Promise.resolve();
+      // La segunda llega primero, pero la primera de la lista es mejor: se la espera.
+      expect(created.length).toBeGreaterThanOrEqual(3);
+      created[1].onload?.();
+      created[0].onload?.();
+      const result = await pending;
+      expect(result).toBe(created[0]);
+      expect(created[2].src).toBe('');
+    } finally {
+      globalThis.Image = origImage;
+      vi.restoreAllMocks();
+    }
   });
 
   it('sin carátula, el planeta es más grande, va centrado y no toca el título', () => {

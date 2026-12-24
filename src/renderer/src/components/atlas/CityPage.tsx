@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Play } from 'lucide-react';
+import { Play } from '@/components/icons';
 import { cityName } from '@shared/cities';
 import type { ArtistIdentity } from '@shared/types';
 import { countryByCode } from '@/data/countries';
